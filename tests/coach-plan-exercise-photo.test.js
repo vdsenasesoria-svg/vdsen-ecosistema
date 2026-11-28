@@ -695,6 +695,11 @@ test('vdsen-coach.html preserves gate, visual-only scope, lifecycle cleanup, Esc
   assert.match(CLIENT, /FB\.collection\(FB\.db,\s*'clients',\s*user\.uid,\s*'exercise_photos'\)/, 'Client fetches particular photos strictly from its own clients/{uid}/exercise_photos subcollection');
   assert.match(CLIENT, /String\(ov\.clientId\)\s*!==\s*currentClientUid/, 'Client enforces currentClientUid check on particular overrides');
 
+  const STORAGE_RULES = fs.readFileSync(path.join(ROOT, 'storage.rules'), 'utf8');
+  const ownsClientPhotoBlock = extractFn(STORAGE_RULES, 'function ownsClientPhoto(coachId, clientId, photoId)');
+  assert.equal(/\/documents\/clients\/\$\(clientId\)\)/.test(ownsClientPhotoBlock), false, 'Live Cloud Storage Rules allow at most 2 Firestore docs per evaluation (coaches + exercise_photos)');
+  assert.match(extractFn(STORAGE_RULES, 'function isOwnerClientOfCoach(coachId, clientId)'), /request\.auth\.uid == clientId/, 'Private photo reader check enforces request.auth.uid == clientId');
+
   const renderPlanFn = extractFn(COACH, 'function _renderClientTabPlan(cont)');
   assert.match(renderPlanFn, /vdsen-plan-ex-row/, 'Renders active-plan exercise rows');
   assert.match(renderPlanFn, /vdsen-ex-thumb/, 'Renders inline exercise thumbnail slot');
