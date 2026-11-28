@@ -93,11 +93,12 @@ async function tryDelete(ctx, p) {
   const CA = await actor('ca', 'ca@harness.invalid');
   const CB = await actor('cb', 'cb@harness.invalid');
   const AA = await actor('aa', 'aa@harness.invalid');
+  const AA2 = await actor('aa2', 'aa2@harness.invalid');
   const AB = await actor('ab', 'ab@harness.invalid');
   const ANON = await actor('an', null, true);
   const uid = (c) => c.auth.currentUser.uid;
-  const [coachA, coachB, athA, athB] = [uid(CA), uid(CB), uid(AA), uid(AB)];
-  console.log('  coachA=' + coachA.slice(0, 10) + '  coachB=' + coachB.slice(0, 10) + '  athA=' + athA.slice(0, 10));
+  const [coachA, coachB, athA, athA2, athB] = [uid(CA), uid(CB), uid(AA), uid(AA2), uid(AB)];
+  console.log('  coachA=' + coachA.slice(0, 10) + '  coachB=' + coachB.slice(0, 10) + '  athA=' + athA.slice(0, 10) + '  athA2=' + athA2.slice(0, 10));
 
   // Authority fixture, seeded through the emulator ADMIN path.
   //
@@ -111,7 +112,9 @@ async function tryDelete(ctx, p) {
     ['exercises/exA', { coachId: coachA, name: 'exA' }],
     ['exercises/exB', { coachId: coachB, name: 'exB' }],
     ['clients/' + athA, { coachId: coachA }],
+    ['clients/' + athA2, { coachId: coachA }],
     ['clients/' + athB, { coachId: coachB }],
+    ['clients/' + athA + '/exercise_photos/ovA1', { coachId: coachA, clientId: athA, visualScope: 'prescription' }],
   ]);
   await new Promise((r) => setTimeout(r, 1500));
 
@@ -181,6 +184,17 @@ async function tryDelete(ctx, p) {
   await T('S24', 'Coach B borra lo de A', () => tryDelete(CB, pA(h1)), 'DENY');
   await T('S25', 'borrado anonimo', () => tryDelete(ANON, pA(h1)), 'DENY');
   await T('S26', 'path fuera de exercise-media', () => tryUpload(CA, 'otra-carpeta/' + coachA + '/x/image-' + h1, 'image/jpeg', 1024), 'DENY');
+
+  // Particular per-client override path isolation (same coach client-to-client & cross-coach)
+  const privPath = (c, ath, ov, hex) => 'exercise-media/' + c + '/clients/' + ath + '/' + ov + '/image-' + hex;
+  const pOvA1 = privPath(coachA, athA, 'ovA1', 'abcdef0123456789');
+  await T('S30', 'Coach A sube foto particular para su cliente A1', () => tryUpload(CA, pOvA1, 'image/jpeg', 1024), 'ALLOW');
+  await T('S31', 'Cliente A1 lee su propia foto particular', () => tryRead(AA, pOvA1), 'ALLOW');
+  await T('S32', 'Cliente A2 (mismo Coach A) NO puede leer foto particular de A1', () => tryRead(AA2, pOvA1), 'DENY');
+  await T('S33', 'Cliente A1 NO puede escribir ni borrar su foto particular', () => tryDelete(AA, pOvA1), 'DENY');
+  await T('S34', 'Coach B / Atleta B NO pueden leer ni subir en foto particular de A1', () => tryRead(AB, pOvA1), 'DENY');
+  await T('S35', 'Coach A NO puede subir foto particular bajo cliente de Coach B', () => tryUpload(CA, privPath(coachA, athB, 'ovA1', '1234567890abcdef'), 'image/jpeg', 1024), 'DENY');
+  await T('S36', 'Cliente A2 (mismo Coach A) SI puede leer foto compartida de catalogo de Coach A', () => tryRead(AA2, pA(h1)), 'ALLOW');
 
   console.log('');
   const bad = results.filter((r) => !r.ok);

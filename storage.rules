@@ -59,12 +59,39 @@ service firebase.storage {
         && firestore.get(/databases/(default)/documents/clients/$(request.auth.uid)).data.get('coachId', '') == coachId;
     }
 
+    // Particular per-client override ownership: only the owning coach may upload/delete and only the
+    // owning coach or that specific client (never another client of the same coach) may read.
+    function ownsClientPhoto(coachId, clientId, photoId) {
+      return isCoachOwner(coachId)
+        && firestore.exists(/databases/(default)/documents/clients/$(clientId))
+        && firestore.get(/databases/(default)/documents/clients/$(clientId)).data.get('coachId', '') == coachId
+        && firestore.exists(/databases/(default)/documents/clients/$(clientId)/exercise_photos/$(photoId))
+        && firestore.get(/databases/(default)/documents/clients/$(clientId)/exercise_photos/$(photoId)).data.get('coachId', '') == coachId
+        && firestore.get(/databases/(default)/documents/clients/$(clientId)/exercise_photos/$(photoId)).data.get('clientId', '') == clientId;
+    }
+
+    function isOwnerClientOfCoach(coachId, clientId) {
+      return request.auth != null
+        && request.auth.uid == clientId
+        && firestore.exists(/databases/(default)/documents/clients/$(clientId))
+        && firestore.get(/databases/(default)/documents/clients/$(clientId)).data.get('coachId', '') == coachId;
+    }
+
     // Bounded, image-only, no SVG/HTML anywhere. The client re-encodes to roughly 350 KB; 512 KiB is the
     // hard server-side ceiling and is enforced here, not in the UI.
     function validImage() {
       return request.resource.size > 0
         && request.resource.size <= 512 * 1024
         && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    match /exercise-media/{coachId}/clients/{clientId}/{photoId}/{fileName} {
+      allow read: if isCoachOwner(coachId) || isOwnerClientOfCoach(coachId, clientId);
+      allow create: if resource == null
+        && isImageName(fileName)
+        && ownsClientPhoto(coachId, clientId, photoId)
+        && validImage();
+      allow delete: if isImageName(fileName) && isCoachOwner(coachId);
     }
 
     match /exercise-media/{coachId}/{exerciseId}/{fileName} {

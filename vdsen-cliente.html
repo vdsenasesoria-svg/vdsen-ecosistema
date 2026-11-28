@@ -1858,8 +1858,10 @@ function _findPrescriptionPhotoOverride(exercise, di, ei) {
   var activePid = (typeof CURRENT_VISUAL_PLAN_ID !== 'undefined' && CURRENT_VISUAL_PLAN_ID) || (typeof ACTIVE_PLAN_ID !== 'undefined' && ACTIVE_PLAN_ID) || '';
   var pid = exercise.prescriptionExerciseId ? String(exercise.prescriptionExerciseId).trim() : '';
   var nameKey = _normalizeExerciseCatalogKey(exercise.exerciseName || exercise.nombre || '');
+  var currentClientUid = (typeof USER !== 'undefined' && USER && USER.uid) ? String(USER.uid) : '';
   var eligible = list.filter(function(ov) {
     if (!ov || ov.visualScope !== 'prescription') return false;
+    if (currentClientUid && ov.clientId && String(ov.clientId) !== currentClientUid) return false;
     if (activePid && ov.planId && String(ov.planId) !== String(activePid)) return false;
     return !!(_safeVisualMediaRef(ov.imageUrl) || _safeVisualMediaRef(ov.assetRef));
   });
@@ -3501,12 +3503,13 @@ async function loadPlan(user) {
     const _pfExercises = clientData.coachId
       ? FB.getDocs(FB.query(FB.collection(FB.db, 'exercises'), FB.where('coachId', '==', clientData.coachId))).catch(function(){ return null; })
       : Promise.resolve(null);
+    const _pfClientPhotos = FB.getDocs(FB.collection(FB.db, 'clients', user.uid, 'exercise_photos')).catch(function(){ return null; });
     const _pfFicha = FB.getDoc(FB.doc(FB.db, 'fichas_onboarding', user.uid)).catch(function(){ return null; });
     const _pfMeso = activePlanId
       ? FB.getDoc(FB.doc(FB.db, 'logs', user.uid, 'mesos', activePlanId)).catch(function(){ return null; })
       : Promise.resolve(null);
     const _pfRoot = FB.getDoc(FB.doc(FB.db, 'logs', user.uid)).catch(function(){ return null; });
-    const [_exSnapPF, _fichaSnapPF, _mesoSnapPF, _rootSnapPF] = await Promise.all([_pfExercises, _pfFicha, _pfMeso, _pfRoot]);
+    const [_exSnapPF, _clientPhotosSnapPF, _fichaSnapPF, _mesoSnapPF, _rootSnapPF] = await Promise.all([_pfExercises, _pfClientPhotos, _pfFicha, _pfMeso, _pfRoot]);
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
     _captureLifecycleState(user.uid, activePlanId, planData, clientData, _mesoSnapPF);
 
@@ -3524,24 +3527,7 @@ async function loadPlan(user) {
       if (clientData.coachId && _exSnapPF) {
         _exSnapPF.forEach(function(d) {
           var ex = d.data();
-          if (ex && ex.visualScope === 'prescription') {
-            PRESCRIPTION_PHOTO_OVERRIDES.push({
-              id: d.id,
-              visualScope: 'prescription',
-              planId: ex.planId || '',
-              clientId: ex.clientId || '',
-              prescriptionExerciseId: ex.prescriptionExerciseId || '',
-              dayIndex: ex.dayIndex,
-              exerciseIndex: ex.exerciseIndex,
-              name: ex.name || ex.exerciseName || '',
-              gym: ex.gym || ex.site || ex.sede || null,
-              equipment: ex.equipment || '',
-              variant: ex.variant || '',
-              imageUrl: ex.imageUrl || null,
-              assetRef: ex.assetRef || ex.imageAssetRef || null,
-            });
-            return;
-          }
+          if (ex && ex.visualScope === 'prescription') return;
           var _catalogEntry = {
             exerciseId: ex.exerciseId || d.id,
             name: ex.name || ex.exerciseName || '',
@@ -3580,6 +3566,28 @@ async function loadPlan(user) {
           _catalogEntry.aliases.forEach(function(alias) {
             var _aliasKey = _normalizeExerciseCatalogKey(alias);
             if (_aliasKey && !EXERCISE_CATALOG[_aliasKey]) EXERCISE_CATALOG[_aliasKey] = _catalogEntry;
+          });
+        });
+      }
+      if (_clientPhotosSnapPF) {
+        _clientPhotosSnapPF.forEach(function(d) {
+          var ov = d.data();
+          if (!ov) return;
+          if (ov.clientId && String(ov.clientId) !== String(user.uid)) return;
+          PRESCRIPTION_PHOTO_OVERRIDES.push({
+            id: d.id,
+            visualScope: 'prescription',
+            planId: ov.planId || '',
+            clientId: ov.clientId || user.uid,
+            prescriptionExerciseId: ov.prescriptionExerciseId || '',
+            dayIndex: ov.dayIndex,
+            exerciseIndex: ov.exerciseIndex,
+            name: ov.name || ov.exerciseName || '',
+            gym: ov.gym || ov.site || ov.sede || null,
+            equipment: ov.equipment || '',
+            variant: ov.variant || '',
+            imageUrl: ov.imageUrl || null,
+            assetRef: ov.assetRef || ov.imageAssetRef || null,
           });
         });
       }

@@ -427,6 +427,7 @@ async function runWorker() {
   const coachASdk = makeSdk('e2e-coach-a');
   const coachBSdk = makeSdk('e2e-coach-b');
   const athleteASdk = makeSdk('e2e-athlete-a');
+  const athleteA2Sdk = makeSdk('e2e-athlete-a2');
   const athleteBSdk = makeSdk('e2e-athlete-b');
 
   const results = [];
@@ -442,10 +443,12 @@ async function runWorker() {
     const ca = await ensureUser(coachASdk, 'coach.a.photo@harness.invalid');
     const cb = await ensureUser(coachBSdk, 'coach.b.photo@harness.invalid');
     const aa = await ensureUser(athleteASdk, 'ana.espejo@harness.invalid');
+    const aa2 = await ensureUser(athleteA2Sdk, 'mismo.coach.cliente2@harness.invalid');
     const ab = await ensureUser(athleteBSdk, 'otro.cliente@harness.invalid');
     const coachAUid = ca.user.uid;
     const coachBUid = cb.user.uid;
     const athleteAUid = aa.user.uid;
+    const athleteA2Uid = aa2.user.uid;
     const athleteBUid = ab.user.uid;
 
     const PLAN_ID = 'pMirrorActive1';
@@ -461,6 +464,14 @@ async function runWorker() {
         phone: '+525500000001',
         phoneConfirmedAt: 1759320000000,
         activePlanId: PLAN_ID,
+        status: 'active',
+        gimnasio: 'Smart Fit San Diego',
+      }],
+      [`clients/${athleteA2Uid}`, {
+        coachId: coachAUid,
+        displayName: 'Carlos Mismo Coach',
+        email: 'mismo.coach.cliente2@harness.invalid',
+        activePlanId: null,
         status: 'active',
         gimnasio: 'Smart Fit San Diego',
       }],
@@ -767,10 +778,35 @@ async function runWorker() {
     assert.equal(exCatalogUnchanged.imageUrl, exDocAfterCam.imageUrl, 'Shared catalog imageUrl untouched by prescription override');
     assert.equal(exCatalogUnchanged.assetRef, exDocAfterCam.assetRef, 'Shared catalog assetRef untouched by prescription override');
     const docsAfterRx = await queryCoachExercises();
-    const rxDoc = docsAfterRx.find((d) => d.visualScope === 'prescription' && d.planId === PLAN_ID && d.prescriptionExerciseId === 'pid-press-banca-1');
-    assert.ok(rxDoc, 'Created prescription override document in exercises');
+    assert.equal(docsAfterRx.some((d) => d.visualScope === 'prescription'), false, 'Particular prescription overrides must NOT reside in top-level exercises collection');
+    const rxSnap = await getDocs(collection(coachASdk.db, 'clients', athleteAUid, 'exercise_photos'));
+    const rxDocs = rxSnap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+    const rxDoc = rxDocs.find((d) => d.planId === PLAN_ID && d.prescriptionExerciseId === 'pid-press-banca-1');
+    assert.ok(rxDoc, 'Created particular photo document inside clients/{clientId}/exercise_photos');
     assert.equal(rxDoc.coachId, coachAUid);
+    assert.equal(rxDoc.clientId, athleteAUid);
+    assert.equal(pathsMod.isManagedClientPhotoPathFor(rxDoc.assetRef, coachAUid, athleteAUid, rxDoc.id), true, 'Particular photo Storage path isolated under clients/{clientId}/{photoId}');
     assert.notEqual(rxDoc.imageUrl, exDocAfterCam.imageUrl);
+
+    // Same-Coach client-to-client isolation: Client A2 (same Coach A!) MUST be denied both Firestore and Storage on Client A1's particular photo
+    let a2FsDocDenied = false;
+    try { await getDoc(doc(athleteA2Sdk.db, 'clients', athleteAUid, 'exercise_photos', rxDoc.id)); }
+    catch (e) { a2FsDocDenied = /permission|denied|unauthorized/i.test(String(e && (e.code || e.message))); }
+    assert.equal(a2FsDocDenied, true, 'Same-Coach Client A2 denied Firestore read of Client A1 particular photo doc');
+
+    let a2FsListDenied = false;
+    try { await getDocs(collection(athleteA2Sdk.db, 'clients', athleteAUid, 'exercise_photos')); }
+    catch (e) { a2FsListDenied = /permission|denied|unauthorized/i.test(String(e && (e.code || e.message))); }
+    assert.equal(a2FsListDenied, true, 'Same-Coach Client A2 denied listing Client A1 exercise_photos');
+
+    let a2StDenied = false;
+    try { await getBytes(ref(athleteA2Sdk.storage, rxDoc.assetRef)); }
+    catch (e) { a2StDenied = /unauthorized|permission|403/i.test(String(e && (e.code || e.message))); }
+    assert.equal(a2StDenied, true, 'Same-Coach Client A2 denied Storage read of Client A1 particular photo bytes');
+
+    const a2SharedHammer = new Uint8Array(await getBytes(ref(athleteA2Sdk.storage, hammerDoc.assetRef)));
+    assert.ok(a2SharedHammer.length > 0, 'Same-Coach Client A2 CAN read shared Coach A catalog photo');
+
     await assertVisualOnlyInvariants('prescription_override');
 
     async function openClientSession() {
@@ -857,7 +893,7 @@ async function runWorker() {
     assert.equal(await clientPage.locator('#exerciseSheetBody img').getAttribute('src'), exDocAfterCam.imageUrl, 'Client renders reused photo on Curl Martillo 0:1');
     await clientPage.click('#exerciseSheetClose');
     await clientCtx.close();
-    stepRec('PRESCRIPTION_OVERRIDE_CLIENT_PRIORITY_LIGHTBOX', 'week=2 p1=RX-0 lightbox=OK p2=Hammer p3=CurlReused');
+    stepRec('PRESCRIPTION_OVERRIDE_CLIENT_PRIORITY_LIGHTBOX', 'week=2 p1=RX-0 sameCoachIsolation=DENY lightbox=OK p2=Hammer p3=CurlReused');
 
     // 6) Remove override (reverts 0:0 to catalog) + remove shared catalog entry (ref-safe delete preserves Storage bytes!)
     await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]').click();
@@ -1001,7 +1037,7 @@ async function runWorker() {
     const withTimeout = (p) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
     if (browser) await withTimeout(browser.close());
     if (harness && harness.server) try { harness.server.close(); } catch (_) {}
-    await Promise.all([coachASdk, coachBSdk, athleteASdk, athleteBSdk].map(async (sdk) => {
+    await Promise.all([coachASdk, coachBSdk, athleteASdk, athleteA2Sdk, athleteBSdk].map(async (sdk) => {
       await withTimeout(signOut(sdk.auth));
       await withTimeout(deleteApp(sdk.app));
     }));

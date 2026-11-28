@@ -4712,6 +4712,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       }
       // Delete logs
       try { await deleteDoc(doc(db, 'logs', uid)); } catch(e){ console.warn('deleteClient: logs delete failed:', e.message); }
+      // Delete per-client particular exercise photos subcollection before removing client doc
+      try {
+        const epSnap = await getDocs(collection(db, 'clients', uid, 'exercise_photos'));
+        if (epSnap && !epSnap.empty) await Promise.all(epSnap.docs.map(d => deleteDoc(d.ref)));
+      } catch(e){ console.warn('deleteClient: exercise_photos delete failed:', e.message); }
       // Delete client doc
       await deleteDoc(doc(db, 'clients', uid));
       showToast(`Cliente "${name}" eliminado`);
@@ -4846,7 +4851,23 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   
   let _allExercises = []; // cache para filtrar
-  let _prescriptionPhotoOverrides = []; // fotografías particulares por ejercicio prescrito (visualScope === 'prescription')
+  let _prescriptionPhotoOverrides = []; // fotografías particulares por ejercicio prescrito del cliente activo
+  async function _loadClientPrescriptionPhotoOverrides(clientId) {
+    if (!currentCoach || !clientId) return [];
+    try {
+      const snap = await getDocs(collection(db, "clients", clientId, "exercise_photos"));
+      if (_detailClientId !== clientId) return [];
+      _prescriptionPhotoOverrides = snap.docs.map(d => ({
+        id: d.id,
+        ...d.data(),
+        visualScope: 'prescription',
+        clientId,
+      }));
+      return _prescriptionPhotoOverrides;
+    } catch (_) {
+      return _detailClientId === clientId ? _prescriptionPhotoOverrides : [];
+    }
+  }
   async function loadExerciseCatalog() {
     if (!currentCoach) return;
     const container = document.getElementById("exerciseCatalog");
@@ -4854,11 +4875,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const q = query(collection(db, "exercises"), where("coachId", "==", currentCoach.uid));
     const snap = await getDocs(q);
     _allExercises = [];
-    _prescriptionPhotoOverrides = [];
     snap.forEach(d => {
       const row = { id: d.id, ...d.data() };
-      if (row.visualScope === 'prescription') _prescriptionPhotoOverrides.push(row);
-      else _allExercises.push(row);
+      if (row.visualScope === 'prescription') return;
+      _allExercises.push(row);
     });
     _renderExerciseList(_allExercises);
     // Agregar buscador + filtros si no existen
@@ -5157,9 +5177,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   window.openVisualMetadataEditor = openVisualMetadataEditor;
 
-  function _createCoachImageController(getExcludeDocId) {
+  function _createCoachImageController(getExcludeDocId, scopeOpts) {
     var _imgAdapter = _vdsenImageAdapter();
-    return window.VDSEN_IMG_CONTROLLER.createController({
+    var isRxScope = !!(scopeOpts && scopeOpts.scope === 'prescription' && scopeOpts.clientId);
+    var cidScope = isRxScope ? String(scopeOpts.clientId) : '';
+    var CLIENT_PHOTO_FIELDS = ['gym', 'equipment', 'variant', 'imageUrl', 'assetRef'];
+    var ctrlDeps = {
       process: function (file) { return window.VDSEN_IMG_PROCESS.processImage(file, window.VDSEN_IMG_PROCESS.browserEnv(window)); },
       upload: _imgAdapter.upload,
       getDownloadUrl: _imgAdapter.getDownloadUrl,
@@ -5172,7 +5195,15 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         }
         return _imgAdapter.deleteObject(path);
       },
-      publish: function (exerciseId, patch) { return _imgAdapter.publishExerciseImage(exerciseId, patch); },
+      publish: isRxScope
+        ? function (photoId, patch) {
+            var clean = {};
+            CLIENT_PHOTO_FIELDS.forEach(function (k) {
+              if (patch && Object.prototype.hasOwnProperty.call(patch, k)) clean[k] = patch[k];
+            });
+            return updateDoc(doc(db, 'clients', cidScope, 'exercise_photos', photoId), clean);
+          }
+        : function (exerciseId, patch) { return _imgAdapter.publishExerciseImage(exerciseId, patch); },
       // BOTH conditions the controller needs: the token must be the ACTIVE generation, and the
       // prepared image must carry that same token (checked inside savePrepared).
       isCurrent: function (token) {
@@ -5182,7 +5213,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         return String(token) === window.VDSEN_VISUAL_EDITOR_CTX.token();
       },
       onCleanupFailure: function () { /* orphan debt on the OLD object; the new state is correct */ },
-    });
+    };
+    if (isRxScope) {
+      ctrlDeps.newPath = function (uid, photoId) { return window.VDSEN_IMG_PATHS.newClientPhotoPath(uid, cidScope, photoId); };
+      ctrlDeps.isManagedPath = function (p, uid, photoId) { return window.VDSEN_IMG_PATHS.isManagedClientPhotoPathFor(p, uid, cidScope, photoId); };
+    }
+    return window.VDSEN_IMG_CONTROLLER.createController(ctrlDeps);
   }
 
   function _normalizeCoachExKey(value) {
@@ -5523,6 +5559,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       } else if (typeof _coachCatalogLoadPromise !== 'undefined' && _coachCatalogLoadPromise) {
         await _coachCatalogLoadPromise;
       }
+      await _loadClientPrescriptionPhotoOverrides(cidAtStart);
       if (!stillAlive()) return;
 
       var currentOverride = _findPlanExercisePhotoOverride(planEx, _prescriptionPhotoOverrides, uidAtStart, activePlanId, cidAtStart, dayIdx, exIdx);
@@ -5639,8 +5676,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         var activeDocRef = null;
         var declaredCardio = typeof _perfEffType === 'function' && _perfEffType(planEx) === 'cardio';
 
-        function preallocDocId(key) {
-          if (!pendingIds[key]) pendingIds[key] = doc(collection(db, 'exercises')).id;
+        function preallocDocId(key, isPrescriptionScope) {
+          if (!pendingIds[key]) {
+            var colRef = isPrescriptionScope ? collection(db, 'clients', cidAtStart, 'exercise_photos') : collection(db, 'exercises');
+            pendingIds[key] = doc(colRef).id;
+          }
           return pendingIds[key];
         }
 
@@ -5700,15 +5740,15 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             if (currentOverride && currentOverride.id) {
               return { scope: 'prescription', exists: true, docId: currentOverride.id, doc: currentOverride, resolved: null };
             }
-            var ovId = preallocDocId('__rx__' + activePlanId + '__' + (planEx.prescriptionExerciseId || (dayIdx + '_' + exIdx)));
-            return { scope: 'prescription', exists: false, docId: ovId, doc: { id: ovId, coachId: uidAtStart, visualScope: 'prescription', imageUrl: '', assetRef: '' }, resolved: null };
+            var ovId = preallocDocId('__rx__' + activePlanId + '__' + (planEx.prescriptionExerciseId || (dayIdx + '_' + exIdx)), true);
+            return { scope: 'prescription', exists: false, docId: ovId, doc: { id: ovId, coachId: uidAtStart, clientId: cidAtStart, visualScope: 'prescription', imageUrl: '', assetRef: '' }, resolved: null };
           }
           var res = _resolvePlanExerciseCatalogMatch(planEx, _allExercises, uidAtStart, m.gym, window.VDSEN_EXERCISE_VISUAL_CATALOG, (m.equipment || m.variant) ? { equipment: m.equipment, variant: m.variant } : null);
           if (res.match && res.match.id) {
             return { scope: 'catalog', exists: true, docId: res.match.id, doc: res.match, resolved: res };
           }
           var cKey = [res.targetGym || m.gym, _normalizeCoachExKey(m.equipment), _normalizeCoachExKey(m.variant)].join('|');
-          var catId = preallocDocId('__cat__' + cKey);
+          var catId = preallocDocId('__cat__' + cKey, false);
           return { scope: 'catalog', exists: false, docId: catId, doc: { id: catId, coachId: uidAtStart, imageUrl: '', assetRef: '' }, resolved: res };
         }
 
@@ -5766,7 +5806,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           openSeq = ++_visualSeq;
 
           try { if (_vdsenPhotoMount) _vdsenPhotoMount.destroy(); } catch (e) {}
-          var controller = _createCoachImageController(function () { return activeDocId; });
+          var controller = _createCoachImageController(
+            function () { return activeDocId; },
+            target.scope === 'prescription' ? { scope: 'prescription', clientId: cidAtStart } : null
+          );
           _vdsenPhotoMount = window.VDSEN_COACH_IMAGE_MOUNT.mount({
             env: window,
             overlay: ov,
@@ -5788,7 +5831,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
               var m = currentMetaInputs();
               if (!liveTarget.exists) {
                 var createDoc = buildCreatePayload(liveTarget, m);
-                await setDoc(doc(db, 'exercises', liveTarget.docId), createDoc);
+                var createRef = liveTarget.scope === 'prescription'
+                  ? doc(db, 'clients', cidAtStart, 'exercise_photos', liveTarget.docId)
+                  : doc(db, 'exercises', liveTarget.docId);
+                await setDoc(createRef, createDoc);
                 liveTarget.exists = true;
                 liveTarget.doc = Object.assign({ id: liveTarget.docId }, createDoc);
                 if (liveTarget.scope === 'prescription') _prescriptionPhotoOverrides.push(liveTarget.doc);
@@ -5807,7 +5853,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
                 }
               }
               _closePlanExercisePhoto();
-              try { await loadExerciseCatalog(); } catch (_) {}
+              try {
+                await loadExerciseCatalog();
+                await _loadClientPrescriptionPhotoOverrides(cidAtStart);
+              } catch (_) {}
               if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
                 var tabCont = document.getElementById('clientDetailTabContent');
                 if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
@@ -5944,15 +5993,18 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             remOverrideBtn.disabled = true;
             try {
               var prevRef = String(currentOverride.assetRef || '').trim();
-              await deleteDoc(doc(db, 'exercises', currentOverride.id));
+              await deleteDoc(doc(db, 'clients', cidAtStart, 'exercise_photos', currentOverride.id));
               _prescriptionPhotoOverrides = _prescriptionPhotoOverrides.filter(function (o) { return o && o.id !== currentOverride.id; });
-              if (prevRef && window.VDSEN_IMG_PATHS.isManagedPathFor(prevRef, uidAtStart, currentOverride.id) &&
+              if (prevRef && window.VDSEN_IMG_PATHS.isManagedClientPhotoPathFor(prevRef, uidAtStart, cidAtStart, currentOverride.id) &&
                   !_isAssetRefStillReferenced(prevRef, currentOverride.id, _allExercises, _prescriptionPhotoOverrides)) {
                 try { await _vdsenImageAdapter().deleteObject(prevRef); } catch (_) {}
               }
               if (window.showToast) showToast('Foto particular retirada', false);
               _closePlanExercisePhoto();
-              try { await loadExerciseCatalog(); } catch (_) {}
+              try {
+                await loadExerciseCatalog();
+                await _loadClientPrescriptionPhotoOverrides(cidAtStart);
+              } catch (_) {}
               if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
                 var tabCont = document.getElementById('clientDetailTabContent');
                 if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
@@ -5969,9 +6021,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           var m = currentMetaInputs();
           saveEl.disabled = true;
           try {
+            var targetRef = liveTarget.scope === 'prescription'
+              ? doc(db, 'clients', cidAtStart, 'exercise_photos', liveTarget.docId)
+              : doc(db, 'exercises', liveTarget.docId);
             if (!liveTarget.exists) {
               var newPayload = buildCreatePayload(liveTarget, m);
-              await setDoc(doc(db, 'exercises', liveTarget.docId), newPayload);
+              await setDoc(targetRef, newPayload);
             }
             var prevAsset = liveTarget.doc && liveTarget.doc.assetRef ? String(liveTarget.doc.assetRef).trim() : '';
             var patch = {
@@ -5983,15 +6038,20 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
               patch.equipment = m.equipment;
               patch.variant = m.variant;
             }
-            await updateDoc(doc(db, 'exercises', liveTarget.docId), patch);
-            if (prevAsset && prevAsset !== patch.assetRef &&
-                window.VDSEN_IMG_PATHS.isManagedPathFor(prevAsset, uidAtStart, liveTarget.docId) &&
+            await updateDoc(targetRef, patch);
+            var ownsOldPath = liveTarget.scope === 'prescription'
+              ? window.VDSEN_IMG_PATHS.isManagedClientPhotoPathFor(prevAsset, uidAtStart, cidAtStart, liveTarget.docId)
+              : window.VDSEN_IMG_PATHS.isManagedPathFor(prevAsset, uidAtStart, liveTarget.docId);
+            if (prevAsset && prevAsset !== patch.assetRef && ownsOldPath &&
                 !_isAssetRefStillReferenced(prevAsset, liveTarget.docId, _allExercises, _prescriptionPhotoOverrides)) {
               try { await _vdsenImageAdapter().deleteObject(prevAsset); } catch (_) {}
             }
             if (window.showToast) showToast(liveTarget.scope === 'prescription' ? 'Foto particular asignada' : 'Foto asignada al catálogo', false);
             _closePlanExercisePhoto();
-            try { await loadExerciseCatalog(); } catch (_) {}
+            try {
+              await loadExerciseCatalog();
+              await _loadClientPrescriptionPhotoOverrides(cidAtStart);
+            } catch (_) {}
             if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
               var tabCont = document.getElementById('clientDetailTabContent');
               if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
@@ -15175,6 +15235,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     _detailClientId   = clientId;
     _detailActiveTab  = _initialTab;
     _lastSelectedClientId = clientId;
+    _prescriptionPhotoOverrides = [];
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
     if (typeof _toggleClientModalMoreMenu === 'function') _toggleClientModalMoreMenu(true);
     window._importedPlan = null; // R8-GAP-02: clear stale imported-plan state from a previous client
@@ -15291,6 +15352,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         _detailLogsData = { clientId: clientId, data: _selLogs, source: _rawMesoLogs ? 'active_meso' : 'root' };
       }
     } catch(_) {}
+    await _loadClientPrescriptionPhotoOverrides(clientId);
     if (_detailClientId !== clientId) return;  // T127-H final guard before DOM write
 
     const _segSum = (_detailLogsData && _detailLogsData.data && (_detailLogsData.data.seguimientoSummary || (_detailLogsData.data.entries && _detailLogsData.data.entries.seguimientoSummary))) || null;

@@ -293,5 +293,13 @@ service cloud.firestore {
       allow read, delete: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
       allow create: if isCoachUser() && request.resource.data.coachId == request.auth.uid;
     }
+    // Particular exercise photographs isolated per-client (other clients of the same Coach cannot read them).
+    match /clients/{clientId}/exercise_photos/{photoId} {
+      allow read: if isSelfOrOwnerCoach(clientId);
+      allow create, update: if ownsClient(clientId)
+        && request.resource.data.coachId == request.auth.uid
+        && request.resource.data.clientId == clientId;
+      allow delete: if ownsClient(clientId);
+    }
   }
 }

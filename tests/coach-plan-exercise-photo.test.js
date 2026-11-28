@@ -677,12 +677,23 @@ test('vdsen-coach.html preserves gate, visual-only scope, lifecycle cleanup, Esc
   const openFn = extractFn(COACH, 'async function _openPlanExercisePhoto(dayIdx, exIdx)');
   assert.match(openFn, /match\.coachId !== uidAtStart/, 'Enforces Coach ownership check');
   assert.match(openFn, /buildMetadata:\s*function\s*\(\)\s*\{\s*return\s*\{\s*\};\s*\}/, 'Preserves catalog text fields on plan photo save');
-  assert.match(openFn, /setDoc\(doc\(db,\s*'exercises'/, 'Creates missing catalog/override exercises lazily on Save in exercises collection only');
+  assert.match(openFn, /doc\(db,\s*'clients',\s*cidAtStart,\s*'exercise_photos'/, 'Stores particular overrides in per-client exercise_photos subcollection');
+  assert.match(openFn, /doc\(db,\s*'exercises'/, 'Stores shared catalog photos in exercises collection');
+  assert.match(openFn, /setDoc\(createRef,\s*createDoc\)/, 'Lazily creates missing catalog or override docs only on Save');
   assert.match(openFn, /planPhotoScopeCatalog[\s\S]*aria-checked="true"/, 'Default save option is Guardar en catálogo y reutilizar');
   assert.match(openFn, /planPhotoScopePrescription/, 'Provides per-prescription override option');
   assert.match(openFn, /planPhotoSharedWarning/, 'Provides shared-catalog replacement warning');
   assert.match(openFn, /planPhotoLibraryBtn[\s\S]*_buildCoachPhotoLibrary/, 'Provides catalog photo reuse browser');
-  assert.equal(/\b(plans|logs|clients)\b[\s\S]{0,60}(updateDoc|setDoc|addDoc)/.test(openFn), false, 'Never mutates plans, logs, or clients');
+  assert.equal(/\b(plans|logs)\b[\s\S]{0,60}(updateDoc|setDoc|addDoc)/.test(openFn), false, 'Never mutates plans or logs');
+
+  // Verify client-isolated path helpers and Client USER.uid override isolation
+  const rxPath = paths.buildClientPhotoPath('coachA', 'clientA1', 'ov1', 'aaaaaaaaaaaaaaaa');
+  assert.equal(rxPath, 'exercise-media/coachA/clients/clientA1/ov1/image-aaaaaaaaaaaaaaaa');
+  assert.equal(paths.isManagedClientPhotoPathFor(rxPath, 'coachA', 'clientA1', 'ov1'), true);
+  assert.equal(paths.isManagedClientPhotoPathFor(rxPath, 'coachA', 'clientA2', 'ov1'), false);
+  assert.equal(paths.isManagedPathFor(rxPath, 'coachA', 'ov1'), false, 'Catalog matcher must not claim per-client private paths');
+  assert.match(CLIENT, /FB\.collection\(FB\.db,\s*'clients',\s*user\.uid,\s*'exercise_photos'\)/, 'Client fetches particular photos strictly from its own clients/{uid}/exercise_photos subcollection');
+  assert.match(CLIENT, /String\(ov\.clientId\)\s*!==\s*currentClientUid/, 'Client enforces currentClientUid check on particular overrides');
 
   const renderPlanFn = extractFn(COACH, 'function _renderClientTabPlan(cont)');
   assert.match(renderPlanFn, /vdsen-plan-ex-row/, 'Renders active-plan exercise rows');
