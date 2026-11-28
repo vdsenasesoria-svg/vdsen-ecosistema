@@ -746,6 +746,37 @@
     @media (max-width: 768px), (max-height: 520px) {
       .vdsen-ex-photo-btn { min-height: 44px; }
     }
+    .vdsen-photo-scope-group { display: grid; gap: 8px; margin-bottom: 10px; }
+    .vdsen-photo-scope-opt {
+      display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left;
+      min-height: 44px; padding: 10px 12px; border-radius: 4px; cursor: pointer;
+      border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary);
+    }
+    .vdsen-photo-scope-opt[aria-checked="true"] {
+      border-color: var(--accent); background: rgba(198, 255, 0, 0.08);
+    }
+    .vdsen-photo-meta-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px;
+    }
+    .vdsen-photo-warn {
+      display: none; padding: 9px 11px; margin-bottom: 10px; border-radius: 4px;
+      border: 1px solid rgba(224, 160, 32, 0.55); background: rgba(224, 160, 32, 0.10);
+      color: #E0A020; font-size: 11px; line-height: 1.45;
+    }
+    .vdsen-photo-lib-panel {
+      display: none; margin: 10px 0; padding: 10px; border-radius: 4px;
+      border: 1px solid var(--border-strong); background: #101012;
+    }
+    .vdsen-photo-lib-grid {
+      display: grid; grid-template-columns: 1fr; gap: 8px; max-height: 240px; overflow-y: auto; margin-top: 8px;
+    }
+    .vdsen-photo-lib-card {
+      display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 4px;
+      border: 1px solid var(--border); background: var(--bg-elevated);
+    }
+    .vdsen-photo-lib-card img {
+      width: 52px; height: 52px; object-fit: cover; border-radius: 3px; border: 1px solid var(--border-strong); flex-shrink: 0;
+    }
     .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     .loading-row { display: flex; align-items: center; gap: 8px; color: var(--text-muted); padding: 12px 0; font-size: 13px; }
@@ -3999,7 +4030,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       // caché, los contextos de mesociclo histórico y de monitor sombra, y los listeners vivos.
       // Los listeners se cierran ANTES de soltar las referencias, o seguirían entregando datos del
       // coach anterior.
-      compendioText = ""; manualPlan = null; _allExercises = []; _editingPlanId = null; _vdsenDraftPlanId = null;
+      compendioText = ""; manualPlan = null; _allExercises = []; _prescriptionPhotoOverrides = []; _editingPlanId = null; _vdsenDraftPlanId = null;
       _intakeCurrentClient = null; _historicalMesoState = null; _shadowMonitorContext = null;
       _lastSelectedClientId = null; _clientListFilter = 'all'; _pendientesFilter = 'all';
       _coachSecondaryLoaded = { catalogo: false, templates: false, compendio: false };
@@ -4815,17 +4846,23 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   
   let _allExercises = []; // cache para filtrar
+  let _prescriptionPhotoOverrides = []; // fotografías particulares por ejercicio prescrito (visualScope === 'prescription')
   async function loadExerciseCatalog() {
     if (!currentCoach) return;
     const container = document.getElementById("exerciseCatalog");
-    container.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando catálogo...</div>`;
+    if (container) container.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando catálogo...</div>`;
     const q = query(collection(db, "exercises"), where("coachId", "==", currentCoach.uid));
     const snap = await getDocs(q);
     _allExercises = [];
-    snap.forEach(d => _allExercises.push({ id: d.id, ...d.data() }));
+    _prescriptionPhotoOverrides = [];
+    snap.forEach(d => {
+      const row = { id: d.id, ...d.data() };
+      if (row.visualScope === 'prescription') _prescriptionPhotoOverrides.push(row);
+      else _allExercises.push(row);
+    });
     _renderExerciseList(_allExercises);
     // Agregar buscador + filtros si no existen
-    if (!document.getElementById('exSearchInput')) {
+    if (container && !document.getElementById('exSearchInput')) {
       // Obtener valores únicos para los filtros
       const patterns  = [...new Set(_allExercises.map(e=>e.motorPattern).filter(Boolean))].sort();
       const equips    = [...new Set(_allExercises.map(e=>e.equipment).filter(Boolean))].sort();
@@ -4859,7 +4896,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       if (term && !(
         (ex.name||'').toLowerCase().includes(term) ||
         (ex.motorPattern||'').toLowerCase().includes(term) ||
-        (ex.equipment||'').toLowerCase().includes(term)
+        (ex.equipment||'').toLowerCase().includes(term) ||
+        (ex.gym||'').toLowerCase().includes(term) ||
+        (ex.variant||'').toLowerCase().includes(term)
       )) return false;
       if (pattern && (ex.motorPattern||'').toLowerCase() !== pattern) return false;
       if (muscle  && (ex.muscleType||'').toLowerCase() !== muscle) return false;
@@ -4883,8 +4922,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const fcDots = "●".repeat(ex.fatigueCost || 3) + "○".repeat(5 - (ex.fatigueCost || 3));
         const curveLabel = ex.resistanceCurve === "elongated" ? "Elon." : ex.resistanceCurve === "shortened" ? "Cort." : "Med.";
         const _exRow = document.createElement('div');
-        _exRow.className = 'card p-3 mb-2 flex justify-between items-center';
+        _exRow.className = 'card p-3 mb-2 flex justify-between items-center gap-2';
         const _exInfo = document.createElement('span');
+        _exInfo.style.cssText = 'flex:1;min-width:0';
         const _exNameEl = document.createElement('b');
         _exNameEl.textContent = ex.name || '';
         const _exPatEl = document.createElement('span');
@@ -4893,9 +4933,18 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const _exMeta = document.createElement('span');
         _exMeta.className = 'text-xs';
         _exMeta.style.color = mtColor;
-        _exMeta.textContent = mtLabel + ' · Fatiga: ' + fcDots + ' · ' + curveLabel;
+        const _extraMeta = [ex.gym, ex.equipment, ex.variant].filter(Boolean).join(' · ');
+        _exMeta.textContent = mtLabel + ' · Fatiga: ' + fcDots + ' · ' + curveLabel + (_extraMeta ? ' · ' + _extraMeta : '');
         _exInfo.appendChild(_exNameEl); _exInfo.append(' '); _exInfo.appendChild(_exPatEl);
         _exInfo.appendChild(document.createElement('br')); _exInfo.appendChild(_exMeta);
+        const _safeThumb = typeof _safeCoachImgSrc === 'function' ? _safeCoachImgSrc(ex.imageUrl) : '';
+        if (_safeThumb) {
+          const _exThumb = document.createElement('img');
+          _exThumb.alt = ex.name || 'Ejercicio';
+          _exThumb.style.cssText = 'width:40px;height:40px;object-fit:cover;border-radius:3px;border:1px solid rgba(198,255,0,.45);flex-shrink:0';
+          _exThumb.src = _safeThumb;
+          _exRow.appendChild(_exThumb);
+        }
         const _delBtn = document.createElement('button');
         _delBtn.className = 'text-red-400 hover:text-red-300 px-2';
         _delBtn.textContent = '🗑️';
@@ -5108,13 +5157,21 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   window.openVisualMetadataEditor = openVisualMetadataEditor;
 
-  function _createCoachImageController() {
+  function _createCoachImageController(getExcludeDocId) {
     var _imgAdapter = _vdsenImageAdapter();
     return window.VDSEN_IMG_CONTROLLER.createController({
       process: function (file) { return window.VDSEN_IMG_PROCESS.processImage(file, window.VDSEN_IMG_PROCESS.browserEnv(window)); },
       upload: _imgAdapter.upload,
       getDownloadUrl: _imgAdapter.getDownloadUrl,
-      deleteObject: _imgAdapter.deleteObject,
+      deleteObject: function (path) {
+        var exId = typeof getExcludeDocId === 'function'
+          ? getExcludeDocId()
+          : (_visualEditorExercise && (_visualEditorExercise.documentId || _visualEditorExercise.id));
+        if (typeof _isAssetRefStillReferenced === 'function' && _isAssetRefStillReferenced(path, exId, _allExercises, _prescriptionPhotoOverrides)) {
+          return Promise.resolve();
+        }
+        return _imgAdapter.deleteObject(path);
+      },
       publish: function (exerciseId, patch) { return _imgAdapter.publishExerciseImage(exerciseId, patch); },
       // BOTH conditions the controller needs: the token must be the ACTIVE generation, and the
       // prepared image must carry that same token (checked inside savePrepared).
@@ -5150,16 +5207,157 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     return (/^https:\/\//i.test(raw) || /^assets\//i.test(raw)) ? raw : '';
   }
 
+  // Reference guard: avoids deleting a Storage file shared across multiple catalog rows or prescription overrides.
+  function _isAssetRefStillReferenced(assetRef, excludeDocId, catalogList, overrideList) {
+    var target = String(assetRef || '').trim();
+    if (!target) return false;
+    var excl = excludeDocId ? String(excludeDocId) : '';
+    var lists = [Array.isArray(catalogList) ? catalogList : [], Array.isArray(overrideList) ? overrideList : []];
+    for (var li = 0; li < lists.length; li++) {
+      for (var i = 0; i < lists[li].length; i++) {
+        var row = lists[li][i];
+        if (!row || (excl && String(row.id) === excl)) continue;
+        if (String(row.assetRef || '').trim() === target ||
+            String(row.imageAssetRef || '').trim() === target ||
+            String(row.imageUrl || '').trim() === target) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  window._isAssetRefStillReferenced = _isAssetRefStillReferenced;
+
+  function _findPlanExercisePhotoOverride(planExercise, overrides, coachUid, planId, clientId, dayIdx, exIdx) {
+    if (!planExercise || !coachUid || !planId || !Array.isArray(overrides)) return null;
+    var pid = planExercise.prescriptionExerciseId ? String(planExercise.prescriptionExerciseId).trim() : '';
+    var nameKey = _normalizeCoachExKey(planExercise.exerciseName || planExercise.nombre || '');
+    var activePlan = String(planId);
+    var activeClient = clientId ? String(clientId) : '';
+    var eligible = overrides.filter(function (ov) {
+      if (!ov || !ov.id || ov.visualScope !== 'prescription' || ov.coachId !== coachUid) return false;
+      if (String(ov.planId || '') !== activePlan) return false;
+      if (activeClient && ov.clientId && String(ov.clientId) !== activeClient) return false;
+      return !!(_safeCoachImgSrc(ov.imageUrl) || ov.assetRef);
+    });
+    if (pid) {
+      var byPid = eligible.find(function (ov) { return String(ov.prescriptionExerciseId || '').trim() === pid; });
+      if (byPid) return byPid;
+    }
+    var byPos = eligible.find(function (ov) {
+      return Number(ov.dayIndex) === Number(dayIdx) &&
+        Number(ov.exerciseIndex) === Number(exIdx) &&
+        (!nameKey || !ov.name || _normalizeCoachExKey(ov.name) === nameKey);
+    });
+    return byPos || null;
+  }
+  window._findPlanExercisePhotoOverride = _findPlanExercisePhotoOverride;
+
+  function _buildCoachPhotoLibrary(allExercises, coachUid, planContext) {
+    if (!coachUid || !Array.isArray(allExercises)) return [];
+    var ctx = planContext || {};
+    var nameKey = _normalizeCoachExKey(ctx.name || '');
+    var gymStr = String(ctx.gym || '').trim();
+    var equipKey = _normalizeCoachExKey(ctx.equipment || '');
+    var varKey = _normalizeCoachExKey(ctx.variant || '');
+    var byAsset = Object.create(null);
+
+    function scoreEntry(ex) {
+      var s = 0;
+      var eNames = [ex.name, ex.exerciseName].concat(Array.isArray(ex.aliases) ? ex.aliases : []);
+      if (nameKey && eNames.some(function (n) { return _normalizeCoachExKey(n) === nameKey; })) s += 8;
+      if (gymStr && (ex.gym || ex.site || ex.sede) && _coachGymMatches(ex.gym || ex.site || ex.sede, gymStr)) s += 4;
+      if (equipKey && _normalizeCoachExKey(ex.equipment) === equipKey) s += 3;
+      if (varKey && _normalizeCoachExKey(ex.variant) === varKey) s += 2;
+      return s;
+    }
+
+    allExercises.forEach(function (ex) {
+      if (!ex || !ex.id || ex.coachId !== coachUid || ex.visualScope === 'prescription') return;
+      var safeUrl = _safeCoachImgSrc(ex.imageUrl);
+      if (!safeUrl) return;
+      var dedupeKey = String(ex.assetRef || '').trim() || safeUrl;
+      var sc = scoreEntry(ex);
+      var item = {
+        id: ex.id,
+        name: ex.name || ex.exerciseName || 'Ejercicio',
+        gym: ex.gym || ex.site || ex.sede || '',
+        equipment: ex.equipment || '',
+        variant: ex.variant || '',
+        motorPattern: ex.motorPattern || '',
+        assetRef: String(ex.assetRef || '').trim(),
+        imageUrl: safeUrl,
+        score: sc,
+      };
+      if (!byAsset[dedupeKey] || sc > byAsset[dedupeKey].score) {
+        byAsset[dedupeKey] = item;
+      }
+    });
+
+    return Object.keys(byAsset).map(function (k) { return byAsset[k]; }).sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.name.localeCompare(b.name);
+    });
+  }
+  window._buildCoachPhotoLibrary = _buildCoachPhotoLibrary;
+
   // Client-parity exercise catalog resolver: keeps document-ID authority, site-vs-generic precedence,
-  // and detects when static site catalog entries would otherwise shadow a generic Coach upload.
-  function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, clientGym, visualCatalog) {
+  // (gym, equipment, variant) discrimination for distinct machines/variants, and detects when static
+  // site catalog entries would otherwise shadow a generic Coach upload.
+  function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, clientGym, visualCatalog, hints) {
     var targetName = String((planExercise && (planExercise.exerciseName || planExercise.nombre)) || '').trim();
     var nameKey = _normalizeCoachExKey(targetName);
     var logicalId = planExercise && planExercise.exerciseId ? String(planExercise.exerciseId).trim() : '';
     var gymStr = String(clientGym || '').trim();
+    var rawEquip = String((hints && hints.equipment !== undefined ? hints.equipment : (planExercise && (planExercise.equipment || planExercise.equipo))) || '').trim();
+    var rawVar = String((hints && hints.variant !== undefined ? hints.variant : (planExercise && (planExercise.variant || planExercise.variante))) || '').trim();
+    var reqEquip = _normalizeCoachExKey(rawEquip);
+    var reqVar = _normalizeCoachExKey(rawVar);
+    var hasMetaSpec = !!(reqEquip || reqVar);
+
     var owned = Array.isArray(allExercises)
-      ? allExercises.filter(function (ex) { return ex && ex.id && ex.coachId === coachUid; })
+      ? allExercises.filter(function (ex) { return ex && ex.id && ex.coachId === coachUid && ex.visualScope !== 'prescription'; })
       : [];
+
+    function metaConflicts(ex) {
+      if (!hasMetaSpec || !ex) return false;
+      var ee = _normalizeCoachExKey(ex.equipment);
+      var ev = _normalizeCoachExKey(ex.variant);
+      if (reqEquip && ee !== reqEquip) return true;
+      if (reqVar && ev !== reqVar) return true;
+      return false;
+    }
+
+    var exact = !nameKey ? [] : owned.filter(function (ex) {
+      var names = [ex.name, ex.exerciseName].concat(Array.isArray(ex.aliases) ? ex.aliases : []);
+      return names.some(function (n) { return _normalizeCoachExKey(n) === nameKey; });
+    });
+
+    if (hasMetaSpec) {
+      var specPool = exact.filter(function (ex) {
+        var eg = ex.gymId || ex.gym || ex.site || ex.sede || '';
+        if (eg && !_coachGymMatches(eg, gymStr)) return false;
+        var ee = _normalizeCoachExKey(ex.equipment);
+        var ev = _normalizeCoachExKey(ex.variant);
+        return (!reqEquip || ee === reqEquip) && (!reqVar || ev === reqVar);
+      });
+      if (specPool.length) {
+        specPool.sort(function (a, b) {
+          var ag = !!(a.gymId || a.gym || a.site || a.sede);
+          var bg = !!(b.gymId || b.gym || b.site || b.sede);
+          return Number(bg) - Number(ag);
+        });
+        return {
+          match: specPool[0],
+          source: 'firestore_variant_equipment',
+          ambiguous: specPool.length > 1,
+          targetGym: specPool[0].gym || specPool[0].site || specPool[0].sede || gymStr,
+          needsCreate: false,
+          genericFallback: null,
+          createSpec: null,
+        };
+      }
+    }
 
     if (logicalId) {
       var idMatches = owned.filter(function (ex) {
@@ -5167,7 +5365,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       });
       var gymCompatibleId = idMatches.filter(function (ex) {
         var eg = ex.gymId || ex.gym || ex.site || ex.sede || '';
-        return !eg || _coachGymMatches(eg, gymStr);
+        return (!eg || _coachGymMatches(eg, gymStr)) && !metaConflicts(ex);
       });
       if (gymCompatibleId.length) {
         var pickedById = gymCompatibleId[0];
@@ -5183,15 +5381,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       }
     }
 
-    var exact = !nameKey ? [] : owned.filter(function (ex) {
-      var names = [ex.name, ex.exerciseName].concat(Array.isArray(ex.aliases) ? ex.aliases : []);
-      return names.some(function (n) { return _normalizeCoachExKey(n) === nameKey; });
-    });
-
     if (gymStr) {
       var siteMatches = exact.filter(function (ex) {
         var eg = ex.gymId || ex.gym || ex.site || ex.sede || '';
-        return !!eg && _coachGymMatches(eg, gymStr);
+        return !!eg && _coachGymMatches(eg, gymStr) && !metaConflicts(ex);
       });
       if (siteMatches.length) {
         return {
@@ -5207,7 +5400,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     }
 
     var genericMatches = exact.filter(function (ex) {
-      return !(ex.gymId || ex.gym || ex.site || ex.sede);
+      return !(ex.gymId || ex.gym || ex.site || ex.sede) && !metaConflicts(ex);
     });
 
     var collidesStaticSite = false;
@@ -5242,18 +5435,21 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       };
     }
 
-    var targetGymForNew = collidesStaticSite ? gymStr : '';
+    var targetGymForNew = hasMetaSpec ? gymStr : (collidesStaticSite ? gymStr : '');
+    var outSource = hasMetaSpec ? 'variant_equipment_new' : (collidesStaticSite ? 'site_catalog_override' : 'missing');
     return {
       match: null,
-      source: collidesStaticSite ? 'site_catalog_override' : 'missing',
+      source: outSource,
       ambiguous: false,
       targetGym: targetGymForNew,
       needsCreate: true,
-      genericFallback: genericMatches.length === 1 ? genericMatches[0] : null,
+      genericFallback: exact.length ? exact[0] : (genericMatches.length === 1 ? genericMatches[0] : null),
       createSpec: {
         name: targetName,
-        exerciseId: logicalId || null,
+        exerciseId: hasMetaSpec ? null : (logicalId || null),
         gym: targetGymForNew,
+        equipment: rawEquip,
+        variant: rawVar,
       },
     };
   }
@@ -5284,6 +5480,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     var openSeq = ++_visualSeq;
     var uidAtStart = currentCoach.uid;
     var cidAtStart = _detailClientId;
+    var activePlanId = _detailClientData.activePlanId || _detailPlanData.id || '';
     var clientName = _detailClientData.displayName || _detailClientData.email || cidAtStart;
     var clientGym = ((_detailFichaData && _detailFichaData.data && (_detailFichaData.data.gimnasio || _detailFichaData.data.gym)) || _detailClientData.gimnasio || _detailClientData.gym || _detailPlanData.gym || _detailPlanData.sede || '');
     var exTitle = planEx.exerciseName || planEx.nombre || 'Ejercicio';
@@ -5296,7 +5493,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     ov.setAttribute('aria-modal', 'true');
     ov.setAttribute('aria-labelledby', 'planPhotoModalTitle');
     ov.innerHTML = [
-      '<div class="modal-box" style="max-width:520px">',
+      '<div class="modal-box" style="max-width:560px">',
         '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">',
           '<div style="min-width:0;flex:1">',
             '<div style="font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--accent);font-weight:800">Imagen del ejercicio</div>',
@@ -5306,7 +5503,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           '<button type="button" id="planPhotoCloseBtn" class="btn-secondary" style="min-width:44px;min-height:44px;padding:6px 12px;font-size:16px" aria-label="Cerrar imagen del ejercicio">✕</button>',
         '</div>',
         '<div id="planPhotoModalBody" style="margin-top:12px">',
-          '<div class="loading-row"><span class="spinner"></span> Cargando catálogo del ejercicio...</div>',
+          '<div class="loading-row"><span class="spinner"></span> Cargando biblioteca fotográfica...</div>',
         '</div>',
       '</div>'
     ].join('');
@@ -5328,51 +5525,79 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       }
       if (!stillAlive()) return;
 
-      var resolved = _resolvePlanExerciseCatalogMatch(planEx, _allExercises, uidAtStart, clientGym, window.VDSEN_EXERCISE_VISUAL_CATALOG);
-      var match = resolved.match;
+      var currentOverride = _findPlanExercisePhotoOverride(planEx, _prescriptionPhotoOverrides, uidAtStart, activePlanId, cidAtStart, dayIdx, exIdx);
+      var initGym = (currentOverride && currentOverride.gym) || clientGym || '';
+      var initEquip = (currentOverride && currentOverride.equipment) || planEx.equipment || planEx.equipo || '';
+      var initVar = (currentOverride && currentOverride.variant) || planEx.variant || planEx.variante || '';
+      var initCatalogRes = _resolvePlanExerciseCatalogMatch(planEx, _allExercises, uidAtStart, initGym, window.VDSEN_EXERCISE_VISUAL_CATALOG, (initEquip || initVar) ? { equipment: initEquip, variant: initVar } : null);
+      var match = initCatalogRes.match;
+
       if (match && match.coachId !== uidAtStart) {
         bodyEl.innerHTML = '<div style="padding:12px;border:1px solid rgba(201,59,59,.45);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;border-radius:3px">Este ejercicio pertenece a otro coach y no puede modificarse.</div>';
         return;
       }
-
-      if (!match && COACH_IMAGE_UPLOAD_ENABLED) {
-        var spec = resolved.createSpec || { name: exTitle, exerciseId: null, gym: clientGym || '' };
-        var declaredCardio = typeof _perfEffType === 'function' && _perfEffType(planEx) === 'cardio';
-        var baseMeta = resolved.genericFallback || {};
-        var newDoc = {
-          name: spec.name || exTitle,
-          coachId: uidAtStart,
-          gym: spec.gym || '',
-          motorPattern: baseMeta.motorPattern || (declaredCardio ? 'Cardio' : ''),
-          equipment: baseMeta.equipment || '',
-          muscleType: baseMeta.muscleType || 'typeI',
-          fatigueCost: baseMeta.fatigueCost || 4,
-          resistanceCurve: baseMeta.resistanceCurve || 'mid',
-          source: 'plan_photo',
-          createdAt: new Date().toISOString(),
-        };
-        if (spec.exerciseId) newDoc.exerciseId = spec.exerciseId;
-        ['instructions', 'setup', 'execution', 'technicalObjective', 'commonErrors'].forEach(function (k) {
-          if (baseMeta[k]) newDoc[k] = baseMeta[k];
-        });
-        var newRef = await addDoc(collection(db, 'exercises'), newDoc);
-        match = Object.assign({ id: newRef.id }, newDoc);
-        _allExercises.push(match);
-        if (!stillAlive()) return;
+      if (currentOverride && currentOverride.coachId !== uidAtStart) {
+        bodyEl.innerHTML = '<div style="padding:12px;border:1px solid rgba(201,59,59,.45);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;border-radius:3px">Este registro pertenece a otro coach y no puede modificarse.</div>';
+        return;
       }
 
+      if (!initEquip && match && match.equipment) initEquip = match.equipment;
+      if (!initVar && match && match.variant) initVar = match.variant;
+
       var pidChip = planEx.prescriptionExerciseId ? '<span class="vdsen-chip" style="cursor:default;min-height:26px;font-size:10px">PID: ' + _escH(planEx.prescriptionExerciseId) + '</span>' : '';
-      var scopeLabel = (match && match.gym) ? ('Sede: ' + match.gym) : (resolved.targetGym ? ('Sede: ' + resolved.targetGym) : 'Catálogo general');
-      var scopeChip = '<span class="vdsen-chip" style="cursor:default;min-height:26px;font-size:10px">' + _escH(scopeLabel) + '</span>';
-      var ambigNote = resolved.ambiguous ? '<div style="margin-bottom:10px;padding:8px 10px;border:1px solid rgba(224,160,32,.4);background:rgba(224,160,32,.08);color:#E0A020;font-size:11px;border-radius:3px">Se detectó más de un ejercicio coincidente en tu catálogo; se actualiza el registro prioritario para la vista del cliente.</div>' : '';
+      var scopeStateTxt = currentOverride ? 'Foto particular activa' : (match && _safeCoachImgSrc(match.imageUrl) ? 'Foto compartida de catálogo' : 'Sin fotografía asignada');
+      var scopeStateColor = currentOverride ? 'color:var(--accent);border-color:rgba(198,255,0,.45)' : '';
+      var effectiveBadge = '<span id="planPhotoEffectiveBadge" class="vdsen-chip" style="cursor:default;min-height:26px;font-size:10px;' + scopeStateColor + '">' + _escH(scopeStateTxt) + '</span>';
+      var ambigNote = initCatalogRes.ambiguous ? '<div style="margin-bottom:10px;padding:8px 10px;border:1px solid rgba(224,160,32,.4);background:rgba(224,160,32,.08);color:#E0A020;font-size:11px;border-radius:3px">Se detectó más de un ejercicio coincidente en tu catálogo; revisa Sede, Equipamiento y Variante para asociar el correcto.</div>' : '';
+      var equipDataList = ((window.VDSEN_EXERCISE_VISUAL_CATALOG && window.VDSEN_EXERCISE_VISUAL_CATALOG.functionalEquipment) || []).map(function (x) {
+        return '<option value="' + _escH(x && x.name || '') + '">';
+      }).join('');
 
       bodyEl.innerHTML = [
         '<div style="padding:8px 10px;border-left:2px solid var(--accent);background:rgba(198,255,0,.05);font-size:11px;color:var(--text-muted);line-height:1.45;margin-bottom:10px">',
           'Cambio exclusivamente visual · No reinicia el plan ni modifica PID, bitácoras o autorizaciones del motor.',
         '</div>',
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">', scopeChip, pidChip, '</div>',
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">', effectiveBadge, pidChip, '</div>',
         ambigNote,
         '<div id="planPhotoDisabledPreview"></div>',
+        '<div id="planPhotoEnabledControls" style="display:none">',
+          '<div class="vdsen-photo-scope-group" role="radiogroup" aria-label="Alcance de guardado de la fotografía">',
+            '<button type="button" id="planPhotoScopeCatalog" role="radio" aria-checked="true" class="vdsen-photo-scope-opt">',
+              '<div style="min-width:0;flex:1">',
+                '<div style="font-size:12px;font-weight:800;color:var(--accent)">Guardar en catálogo y reutilizar (predeterminado)</div>',
+                '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;line-height:1.4">Se integra en la Biblioteca VDSEN por ejercicio, sede, equipamiento y variante para futuros mesociclos.</div>',
+              '</div>',
+            '</button>',
+            '<button type="button" id="planPhotoScopePrescription" role="radio" aria-checked="false" class="vdsen-photo-scope-opt">',
+              '<div style="min-width:0;flex:1">',
+                '<div style="font-size:12px;font-weight:800;color:var(--text-primary)">Usar únicamente en este ejercicio del plan</div>',
+                '<div style="font-size:11px;color:var(--text-muted);margin-top:2px;line-height:1.4">Sobreescribe solo este ejercicio en el plan activo de este atleta, sin alterar el catálogo compartido.</div>',
+              '</div>',
+            '</button>',
+          '</div>',
+          '<div class="vdsen-photo-meta-grid">',
+            '<label style="font-size:11px;color:var(--text-muted)">Sede / gimnasio<input id="planPhotoGymInput" class="input-field w-full" value="' + _escH(initGym) + '" placeholder="Ej. Smart Fit San Diego"></label>',
+            '<label style="font-size:11px;color:var(--text-muted)">Equipamiento<input id="planPhotoEquipInput" list="planPhotoEquipList" class="input-field w-full" value="' + _escH(initEquip) + '" placeholder="Barra, Máquina..."><datalist id="planPhotoEquipList">' + equipDataList + '</datalist></label>',
+            '<label style="font-size:11px;color:var(--text-muted)">Variante<input id="planPhotoVariantInput" class="input-field w-full" value="' + _escH(initVar) + '" placeholder="Plano, Agarre neutro..."></label>',
+          '</div>',
+          '<div id="planPhotoSharedWarning" class="vdsen-photo-warn" role="alert">',
+            '⚠ Imagen compartida del catálogo: cambiar o retirar esta referencia puede afectar a otros entrenamientos que la utilicen. Las fotografías particulares por ejercicio se conservan sin cambios.',
+          '</div>',
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">',
+            '<button type="button" id="planPhotoLibraryBtn" class="btn-secondary" style="min-height:44px">Elegir del catálogo</button>',
+            '<button type="button" id="planPhotoRemoveOverrideBtn" class="btn-secondary" style="min-height:44px;display:none;border-color:rgba(201,59,59,.55);color:#E05A5A">Quitar foto particular</button>',
+          '</div>',
+          '<div id="planPhotoLibraryPanel" class="vdsen-photo-lib-panel">',
+            '<input type="search" id="planPhotoLibSearch" class="input-field w-full mb-2" placeholder="Buscar por ejercicio, sede, máquina o variante...">',
+            '<div class="vdsen-photo-meta-grid">',
+              '<select id="planPhotoLibGym" class="input-field w-full" aria-label="Filtrar biblioteca por sede"><option value="">Todas las sedes</option></select>',
+              '<select id="planPhotoLibEquip" class="input-field w-full" aria-label="Filtrar biblioteca por equipamiento"><option value="">Todo el equipo</option></select>',
+              '<select id="planPhotoLibVariant" class="input-field w-full" aria-label="Filtrar biblioteca por variante"><option value="">Todas las variantes</option></select>',
+            '</div>',
+            '<div id="planPhotoLibList" class="vdsen-photo-lib-grid"></div>',
+          '</div>',
+          '<div id="planPhotoReusePreview" style="display:none;margin:10px 0;padding:10px;border:1px solid rgba(198,255,0,.55);border-radius:4px;background:#111111"></div>',
+        '</div>',
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">',
           '<button type="button" id="planPhotoSaveBtn" class="btn-primary" style="min-height:44px;display:none">Guardar fotografía</button>',
           '<button type="button" id="planPhotoOpenMetaBtn" class="btn-secondary" style="min-height:44px;display:none">Abrir metadata visual</button>',
@@ -5384,54 +5609,409 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       var openMetaBtn = bodyEl.querySelector('#planPhotoOpenMetaBtn');
       var statusEl = bodyEl.querySelector('#planPhotoStatus');
       var disabledPrev = bodyEl.querySelector('#planPhotoDisabledPreview');
+      var enabledBox = bodyEl.querySelector('#planPhotoEnabledControls');
 
-      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER && match && match.id) {
+      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER) {
+        enabledBox.style.display = '';
         saveEl.style.display = '';
-        _visualEditorExercise = {
-          documentId: match.id,
-          id: match.id,
-          coachId: uidAtStart,
-          logicalExerciseId: match.exerciseId || null,
-          prescriptionExerciseId: planEx.prescriptionExerciseId || null,
-        };
-        _vdsenPhotoExercise = match;
-        openSeq = ++_visualSeq;
 
-        var controller = _createCoachImageController();
-        _vdsenPhotoMount = window.VDSEN_COACH_IMAGE_MOUNT.mount({
-          env: window,
-          overlay: ov,
-          saveBtn: saveEl,
-          statusEl: statusEl,
-          ctx: window.VDSEN_VISUAL_EDITOR_CTX,
-          controller: controller,
-          paths: window.VDSEN_IMG_PATHS,
-          buildMetadata: function () { return {}; },
-          read: function () { return ''; },
-          onDone: async function (out) {
-            if (out && out.ok && match) {
-              if (out.removed) {
-                match.imageUrl = '';
-                match.assetRef = '';
-              } else if (out.url) {
-                match.imageUrl = out.url;
-                match.assetRef = out.path || '';
-              }
+        var scopeCatBtn = bodyEl.querySelector('#planPhotoScopeCatalog');
+        var scopeRxBtn = bodyEl.querySelector('#planPhotoScopePrescription');
+        var gymIn = bodyEl.querySelector('#planPhotoGymInput');
+        var equipIn = bodyEl.querySelector('#planPhotoEquipInput');
+        var varIn = bodyEl.querySelector('#planPhotoVariantInput');
+        var sharedWarn = bodyEl.querySelector('#planPhotoSharedWarning');
+        var libToggleBtn = bodyEl.querySelector('#planPhotoLibraryBtn');
+        var libPanel = bodyEl.querySelector('#planPhotoLibraryPanel');
+        var libSearch = bodyEl.querySelector('#planPhotoLibSearch');
+        var libGymSel = bodyEl.querySelector('#planPhotoLibGym');
+        var libEquipSel = bodyEl.querySelector('#planPhotoLibEquip');
+        var libVarSel = bodyEl.querySelector('#planPhotoLibVariant');
+        var libListEl = bodyEl.querySelector('#planPhotoLibList');
+        var reuseBox = bodyEl.querySelector('#planPhotoReusePreview');
+        var remOverrideBtn = bodyEl.querySelector('#planPhotoRemoveOverrideBtn');
+
+        var saveScope = 'catalog';
+        var pendingIds = Object.create(null);
+        var lastPickedFile = null;
+        var stagedReuse = null;
+        var activeDocId = null;
+        var activeDocRef = null;
+        var declaredCardio = typeof _perfEffType === 'function' && _perfEffType(planEx) === 'cardio';
+
+        function preallocDocId(key) {
+          if (!pendingIds[key]) pendingIds[key] = doc(collection(db, 'exercises')).id;
+          return pendingIds[key];
+        }
+
+        function currentMetaInputs() {
+          return {
+            gym: gymIn ? gymIn.value.trim() : '',
+            equipment: equipIn ? equipIn.value.trim() : '',
+            variant: varIn ? varIn.value.trim() : '',
+          };
+        }
+
+        function buildCreatePayload(target, m) {
+          if (target.scope === 'prescription') {
+            var ovPayload = {
+              name: exTitle,
+              coachId: uidAtStart,
+              visualScope: 'prescription',
+              planId: activePlanId,
+              clientId: cidAtStart,
+              prescriptionExerciseId: planEx.prescriptionExerciseId ? String(planEx.prescriptionExerciseId) : '',
+              dayIndex: Number(dayIdx),
+              exerciseIndex: Number(exIdx),
+              gym: m.gym || '',
+              equipment: m.equipment || '',
+              variant: m.variant || '',
+              source: 'plan_photo_override',
+              createdAt: new Date().toISOString(),
+            };
+            if (planEx.exerciseId) ovPayload.exerciseId = planEx.exerciseId;
+            return ovPayload;
+          }
+          var spec = (target.resolved && target.resolved.createSpec) || { name: exTitle, exerciseId: null, gym: m.gym, equipment: m.equipment, variant: m.variant };
+          var baseMeta = (target.resolved && target.resolved.genericFallback) || {};
+          var catPayload = {
+            name: spec.name || exTitle,
+            coachId: uidAtStart,
+            gym: m.gym || spec.gym || '',
+            motorPattern: baseMeta.motorPattern || (declaredCardio ? 'Cardio' : ''),
+            equipment: m.equipment || spec.equipment || baseMeta.equipment || '',
+            variant: m.variant || spec.variant || baseMeta.variant || '',
+            muscleType: baseMeta.muscleType || 'typeI',
+            fatigueCost: baseMeta.fatigueCost || 4,
+            resistanceCurve: baseMeta.resistanceCurve || 'mid',
+            source: 'plan_photo',
+            createdAt: new Date().toISOString(),
+          };
+          if (spec.exerciseId) catPayload.exerciseId = spec.exerciseId;
+          ['instructions', 'setup', 'execution', 'technicalObjective', 'commonErrors'].forEach(function (k) {
+            if (baseMeta[k]) catPayload[k] = baseMeta[k];
+          });
+          return catPayload;
+        }
+
+        function resolveTargetState() {
+          var m = currentMetaInputs();
+          if (saveScope === 'prescription') {
+            if (currentOverride && currentOverride.id) {
+              return { scope: 'prescription', exists: true, docId: currentOverride.id, doc: currentOverride, resolved: null };
             }
+            var ovId = preallocDocId('__rx__' + activePlanId + '__' + (planEx.prescriptionExerciseId || (dayIdx + '_' + exIdx)));
+            return { scope: 'prescription', exists: false, docId: ovId, doc: { id: ovId, coachId: uidAtStart, visualScope: 'prescription', imageUrl: '', assetRef: '' }, resolved: null };
+          }
+          var res = _resolvePlanExerciseCatalogMatch(planEx, _allExercises, uidAtStart, m.gym, window.VDSEN_EXERCISE_VISUAL_CATALOG, (m.equipment || m.variant) ? { equipment: m.equipment, variant: m.variant } : null);
+          if (res.match && res.match.id) {
+            return { scope: 'catalog', exists: true, docId: res.match.id, doc: res.match, resolved: res };
+          }
+          var cKey = [res.targetGym || m.gym, _normalizeCoachExKey(m.equipment), _normalizeCoachExKey(m.variant)].join('|');
+          var catId = preallocDocId('__cat__' + cKey);
+          return { scope: 'catalog', exists: false, docId: catId, doc: { id: catId, coachId: uidAtStart, imageUrl: '', assetRef: '' }, resolved: res };
+        }
+
+        function refreshSharedWarning(target) {
+          if (!sharedWarn) return;
+          var hasCatalogPhoto = target.scope === 'catalog' && target.exists && !!_safeCoachImgSrc(target.doc && target.doc.imageUrl);
+          sharedWarn.style.display = hasCatalogPhoto ? 'block' : 'none';
+        }
+
+        function clearReusePreview() {
+          stagedReuse = null;
+          if (reuseBox) {
+            while (reuseBox.firstChild) reuseBox.removeChild(reuseBox.firstChild);
+            reuseBox.style.display = 'none';
+          }
+        }
+
+        function renderReusePreview() {
+          if (!reuseBox || !stagedReuse) return;
+          while (reuseBox.firstChild) reuseBox.removeChild(reuseBox.firstChild);
+          reuseBox.style.display = 'block';
+          var hdr = document.createElement('div');
+          hdr.style.cssText = 'font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.9px;margin-bottom:6px';
+          hdr.textContent = 'Referencia del catálogo lista (sin duplicar archivo)';
+          var row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:10px';
+          var im = document.createElement('img');
+          im.alt = stagedReuse.name || 'Vista previa del catálogo';
+          im.style.cssText = 'width:64px;height:64px;object-fit:cover;border-radius:4px;border:1px solid var(--border-strong)';
+          im.src = stagedReuse.imageUrl;
+          var info = document.createElement('div');
+          info.style.cssText = 'flex:1;min-width:0;font-size:12px;color:var(--text-primary)';
+          info.textContent = [stagedReuse.name, stagedReuse.gym, stagedReuse.equipment, stagedReuse.variant].filter(Boolean).join(' · ');
+          var disc = document.createElement('button');
+          disc.type = 'button';
+          disc.className = 'btn-secondary';
+          disc.style.cssText = 'min-height:44px;font-size:12px';
+          disc.textContent = 'Descartar';
+          disc.onclick = function () { clearReusePreview(); };
+          row.appendChild(im); row.appendChild(info); row.appendChild(disc);
+          reuseBox.appendChild(hdr); reuseBox.appendChild(row);
+        }
+
+        function mountTargetPhotoSection(target, fileToRestage) {
+          activeDocId = target.docId;
+          activeDocRef = target;
+          _visualEditorExercise = {
+            documentId: target.docId,
+            id: target.docId,
+            coachId: uidAtStart,
+            logicalExerciseId: (target.doc && target.doc.exerciseId) || planEx.exerciseId || null,
+            prescriptionExerciseId: planEx.prescriptionExerciseId || null,
+          };
+          _vdsenPhotoExercise = target.doc;
+          openSeq = ++_visualSeq;
+
+          try { if (_vdsenPhotoMount) _vdsenPhotoMount.destroy(); } catch (e) {}
+          var controller = _createCoachImageController(function () { return activeDocId; });
+          _vdsenPhotoMount = window.VDSEN_COACH_IMAGE_MOUNT.mount({
+            env: window,
+            overlay: ov,
+            saveBtn: saveEl,
+            statusEl: statusEl,
+            ctx: window.VDSEN_VISUAL_EDITOR_CTX,
+            controller: controller,
+            paths: window.VDSEN_IMG_PATHS,
+            buildMetadata: function () { return {}; },
+            read: function () { return ''; },
+            onFilePicked: function (file) {
+              lastPickedFile = file || null;
+              clearReusePreview();
+              if (statusEl) statusEl.textContent = '';
+            },
+            beforePersist: async function () {
+              var liveTarget = resolveTargetState();
+              if (liveTarget.docId !== activeDocId) return { ok: false, message: 'El objetivo cambió; vuelve a intentarlo.' };
+              var m = currentMetaInputs();
+              if (!liveTarget.exists) {
+                var createDoc = buildCreatePayload(liveTarget, m);
+                await setDoc(doc(db, 'exercises', liveTarget.docId), createDoc);
+                liveTarget.exists = true;
+                liveTarget.doc = Object.assign({ id: liveTarget.docId }, createDoc);
+                if (liveTarget.scope === 'prescription') _prescriptionPhotoOverrides.push(liveTarget.doc);
+                else _allExercises.push(liveTarget.doc);
+              }
+              return { ok: true };
+            },
+            onDone: async function (out) {
+              if (out && out.ok && activeDocRef && activeDocRef.doc) {
+                if (out.removed) {
+                  activeDocRef.doc.imageUrl = '';
+                  activeDocRef.doc.assetRef = '';
+                } else if (out.url) {
+                  activeDocRef.doc.imageUrl = out.url;
+                  activeDocRef.doc.assetRef = out.path || '';
+                }
+              }
+              _closePlanExercisePhoto();
+              try { await loadExerciseCatalog(); } catch (_) {}
+              if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
+                var tabCont = document.getElementById('clientDetailTabContent');
+                if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
+              }
+            },
+          });
+          if (fileToRestage && _vdsenPhotoMount && typeof _vdsenPhotoMount.stageFile === 'function') {
+            _vdsenPhotoMount.stageFile(fileToRestage);
+          }
+          refreshSharedWarning(target);
+        }
+
+        function populateLibraryFilters(items) {
+          function fillSel(sel, placeholder, vals) {
+            if (!sel) return;
+            var cur = sel.value || '';
+            while (sel.firstChild) sel.removeChild(sel.firstChild);
+            var opt0 = document.createElement('option');
+            opt0.value = ''; opt0.textContent = placeholder;
+            sel.appendChild(opt0);
+            vals.forEach(function (v) {
+              var opt = document.createElement('option');
+              opt.value = v; opt.textContent = v;
+              sel.appendChild(opt);
+            });
+            if (vals.indexOf(cur) !== -1) sel.value = cur;
+          }
+          var uniq = function (fn) {
+            var set = {}; items.forEach(function (it) { var v = String(fn(it) || '').trim(); if (v) set[v] = true; });
+            return Object.keys(set).sort();
+          };
+          fillSel(libGymSel, 'Todas las sedes', uniq(function (x) { return x.gym; }));
+          fillSel(libEquipSel, 'Todo el equipo', uniq(function (x) { return x.equipment; }));
+          fillSel(libVarSel, 'Todas las variantes', uniq(function (x) { return x.variant; }));
+        }
+
+        function renderLibraryList() {
+          if (!libListEl) return;
+          var m = currentMetaInputs();
+          var allItems = _buildCoachPhotoLibrary(_allExercises, uidAtStart, {
+            name: exTitle, gym: m.gym, equipment: m.equipment, variant: m.variant,
+          });
+          populateLibraryFilters(allItems);
+          var q = _normalizeCoachExKey(libSearch ? libSearch.value : '');
+          var fGym = libGymSel ? libGymSel.value : '';
+          var fEq = libEquipSel ? libEquipSel.value : '';
+          var fVar = libVarSel ? libVarSel.value : '';
+
+          var filtered = allItems.filter(function (it) {
+            if (fGym && it.gym !== fGym) return false;
+            if (fEq && it.equipment !== fEq) return false;
+            if (fVar && it.variant !== fVar) return false;
+            if (q && _normalizeCoachExKey([it.name, it.gym, it.equipment, it.variant, it.motorPattern].join(' ')).indexOf(q) === -1) return false;
+            return true;
+          });
+
+          while (libListEl.firstChild) libListEl.removeChild(libListEl.firstChild);
+          if (!filtered.length) {
+            var empty = document.createElement('div');
+            empty.style.cssText = 'font-size:12px;color:var(--text-muted);padding:10px;text-align:center';
+            empty.textContent = allItems.length ? 'Sin coincidencias para los filtros seleccionados.' : 'Todavía no tienes fotografías guardadas en tu biblioteca.';
+            libListEl.appendChild(empty);
+            return;
+          }
+          filtered.forEach(function (item) {
+            var card = document.createElement('div');
+            card.className = 'vdsen-photo-lib-card';
+            var img = document.createElement('img');
+            img.alt = item.name;
+            img.src = item.imageUrl;
+            var meta = document.createElement('div');
+            meta.style.cssText = 'flex:1;min-width:0';
+            var title = document.createElement('div');
+            title.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+            title.textContent = item.name;
+            var sub = document.createElement('div');
+            sub.style.cssText = 'font-size:11px;color:var(--text-muted);margin-top:2px';
+            sub.textContent = [item.gym || 'General', item.equipment, item.variant].filter(Boolean).join(' · ');
+            meta.appendChild(title); meta.appendChild(sub);
+            var pickBtn = document.createElement('button');
+            pickBtn.type = 'button';
+            pickBtn.className = 'btn-secondary';
+            pickBtn.setAttribute('data-lib-pick-id', item.id);
+            pickBtn.style.cssText = 'min-height:44px;font-size:12px;white-space:nowrap';
+            pickBtn.textContent = 'Usar esta foto';
+            pickBtn.onclick = function () {
+              lastPickedFile = null;
+              if (_vdsenPhotoMount && _vdsenPhotoMount.section) _vdsenPhotoMount.section.invalidate();
+              stagedReuse = item;
+              renderReusePreview();
+              if (libPanel) libPanel.style.display = 'none';
+              if (statusEl) statusEl.textContent = '';
+            };
+            card.appendChild(img); card.appendChild(meta); card.appendChild(pickBtn);
+            libListEl.appendChild(card);
+          });
+        }
+
+        function syncTargetIfNeeded() {
+          var nextTarget = resolveTargetState();
+          refreshSharedWarning(nextTarget);
+          if (nextTarget.docId === activeDocId) return;
+          var hadFile = !!(lastPickedFile && _vdsenPhotoMount && _vdsenPhotoMount.hasPendingChange());
+          mountTargetPhotoSection(nextTarget, hadFile ? lastPickedFile : null);
+        }
+
+        function setScope(nextScope) {
+          saveScope = nextScope === 'prescription' ? 'prescription' : 'catalog';
+          scopeCatBtn.setAttribute('aria-checked', saveScope === 'catalog' ? 'true' : 'false');
+          scopeRxBtn.setAttribute('aria-checked', saveScope === 'prescription' ? 'true' : 'false');
+          syncTargetIfNeeded();
+        }
+
+        scopeCatBtn.onclick = function () { setScope('catalog'); };
+        scopeRxBtn.onclick = function () { setScope('prescription'); };
+        [gymIn, equipIn, varIn].forEach(function (inp) {
+          if (inp) inp.addEventListener('change', syncTargetIfNeeded);
+        });
+        if (libToggleBtn && libPanel) {
+          libToggleBtn.onclick = function () {
+            var openNow = libPanel.style.display === 'block';
+            libPanel.style.display = openNow ? 'none' : 'block';
+            if (!openNow) renderLibraryList();
+          };
+        }
+        if (libSearch) libSearch.addEventListener('input', renderLibraryList);
+        [libGymSel, libEquipSel, libVarSel].forEach(function (s) {
+          if (s) s.addEventListener('change', renderLibraryList);
+        });
+
+        if (currentOverride && currentOverride.id && remOverrideBtn) {
+          remOverrideBtn.style.display = '';
+          remOverrideBtn.onclick = async function () {
+            remOverrideBtn.disabled = true;
+            try {
+              var prevRef = String(currentOverride.assetRef || '').trim();
+              await deleteDoc(doc(db, 'exercises', currentOverride.id));
+              _prescriptionPhotoOverrides = _prescriptionPhotoOverrides.filter(function (o) { return o && o.id !== currentOverride.id; });
+              if (prevRef && window.VDSEN_IMG_PATHS.isManagedPathFor(prevRef, uidAtStart, currentOverride.id) &&
+                  !_isAssetRefStillReferenced(prevRef, currentOverride.id, _allExercises, _prescriptionPhotoOverrides)) {
+                try { await _vdsenImageAdapter().deleteObject(prevRef); } catch (_) {}
+              }
+              if (window.showToast) showToast('Foto particular retirada', false);
+              _closePlanExercisePhoto();
+              try { await loadExerciseCatalog(); } catch (_) {}
+              if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
+                var tabCont = document.getElementById('clientDetailTabContent');
+                if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
+              }
+            } catch (e) {
+              remOverrideBtn.disabled = false;
+              if (statusEl) statusEl.textContent = 'No se pudo retirar la foto particular.';
+            }
+          };
+        }
+
+        async function saveReuseSelection() {
+          var liveTarget = resolveTargetState();
+          var m = currentMetaInputs();
+          saveEl.disabled = true;
+          try {
+            if (!liveTarget.exists) {
+              var newPayload = buildCreatePayload(liveTarget, m);
+              await setDoc(doc(db, 'exercises', liveTarget.docId), newPayload);
+            }
+            var prevAsset = liveTarget.doc && liveTarget.doc.assetRef ? String(liveTarget.doc.assetRef).trim() : '';
+            var patch = {
+              imageUrl: stagedReuse.imageUrl,
+              assetRef: stagedReuse.assetRef || '',
+            };
+            if (liveTarget.scope === 'prescription') {
+              patch.gym = m.gym;
+              patch.equipment = m.equipment;
+              patch.variant = m.variant;
+            }
+            await updateDoc(doc(db, 'exercises', liveTarget.docId), patch);
+            if (prevAsset && prevAsset !== patch.assetRef &&
+                window.VDSEN_IMG_PATHS.isManagedPathFor(prevAsset, uidAtStart, liveTarget.docId) &&
+                !_isAssetRefStillReferenced(prevAsset, liveTarget.docId, _allExercises, _prescriptionPhotoOverrides)) {
+              try { await _vdsenImageAdapter().deleteObject(prevAsset); } catch (_) {}
+            }
+            if (window.showToast) showToast(liveTarget.scope === 'prescription' ? 'Foto particular asignada' : 'Foto asignada al catálogo', false);
             _closePlanExercisePhoto();
             try { await loadExerciseCatalog(); } catch (_) {}
             if (_detailClientId === cidAtStart && _detailActiveTab === 'plan') {
               var tabCont = document.getElementById('clientDetailTabContent');
               if (tabCont) _hydratePlanExercisePhotoThumbs(tabCont);
             }
-          },
-        });
+          } catch (e) {
+            saveEl.disabled = false;
+            if (statusEl) statusEl.textContent = 'No se pudo guardar la fotografía seleccionada.';
+          }
+        }
+
+        mountTargetPhotoSection(resolveTargetState(), null);
+
         saveEl.onclick = function () {
           if (_vdsenPhotoMount && _vdsenPhotoMount.hasPendingChange()) return;
-          if (statusEl) statusEl.textContent = 'Toma una foto, elige una de la galería o pulsa Eliminar foto antes de guardar.';
+          if (stagedReuse) { saveReuseSelection(); return; }
+          if (statusEl) statusEl.textContent = 'Toma una foto, elige una del catálogo/galería o pulsa Eliminar foto antes de guardar.';
         };
       } else {
-        var existingSrc = _safeCoachImgSrc(match && match.imageUrl);
+        var effMatch = (currentOverride && _safeCoachImgSrc(currentOverride.imageUrl)) ? currentOverride : match;
+        var existingSrc = _safeCoachImgSrc(effMatch && effMatch.imageUrl);
         if (disabledPrev) {
           var card = document.createElement('div');
           card.style.cssText = 'padding:12px;border:1px solid var(--border);border-radius:4px;background:var(--bg-elevated)';
@@ -18170,6 +18750,7 @@ El esfuerzo no es negociable.
     if (!cont || !currentCoach || !_detailClientId || !_detailPlanData) return;
     const c = _detailClientData || {};
     const p = _detailPlanData || {};
+    const activePlanId = c.activePlanId || p.id || '';
     const days = Array.isArray(p.days) ? p.days : [];
     const clientGym = ((_detailFichaData && _detailFichaData.data && (_detailFichaData.data.gimnasio || _detailFichaData.data.gym)) || c.gimnasio || c.gym || p.gym || p.sede || '');
     const visualCatalog = typeof window !== 'undefined' ? window.VDSEN_EXERCISE_VISUAL_CATALOG : null;
@@ -18178,8 +18759,11 @@ El esfuerzo no es negociable.
       const ei = Number(row.getAttribute('data-ex-idx'));
       const ex = days[di] && days[di].exercises && days[di].exercises[ei];
       if (!ex) return;
+      const ov = _findPlanExercisePhotoOverride(ex, _prescriptionPhotoOverrides, currentCoach.uid, activePlanId, _detailClientId, di, ei);
+      const ovSrc = _safeCoachImgSrc(ov && ov.imageUrl);
       const res = _resolvePlanExerciseCatalogMatch(ex, _allExercises, currentCoach.uid, clientGym, visualCatalog);
-      const safeSrc = _safeCoachImgSrc(res && res.match && res.match.imageUrl);
+      const safeSrc = ovSrc || _safeCoachImgSrc(res && res.match && res.match.imageUrl);
+      const isOverride = !!ovSrc;
       const thumbEl = row.querySelector('.vdsen-ex-thumb');
       const btnEl = row.querySelector('.vdsen-ex-photo-btn');
       const lblEl = btnEl && btnEl.querySelector('.vdsen-ex-photo-lbl');
@@ -18198,8 +18782,11 @@ El esfuerzo no es negociable.
           thumbEl.appendChild(ph);
         }
       }
-      if (btnEl) btnEl.classList.toggle('has-photo', !!safeSrc);
-      if (lblEl) lblEl.textContent = safeSrc ? 'Foto ✓' : 'Imagen';
+      if (btnEl) {
+        btnEl.classList.toggle('has-photo', !!safeSrc);
+        btnEl.title = isOverride ? 'Fotografía particular de este ejercicio en el plan' : (safeSrc ? 'Fotografía compartida del catálogo' : 'Agregar fotografía');
+      }
+      if (lblEl) lblEl.textContent = isOverride ? 'Particular ✓' : (safeSrc ? 'Foto ✓' : 'Imagen');
     });
   }
 

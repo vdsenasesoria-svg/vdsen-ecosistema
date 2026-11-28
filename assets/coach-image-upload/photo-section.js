@@ -254,6 +254,7 @@
       var handlePickedFile = function (inputEl) {
         var f = inputEl && inputEl.files && inputEl.files[0];
         if (inputEl) inputEl.value = '';   // cleared so choosing the SAME file twice still fires a change event
+        if (f && typeof deps.onFilePicked === 'function') { try { deps.onFilePicked(f); } catch (e) {} }
         onFileChosen(f);
       };
       if (els.cameraBtn) els.cameraBtn.onclick = function () { if (els.camera) els.camera.click(); };
@@ -268,7 +269,7 @@
     // event propagation cannot be cancelled after the microtask queue has run.
     function hasPendingChange() { return !!(removeStaged || staged); }
 
-    return { persist: persist, hasPendingChange: hasPendingChange, invalidate: invalidate, destroy: destroy, originLabel: originLabel };
+    return { persist: persist, hasPendingChange: hasPendingChange, invalidate: invalidate, destroy: destroy, originLabel: originLabel, stageFile: onFileChosen };
     }
 
     function destroy() {

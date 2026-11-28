@@ -11,9 +11,11 @@ const COACH = fs.readFileSync(path.join(ROOT, 'vdsen-coach.html'), 'utf8');
 const PHOTO_SECTION_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'coach-image-upload', 'photo-section.js'), 'utf8');
 
 const paths = require('../assets/coach-image-upload/paths.js');
+const processMod = require('../assets/coach-image-upload/process.js');
 const controllerMod = require('../assets/coach-image-upload/controller.js');
 const uiMod = require('../assets/coach-image-upload/photo-section.js');
 const mountMod = require('../assets/coach-image-upload/mount.js');
+const CLIENT = fs.readFileSync(path.join(ROOT, 'vdsen-cliente.html'), 'utf8');
 
 function extractFn(src, sig) {
   const idx = src.indexOf(sig);
@@ -361,12 +363,13 @@ test('mount with empty buildMetadata preserves catalog metadata and writes only 
   assert.equal(donePayload && donePayload.path, published[0].patch.assetRef);
 });
 
-test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site precedence, and static collision override', () => {
+test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site precedence, (equipment, variant) separation, and static override', () => {
   const fnNorm = extractFn(COACH, 'function _normalizeCoachExKey(value)');
   const fnGym = extractFn(COACH, 'function _coachGymMatches(entryGym, clientGym)');
-  const fnResolve = extractFn(COACH, 'function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, clientGym, visualCatalog)');
+  const fnSafe = extractFn(COACH, 'function _safeCoachImgSrc(value)');
+  const fnResolve = extractFn(COACH, 'function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, clientGym, visualCatalog, hints)');
   const ctx = { window: {} };
-  vm.runInNewContext([fnNorm, fnGym, fnResolve].join('\n'), ctx);
+  vm.runInNewContext([fnNorm, fnGym, fnSafe, fnResolve].join('\n'), ctx);
   const resolveMatch = ctx._resolvePlanExerciseCatalogMatch;
 
   const catalog = [
@@ -377,6 +380,7 @@ test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site pre
     { id: 'exStaticGeneric', coachId: 'coachA', name: 'Jalon al Pecho', gym: '' },
     { id: 'exDup1', coachId: 'coachA', name: 'Sentadilla Libre', gym: '' },
     { id: 'exDup2', coachId: 'coachA', name: 'Sentadilla Libre', gym: '' },
+    { id: 'exHammer', coachId: 'coachA', name: 'Press Banca', gym: 'Smart Fit San Diego', equipment: 'Máquina Hammer', variant: 'Inclinado', imageUrl: 'https://cdn.invalid/hammer.webp' },
   ];
   const visualCatalog = {
     gyms: {
@@ -393,7 +397,7 @@ test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site pre
   assert.equal(foreignOnly.match, null);
   assert.equal(foreignOnly.needsCreate, true);
   assert.equal(foreignOnly.source, 'missing');
-  assert.deepEqual(JSON.parse(JSON.stringify(foreignOnly.createSpec)), { name: 'Press Banca', exerciseId: null, gym: '' });
+  assert.deepEqual(JSON.parse(JSON.stringify(foreignOnly.createSpec)), { name: 'Press Banca', exerciseId: null, gym: '', equipment: '', variant: '' });
 
   // 2. exerciseId priority
   const byId = resolveMatch({ exerciseId: 'ex-id-1', exerciseName: 'Nombre Viejo' }, catalog, 'coachA', 'San Diego', visualCatalog);
@@ -428,7 +432,242 @@ test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site pre
   const uncataloged = resolveMatch({ exerciseName: 'Curl Martillo' }, catalog, 'coachA', '', visualCatalog);
   assert.equal(uncataloged.source, 'missing');
   assert.equal(uncataloged.needsCreate, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(uncataloged.createSpec)), { name: 'Curl Martillo', exerciseId: null, gym: '' });
+  assert.deepEqual(JSON.parse(JSON.stringify(uncataloged.createSpec)), { name: 'Curl Martillo', exerciseId: null, gym: '', equipment: '', variant: '' });
+
+  // 8. Distinct equipment / variant resolves exact matching doc without overwriting different machines
+  const hammerMatch = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', 'San Diego', visualCatalog, { equipment: 'Máquina Hammer', variant: 'Inclinado' });
+  assert.equal(hammerMatch.source, 'firestore_variant_equipment');
+  assert.equal(hammerMatch.match.id, 'exHammer');
+
+  const smithNew = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', 'San Diego', visualCatalog, { equipment: 'Multipower Smith', variant: 'Declinado' });
+  assert.equal(smithNew.match, null);
+  assert.equal(smithNew.needsCreate, true);
+  assert.equal(smithNew.source, 'variant_equipment_new');
+  assert.equal(smithNew.createSpec.equipment, 'Multipower Smith');
+  assert.equal(smithNew.createSpec.variant, 'Declinado');
+});
+
+test('VM: Coach photo library deduplicates Storage references, ranks by context, and guards shared deletions', () => {
+  const fnNorm = extractFn(COACH, 'function _normalizeCoachExKey(value)');
+  const fnGym = extractFn(COACH, 'function _coachGymMatches(entryGym, clientGym)');
+  const fnSafe = extractFn(COACH, 'function _safeCoachImgSrc(value)');
+  const fnRef = extractFn(COACH, 'function _isAssetRefStillReferenced(assetRef, excludeDocId, catalogList, overrideList)');
+  const fnLib = extractFn(COACH, 'function _buildCoachPhotoLibrary(allExercises, coachUid, planContext)');
+  const ctx = { window: {} };
+  vm.runInNewContext([fnNorm, fnGym, fnSafe, fnRef, fnLib].join('\n'), ctx);
+
+  const sharedPath = 'exercise-media/coachA/cat1/image-0123456789abcdef';
+  const libDocs = [
+    { id: 'cat1', coachId: 'coachA', name: 'Press Banca', gym: 'Smart Fit San Diego', equipment: 'Barra olímpica', variant: 'Plano', assetRef: sharedPath, imageUrl: 'https://cdn.invalid/press.webp' },
+    { id: 'catDup', coachId: 'coachA', name: 'Press Banca Duplicado', gym: 'Bugambilias', equipment: 'Barra', assetRef: sharedPath, imageUrl: 'https://cdn.invalid/press.webp' },
+    { id: 'cat2', coachId: 'coachA', name: 'Remo Barra', gym: 'Bugambilias', equipment: 'Barra T', variant: 'Neutro', assetRef: 'exercise-media/coachA/cat2/image-fedcba9876543210', imageUrl: 'https://cdn.invalid/remo.webp' },
+    { id: 'rxOnly', coachId: 'coachA', visualScope: 'prescription', name: 'Press Particular', assetRef: 'exercise-media/coachA/rxOnly/image-aaaaaaaaaaaaaaaa', imageUrl: 'https://cdn.invalid/rx.webp' },
+    { id: 'foreign', coachId: 'coachB', name: 'Press Banca', assetRef: 'exercise-media/coachB/foreign/image-bbbbbbbbbbbbbbbb', imageUrl: 'https://cdn.invalid/foreign.webp' },
+  ];
+  const overrides = [
+    { id: 'ov1', coachId: 'coachA', visualScope: 'prescription', planId: 'p1', assetRef: sharedPath, imageUrl: 'https://cdn.invalid/press.webp' },
+  ];
+
+  const lib = ctx._buildCoachPhotoLibrary(libDocs, 'coachA', { name: 'Press Banca', gym: 'San Diego', equipment: 'Barra olímpica', variant: 'Plano' });
+  assert.equal(lib.length, 2, 'Deduplicates identical assetRef, ignores prescription overrides and other coaches');
+  assert.equal(lib[0].id, 'cat1', 'Best contextual match ranks first');
+
+  assert.equal(ctx._isAssetRefStillReferenced(sharedPath, 'cat1', libDocs, overrides), true, 'Shared path kept when another catalog doc or override references it');
+  assert.equal(ctx._isAssetRefStillReferenced('exercise-media/coachA/cat2/image-fedcba9876543210', 'cat2', libDocs, overrides), false, 'Unreferenced path safe to delete');
+});
+
+test('processImage strips EXIF/GPS APP1 metadata via canvas re-encode', async () => {
+  const jpegWithExif = new Uint8Array(256);
+  jpegWithExif.set([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x18, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x47, 0x50, 0x53, 0x20, 0x31, 0x39, 0x2E, 0x34]);
+  jpegWithExif[jpegWithExif.length - 2] = 0xFF;
+  jpegWithExif[jpegWithExif.length - 1] = 0xD9;
+  const cleanOut = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02, 0x03, 0xFF, 0xD9]);
+
+  const fakeFile = {
+    type: 'image/jpeg',
+    size: jpegWithExif.length,
+    arrayBuffer: async () => jpegWithExif.buffer.slice(0),
+  };
+  const out = await processMod.processImage(fakeFile, {
+    decode: async () => ({ width: 2000, height: 1500, source: {} }),
+    createCanvas: (w, h) => ({ width: w, height: h, getContext: () => ({ fillRect() {}, drawImage() {} }) }),
+    encode: async () => new Blob([cleanOut], { type: 'image/jpeg' }),
+    release: () => {},
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.width, 1600);
+  const resBytes = new Uint8Array(await out.blob.arrayBuffer());
+  const ascii = Array.from(resBytes).map(b => String.fromCharCode(b)).join('');
+  assert.equal(ascii.includes('Exif'), false, 'EXIF header stripped');
+  assert.equal(ascii.includes('GPS'), false, 'GPS payload stripped');
+});
+
+test('VM: vdsen-cliente.html enforces 4-tier visual priority, substitution isolation, and safe tap-to-enlarge lightbox', () => {
+  const resolverStart = CLIENT.indexOf('function _normalizeExerciseCatalogKey(');
+  const resolverEnd = CLIENT.indexOf('var _exOptsClickOutHandler', resolverStart);
+  assert.ok(resolverStart > -1 && resolverEnd > resolverStart);
+
+  const catalogMod = require('../assets/exercise-visual-catalog.js');
+  const sb = {
+    window: { VDSEN_EXERCISE_VISUAL_CATALOG: catalogMod },
+    EXERCISE_CATALOG: {},
+    EXERCISE_CATALOG_BY_ID: {},
+    EXERCISE_CATALOG_ENTRIES: [
+      {
+        exerciseId: 'cat-generic',
+        name: 'Press Banca',
+        equipment: 'Barra olímpica',
+        variant: 'Plano',
+        imageUrl: 'https://cdn.invalid/cat-barra.webp',
+        assetRef: 'exercise-media/c1/cat-generic/image-1111111111111111',
+      },
+      {
+        exerciseId: 'cat-hammer',
+        name: 'Press Banca',
+        gym: 'Smart Fit San Diego',
+        equipment: 'Máquina Hammer',
+        variant: 'Inclinado',
+        imageUrl: 'https://cdn.invalid/cat-hammer.webp',
+        assetRef: 'exercise-media/c1/cat-hammer/image-2222222222222222',
+      },
+    ],
+    PRESCRIPTION_EXERCISE_CATALOG_BY_ID: {},
+    AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS: {},
+    PRESCRIPTION_PHOTO_OVERRIDES: [
+      {
+        id: 'ov-press',
+        visualScope: 'prescription',
+        planId: 'plan-1',
+        prescriptionExerciseId: 'pid-press-1',
+        dayIndex: 0,
+        exerciseIndex: 0,
+        name: 'Press Banca',
+        imageUrl: 'https://cdn.invalid/override-press.webp?alt=media&token=abc123',
+        assetRef: 'exercise-media/c1/ov-press/image-3333333333333333',
+      },
+    ],
+    CURRENT_VISUAL_PLAN_ID: 'plan-1',
+    ACTIVE_PLAN_ID: 'plan-1',
+    ACTIVE_GYM_ID: 'smart-fit-san-diego',
+    ACTIVE_GYM_NAME: 'Smart Fit San Diego',
+    BUILTIN_CATALOG: {},
+    PLAN: null,
+    _safeClientMediaUrl(v) { return /^https:\/\//i.test(String(v || '')) ? String(v).replace(/&/g, '&amp;') : ''; },
+  };
+  vm.createContext(sb);
+  vm.runInContext(CLIENT.slice(resolverStart, resolverEnd), sb);
+
+  // Level 1: prescription override beats variant+equipment and catalog, without HTML-escaping `&token=`
+  const p1 = sb._resolveExerciseVisualCatalog({
+    prescriptionExerciseId: 'pid-press-1',
+    exerciseName: 'Press Banca',
+    equipment: 'Máquina Hammer',
+    variant: 'Inclinado',
+  }, 0, 0);
+  assert.equal(p1.imageUrl, 'https://cdn.invalid/override-press.webp?alt=media&token=abc123');
+  assert.equal(p1._photoScope, 'prescription');
+
+  // Substituted exercise NEVER inherits Level 1 override of original exercise
+  const sub = sb._resolveExerciseVisualCatalog({
+    exerciseName: 'Press Banca',
+    equipment: 'Máquina Hammer',
+    variant: 'Inclinado',
+    _isSubstituted: true,
+  }, 0, 0);
+  assert.equal(sub.imageUrl, 'https://cdn.invalid/cat-hammer.webp');
+
+  // Level 2: exact (variant + equipment) catalog beats generic/other machine
+  const p2 = sb._resolveExerciseVisualCatalog({
+    prescriptionExerciseId: 'pid-other',
+    exerciseName: 'Press Banca',
+    equipment: 'Máquina Hammer',
+    variant: 'Inclinado',
+  }, 0, 1);
+  assert.equal(p2.imageUrl, 'https://cdn.invalid/cat-hammer.webp');
+  assert.equal(p2._catalogSource, 'firestore_variant_equipment');
+
+  // Level 3: fallback to existing generic catalog at another site when no prescription override or variant/site match applies
+  sb.ACTIVE_GYM_ID = 'bugambilias';
+  sb.ACTIVE_GYM_NAME = 'Bugambilias';
+  const p3 = sb._resolveExerciseVisualCatalog({ exerciseName: 'Press Banca' }, 1, 0);
+  assert.equal(p3.imageUrl, 'https://cdn.invalid/cat-barra.webp');
+  sb.ACTIVE_GYM_ID = 'smart-fit-san-diego';
+  sb.ACTIVE_GYM_NAME = 'Smart Fit San Diego';
+
+  // Level 4: uncataloged exercise returns null -> _buildExerciseSheetMediaHtml renders placeholder
+  assert.equal(sb._resolveExerciseVisualCatalog({ exerciseName: 'Ejercicio Desconocido' }, 2, 0), null);
+
+  // Tap-to-enlarge Lightbox checks
+  const sheetStart = CLIENT.indexOf('var _exerciseSheetPreviousFocus = null;');
+  const sheetEnd = CLIENT.indexOf('function _buildTechniqueAndInstructionsHtml(', sheetStart);
+  const classSet = new Set();
+  const stageChildren = [];
+  const lbEl = {
+    classList: {
+      add(c) { classSet.add(c); },
+      remove(c) { classSet.delete(c); },
+      contains(c) { return classSet.has(c); },
+    },
+  };
+  const stageEl = {
+    get firstChild() { return stageChildren[0] || null; },
+    appendChild(ch) { stageChildren.push(ch); },
+    removeChild(ch) { const idx = stageChildren.indexOf(ch); if (idx >= 0) stageChildren.splice(idx, 1); },
+  };
+  const closeBtnEl = { focused: false, focus() { this.focused = true; } };
+  const sheetTitleEl = { textContent: 'Press Banca' };
+  const lbTitleEl = { textContent: '' };
+  const lbSb = {
+    window: {},
+    document: {
+      activeElement: null,
+      body: { style: {} },
+      addEventListener() {},
+      createElement(tag) { return { tagName: tag.toUpperCase(), src: '', alt: '', id: '' }; },
+      getElementById(id) {
+        if (id === 'exercisePhotoLightbox') return lbEl;
+        if (id === 'exerciseLightboxStage') return stageEl;
+        if (id === 'exerciseLightboxTitle') return lbTitleEl;
+        if (id === 'exerciseLightboxClose') return closeBtnEl;
+        if (id === 'exerciseSheetTitle') return sheetTitleEl;
+        return null;
+      },
+    },
+    setTimeout(fn) { fn(); },
+    PLAN: null,
+    ACTIVE_GYM_NAME: 'Smart Fit San Diego',
+    _safeClientMediaUrl(v) { return /^https:\/\//i.test(String(v || '')) ? String(v).replace(/&/g, '&amp;') : (/^assets\//i.test(String(v || '')) ? String(v) : ''); },
+    _safeVisualMediaRef(v) { return sb._safeVisualMediaRef(v); },
+    _instructionText(v) { return String(v || ''); },
+    _normalizeExerciseInstructions() { return null; },
+    _resolveExerciseVisualCatalog() { return null; },
+    _escHTml(v) { return String(v || ''); },
+  };
+  vm.createContext(lbSb);
+  vm.runInContext(CLIENT.slice(sheetStart, sheetEnd), lbSb);
+
+  const realMediaHtml = lbSb._buildExerciseSheetMediaHtml({ imageUrl: 'https://cdn.invalid/cat-hammer.webp?alt=media&token=tok1' });
+  assert.match(realMediaHtml, /_openExercisePhotoLightbox\(this\)/);
+  assert.match(realMediaHtml, /exercise-sheet-zoom-btn/);
+  assert.equal(realMediaHtml.includes('&amp;amp;'), false, 'HTML media url is escaped at most once');
+
+  const phMediaHtml = lbSb._buildExerciseSheetMediaHtml(null);
+  assert.equal(phMediaHtml.includes('_openExercisePhotoLightbox'), false, 'Placeholder is not enlarged in lightbox');
+
+  lbSb._openExercisePhotoLightbox('assets/exercises/pending-license.svg');
+  assert.equal(classSet.has('open'), false, 'Pending-license placeholder cannot open lightbox');
+  lbSb._openExercisePhotoLightbox('javascript:alert(1)');
+  assert.equal(classSet.has('open'), false, 'Unsafe URL rejected by lightbox');
+
+  lbSb._openExercisePhotoLightbox({ tagName: 'IMG', getAttribute: () => 'https://cdn.invalid/cat-hammer.webp?alt=media&token=tok1', alt: 'Press Hammer' });
+  assert.equal(classSet.has('open'), true);
+  assert.equal(stageChildren.length, 1);
+  assert.equal(stageChildren[0].src, 'https://cdn.invalid/cat-hammer.webp?alt=media&token=tok1');
+  assert.equal(lbTitleEl.textContent, 'Press Banca');
+
+  lbSb._handleExerciseSheetKeydown({ key: 'Escape', preventDefault() {} });
+  assert.equal(classSet.has('open'), false, 'Escape closes lightbox cleanly');
+  assert.equal(stageChildren.length, 0);
 });
 
 test('vdsen-coach.html preserves gate, visual-only scope, lifecycle cleanup, Escape ordering, and PR #259 menu contracts', () => {
@@ -438,7 +677,11 @@ test('vdsen-coach.html preserves gate, visual-only scope, lifecycle cleanup, Esc
   const openFn = extractFn(COACH, 'async function _openPlanExercisePhoto(dayIdx, exIdx)');
   assert.match(openFn, /match\.coachId !== uidAtStart/, 'Enforces Coach ownership check');
   assert.match(openFn, /buildMetadata:\s*function\s*\(\)\s*\{\s*return\s*\{\s*\};\s*\}/, 'Preserves catalog text fields on plan photo save');
-  assert.match(openFn, /addDoc\(collection\(db,\s*'exercises'\)/, 'Uncataloged exercises auto-create only in exercises collection');
+  assert.match(openFn, /setDoc\(doc\(db,\s*'exercises'/, 'Creates missing catalog/override exercises lazily on Save in exercises collection only');
+  assert.match(openFn, /planPhotoScopeCatalog[\s\S]*aria-checked="true"/, 'Default save option is Guardar en catálogo y reutilizar');
+  assert.match(openFn, /planPhotoScopePrescription/, 'Provides per-prescription override option');
+  assert.match(openFn, /planPhotoSharedWarning/, 'Provides shared-catalog replacement warning');
+  assert.match(openFn, /planPhotoLibraryBtn[\s\S]*_buildCoachPhotoLibrary/, 'Provides catalog photo reuse browser');
   assert.equal(/\b(plans|logs|clients)\b[\s\S]{0,60}(updateDoc|setDoc|addDoc)/.test(openFn), false, 'Never mutates plans, logs, or clients');
 
   const renderPlanFn = extractFn(COACH, 'function _renderClientTabPlan(cont)');

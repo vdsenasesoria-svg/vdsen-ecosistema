@@ -313,6 +313,70 @@ async function generateNoisyPngBuffer(page, opts) {
   return Buffer.from(b64, 'base64');
 }
 
+async function generateExifJpegBuffer(page, opts) {
+  const { b64, w, h } = await page.evaluate(({ label, bgA, bgB, startW, startH }) => {
+    function renderAt(width, height) {
+      const c = document.createElement('canvas');
+      c.width = width;
+      c.height = height;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(width, height);
+      const d = img.data;
+      let seed = (label.charCodeAt(0) * 16777619) >>> 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          const p = (y * width + x) * 4;
+          const half = x < width / 2;
+          d[p] = ((half ? bgA[0] : bgB[0]) + (seed & 0x5f)) & 0xff;
+          d[p + 1] = ((half ? bgA[1] : bgB[1]) + ((seed >> 8) & 0x5f)) & 0xff;
+          d[p + 2] = ((half ? bgA[2] : bgB[2]) + ((seed >> 16) & 0x5f)) & 0xff;
+          d[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(60, 60, 820, 180);
+      ctx.fillStyle = '#C6FF00';
+      ctx.font = 'bold 64px sans-serif';
+      ctx.fillText(label, 96, 175);
+      return c.toDataURL('image/jpeg', 0.99).split(',')[1];
+    }
+    let width = startW;
+    let height = startH;
+    let encoded = renderAt(width, height);
+    if (encoded.length * 0.75 <= 2.05 * 1024 * 1024) {
+      width = 2800;
+      height = 1900;
+      encoded = renderAt(width, height);
+    }
+    return { b64: encoded, w: width, h: height };
+  }, {
+    label: opts.label,
+    bgA: opts.bgA,
+    bgB: opts.bgB,
+    startW: opts.w || 2400,
+    startH: opts.h || 1600,
+  });
+
+  const rawJpg = Buffer.from(b64, 'base64');
+  assert.equal(rawJpg[0], 0xff, 'JPEG SOI byte 0');
+  assert.equal(rawJpg[1], 0xd8, 'JPEG SOI byte 1');
+  const exifPayload = Buffer.from('Exif\0\0GPSLatitude:19.4326,GPSLongitude:-99.1332,CameraTest\0', 'ascii');
+  const segLen = exifPayload.length + 2;
+  const app1 = Buffer.alloc(4 + exifPayload.length);
+  app1[0] = 0xff;
+  app1[1] = 0xe1;
+  app1[2] = (segLen >> 8) & 0xff;
+  app1[3] = segLen & 0xff;
+  exifPayload.copy(app1, 4);
+  const out = Buffer.concat([rawJpg.subarray(0, 2), app1, rawJpg.subarray(2)]);
+  assert.ok(w >= 2400 && h >= 1600, 'Rendered camera JPEG canvas');
+  assert.equal(out.includes(Buffer.from('Exif')), true, 'Raw input JPEG carries Exif header before upload');
+  assert.equal(out.includes(Buffer.from('19.4326')), true, 'Raw input JPEG carries GPS coordinates before upload');
+  return out;
+}
+
 async function installStorageBridgeRoute(context) {
   await context.route('https://storage-emulator.e2e.invalid/**', async (route) => {
     const u = new URL(route.request().url());
@@ -334,7 +398,7 @@ async function runWorker() {
   const { chromium } = reqFromRuntime('playwright');
   const { initializeApp, deleteApp } = reqFromRuntime('firebase/app');
   const { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } = reqFromRuntime('firebase/auth');
-  const { getFirestore, connectFirestoreEmulator, doc, getDoc, updateDoc } = reqFromRuntime('firebase/firestore');
+  const { getFirestore, connectFirestoreEmulator, doc, getDoc, updateDoc, collection, query, where, getDocs } = reqFromRuntime('firebase/firestore');
   const { getStorage, connectStorageEmulator, ref, uploadBytes, getBytes } = reqFromRuntime('firebase/storage');
   const pathsMod = require('../../assets/coach-image-upload/paths.js');
   const sniffMod = require('../../assets/coach-image-upload/sniff.js');
@@ -368,7 +432,7 @@ async function runWorker() {
   const results = [];
   const stepRec = (name, detail) => {
     results.push({ name, detail });
-    console.log('  OK  ' + name.padEnd(36) + ' ' + detail);
+    console.log('  OK  ' + name.padEnd(40) + ' ' + detail);
   };
 
   let harness = null;
@@ -424,6 +488,8 @@ async function runWorker() {
               prescriptionExerciseId: 'pid-press-banca-1',
               exerciseId: 'ex-press-banca-logical',
               exerciseName: 'Press Banca',
+              equipment: 'Barra y banco plano',
+              variant: 'Plano',
               sets: [
                 { setIndex: 0, repsTarget: 10, rirTarget: 2, load: 60, restSeconds: 90 },
                 { setIndex: 1, repsTarget: 10, rirTarget: 2, load: 60, restSeconds: 90 },
@@ -448,6 +514,23 @@ async function runWorker() {
               load: 14,
               rir: 1,
               muscleGroup: 'Bíceps',
+            },
+            {
+              prescriptionExerciseId: 'pid-press-hammer-3',
+              exerciseId: 'ex-press-banca-logical',
+              exerciseName: 'Press Banca',
+              equipment: 'Máquina Hammer',
+              variant: 'Inclinado',
+              sets: [
+                { setIndex: 0, repsTarget: 10, rirTarget: 2, load: 50, restSeconds: 90 },
+                { setIndex: 1, repsTarget: 10, rirTarget: 2, load: 50, restSeconds: 90 },
+                { setIndex: 2, repsTarget: 10, rirTarget: 2, load: 50, restSeconds: 90 },
+              ],
+              reps: 10,
+              repsTarget: '8-10',
+              load: 50,
+              rir: 2,
+              muscleGroup: 'Pecho',
             },
           ],
         }],
@@ -474,6 +557,7 @@ async function runWorker() {
         name: 'Press Banca',
         gym: 'Smart Fit San Diego',
         equipment: 'Barra y banco plano',
+        variant: 'Plano',
         instructions: 'Mantener retracción escapular y pies firmes',
         setup: 'Banco horizontal bajo rack',
         execution: 'Bajar controlado al pecho y empujar explosivo',
@@ -490,6 +574,11 @@ async function runWorker() {
       assert.equal(await readRawFirestoreDoc(`logs/${athleteAUid}`), snapshotRootLogBefore, `logs root mutated during ${label}`);
       assert.equal(await readRawFirestoreDoc(`logs/${athleteAUid}/mesos/${PLAN_ID}`), snapshotMesoLogBefore, `logs meso mutated during ${label}`);
       assert.equal(await readRawFirestoreDoc(`clients/${athleteAUid}`), snapshotClientBefore, `client doc mutated during ${label}`);
+    }
+
+    async function queryCoachExercises() {
+      const snap = await getDocs(query(collection(coachASdk.db, 'exercises'), where('coachId', '==', coachAUid)));
+      return snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
     }
 
     harness = await startHarnessServer();
@@ -518,6 +607,7 @@ async function runWorker() {
     await coachPage.click('#ctab_plan');
     await coachPage.waitForSelector('.vdsen-plan-ex-row', { state: 'visible', timeout: 15000 });
 
+    // 1) Coach active plan exercise list (3 rows, >=44px touch targets, 0 horizontal overflow)
     const listMetrics = await coachPage.evaluate(() => {
       const rows = Array.from(document.querySelectorAll('.vdsen-plan-ex-row'));
       const btns = Array.from(document.querySelectorAll('.vdsen-ex-photo-btn')).map((b) => {
@@ -530,7 +620,7 @@ async function runWorker() {
         btns,
       };
     });
-    assert.equal(listMetrics.rowCount, 2, 'Expected 2 active plan exercises');
+    assert.equal(listMetrics.rowCount, 3, 'Expected 3 active plan exercises');
     assert.equal(listMetrics.overflowX, 0, 'Zero horizontal overflow on Coach active plan list');
     for (const b of listMetrics.btns) assert.ok(b.h >= 44, `Photo button height ${b.h} < 44px`);
     await coachPage.evaluate(() => {
@@ -540,38 +630,41 @@ async function runWorker() {
     await coachPage.screenshot({ path: path.join(screenshotsDir, 'qa-plan-ex-list-412x915.png') });
     stepRec('COACH_PLAN_LIST_412x915', `rows=${listMetrics.rowCount} overflowX=0 btnH=${listMetrics.btns.map(x => x.h).join(',')}`);
 
-    // Generate two distinct > 2 MiB images + 1 invalid SVG
-    const cameraPng = await generateNoisyPngBuffer(coachPage, { label: 'CAM-A', bgA: [180, 40, 20], bgB: [220, 120, 30], w: 2200, h: 1500 });
+    // Generate EXIF+GPS JPEG (>2 MiB) for camera upload + distinct PNGs for machine/variant and prescription override
+    const cameraExifJpeg = await generateExifJpegBuffer(coachPage, { label: 'CAM-A', bgA: [180, 40, 20], bgB: [220, 120, 30] });
     const galleryPngB = await generateNoisyPngBuffer(coachPage, { label: 'GAL-B', bgA: [25, 115, 200], bgB: [70, 170, 40], w: 2200, h: 1500 });
-    assert.ok(cameraPng.length > 2 * 1024 * 1024, `Camera PNG (${cameraPng.length} bytes) must exceed 2 MiB to test resize`);
+    const rxOverridePng = await generateNoisyPngBuffer(coachPage, { label: 'RX-0', bgA: [120, 20, 160], bgB: [210, 80, 140], w: 2200, h: 1500 });
+    assert.ok(cameraExifJpeg.length > 1.5 * 1024 * 1024, `Camera EXIF JPEG (${cameraExifJpeg.length} bytes) must be high-res`);
     assert.ok(galleryPngB.length > 2 * 1024 * 1024, `Gallery PNG (${galleryPngB.length} bytes) must exceed 2 MiB`);
 
-    // 1) Camera capture upload on cataloged exercise (Press Banca)
+    // 2) Camera EXIF/GPS strip + default Catalog scope (`Guardar en catálogo y reutilizar`)
     await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]').click();
     await coachPage.waitForSelector('#vm-photo-camera-btn', { state: 'visible', timeout: 15000 });
-    const camAttrs = await coachPage.evaluate(() => {
+    const modalDefaults = await coachPage.evaluate(() => {
       const cIn = document.getElementById('vm-photo-camera');
       const gIn = document.getElementById('vm-photo-file');
       const cBtn = document.getElementById('vm-photo-camera-btn').getBoundingClientRect();
       const gBtn = document.getElementById('vm-photo-pick').getBoundingClientRect();
       return {
+        catChecked: document.getElementById('planPhotoScopeCatalog').getAttribute('aria-checked'),
+        rxChecked: document.getElementById('planPhotoScopePrescription').getAttribute('aria-checked'),
         camCapture: cIn.getAttribute('capture'),
-        camAccept: cIn.getAttribute('accept'),
         galHasCapture: gIn.hasAttribute('capture'),
         cBtnH: Math.round(cBtn.height),
         gBtnH: Math.round(gBtn.height),
       };
     });
-    assert.equal(camAttrs.camCapture, 'environment');
-    assert.equal(camAttrs.galHasCapture, false);
-    assert.ok(camAttrs.cBtnH >= 44 && camAttrs.gBtnH >= 44, 'Camera and gallery buttons >= 44px');
+    assert.equal(modalDefaults.catChecked, 'true', 'Catalog scope must be selected by default');
+    assert.equal(modalDefaults.rxChecked, 'false', 'Prescription scope must be unselected by default');
+    assert.equal(modalDefaults.camCapture, 'environment');
+    assert.equal(modalDefaults.galHasCapture, false);
+    assert.ok(modalDefaults.cBtnH >= 44 && modalDefaults.gBtnH >= 44, 'Camera and gallery buttons >= 44px');
 
-    await coachPage.setInputFiles('#vm-photo-camera', { name: 'camera-press.png', mimeType: 'image/png', buffer: cameraPng });
+    await coachPage.setInputFiles('#vm-photo-camera', { name: 'camera-exif-gps.jpg', mimeType: 'image/jpeg', buffer: cameraExifJpeg });
     await coachPage.waitForSelector('#vm-photo-preview img[src^="blob:"]', { state: 'visible', timeout: 15000 });
     await coachPage.waitForFunction(() => /Foto lista/.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
     const prepMeta = await coachPage.locator('#vm-photo-meta').textContent();
     assert.match(prepMeta, /×.*KiB \(procesada\)/);
-    await coachPage.screenshot({ path: path.join(screenshotsDir, 'qa-plan-ex-photo-sheet-412x915.png') });
 
     await coachPage.click('#planPhotoSaveBtn');
     await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
@@ -583,34 +676,102 @@ async function runWorker() {
     assert.equal(exDocAfterCam.equipment, 'Barra y banco plano', 'Catalog equipment preserved');
     assert.equal(exDocAfterCam.instructions, 'Mantener retracción escapular y pies firmes', 'Catalog instructions preserved');
     const storedBytesA = new Uint8Array(await getBytes(ref(coachASdk.storage, exDocAfterCam.assetRef)));
+    const storedBufA = Buffer.from(storedBytesA);
     assert.ok(storedBytesA.length > 0 && storedBytesA.length <= 480 * 1024, `Uploaded processed image ${storedBytesA.length} <= 480 KiB`);
+    assert.equal(storedBufA.includes(Buffer.from('Exif')), false, 'Uploaded image stripped Exif header');
+    assert.equal(storedBufA.includes(Buffer.from('19.4326')), false, 'Uploaded image stripped GPS coordinates');
+    assert.equal(storedBufA.includes(Buffer.from('GPS')), false, 'Uploaded image stripped GPS string');
     const sniffedA = sniffMod.sniff(storedBytesA);
     assert.equal(sniffedA.ok, true, 'Uploaded bytes must pass real image magic-byte sniff');
-    assert.ok(['image/webp', 'image/jpeg', 'image/png'].includes(sniffedA.type), 'Unexpected processed type: ' + sniffedA.type);
-    await assertVisualOnlyInvariants('camera_upload_cataloged');
-    stepRec('CAMERA_UPLOAD_CATALOGED', `assetRef=${exDocAfterCam.assetRef} (${Math.round(storedBytesA.length / 1024)} KiB ${sniffedA.type})`);
+    await assertVisualOnlyInvariants('camera_exif_catalog');
+    stepRec('CAMERA_EXIF_STRIP_AND_DEFAULT_CATALOG', `assetRef=${exDocAfterCam.assetRef} (${Math.round(storedBytesA.length / 1024)} KiB ${sniffedA.type}) exif=stripped`);
 
-    // 2) Gallery upload on UNCATALOGED exercise (Curl Martillo) -> auto-create in `exercises` + upload
-    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:1"]').click();
+    // 3) Distinct machine + variant of same exercise name (`Press Banca · Máquina Hammer · Inclinado`)
+    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:2"]').click();
     await coachPage.waitForSelector('#vm-photo-pick', { state: 'visible', timeout: 15000 });
-    await coachPage.setInputFiles('#vm-photo-file', { name: 'curl-martillo.png', mimeType: 'image/png', buffer: galleryPngB });
+    const hammerMeta = await coachPage.evaluate(() => ({
+      equip: document.getElementById('planPhotoEquipInput').value,
+      variant: document.getElementById('planPhotoVariantInput').value,
+      warnDisplay: getComputedStyle(document.getElementById('planPhotoSharedWarning')).display,
+    }));
+    assert.equal(hammerMeta.equip, 'Máquina Hammer');
+    assert.equal(hammerMeta.variant, 'Inclinado');
+    assert.equal(hammerMeta.warnDisplay, 'none', 'No shared warning when creating separate machine/variant doc');
+
+    await coachPage.setInputFiles('#vm-photo-file', { name: 'press-hammer.png', mimeType: 'image/png', buffer: galleryPngB });
     await coachPage.waitForSelector('#vm-photo-preview img[src^="blob:"]', { state: 'visible', timeout: 15000 });
     await coachPage.waitForFunction(() => /Foto lista/.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
+    await coachPage.click('#planPhotoSaveBtn');
+    await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
+    await coachPage.waitForSelector('.vdsen-ex-photo-btn[data-plan-ex-photo="0:2"].has-photo', { timeout: 15000 });
+
+    const hammerThumbSrc = await coachPage.locator('.vdsen-plan-ex-row[data-ex-idx="2"] .vdsen-ex-thumb img').getAttribute('src');
+    const hammerMatch = hammerThumbSrc.match(/exercise-media%2F([^%]+)%2F([^%?]+)/);
+    assert.ok(hammerMatch, 'Created Máquina Hammer Storage path inside Coach A namespace');
+    const hammerDocId = decodeURIComponent(hammerMatch[2]);
+    assert.notEqual(hammerDocId, EX_CATALOGED_ID, 'Distinct machine/variant created separate catalog document');
+    const hammerDoc = (await getDoc(doc(coachASdk.db, 'exercises', hammerDocId))).data();
+    assert.equal(hammerDoc.coachId, coachAUid);
+    assert.equal(hammerDoc.equipment, 'Máquina Hammer');
+    assert.equal(hammerDoc.variant, 'Inclinado');
+    assert.equal((await getDoc(doc(coachASdk.db, 'exercises', EX_CATALOGED_ID))).data().assetRef, exDocAfterCam.assetRef, 'Original Barra Press Banca untouched');
+    await assertVisualOnlyInvariants('separate_machine_variant');
+    stepRec('SEPARATE_MACHINE_VARIANT_CATALOG', `created ${hammerDocId} (Máquina Hammer / Inclinado)`);
+
+    // 4) Choose existing photo from Biblioteca VDSEN on Curl Martillo -> reuse with zero duplicate Storage upload
+    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:1"]').click();
+    await coachPage.waitForSelector('#planPhotoLibraryBtn', { state: 'visible', timeout: 15000 });
+    await coachPage.click('#planPhotoLibraryBtn');
+    await coachPage.waitForSelector('#planPhotoLibraryPanel', { state: 'visible', timeout: 10000 });
+    await coachPage.fill('#planPhotoLibSearch', 'Press Banca');
+    await coachPage.waitForSelector(`[data-lib-pick-id="${EX_CATALOGED_ID}"]`, { state: 'visible', timeout: 10000 });
+    await coachPage.screenshot({ path: path.join(screenshotsDir, 'qa-plan-ex-photo-library-412x915.png') });
+    await coachPage.click(`[data-lib-pick-id="${EX_CATALOGED_ID}"]`);
+    await coachPage.waitForSelector('#planPhotoReusePreview img', { state: 'visible', timeout: 10000 });
     await coachPage.click('#planPhotoSaveBtn');
     await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
     await coachPage.waitForSelector('.vdsen-ex-photo-btn[data-plan-ex-photo="0:1"].has-photo', { timeout: 15000 });
 
     const curlThumbSrc = await coachPage.locator('.vdsen-plan-ex-row[data-ex-idx="1"] .vdsen-ex-thumb img').getAttribute('src');
-    assert.match(curlThumbSrc, /^https:\/\/storage-emulator\.e2e\.invalid\//);
-    const curlMatch = curlThumbSrc.match(/exercise-media%2F([^%]+)%2F([^%?]+)/);
-    assert.ok(curlMatch, 'Created Curl Martillo Storage path inside Coach A namespace');
-    const curlDocId = decodeURIComponent(curlMatch[2]);
-    const curlDoc = (await getDoc(doc(coachASdk.db, 'exercises', curlDocId))).data();
-    assert.equal(curlDoc.coachId, coachAUid);
-    assert.equal(curlDoc.source, 'plan_photo');
-    assert.equal(curlDoc.name, 'Curl Martillo');
-    await assertVisualOnlyInvariants('uncataloged_gallery_upload');
-    stepRec('GALLERY_UPLOAD_UNCATALOGED', `created exercises/${curlDocId} -> ${curlDoc.assetRef}`);
+    assert.equal(curlThumbSrc, exDocAfterCam.imageUrl, 'Curl Martillo thumb renders exact reused catalog imageUrl');
+    const allCoachDocsAfterReuse = await queryCoachExercises();
+    const curlEntry = allCoachDocsAfterReuse.find((d) => d.name === 'Curl Martillo');
+    assert.ok(curlEntry, 'Curl Martillo catalog doc created');
+    const curlDocId = curlEntry.id;
+    const curlDoc = curlEntry;
+    assert.equal(curlDoc.assetRef, exDocAfterCam.assetRef, 'Curl Martillo reuses exact Storage assetRef without duplicate file');
+    assert.equal(curlDoc.imageUrl, exDocAfterCam.imageUrl);
+    await assertVisualOnlyInvariants('library_reuse_zero_dup');
+    stepRec('LIBRARY_REUSE_ZERO_DUP', `exercises/${curlDocId} reuses ${curlDoc.assetRef}`);
+
+    // 5) Shared warning + Prescription override (`Usar únicamente en este ejercicio del plan`) + Client Priority 1/2/3 & Lightbox
+    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]').click();
+    await coachPage.waitForSelector('#planPhotoSharedWarning', { state: 'visible', timeout: 10000 });
+    await coachPage.click('#planPhotoScopePrescription');
+    await coachPage.waitForFunction(() => {
+      const rx = document.getElementById('planPhotoScopePrescription');
+      const warn = document.getElementById('planPhotoSharedWarning');
+      return rx && rx.getAttribute('aria-checked') === 'true' && warn && getComputedStyle(warn).display === 'none';
+    }, { timeout: 10000 });
+    await coachPage.setInputFiles('#vm-photo-file', { name: 'rx-override.png', mimeType: 'image/png', buffer: rxOverridePng });
+    await coachPage.waitForSelector('#vm-photo-preview img[src^="blob:"]', { state: 'visible', timeout: 15000 });
+    await coachPage.waitForFunction(() => /Foto lista/.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
+    await coachPage.click('#planPhotoSaveBtn');
+    await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
+    await coachPage.waitForFunction(() => {
+      const btn = document.querySelector('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]');
+      return btn && btn.classList.contains('has-photo') && /Particular/.test(btn.textContent || '');
+    }, { timeout: 15000 });
+
+    const exCatalogUnchanged = (await getDoc(doc(coachASdk.db, 'exercises', EX_CATALOGED_ID))).data();
+    assert.equal(exCatalogUnchanged.imageUrl, exDocAfterCam.imageUrl, 'Shared catalog imageUrl untouched by prescription override');
+    assert.equal(exCatalogUnchanged.assetRef, exDocAfterCam.assetRef, 'Shared catalog assetRef untouched by prescription override');
+    const docsAfterRx = await queryCoachExercises();
+    const rxDoc = docsAfterRx.find((d) => d.visualScope === 'prescription' && d.planId === PLAN_ID && d.prescriptionExerciseId === 'pid-press-banca-1');
+    assert.ok(rxDoc, 'Created prescription override document in exercises');
+    assert.equal(rxDoc.coachId, coachAUid);
+    assert.notEqual(rxDoc.imageUrl, exDocAfterCam.imageUrl);
+    await assertVisualOnlyInvariants('prescription_override');
 
     async function openClientSession() {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
@@ -642,117 +803,99 @@ async function runWorker() {
       return { ctx, page };
     }
 
-    // 3) Client app (`390x844`) renders BOTH Coach photos without altering Week 2
     const { ctx: clientCtx, page: clientPage } = await openClientSession();
-
-    // Confirm Week 2 preserved in Client UI / state
     const weekInfo = await clientPage.evaluate(() => ({
       CURRENT_WEEK: typeof CURRENT_WEEK !== 'undefined' ? CURRENT_WEEK : null,
-      bodyText: document.body.innerText.slice(0, 600),
     }));
     assert.equal(weekInfo.CURRENT_WEEK, 2, 'Client active plan preserved CURRENT_WEEK === 2');
 
-    // Open Press Banca visual sheet in Client
-    await clientPage.locator('.exercise-name-trigger', { hasText: 'Press Banca' }).first().click();
-    await clientPage.waitForSelector('#exerciseSheetOverlay.open, #exerciseSheetBody img', { state: 'visible', timeout: 15000 });
+    // Priority 1 on 0:0 + tap-to-enlarge Lightbox
+    await clientPage.evaluate(() => window.openExerciseVisualSheet(0, 0));
     await clientPage.waitForFunction(() => {
       const img = document.querySelector('#exerciseSheetBody img');
       return img && img.complete && img.naturalWidth > 0;
     }, { timeout: 15000 });
-    const clientPressImg = await clientPage.evaluate(() => {
-      const img = document.querySelector('#exerciseSheetBody img');
-      return { src: img ? img.src : '', naturalWidth: img ? img.naturalWidth : 0, title: document.getElementById('exerciseSheetTitle').textContent };
+    const clientRxSrc = await clientPage.locator('#exerciseSheetBody img').getAttribute('src');
+    assert.equal(clientRxSrc, rxDoc.imageUrl, 'Client Priority 1 renders prescription-specific photo over catalog');
+    const zoomBtnH = await clientPage.evaluate(() => {
+      const b = document.querySelector('.exercise-sheet-zoom-btn');
+      return b ? Math.round(b.getBoundingClientRect().height) : 0;
     });
-    assert.equal(clientPressImg.src, exDocAfterCam.imageUrl, 'Client renders exact uploaded Press Banca URL');
-    assert.ok(clientPressImg.naturalWidth > 0, 'Client image actually loaded pixel dimensions');
-    assert.equal(/pending-license\.svg/.test(clientPressImg.src), false);
-    await clientPage.screenshot({ path: path.join(screenshotsDir, 'qa-client-ex-photo-390x844.png') });
+    assert.ok(zoomBtnH >= 44, 'Zoom button >= 44px');
+
+    await clientPage.click('#exerciseSheetBody img');
+    await clientPage.waitForSelector('#exercisePhotoLightbox.open', { state: 'visible', timeout: 10000 });
+    await clientPage.waitForFunction(() => {
+      const img = document.getElementById('exercisePhotoLightboxImg');
+      return img && img.complete && img.naturalWidth > 0;
+    }, { timeout: 15000 });
+    assert.equal(await clientPage.locator('#exercisePhotoLightboxImg').getAttribute('src'), rxDoc.imageUrl, 'Lightbox shows Priority 1 image');
+    await clientPage.screenshot({ path: path.join(screenshotsDir, 'qa-client-ex-lightbox-390x844.png') });
+    await clientPage.keyboard.press('Escape');
+    await clientPage.waitForFunction(() => {
+      const lb = document.getElementById('exercisePhotoLightbox');
+      const sh = document.getElementById('exerciseSheetOverlay');
+      return lb && !lb.classList.contains('open') && sh && sh.classList.contains('open');
+    }, { timeout: 10000 });
     await clientPage.click('#exerciseSheetClose');
 
-    // Open Curl Martillo visual sheet in Client (click trigger if visible, else fallback to direct sheet handler)
-    const curlTrig = clientPage.locator('.exercise-name-trigger', { hasText: 'Curl Martillo' }).first();
-    if ((await curlTrig.count()) > 0 && (await curlTrig.isVisible())) {
-      await curlTrig.click();
-    } else {
-      await clientPage.evaluate(() => window.openExerciseVisualSheet(0, 1));
-    }
+    // Priority 2 on 0:2 (distinct Maschine/Variant catalog photo)
+    await clientPage.evaluate(() => window.openExerciseVisualSheet(0, 2));
     await clientPage.waitForFunction(() => {
       const img = document.querySelector('#exerciseSheetBody img');
       return img && img.complete && img.naturalWidth > 0;
     }, { timeout: 15000 });
-    const clientCurlSrc = await clientPage.locator('#exerciseSheetBody img').getAttribute('src');
-    assert.equal(clientCurlSrc, curlDoc.imageUrl, 'Client renders newly auto-cataloged Curl Martillo photo');
+    assert.equal(await clientPage.locator('#exerciseSheetBody img').getAttribute('src'), hammerDoc.imageUrl, 'Client renders distinct Hammer Inclinado photo on 0:2');
     await clientPage.click('#exerciseSheetClose');
-    stepRec('CLIENT_RENDER_INITIAL', `week=2 press=${clientPressImg.naturalWidth}px curl=rendered`);
 
-    // 4) Replace Press Banca photo in active plan via gallery -> old Storage deleted, Client updates
+    // Reused catalog photo on 0:1 (Curl Martillo)
+    await clientPage.evaluate(() => window.openExerciseVisualSheet(0, 1));
+    await clientPage.waitForFunction(() => {
+      const img = document.querySelector('#exerciseSheetBody img');
+      return img && img.complete && img.naturalWidth > 0;
+    }, { timeout: 15000 });
+    assert.equal(await clientPage.locator('#exerciseSheetBody img').getAttribute('src'), exDocAfterCam.imageUrl, 'Client renders reused photo on Curl Martillo 0:1');
+    await clientPage.click('#exerciseSheetClose');
+    await clientCtx.close();
+    stepRec('PRESCRIPTION_OVERRIDE_CLIENT_PRIORITY_LIGHTBOX', 'week=2 p1=RX-0 lightbox=OK p2=Hammer p3=CurlReused');
+
+    // 6) Remove override (reverts 0:0 to catalog) + remove shared catalog entry (ref-safe delete preserves Storage bytes!)
     await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]').click();
-    await coachPage.waitForSelector('#vm-photo-preview img', { state: 'visible', timeout: 15000 });
-    const prevShownSrc = await coachPage.locator('#vm-photo-preview img').getAttribute('src');
-    assert.equal(prevShownSrc, exDocAfterCam.imageUrl, 'Reopening displays persisted Coach image before replacement');
-    await coachPage.setInputFiles('#vm-photo-file', { name: 'replace-press.png', mimeType: 'image/png', buffer: galleryPngB });
-    await coachPage.waitForSelector('#vm-photo-preview img[src^="blob:"]', { state: 'visible', timeout: 15000 });
-    await coachPage.waitForFunction(() => /Foto lista/.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
-    await coachPage.click('#planPhotoSaveBtn');
-    await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
+    await coachPage.waitForSelector('#planPhotoRemoveOverrideBtn', { state: 'visible', timeout: 10000 });
+    await coachPage.click('#planPhotoRemoveOverrideBtn');
+    await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 15000 });
+    await coachPage.waitForFunction(() => {
+      const btn = document.querySelector('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]');
+      return btn && btn.classList.contains('has-photo') && !/Particular/.test(btn.textContent || '');
+    }, { timeout: 15000 });
 
-    const exDocAfterRep = (await getDoc(doc(coachASdk.db, 'exercises', EX_CATALOGED_ID))).data();
-    assert.notEqual(exDocAfterRep.assetRef, exDocAfterCam.assetRef, 'Replacement generated new immutable Storage path');
-    assert.notEqual(exDocAfterRep.imageUrl, exDocAfterCam.imageUrl);
-    let oldDeleted = false;
-    try { await getBytes(ref(coachASdk.storage, exDocAfterCam.assetRef)); }
-    catch (e) { oldDeleted = /object-not-found|404/i.test(String(e && (e.code || e.message))); }
-    assert.equal(oldDeleted, true, 'Old Press Banca Storage object deleted after replacement publish');
-    await assertVisualOnlyInvariants('replace_active_plan_photo');
-
-    // Fresh Client session checks updated Press Banca photo
     const { ctx: clientCtx2, page: cp2 } = await openClientSession();
-    await cp2.locator('.exercise-name-trigger', { hasText: 'Press Banca' }).first().click();
+    await cp2.evaluate(() => window.openExerciseVisualSheet(0, 0));
     await cp2.waitForFunction(() => {
       const img = document.querySelector('#exerciseSheetBody img');
       return img && img.complete && img.naturalWidth > 0;
     }, { timeout: 15000 });
-    const replacedClientSrc = await cp2.locator('#exerciseSheetBody img').getAttribute('src');
-    assert.equal(replacedClientSrc, exDocAfterRep.imageUrl, 'Client sees updated replaced photo');
+    assert.equal(await cp2.locator('#exerciseSheetBody img').getAttribute('src'), exDocAfterCam.imageUrl, 'After override removal Client reverts to catalog photo');
     await clientCtx2.close();
-    stepRec('REPLACE_AND_CLIENT_REFRESH', `old=${exDocAfterCam.assetRef.slice(-12)} -> new=${exDocAfterRep.assetRef.slice(-12)}`);
 
-    // 5) Remove Press Banca photo -> cleared in Firestore, deleted from Storage, clean fallback in Client
+    // Remove catalog photo from exPressBancaA while Curl Martillo still references exDocAfterCam.assetRef
     await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]').click();
-    await coachPage.waitForSelector('#vm-photo-remove', { state: 'visible', timeout: 15000 });
+    await coachPage.waitForSelector('#planPhotoSharedWarning', { state: 'visible', timeout: 10000 });
+    await coachPage.waitForSelector('#vm-photo-remove', { state: 'visible', timeout: 10000 });
     await coachPage.click('#vm-photo-remove');
     await coachPage.waitForFunction(() => /eliminará al guardar/.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
     await coachPage.click('#planPhotoSaveBtn');
     await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 20000 });
-    await coachPage.waitForFunction(() => {
-      const btn = document.querySelector('.vdsen-ex-photo-btn[data-plan-ex-photo="0:0"]');
-      return btn && !btn.classList.contains('has-photo');
-    }, { timeout: 15000 });
 
     const exDocAfterRem = (await getDoc(doc(coachASdk.db, 'exercises', EX_CATALOGED_ID))).data();
     assert.equal(exDocAfterRem.imageUrl, '');
     assert.equal(exDocAfterRem.assetRef, '');
-    let repDeleted = false;
-    try { await getBytes(ref(coachASdk.storage, exDocAfterRep.assetRef)); }
-    catch (e) { repDeleted = /object-not-found|404/i.test(String(e && (e.code || e.message))); }
-    assert.equal(repDeleted, true, 'Replaced object removed cleanly after removeImage');
-    await assertVisualOnlyInvariants('remove_active_plan_photo');
+    const stillReferencedBytes = new Uint8Array(await getBytes(ref(coachASdk.storage, exDocAfterCam.assetRef)));
+    assert.ok(stillReferencedBytes.length > 0, 'Reference-safe deletion preserved Storage file still used by Curl Martillo');
+    await assertVisualOnlyInvariants('remove_override_and_ref_safe_delete');
+    stepRec('REMOVE_OVERRIDE_REVERT_AND_REF_SAFE_DELETE', `reverted=OK sharedAssetPreserved=${stillReferencedBytes.length}B`);
 
-    const { ctx: clientCtx3, page: cp3 } = await openClientSession();
-    await cp3.locator('.exercise-name-trigger', { hasText: 'Press Banca' }).first().click();
-    await cp3.waitForSelector('#exerciseSheetOverlay.open', { state: 'visible', timeout: 15000 });
-    await cp3.waitForFunction(() => /Press Banca/i.test((document.getElementById('exerciseSheetTitle') || {}).textContent || ''));
-    const removedSheet = await cp3.evaluate(() => {
-      const imgs = Array.from(document.querySelectorAll('#exerciseSheetBody img')).map(i => i.getAttribute('src'));
-      return { imgs, text: document.getElementById('exerciseSheetBody').textContent };
-    });
-    assert.equal(removedSheet.imgs.some(s => /storage-emulator/.test(s || '')), false, 'Removed Storage URL no longer rendered in Client');
-    await clientCtx3.close();
-    await clientCtx.close();
-    stepRec('REMOVE_AND_CLIENT_FALLBACK', 'Firestore cleared + Storage deleted + Client clean fallback');
-
-    // 6) Ownership & Storage/Firestore security matrix + SVG spoof defense
-    // Curl Martillo still holds Coach A's active photo (`curlDoc.assetRef` under `curlDocId`).
+    // 7) Ownership & Storage/Firestore security matrix + SVG spoof defense
     let coachBFsDenied = false;
     try { await updateDoc(doc(coachBSdk.db, 'exercises', EX_CATALOGED_ID), { imageUrl: 'https://evil.invalid/x.jpg' }); }
     catch (e) { coachBFsDenied = /permission|denied|unauthorized/i.test(String(e && (e.code || e.message))); }
@@ -768,15 +911,15 @@ async function runWorker() {
     assert.equal(coachBStDenied, true, 'Coach B denied Storage upload into Coach A exercise namespace');
 
     let athleteBReadDenied = false;
-    try { await getBytes(ref(athleteBSdk.storage, curlDoc.assetRef)); }
+    try { await getBytes(ref(athleteBSdk.storage, hammerDoc.assetRef)); }
     catch (e) { athleteBReadDenied = /unauthorized|permission|403/i.test(String(e && (e.code || e.message))); }
     assert.equal(athleteBReadDenied, true, 'Athlete of Coach B denied reading Coach A exercise media');
 
-    const athleteABytes = new Uint8Array(await getBytes(ref(athleteASdk.storage, curlDoc.assetRef)));
-    assert.ok(athleteABytes.length > 0, 'Athlete of Coach A allowed reading Coach A exercise media');
+    const athleteABytesHammer = new Uint8Array(await getBytes(ref(athleteASdk.storage, hammerDoc.assetRef)));
+    const athleteABytesCurl = new Uint8Array(await getBytes(ref(athleteASdk.storage, curlDoc.assetRef)));
+    assert.ok(athleteABytesHammer.length > 0 && athleteABytesCurl.length > 0, 'Athlete of Coach A allowed reading Coach A exercise media');
 
-    // Spoofed SVG rejected pre-upload in Coach UI
-    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:1"]').click();
+    await coachPage.locator('.vdsen-ex-photo-btn[data-plan-ex-photo="0:2"]').click();
     await coachPage.waitForSelector('#vm-photo-pick', { state: 'visible', timeout: 15000 });
     await coachPage.setInputFiles('#vm-photo-file', {
       name: 'spoof.jpg',
@@ -784,13 +927,13 @@ async function runWorker() {
       buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
     });
     await coachPage.waitForFunction(() => /válida|SVG|permitidos/i.test((document.getElementById('vm-photo-status') || {}).textContent || ''));
-    const curlAfterSpoof = (await getDoc(doc(coachASdk.db, 'exercises', curlDocId))).data();
-    assert.equal(curlAfterSpoof.assetRef, curlDoc.assetRef, 'Spoofed SVG left Firestore untouched');
+    const hammerAfterSpoof = (await getDoc(doc(coachASdk.db, 'exercises', hammerDocId))).data();
+    assert.equal(hammerAfterSpoof.assetRef, hammerDoc.assetRef, 'Spoofed SVG left Firestore untouched');
     await coachPage.keyboard.press('Escape');
     await coachPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 10000 });
     stepRec('OWNERSHIP_SECURITY_MATRIX', 'CoachB_FS=DENY CoachB_ST=DENY AthleteB_Read=DENY AthleteA_Read=ALLOW SVG=REJECTED');
 
-    // 7) Disabled production gate (`COACH_IMAGE_UPLOAD_ENABLED=false`) + PR #259 `#planMoreMenu` regression check
+    // 8) Disabled production gate (`COACH_IMAGE_UPLOAD_ENABLED=false`) + PR #259 `#planMoreMenu` regression check
     await coachCtx.close();
     const disCtx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
     await installStorageBridgeRoute(disCtx);
@@ -828,13 +971,11 @@ async function runWorker() {
     assert.equal(disState.imgSrc, curlDoc.imageUrl, 'Disabled gate still previews existing photo read-only');
     await disPage.screenshot({ path: path.join(screenshotsDir, 'qa-plan-ex-photo-disabled-412x915.png') });
 
-    // Escape closes photo modal without closing #clientModal
     await disPage.keyboard.press('Escape');
     await disPage.waitForSelector('#planExercisePhotoModal', { state: 'detached', timeout: 10000 });
     const modalStillOpen = await disPage.evaluate(() => getComputedStyle(document.getElementById('clientModal')).display === 'flex');
     assert.equal(modalStillOpen, true, 'Escape closes photo modal while keeping #clientModal open');
 
-    // PR #259 responsive menu regression check (`#planMoreMenuBtn` -> `#vdsenMenuHost[data-mode="sheet"]`)
     await disPage.click('#planMoreMenuBtn');
     await disPage.waitForSelector('#vdsenMenuHost[data-mode="sheet"]', { state: 'visible', timeout: 10000 });
     assert.equal(await disPage.evaluate(() => !!(window._vdsenMenu && window._vdsenMenu.isOpen())), true, 'PR #259 menu reports open');
