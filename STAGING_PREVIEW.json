@@ -1,0 +1,9 @@
+{
+  "purpose": "Vercel PREVIEW only (staging + Camera/Gallery Photo Library acceptance). Firebase web config swapped to vdsen-ecosistema-staging; COACH_IMAGE_UPLOAD_ENABLED=true. Never merge to codex/client-app-next or main.",
+  "baseCommit": "18d2bd18fe13ced8b4491ed7a6e5cfbaad7b80ba",
+  "baseBranch": "antigravity/coach-3-simplification",
+  "firebaseProject": "vdsen-ecosistema-staging",
+  "storageBucket": "vdsen-ecosistema-staging.firebasestorage.app",
+  "coachImageUploadEnabled": true,
+  "apiFunctionsRemoved": true
+}
