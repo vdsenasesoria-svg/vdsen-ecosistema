@@ -3,12 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0A0A0A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VDSEN Coach">
   <title>VDSEN Coach</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='28' fill='%230A0A0A'/><polygon points='96,26 112,42 96,58 80,42' fill='%23C6FF00'/><text x='96' y='142' font-size='92' text-anchor='middle' fill='%23F4F4F0' font-family='sans-serif' font-weight='bold'>V</text></svg>">
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <!-- Sin importmap: URLs directas para máxima compatibilidad (Chrome, Brave, Safari, Edge, Firefox) -->
+  <!-- jsPDF y PDF.js se cargan bajo demanda (_ensureJsPDF / _ensurePdfJs) -->
   <!-- Fuentes VDSEN Brand -->
   <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;500;600;700;800;900&family=Big+Shoulders+Display:wght@600;700;800&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
   <style>
@@ -2440,7 +2443,7 @@
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { getStorage, ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
@@ -2455,7 +2458,12 @@
   
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
-  const db = getFirestore(app);
+  let db;
+  try {
+    db = initializeFirestore(app, { localCache: persistentLocalCache() });
+  } catch (_fsCacheErr) {
+    db = getFirestore(app);
+  }
 
   // Persistencia robusta: prioriza IndexedDB (sobrevive cierre de navegador en Safari/iOS), fallback a localStorage
   setPersistence(auth, indexedDBLocalPersistence).catch(() => setPersistence(auth, browserLocalPersistence)).catch(() => {});
@@ -2472,19 +2480,74 @@
       const ov = document.createElement('div');
       ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
       ov.innerHTML = `
-        <div style="background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:24px;max-width:340px;width:100%;font-family:inherit">
-          <p style="color:#f0ece4;font-size:14px;line-height:1.5;margin:0 0 20px">${msg}</p>
+        <div role="dialog" aria-modal="true" style="background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:24px;max-width:360px;width:100%;font-family:inherit">
+          <p id="_ack_msg" style="color:#f0ece4;font-size:14px;line-height:1.5;margin:0 0 20px;white-space:pre-line"></p>
           <div style="display:flex;gap:10px;justify-content:flex-end">
-            <button id="_ack_cancel" style="min-height:44px;padding:8px 18px;border-radius:8px;border:1px solid #444;background:#222;color:#888;font-size:13px;cursor:pointer">Cancelar</button>
-            <button id="_ack_ok" style="min-height:44px;padding:8px 18px;border-radius:8px;border:none;background:#c94a3a;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Confirmar</button>
+            <button id="_ack_cancel" type="button" style="min-height:44px;padding:8px 18px;border-radius:8px;border:1px solid #444;background:#222;color:#888;font-size:13px;cursor:pointer">Cancelar</button>
+            <button id="_ack_ok" type="button" style="min-height:44px;padding:8px 18px;border-radius:8px;border:none;background:#c94a3a;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Confirmar</button>
           </div>
         </div>`;
+      ov.querySelector('#_ack_msg').textContent = String(msg == null ? '' : msg);
       document.body.appendChild(ov);
-      const cleanup = (val) => { ov.remove(); resolve(val); };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          cleanup(false);
+        }
+      };
+      const cleanup = (val) => {
+        document.removeEventListener('keydown', onKey);
+        ov.remove();
+        resolve(val);
+      };
+      document.addEventListener('keydown', onKey);
+      const cancelBtn = ov.querySelector('#_ack_cancel');
       ov.querySelector('#_ack_ok').addEventListener('click', () => cleanup(true));
-      ov.querySelector('#_ack_cancel').addEventListener('click', () => cleanup(false));
+      cancelBtn.addEventListener('click', () => cleanup(false));
       ov.addEventListener('click', e => { if (e.target === ov) cleanup(false); });
+      try { cancelBtn.focus(); } catch (_) {}
     });
+  }
+
+  // ── Carga diferida de librerías pesadas de PDF y URL dinámica de App Cliente ──
+  const _lazyScriptCache = Object.create(null);
+  function _loadExternalScriptOnce(url) {
+    if (_lazyScriptCache[url]) return _lazyScriptCache[url];
+    const p = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = url;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => {
+        delete _lazyScriptCache[url];
+        reject(new Error('No se pudo cargar ' + url));
+      };
+      document.head.appendChild(s);
+    });
+    _lazyScriptCache[url] = p;
+    return p;
+  }
+  async function _ensureJsPDF() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      await _loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    }
+    if (!window.jspdf || !window.jspdf.jsPDF) throw new Error('jsPDF no disponible');
+    return window.jspdf.jsPDF;
+  }
+  async function _ensurePdfJs() {
+    if (!window['pdfjs-dist/build/pdf']) {
+      await _loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    }
+    const lib = window['pdfjs-dist/build/pdf'];
+    if (!lib) throw new Error('PDF.js no disponible');
+    lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    return lib;
+  }
+  function _getClientAppUrl() {
+    const base = (typeof location !== 'undefined' && location.origin && location.origin.indexOf('http') === 0)
+      ? location.origin
+      : 'https://vdsen-ecosistema.vercel.app';
+    return base + '/cliente';
   }
 
   function _promptModal(title, placeholder, defaultVal) {
@@ -3665,7 +3728,7 @@ El esfuerzo no es negociable — y la consistencia se construye ciclo a ciclo.
 
 Ya está listo tu acceso a la app de VDSEN para registrar tus entrenamientos, nutrición y seguimiento semanal.
 
-🔗 Link: https://vdsen-ecosistema.vercel.app/cliente
+🔗 Link: ${_getClientAppUrl()}
 ${userLine}
 🔑 Contraseña: ${pass}
 
@@ -3691,7 +3754,7 @@ Para empezar necesito 2 cosas: que actives tu acceso a la app y que llenes tu *f
 
 ━━━━━━━━━━━━━
 1️⃣ TU ACCESO A LA APP
-🔗 Link: https://vdsen-ecosistema.vercel.app/cliente
+🔗 Link: ${_getClientAppUrl()}
 📧 Usuario (correo): ${email}
 🔑 Contraseña: ${pass}
 
@@ -4393,7 +4456,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       return;
     }
     const name = data.displayName || data.email || clientId;
-    const ok = window.confirm(`¿Asignar a "${name}" a tu cuenta?\n\nEsto vinculará permanentemente este cliente contigo.`);
+    const ok = await _askConfirm(`¿Asignar a "${name}" a tu cuenta?\n\nEsto vinculará permanentemente este cliente contigo.`);
     if (!ok) return;
     try {
       await setDoc(doc(db, 'clients', clientId), { coachId: currentCoach.uid }, { merge: true });
@@ -4526,7 +4589,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         return;
       }
       const fieldList = Object.entries(patch).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join('\n');
-      const confirmed = window.confirm(`Se escribirán ${Object.keys(patch).length} campo(s) en fichas_onboarding/${clientId}:\n\n${fieldList}\n\n¿Confirmar?`);
+      const confirmed = await _askConfirm(`Se escribirán ${Object.keys(patch).length} campo(s) en fichas_onboarding/${clientId}:\n\n${fieldList}\n\n¿Confirmar?`);
       if (!confirmed) { res.innerHTML = '<span style="color:#888">Cancelado.</span>'; return; }
       await updateDoc(doc(db, 'fichas_onboarding', clientId), {
         ...patch,
@@ -4901,6 +4964,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           <select id="exFilterEquip" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:100px;font-size:12px">
             <option value="">Todo el equipo</option>${equipOpts}
           </select>
+          <select id="exFilterPhoto" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px" aria-label="Filtrar por foto">
+            <option value="">Todas las fotos</option>
+            <option value="without">Sin foto (pendientes)</option>
+            <option value="with">Con foto</option>
+          </select>
         </div>`;
       container.insertAdjacentHTML('beforebegin', filterHtml);
     }
@@ -4911,6 +4979,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const pattern = (document.getElementById('exFilterPattern')?.value||'').toLowerCase();
     const muscle  = (document.getElementById('exFilterMuscle')?.value||'').toLowerCase();
     const equip   = (document.getElementById('exFilterEquip')?.value||'').toLowerCase();
+    const photo   = (document.getElementById('exFilterPhoto')?.value||'').toLowerCase();
     const filtered = _allExercises.filter(ex => {
       if (term && !(
         (ex.name||'').toLowerCase().includes(term) ||
@@ -4922,6 +4991,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       if (pattern && (ex.motorPattern||'').toLowerCase() !== pattern) return false;
       if (muscle  && (ex.muscleType||'').toLowerCase() !== muscle) return false;
       if (equip   && (ex.equipment||'').toLowerCase() !== equip) return false;
+      const hasPhoto = Boolean((ex.imageUrl || '').trim());
+      if (photo === 'without' && hasPhoto) return false;
+      if (photo === 'with' && !hasPhoto) return false;
       return true;
     });
     _renderExerciseList(filtered);
@@ -7414,8 +7486,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   window.aggregateClientLogs = aggregateClientLogs;
 
-  function generateMesocyclePDF(clientData, logs, currentWeek, lastRec) {
-    const { jsPDF } = window.jspdf;
+  async function generateMesocyclePDF(clientData, logs, currentWeek, lastRec) {
+    let jsPDF;
+    try { jsPDF = await _ensureJsPDF(); } catch (_pdfErr) {
+      showToast('❌ No se pudo cargar el generador PDF — verifica tu conexión', true);
+      return;
+    }
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     const W = 210, margin = 16, colW = W - margin * 2;
     let y = margin;
@@ -7544,7 +7620,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       });
 
       // ── jsPDF ──
-      const { jsPDF } = window.jspdf;
+      const jsPDF = await _ensureJsPDF();
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
       const W = 210, H = 297, margin = 14, colW = W - margin*2;
       let y = margin;
@@ -8909,9 +8985,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     statusEl.innerHTML = `<span class="loading-row"><span class="spinner"></span> Extrayendo texto del PDF...</span>`;
 
     const arrayBuffer = await file.arrayBuffer();
-    const pdfjsLib = window['pdfjs-dist/build/pdf'];
-    if (!pdfjsLib) { statusEl.innerHTML = '❌ PDF.js no disponible — recarga la página e inténtalo de nuevo.'; return; }
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    let pdfjsLib;
+    try { pdfjsLib = await _ensurePdfJs(); } catch (_pdfErr) {
+      statusEl.innerHTML = '❌ PDF.js no disponible — verifica tu conexión e inténtalo de nuevo.';
+      return;
+    }
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     let fullText = "";
     for (let i = 1; i <= pdf.numPages; i++) {
@@ -14616,7 +14694,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       s.y+=2;
     }
     async function buildPlanPDF(data){
-      const { jsPDF } = window.jspdf;
+      const jsPDF = await _ensureJsPDF();
       const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
       await _loadFonts(doc);
       const hm=[data.cliente||'', data.fecha||''].filter(Boolean).join(' · ');
@@ -14758,7 +14836,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     // ── PDF cliente (panorama general, sin prescripción) ──
     async function buildFichaPDF({ nombre, codigoDx, fechaDx, fot }) {
-      const { jsPDF } = window.jspdf;
+      const jsPDF = await _ensureJsPDF();
       const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
       await _loadFonts(doc);
       _wmName = nombre || '';
@@ -14891,7 +14969,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       let msg='¡Hola '+nombre+'! 🎯\n\nTu plan VDSEN ya está *listo y cargado* en tu app.\n\n';
       msg+='📌 Objetivo del programa: '+objetivo+'.\n';
       if(prioridades) msg+='💪 Músculos / enfoque prioritario: '+prioridades+'.\n';
-      msg+='\nEntra a tu app para ver tu entrenamiento, nutrición y suplementación 👇\nhttps://vdsen-ecosistema.vercel.app/cliente\n\nRegistra cada serie para que el motor ajuste tu progresión semana a semana. ¡A darle! 🔥\n— Tu coach VDSEN';
+      msg+='\nEntra a tu app para ver tu entrenamiento, nutrición y suplementación 👇\n' + _getClientAppUrl() + '\n\nRegistra cada serie para que el motor ajuste tu progresión semana a semana. ¡A darle! 🔥\n— Tu coach VDSEN';
       const phone=String(cd.phone||'').replace(/[^\d]/g,'');
       _msgModal('📣 Plan listo · '+(cd.displayName||'cliente'), msg, phone);
     }catch(e){ showToast('Error: '+(e.message||e), true); }
@@ -26449,7 +26527,7 @@ El esfuerzo no es negociable.
       const newUid = (overlay.querySelector('#eci-newuid').value || '').trim();
       if (!newUid) { st.style.color='#c94a3a'; st.textContent='Pega el UID del cliente primero'; return; }
       if (newUid === clientId) { st.style.color='#c8a54a'; st.textContent='El UID es el mismo — no hay nada que reparar'; return; }
-      if (!confirm(`Se copiará el perfil de ${c.displayName||c.email} al UID:\n${newUid}\n\nEl doc anterior (${clientId}) se eliminará después.\n\n¿Continuar?`)) return;
+      if (!(await _askConfirm(`Se copiará el perfil de ${c.displayName||c.email} al UID:\n${newUid}\n\nEl doc anterior (${clientId}) se eliminará después.\n\n¿Continuar?`))) return;
       const btn = overlay.querySelector('#eci-repairuid-btn');
       btn.disabled = true; btn.textContent = 'Reparando...';
       try {
@@ -27429,8 +27507,11 @@ El esfuerzo no es negociable.
     statusEl.innerHTML = `<span class="loading-row"><span class="spinner"></span> Procesando PDF...</span>`;
 
     const arrayBuffer = await file.arrayBuffer();
-    const pdfjsLib = window['pdfjs-dist/build/pdf'];
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    let pdfjsLib;
+    try { pdfjsLib = await _ensurePdfJs(); } catch (_pdfErr) {
+      statusEl.textContent = '❌ No se pudo cargar el lector PDF — verifica tu conexión e inténtalo de nuevo.';
+      return;
+    }
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
     // Términos que indican página NO relevante para planes de entrenamiento
