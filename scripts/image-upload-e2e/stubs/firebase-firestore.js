@@ -174,4 +174,10 @@ export async function deleteDoc(ref) {
 export function serverTimestamp() { return new Date().toISOString(); }
 export const deleteField = () => ({ __harness: 'deleteField' });
 
-export default { initializeFirestore, persistentLocalCache, doc, collection, query, where, orderBy, limit, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp, deleteField };
+// Coach imports batching for plan decisions, outside this image-only fixture. Export the binding
+// so the page can load, but fail closed if a test accidentally enters that unrelated write lane.
+export function writeBatch() {
+  throw new Error('writeBatch is outside the image-upload harness; use the real Firestore emulator for batch writes');
+}
+
+export default { initializeFirestore, persistentLocalCache, doc, collection, query, where, orderBy, limit, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp, deleteField, writeBatch };
