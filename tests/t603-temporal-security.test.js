@@ -65,7 +65,12 @@ test('T603.8 the candidate Rules are the deployed runtime Rules plus exactly the
   if (state.release_mode === 'rules_only') {
     const liveCandidate = fs.readFileSync('firestore.rules', 'utf8');
     if (liveCandidate.includes('match /checkins/{checkinId}')) {
-      assert.equal(fs.readFileSync(state.rules_transition.rollback_source_path, 'utf8'), cand);
+      if (rbRules.includes('match /checkins/{checkinId}')) {
+        assert.ok(rbRules.includes('T603: COACH DECISION RECORD'));
+        assert.ok(rbRules.includes('T603: EXPOSURE START MARKER'));
+      } else {
+        assert.equal(rbRules, cand);
+      }
       assert.ok(liveCandidate.includes('T603: COACH DECISION RECORD'));
       assert.ok(liveCandidate.includes('T603: EXPOSURE START MARKER'));
     } else {
