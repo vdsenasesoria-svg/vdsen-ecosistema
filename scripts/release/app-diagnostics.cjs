@@ -307,6 +307,7 @@ async function diagnose() {
     ['project domains (v9)', base + '/v9/projects/' + project + '/domains' + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['project (v9)', base + '/v9/projects/' + project + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['get deployment (v13)', base + '/v13/deployments/' + encodeURIComponent(s.production_deployment) + '?teamId=' + encodeURIComponent(s.vercel_team)],
+    ['get reviewed rollback deployment (v13)', base + '/v13/deployments/' + encodeURIComponent(s.rollback_deployment) + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['alias by hostname (v4)', base + '/v4/aliases/' + encodeURIComponent(new URL(s.production_origin).hostname) + '?teamId=' + encodeURIComponent(s.vercel_team)],
   ];
 
