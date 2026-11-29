@@ -36,11 +36,14 @@
         };
       },
       generation: { token: function () { return ctx.token(); } },
+      onStateChange: opts.onStateChange,
+      onFilePicked: opts.onFilePicked,
     });
 
     var handle = section.attach(overlay, saveBtn);
 
     function buildMetadata() {
+      if (typeof opts.buildMetadata === 'function') return opts.buildMetadata();
       return root.VDSEN_VISUAL_METADATA_EDITOR.buildPatch({
         gym: opts.read('vm-gym'),
         equipment: opts.read('vm-equipment'),
@@ -93,7 +96,15 @@
         return true;
       }
 
-      Promise.resolve(handle.persist(metadata)).then(function (out) {
+      var runSave = typeof opts.beforePersist === 'function'
+        ? Promise.resolve(opts.beforePersist()).then(function (pre) {
+            if (pre && pre.ok === false) return { handled: true, ok: false, message: pre.message || 'No se pudo preparar el registro' };
+            if (!stillMine()) return { handled: false };
+            return handle.persist(metadata);
+          })
+        : Promise.resolve(handle.persist(metadata));
+
+      runSave.then(function (out) {
         // CASE B: a committed publish must never be rolled back, so a suppressed UI is not a data failure.
         if (!out || out.handled !== true) { if (stillMine()) restore(); return; }
         if (!stillMine()) {
@@ -111,15 +122,16 @@
           restore();
           if (statusEl) statusEl.textContent = out.message || 'No se pudo guardar la imagen';
         }
-      }, function () {
+      }, function (err) {
         if (!stillMine()) return;
         restore();
-        if (statusEl) statusEl.textContent = 'No se pudo guardar la imagen';
+        if (statusEl) statusEl.textContent = (err && err.message) || 'No se pudo guardar la imagen';
       });
     }, true);
 
     return {
       section: section, persist: handle.persist, hasPendingChange: handle.hasPendingChange,
+      stageFile: handle.stageFile,
       isAlive: function () { return alive; },
       destroy: function () { if (!alive) return; alive = false; section.destroy(); },
     };

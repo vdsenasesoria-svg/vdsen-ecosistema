@@ -81,9 +81,40 @@
     return !!(parsed && parsed.coachUid === coachUid && parsed.exerciseId === exerciseId);
   }
 
+  // Per-client isolated path: exercise-media/{coachUid}/clients/{clientId}/{photoId}/image-<16 hex>
+  function buildClientPhotoPath(coachUid, clientId, photoId, hex) {
+    if (!isValidCoachUid(coachUid)) throw reject('BAD_COACH_UID', 'coachUid invÃ¡lido');
+    if (!isValidExerciseId(clientId)) throw reject('BAD_CLIENT_ID', 'clientId invÃ¡lido');
+    if (!isValidExerciseId(photoId)) throw reject('BAD_PHOTO_ID', 'photoId invÃ¡lido');
+    var name = hex ? String(hex) : randomHex16();
+    if (!NAME_RE.test('image-' + name)) throw reject('BAD_NAME', 'nombre de objeto invÃ¡lido');
+    return ROOT + '/' + coachUid + '/clients/' + clientId + '/' + photoId + '/image-' + name;
+  }
+
+  function newClientPhotoPath(coachUid, clientId, photoId) {
+    return buildClientPhotoPath(coachUid, clientId, photoId, randomHex16());
+  }
+
+  function parseClientPhotoPath(p) {
+    if (typeof p !== 'string') return null;
+    var parts = p.split('/');
+    if (parts.length !== 6) return null;
+    if (parts[0] !== ROOT || parts[2] !== 'clients') return null;
+    if (!isValidCoachUid(parts[1]) || !isValidExerciseId(parts[3]) || !isValidExerciseId(parts[4])) return null;
+    if (!NAME_RE.test(parts[5])) return null;
+    return { coachUid: parts[1], clientId: parts[3], photoId: parts[4], fileName: parts[5] };
+  }
+
+  function isManagedClientPhotoPathFor(p, coachUid, clientId, photoId) {
+    var parsed = parseClientPhotoPath(p);
+    return !!(parsed && parsed.coachUid === coachUid && parsed.clientId === clientId && parsed.photoId === photoId);
+  }
+
   return {
     ROOT: ROOT, NAME_RE: NAME_RE, COACH_RE: COACH_RE,
     randomHex16: randomHex16, isValidExerciseId: isValidExerciseId, isValidCoachUid: isValidCoachUid,
     buildPath: buildPath, newPath: newPath, parsePath: parsePath, isManagedPathFor: isManagedPathFor,
+    buildClientPhotoPath: buildClientPhotoPath, newClientPhotoPath: newClientPhotoPath,
+    parseClientPhotoPath: parseClientPhotoPath, isManagedClientPhotoPathFor: isManagedClientPhotoPathFor,
   };
 });

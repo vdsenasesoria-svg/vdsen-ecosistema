@@ -283,7 +283,13 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .exercise-sheet-body{padding:0 18px 28px}
 .exercise-sheet-media{margin:0 -18px 16px;background:#111;border-bottom:1px solid var(--border)}
 .exercise-sheet-media img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.exercise-sheet-media img[role="button"]{cursor:zoom-in}
+.exercise-sheet-zoom-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;margin:8px 12px 10px;padding:8px 14px;border:1px solid rgba(198,255,0,.45);border-radius:4px;background:rgba(198,255,0,.08);color:var(--accent);font-size:12px;font-weight:700;cursor:pointer}
 .exercise-sheet-media-note{padding:8px 12px;font-size:10px;color:var(--mt);line-height:1.45;border-top:1px solid var(--border)}
+.exercise-photo-lightbox{position:fixed;inset:0;z-index:10050;display:none;flex-direction:column;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:rgba(0,0,0,.94)}
+.exercise-photo-lightbox.open{display:flex}
+.exercise-lightbox-close{min-width:44px;min-height:44px;border:1px solid var(--border);border-radius:4px;background:#141416;color:var(--tx);font-size:22px;cursor:pointer}
+#exerciseLightboxStage img{max-width:96vw;max-height:82dvh;object-fit:contain;border-radius:4px;border:1px solid var(--border);display:block}
 .exercise-sheet-meta{display:flex;gap:8px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid var(--border)}
 .exercise-sheet-meta span{font-size:10px;font-weight:800;letter-spacing:.8px;color:var(--platinum);text-transform:uppercase}
 .exercise-sheet-section{padding:14px 0;border-bottom:1px solid var(--border)}
@@ -1572,6 +1578,15 @@ html.rc-open{overflow:hidden}
   </section>
 </div>
 
+<!-- AMPLIACIÓN DE FOTOGRAFÍA DEL EJERCICIO -->
+<div class="exercise-photo-lightbox" id="exercisePhotoLightbox" role="dialog" aria-modal="true" aria-labelledby="exerciseLightboxTitle" tabindex="-1" onclick="if(event.target===this)_closeExercisePhotoLightbox()">
+  <div style="width:min(96vw,860px);display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+    <div id="exerciseLightboxTitle" style="font-family:var(--font-display);font-size:20px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#F4F4F0">Fotografía del ejercicio</div>
+    <button type="button" class="exercise-lightbox-close" id="exerciseLightboxClose" onclick="_closeExercisePhotoLightbox()" aria-label="Cerrar imagen ampliada">×</button>
+  </div>
+  <div id="exerciseLightboxStage" style="display:flex;align-items:center;justify-content:center;max-width:96vw;max-height:82dvh"></div>
+</div>
+
 <script src="assets/exercise-visual-catalog.js"></script>
 <script>
 /* T758/T759: VDSEN Autonomous Progression — Variant Identity (browser runtime) */
@@ -1746,6 +1761,8 @@ var EXERCISE_CATALOG_BY_ID = {}; // { exerciseId: metadata canónica } — evita
 var EXERCISE_CATALOG_ENTRIES = []; // entradas Firestore completas; permite filtrar catálogo por sede
 var PRESCRIPTION_EXERCISE_CATALOG_BY_ID = {}; // asociación exacta de instancia prescrita → ficha resuelta
 var AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS = {}; // PID duplicado no se usa como autoridad visual
+var PRESCRIPTION_PHOTO_OVERRIDES = []; // fotografías particulares por ejercicio del plan activo
+var CURRENT_VISUAL_PLAN_ID = null; // id de plan activo disponible antes de _primePrescriptionExerciseCatalog
 var ACTIVE_GYM_ID = '';
 var ACTIVE_GYM_NAME = '';
 var EXERCISE_HISTORY = {}; // { "nombre_lower": {load, reps, rir, unit, updatedAt} } — historial por ejercicio
@@ -1825,6 +1842,68 @@ function _decorateResolvedExerciseCatalog(entry, exerciseName, source, identityL
   return resolved;
 }
 
+function _safeVisualMediaRef(value) {
+  var raw = value && typeof value === 'object' ? (value.url || value.src) : value;
+  if (!raw) return '';
+  var url = String(raw).trim();
+  if (!url || url.length > 2048 || /[\s"'<>`\\]/.test(url)) return '';
+  if (/^https:\/\//i.test(url) || (/^assets\//i.test(url) && url.indexOf('..') === -1) || /^\/[^/]/.test(url)) return url;
+  return '';
+}
+
+function _findPrescriptionPhotoOverride(exercise, di, ei) {
+  if (!exercise || exercise._isSubstituted) return null;
+  var list = typeof PRESCRIPTION_PHOTO_OVERRIDES !== 'undefined' && Array.isArray(PRESCRIPTION_PHOTO_OVERRIDES) ? PRESCRIPTION_PHOTO_OVERRIDES : [];
+  if (!list.length) return null;
+  var activePid = (typeof CURRENT_VISUAL_PLAN_ID !== 'undefined' && CURRENT_VISUAL_PLAN_ID) || (typeof ACTIVE_PLAN_ID !== 'undefined' && ACTIVE_PLAN_ID) || '';
+  var pid = exercise.prescriptionExerciseId ? String(exercise.prescriptionExerciseId).trim() : '';
+  var nameKey = _normalizeExerciseCatalogKey(exercise.exerciseName || exercise.nombre || '');
+  var currentClientUid = (typeof USER !== 'undefined' && USER && USER.uid) ? String(USER.uid) : '';
+  var eligible = list.filter(function(ov) {
+    if (!ov || ov.visualScope !== 'prescription') return false;
+    if (currentClientUid && ov.clientId && String(ov.clientId) !== currentClientUid) return false;
+    if (activePid && ov.planId && String(ov.planId) !== String(activePid)) return false;
+    return !!(_safeVisualMediaRef(ov.imageUrl) || _safeVisualMediaRef(ov.assetRef));
+  });
+  if (pid && (!AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS || !AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS[pid])) {
+    var byPid = eligible.find(function(ov) { return String(ov.prescriptionExerciseId || '').trim() === pid; });
+    if (byPid) return byPid;
+  }
+  if (typeof di === 'number' && typeof ei === 'number') {
+    var byPos = eligible.find(function(ov) {
+      return Number(ov.dayIndex) === di && Number(ov.exerciseIndex) === ei && (!nameKey || !ov.name || _normalizeExerciseCatalogKey(ov.name) === nameKey);
+    });
+    if (byPos) return byPos;
+  }
+  return null;
+}
+
+function _findVariantEquipmentCatalogMatch(exercise) {
+  if (!exercise || !Array.isArray(EXERCISE_CATALOG_ENTRIES) || !EXERCISE_CATALOG_ENTRIES.length) return null;
+  var exerciseName = exercise.exerciseName || exercise.nombre || '';
+  var key = _normalizeExerciseCatalogKey(exerciseName);
+  var reqEquip = _normalizeExerciseCatalogKey(exercise.equipment || exercise.equipo || '');
+  var reqVar = _normalizeExerciseCatalogKey(exercise.variant || exercise.variante || '');
+  if (!key || (!reqEquip && !reqVar)) return null;
+
+  var exact = EXERCISE_CATALOG_ENTRIES.filter(function(entry) {
+    if (!entry || !_catalogEntryMatchesGym(entry)) return false;
+    var names = [entry.name, entry.exerciseName].concat(Array.isArray(entry.aliases) ? entry.aliases : []);
+    if (!names.some(function(n){ return _normalizeExerciseCatalogKey(n) === key; })) return false;
+    var ee = _normalizeExerciseCatalogKey(entry.equipment);
+    var ev = _normalizeExerciseCatalogKey(entry.variant);
+    if (reqEquip && ee !== reqEquip) return false;
+    if (reqVar && ev !== reqVar) return false;
+    return true;
+  });
+  if (!exact.length) return null;
+  var siteExact = exact.filter(_catalogEntryHasGymScope);
+  if (siteExact.length === 1) return _decorateResolvedExerciseCatalog(siteExact[0], exerciseName, 'firestore_variant_equipment', 'variant_equipment');
+  if (siteExact.length > 1) return null;
+  if (exact.length === 1) return _decorateResolvedExerciseCatalog(exact[0], exerciseName, 'firestore_variant_equipment', 'variant_equipment');
+  return null;
+}
+
 function _findExactCatalogByName(exerciseName) {
   var key = _normalizeExerciseCatalogKey(exerciseName);
   if (!key) return null;
@@ -1844,7 +1923,20 @@ function _findExactCatalogByName(exerciseName) {
     if (Array.isArray(entry.variants)) names = names.concat(entry.variants.map(function(v){ return v && v.name; }));
     return names.some(function(name){ return _normalizeExerciseCatalogKey(name) === key; });
   });
-  if (siteMatches.length === 1) return _decorateResolvedExerciseCatalog(siteMatches[0], exerciseName, 'site_catalog', 'legacy_exact');
+  if (siteMatches.length === 1) {
+    var siteRes = _decorateResolvedExerciseCatalog(siteMatches[0], exerciseName, 'site_catalog', 'legacy_exact');
+    if (siteRes && (siteRes.imageStatus === 'pending_license' || !_safeVisualMediaRef(siteRes.imageUrl))) {
+      var coachFallback = firestoreExact.filter(function(entry) {
+        return !_catalogEntryHasGymScope(entry) && !!_safeVisualMediaRef(entry.imageUrl);
+      });
+      if (coachFallback.length === 1) {
+        siteRes.imageUrl = coachFallback[0].imageUrl;
+        if (coachFallback[0].assetRef) siteRes.assetRef = coachFallback[0].assetRef;
+        siteRes.imageStatus = 'verified_coach';
+      }
+    }
+    return siteRes;
+  }
   if (siteMatches.length > 1) return null;
 
   var firestoreGenericMatches = firestoreExact.filter(function(entry) { return !_catalogEntryHasGymScope(entry); });
@@ -1861,17 +1953,24 @@ function _findExactCatalogByName(exerciseName) {
   return built ? _decorateResolvedExerciseCatalog(built, exerciseName, 'builtin', 'legacy_exact') : null;
 }
 
-// POSITION != IDENTITY. La ficha visual resuelve instancia exacta, después
-// exerciseId canónico y solo al final nombre/alias exacto para planes legacy.
-function _resolveExerciseVisualCatalog(exercise) {
+// POSITION != IDENTITY. Orden visual en Cliente:
+// 1. Fotografía específica del ejercicio prescrito (override).
+// 2. Fotografía del catálogo correspondiente a la variante y equipamiento.
+// 3. Referencia visual existente (exerciseId, sede, sitio, coach, builtin).
+// 4. Placeholder oficial si no hay fotografía disponible.
+function _resolveExerciseVisualCatalog(exercise, di, ei) {
   if (!exercise) return null;
   var pid = exercise.prescriptionExerciseId ? String(exercise.prescriptionExerciseId) : '';
   var exerciseId = exercise.exerciseId ? String(exercise.exerciseId) : '';
   var exerciseName = exercise.exerciseName || exercise.nombre || '';
-  if (pid && !AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS[pid] && PRESCRIPTION_EXERCISE_CATALOG_BY_ID[pid]) return PRESCRIPTION_EXERCISE_CATALOG_BY_ID[pid];
+  var hasOverrides = typeof PRESCRIPTION_PHOTO_OVERRIDES !== 'undefined' && Array.isArray(PRESCRIPTION_PHOTO_OVERRIDES) && PRESCRIPTION_PHOTO_OVERRIDES.length > 0;
+  var ov = hasOverrides ? _findPrescriptionPhotoOverride(exercise, di, ei) : null;
+  if (!ov && pid && !AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS[pid] && PRESCRIPTION_EXERCISE_CATALOG_BY_ID[pid]) return PRESCRIPTION_EXERCISE_CATALOG_BY_ID[pid];
 
-  var resolved = null;
-  if (exerciseId) {
+  // Prioridad 2: catálogo por variante y equipamiento
+  var resolved = _findVariantEquipmentCatalogMatch(exercise);
+  // Prioridad 3: referencia visual existente (exerciseId o coincidencia exacta por sede/sitio/coach/builtin)
+  if (!resolved && exerciseId) {
     var firestoreById = EXERCISE_CATALOG_BY_ID[exerciseId];
     if (firestoreById && _catalogEntryMatchesGym(firestoreById)) {
       resolved = _decorateResolvedExerciseCatalog(firestoreById, exerciseName, 'firestore', 'exerciseId');
@@ -1881,6 +1980,30 @@ function _resolveExerciseVisualCatalog(exercise) {
     }
   }
   if (!resolved) resolved = _findExactCatalogByName(exerciseName);
+
+  // Prioridad 1: fotografía específica del ejercicio prescrito sobrepone solo los medios visuales sin alterar la guía técnica
+  if (ov) {
+    var ovImg = _safeVisualMediaRef(ov.imageUrl);
+    var ovAsset = _safeVisualMediaRef(ov.assetRef);
+    if (ovImg || ovAsset) {
+      var ovCopy = resolved ? Object.assign({}, resolved) : {
+        exerciseName: exerciseName || ov.name || 'Ejercicio',
+        name: exerciseName || ov.name || 'Ejercicio',
+        gym: ov.gym || (typeof ACTIVE_GYM_NAME !== 'undefined' ? ACTIVE_GYM_NAME : '') || '',
+        equipment: ov.equipment || exercise.equipment || '',
+        _catalogSource: 'prescription_override',
+        _identityLevel: pid ? 'prescriptionExerciseId' : 'legacy_exact',
+      };
+      if (ovImg) ovCopy.imageUrl = ovImg;
+      if (ovAsset) ovCopy.assetRef = ovAsset;
+      if (ov.equipment && !ovCopy.equipment) ovCopy.equipment = ov.equipment;
+      if (ov.gym && !ovCopy.gym) ovCopy.gym = ov.gym;
+      ovCopy.imageStatus = 'verified_coach';
+      ovCopy._photoScope = 'prescription';
+      resolved = ovCopy;
+    }
+  }
+
   if (resolved && pid && !AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS[pid]) {
     resolved = Object.assign({}, resolved, { _identityLevel: 'prescriptionExerciseId', _resolvedPrescriptionExerciseId: pid });
     PRESCRIPTION_EXERCISE_CATALOG_BY_ID[pid] = resolved;
@@ -1902,8 +2025,8 @@ function _primePrescriptionExerciseCatalog() {
   Object.keys(pidCounts).forEach(function(pid) {
     if (pidCounts[pid] > 1) AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS[pid] = true;
   });
-  sessions.forEach(function(session) {
-    (session.exercises || []).forEach(function(exercise) { _resolveExerciseVisualCatalog(exercise); });
+  sessions.forEach(function(session, di) {
+    (session.exercises || []).forEach(function(exercise, ei) { _resolveExerciseVisualCatalog(exercise, di, ei); });
   });
 }
 
@@ -2844,6 +2967,8 @@ async function doLogout() {
   EXERCISE_UNITS = {}; EXERCISE_HISTORY = {};
   EXERCISE_CATALOG = {}; EXERCISE_CATALOG_BY_ID = {}; EXERCISE_CATALOG_ENTRIES = [];
   PRESCRIPTION_EXERCISE_CATALOG_BY_ID = {}; AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS = {};
+  PRESCRIPTION_PHOTO_OVERRIDES = []; CURRENT_VISUAL_PLAN_ID = null;
+  if (typeof _closeExercisePhotoLightbox === 'function') { try { _closeExercisePhotoLightbox(); } catch(e){} }
   ACTIVE_GYM_ID = ''; ACTIVE_GYM_NAME = '';
   CLIENT_ADVANCED = null;
   REAL_WEEK = 1; CURRENT_WEEK = 1;
@@ -3257,6 +3382,8 @@ async function loadPlan(user) {
           // Identidad estable de la instancia prescrita — requerida por el Progression Engine
           prescriptionExerciseId: e.prescriptionExerciseId || undefined,
           exerciseId: e.exerciseId || undefined,
+          equipment: e.equipment || e.equipo || undefined,
+          variant: e.variant || e.variante || undefined,
           // Guía canónica + override individual. Todo opcional y null-safe.
           exerciseInstructions: e.exerciseInstructions || e.instructions || ((e.setupInstructions || e.executionInstructions || e.romInstructions || e.technicalCues || e.commonErrors) ? {
             setup: e.setupInstructions || null,
@@ -3376,12 +3503,13 @@ async function loadPlan(user) {
     const _pfExercises = clientData.coachId
       ? FB.getDocs(FB.query(FB.collection(FB.db, 'exercises'), FB.where('coachId', '==', clientData.coachId))).catch(function(){ return null; })
       : Promise.resolve(null);
+    const _pfClientPhotos = FB.getDocs(FB.collection(FB.db, 'clients', user.uid, 'exercise_photos')).catch(function(){ return null; });
     const _pfFicha = FB.getDoc(FB.doc(FB.db, 'fichas_onboarding', user.uid)).catch(function(){ return null; });
     const _pfMeso = activePlanId
       ? FB.getDoc(FB.doc(FB.db, 'logs', user.uid, 'mesos', activePlanId)).catch(function(){ return null; })
       : Promise.resolve(null);
     const _pfRoot = FB.getDoc(FB.doc(FB.db, 'logs', user.uid)).catch(function(){ return null; });
-    const [_exSnapPF, _fichaSnapPF, _mesoSnapPF, _rootSnapPF] = await Promise.all([_pfExercises, _pfFicha, _pfMeso, _pfRoot]);
+    const [_exSnapPF, _clientPhotosSnapPF, _fichaSnapPF, _mesoSnapPF, _rootSnapPF] = await Promise.all([_pfExercises, _pfClientPhotos, _pfFicha, _pfMeso, _pfRoot]);
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
     _captureLifecycleState(user.uid, activePlanId, planData, clientData, _mesoSnapPF);
 
@@ -3395,9 +3523,11 @@ async function loadPlan(user) {
       EXERCISE_CATALOG = {};
       EXERCISE_CATALOG_BY_ID = {};
       EXERCISE_CATALOG_ENTRIES = [];
+      PRESCRIPTION_PHOTO_OVERRIDES = [];
       if (clientData.coachId && _exSnapPF) {
         _exSnapPF.forEach(function(d) {
           var ex = d.data();
+          if (ex && ex.visualScope === 'prescription') return;
           var _catalogEntry = {
             exerciseId: ex.exerciseId || d.id,
             name: ex.name || ex.exerciseName || '',
@@ -3406,6 +3536,7 @@ async function loadPlan(user) {
             gym: ex.gym || ex.site || ex.sede || null,
             gymId: ex.gymId || null,
             equipment: ex.equipment || '',
+            variant: ex.variant || '',
             imageUrl: ex.imageUrl || null,
             assetRef: ex.assetRef || ex.imageAssetRef || null,
             imageStatus: ex.imageStatus || null,
@@ -3438,7 +3569,30 @@ async function loadPlan(user) {
           });
         });
       }
+      if (_clientPhotosSnapPF) {
+        _clientPhotosSnapPF.forEach(function(d) {
+          var ov = d.data();
+          if (!ov) return;
+          if (ov.clientId && String(ov.clientId) !== String(user.uid)) return;
+          PRESCRIPTION_PHOTO_OVERRIDES.push({
+            id: d.id,
+            visualScope: 'prescription',
+            planId: ov.planId || '',
+            clientId: ov.clientId || user.uid,
+            prescriptionExerciseId: ov.prescriptionExerciseId || '',
+            dayIndex: ov.dayIndex,
+            exerciseIndex: ov.exerciseIndex,
+            name: ov.name || ov.exerciseName || '',
+            gym: ov.gym || ov.site || ov.sede || null,
+            equipment: ov.equipment || '',
+            variant: ov.variant || '',
+            imageUrl: ov.imageUrl || null,
+            assetRef: ov.assetRef || ov.imageAssetRef || null,
+          });
+        });
+      }
     } catch(catErr) { console.warn('catálogo no disponible:', catErr.message); }
+    CURRENT_VISUAL_PLAN_ID = activePlanId || null;
     _primePrescriptionExerciseCatalog();
 
     // Cargar logs (no-fatal)
@@ -6518,6 +6672,7 @@ function _buildExerciseMediaHtml(ej) {
 
 var _exerciseSheetPreviousFocus = null;
 var _exerciseSheetPreviousBodyOverflow = '';
+var _exerciseLightboxPreviousFocus = null;
 var EXERCISE_SHEET_PLACEHOLDER = 'assets/exercises/pending-license.svg';
 
 function _exerciseSheetSection(label, value) {
@@ -6530,7 +6685,16 @@ function _fallbackExerciseSheetImage(img) {
   img.onerror = null;
   img.src = EXERCISE_SHEET_PLACEHOLDER;
   img.alt = 'Imagen del ejercicio pendiente de licencia';
+  img.onclick = null;
+  if (typeof img.removeAttribute === 'function') {
+    img.removeAttribute('role');
+    img.removeAttribute('tabindex');
+  }
   if (img.nextElementSibling && img.nextElementSibling.style) img.nextElementSibling.style.display = 'block';
+  if (img.parentNode && typeof img.parentNode.querySelector === 'function') {
+    var zb = img.parentNode.querySelector('.exercise-sheet-zoom-btn');
+    if (zb && zb.style) zb.style.display = 'none';
+  }
 }
 
 function _buildExerciseSheetMediaHtml(catData) {
@@ -6539,9 +6703,46 @@ function _buildExerciseSheetMediaHtml(catData) {
   var assetRef = _safeClientMediaUrl(catData && catData.assetRef);
   var src = imageUrl || assetRef || EXERCISE_SHEET_PLACEHOLDER;
   var isPlaceholder = status === 'pending_license' || src === EXERCISE_SHEET_PLACEHOLDER;
-  return '<div class="exercise-sheet-media"><img src="'+src+'" loading="lazy" onerror="_fallbackExerciseSheetImage(this)" alt="'+
+  var interactiveAttr = isPlaceholder ? '' : ' role="button" tabindex="0" onclick="_openExercisePhotoLightbox(this)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();_openExercisePhotoLightbox(this);}" aria-label="Ampliar fotografía del ejercicio"';
+  var zoomBtnHtml = isPlaceholder ? '' : '<button type="button" class="exercise-sheet-zoom-btn" onclick="_openExercisePhotoLightbox(this)">Ampliar fotografía</button>';
+  return '<div class="exercise-sheet-media"><img src="'+src+'" loading="lazy" onerror="_fallbackExerciseSheetImage(this)"'+interactiveAttr+' alt="'+
     (isPlaceholder ? 'Imagen del ejercicio pendiente de licencia' : 'Demostración técnica del ejercicio')+'">'+
-    '<div class="exercise-sheet-media-note" style="display:'+(isPlaceholder?'block':'none')+'">Imagen pendiente: VDSEN solo publicará material con licencia y procedencia verificadas.</div></div>';
+    '<div class="exercise-sheet-media-note" style="display:'+(isPlaceholder?'block':'none')+'">Imagen pendiente: VDSEN solo publicará material con licencia y procedencia verificadas.</div>'+zoomBtnHtml+'</div>';
+}
+
+function _openExercisePhotoLightbox(sourceEl) {
+  var lb = document.getElementById('exercisePhotoLightbox');
+  var stage = document.getElementById('exerciseLightboxStage');
+  var titleEl = document.getElementById('exerciseLightboxTitle');
+  if (!lb || !stage) return;
+  var imgEl = (sourceEl && sourceEl.tagName === 'IMG') ? sourceEl : (sourceEl && sourceEl.parentNode && sourceEl.parentNode.querySelector ? sourceEl.parentNode.querySelector('img') : null);
+  var rawSrc = (typeof sourceEl === 'string') ? sourceEl : (imgEl && (imgEl.getAttribute('src') || imgEl.src));
+  var safeSrc = typeof _safeVisualMediaRef === 'function' ? _safeVisualMediaRef(rawSrc) : _safeClientMediaUrl(rawSrc);
+  if (!safeSrc || safeSrc === EXERCISE_SHEET_PLACEHOLDER || /pending-license\.svg/i.test(safeSrc)) return;
+
+  _exerciseLightboxPreviousFocus = document.activeElement;
+  while (stage.firstChild) stage.removeChild(stage.firstChild);
+  var big = document.createElement('img');
+  big.id = 'exercisePhotoLightboxImg';
+  big.alt = (imgEl && imgEl.alt) || 'Fotografía ampliada del ejercicio';
+  big.src = safeSrc;
+  stage.appendChild(big);
+  var shTitle = document.getElementById('exerciseSheetTitle');
+  if (titleEl) titleEl.textContent = (shTitle && shTitle.textContent) || 'Fotografía del ejercicio';
+  lb.classList.add('open');
+  setTimeout(function(){ var close = document.getElementById('exerciseLightboxClose'); if (close && typeof close.focus === 'function') close.focus(); }, 0);
+}
+
+function _closeExercisePhotoLightbox() {
+  var lb = document.getElementById('exercisePhotoLightbox');
+  var stage = document.getElementById('exerciseLightboxStage');
+  if (!lb || !lb.classList || !lb.classList.contains('open')) return;
+  lb.classList.remove('open');
+  if (stage) { while (stage.firstChild) stage.removeChild(stage.firstChild); }
+  if (_exerciseLightboxPreviousFocus && typeof _exerciseLightboxPreviousFocus.focus === 'function') {
+    _exerciseLightboxPreviousFocus.focus();
+  }
+  _exerciseLightboxPreviousFocus = null;
 }
 
 function _buildExerciseVisualSheetHtml(exercise, catData) {
@@ -6581,12 +6782,15 @@ function _getPlanExerciseAt(di, ei) {
   if (!substitution || !substitution.nombre) return exercise;
   var displayed = Object.assign({}, exercise, {
     nombre: substitution.nombre,
-    exerciseName: substitution.nombre
+    exerciseName: substitution.nombre,
+    _isSubstituted: true
   });
   // La sustitución de sesión solo registra un nombre legacy. Nunca hereda las
   // identidades del ejercicio original para resolver una ficha distinta.
   delete displayed.prescriptionExerciseId;
   delete displayed.exerciseId;
+  delete displayed.equipment;
+  delete displayed.variant;
   return displayed;
 }
 
@@ -6597,7 +6801,7 @@ function openExerciseVisualSheet(di, ei) {
   var body = document.getElementById('exerciseSheetBody');
   var dialog = document.getElementById('exerciseSheetDialog');
   if (!exercise || !overlay || !title || !body || !dialog) return;
-  var catData = _resolveExerciseVisualCatalog(exercise);
+  var catData = _resolveExerciseVisualCatalog(exercise, di, ei);
   _exerciseSheetPreviousFocus = document.activeElement;
   _exerciseSheetPreviousBodyOverflow = document.body.style.overflow || '';
   title.textContent = exercise.exerciseName || exercise.nombre || 'Ejercicio';
@@ -6608,6 +6812,7 @@ function openExerciseVisualSheet(di, ei) {
 }
 
 function closeExerciseVisualSheet() {
+  if (typeof _closeExercisePhotoLightbox === 'function') _closeExercisePhotoLightbox();
   var overlay = document.getElementById('exerciseSheetOverlay');
   if (!overlay || !overlay.classList.contains('open')) return;
   var title = document.getElementById('exerciseSheetTitle');
@@ -6622,6 +6827,14 @@ function closeExerciseVisualSheet() {
 }
 
 function _handleExerciseSheetKeydown(event) {
+  var lb = document.getElementById('exercisePhotoLightbox');
+  if (lb && lb.classList && lb.classList.contains('open')) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (typeof _closeExercisePhotoLightbox === 'function') _closeExercisePhotoLightbox();
+    }
+    return;
+  }
   var overlay = document.getElementById('exerciseSheetOverlay');
   if (!overlay || !overlay.classList.contains('open')) return;
   if (event.key === 'Escape') {
@@ -6654,6 +6867,8 @@ if (typeof window !== 'undefined') {
   window.openExerciseVisualSheet = openExerciseVisualSheet;
   window.closeExerciseVisualSheet = closeExerciseVisualSheet;
   window._fallbackExerciseSheetImage = _fallbackExerciseSheetImage;
+  window._openExercisePhotoLightbox = _openExercisePhotoLightbox;
+  window._closeExercisePhotoLightbox = _closeExercisePhotoLightbox;
 }
 
 function _buildTechniqueAndInstructionsHtml(ej, catData, di, ei) {

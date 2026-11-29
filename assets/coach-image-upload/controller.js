@@ -73,6 +73,8 @@
    */
   function createController(deps) {
     var busy = false;
+    var isManagedPath = typeof deps.isManagedPath === 'function' ? deps.isManagedPath : P.isManagedPathFor;
+    var buildNewPath = typeof deps.newPath === 'function' ? deps.newPath : P.newPath;
 
     function guard(token) {
       if (deps.isCurrent && !deps.isCurrent(token)) {
@@ -166,9 +168,9 @@
 
         try { guard(token); } catch (e) { return failed(CODES.STALE, MESSAGES.STALE); }
 
-        var oldPath = P.isManagedPathFor(currentPath, coachUid, exerciseId) ? currentPath : '';
+        var oldPath = isManagedPath(currentPath, coachUid, exerciseId) ? currentPath : '';
         var newPath;
-        try { newPath = P.newPath(coachUid, exerciseId); }
+        try { newPath = buildNewPath(coachUid, exerciseId); }
         catch (e) { return failed(CODES.UPLOAD_FAILED, e && e.code === 'NO_CRYPTO' ? 'No hay generador seguro disponible.' : MESSAGES.UPLOAD_FAILED); }
         if (oldPath && newPath === oldPath) return failed(CODES.UPLOAD_FAILED, MESSAGES.UPLOAD_FAILED);
 
@@ -243,7 +245,7 @@
         var token = input.token;
         try { guard(token); } catch (e) { return failed(CODES.STALE, MESSAGES.STALE); }
 
-        var managed = P.isManagedPathFor(input.currentPath, input.coachUid, input.exerciseId) ? input.currentPath : '';
+        var managed = isManagedPath(input.currentPath, input.coachUid, input.exerciseId) ? input.currentPath : '';
         var patch = Object.assign({}, input.metadata || {});
         patch[FIELD_URL] = ''; patch[FIELD_REF] = '';
         try { guard(token); await deps.publish(input.exerciseId, patch); }
