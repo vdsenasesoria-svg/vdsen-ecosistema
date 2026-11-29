@@ -321,6 +321,7 @@ async function diagnose() {
   // Strict GET-only accreditation of the legacy armed deployment retirement.
   const legacyCheck = await verifyLegacyDeploymentRetirement(s, token);
   const driftEvidence = await collectDriftAndProjectEvidence(s, token);
+  const reviewedRollback = await require('./rollback-readiness.cjs').verifyReviewedRollback(s, token);
 
   const lines = ['## App lane read diagnostics', '', '| read | status | ms | detail |', '|---|---|---|---|'];
   for (const r of results) lines.push('| ' + r.label + ' | ' + r.status + ' | ' + r.ms + ' | ' + String(r.detail).replace(/\|/g, '/') + ' |');
@@ -337,11 +338,12 @@ async function diagnose() {
     '| verdict | **' + legacyCheck.verdict + '** |'
   );
   lines.push('', '### Drift & project git metadata (read-only)', '', '```json', JSON.stringify(driftEvidence, null, 2), '```');
+  lines.push('', '### Reviewed SAFE_OFF rollback readiness (GET-only)', '', '```json', JSON.stringify(reviewedRollback, null, 2), '```');
   lines.push('', 'No token, variable value or response body is printed. Candidate: ' + (process.env.APP_RUNTIME_SHA || '(none)'));
   const summary = lines.join('\n');
 
   fs.mkdirSync('release-output', { recursive: true });
-  fs.writeFileSync('release-output/app-diagnostics.json', JSON.stringify({ sdk_version: sdkVersion, results, shape, legacy_deployment_check: legacyCheck, drift_evidence: driftEvidence }, null, 2) + '\n');
+  fs.writeFileSync('release-output/app-diagnostics.json', JSON.stringify({ sdk_version: sdkVersion, results, shape, legacy_deployment_check: legacyCheck, drift_evidence: driftEvidence, reviewed_rollback_check: reviewedRollback }, null, 2) + '\n');
   try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n'); } catch (e) {}
   console.log(summary);
 }

@@ -1,0 +1,11 @@
+# Coach 3.0 — Fase B2: rollback antes de otra ventana
+
+El diagnóstico protegido [46324565304](https://github.com/vdsenasesoria-svg/vdsen-ecosistema/actions/runs/46324565304), ejecutado desde `5f45ce3485711690ddeee57551000ff26feeb6cd`, identifica la lectura fallida: GET del deployment de rollback `dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8` devuelve 404. Con el mismo workflow, proyecto, OFF baseline y alias devuelven 200. Esto acredita una referencia de recuperación actualmente no recuperable en ese ámbito; no acredita que el recurso se haya eliminado.
+
+La preparación selecciona el SAFE_OFF ya fijado en `scripts/release/app-live.cjs`: `dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT`, runtime `af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f`, release oficial `44662166798`, digest de artefacto `sha256:05e67f626c98e128963d55485dff86d11279072a8215ca2cdb3702b87c404b82`. No se inventa un deployment ni se modifica el runtime servido, el paquete de reglas, la aplicación o las cohortes.
+
+Antes de cualquier STOP, el diagnóstico protegido debe acreditar `reviewed_rollback_check.status=PASS`: GET de metadata viva; ID, proyecto, equipo, SHA, READY y target production exactos; evidencia oficial autenticada del build OFF con su digest fijado; Numeric Guard de proyecto DISARMED y fresco. La credencial de Actions sigue limitada a contents/actions read y se utiliza para leer los artefactos oficiales, sin permisos de escritura. El diagnóstico conserva únicamente identificadores y pruebas derivadas; no publica credenciales, cuerpos de respuesta ni valores de variables.
+
+El informe nuevo no es un `rollback.json`, no autoriza mutaciones y no sustituye el preflight y los artefactos propios del workflow de release. La comparación del alias actual con el OFF baseline puede seguir bloqueando el preflight APP-ONLY mientras sirve la flota; ese estado esperado no se cuenta como PASS. La preparación del rollback es una comprobación independiente, previa a suspender cohortes.
+
+La autorización del propietario de Fase B2 incluye esta corrección compatible y el diagnóstico protegido, manteniendo Numeric Apply global OFF, `main` intacto y las tres cohortes operativas durante la preparación. Sólo después de comprobar el rollback y las demás precondiciones procede una nueva ventana controlada.
