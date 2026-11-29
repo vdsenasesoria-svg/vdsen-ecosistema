@@ -181,15 +181,12 @@ async function probe(label, url, token) {
         }
       } catch (e) { shape = 'body-not-json'; }
     } else {
-      // Read a bounded slice of the error to identify the parameter problem, then redact.
-      try {
-        const t = (await r.text()).slice(0, 400);
-        shape = 'error=' + t.replace(/[A-Za-z0-9_-]{20,}/g, '<redacted>').replace(/\s+/g, ' ').slice(0, 200);
-      } catch (e) { shape = 'error-unreadable'; }
+      // HTTP status and the static operation label identify the failed read without consuming its body.
+      shape = 'error-body-withheld';
     }
     return { label, status: r.status, ok: r.ok, ms: Date.now() - started, detail: shape };
   } catch (e) {
-    return { label, status: 'NETWORK', ok: false, ms: Date.now() - started, detail: e.message.slice(0, 120) };
+    return { label, status: 'NETWORK', ok: false, ms: Date.now() - started, detail: 'transport-error' };
   }
 }
 
@@ -392,6 +389,7 @@ if (require.main === module) {
   diagnose().catch((e) => { console.error('DIAGNOSE FAILED: ' + e.message); process.exitCode = 1; });
 }
 module.exports = {
+  probe,
   diagnose,
   probe,
   state,
