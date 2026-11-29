@@ -18,8 +18,8 @@ const PS_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'coach-image-upload', '
 const COACH_A = 'coachA000000000000000001';
 const EX_A = 'exA';
 
-test('production keeps the image-upload surface disabled while Storage Rules are deny-all', () => {
-  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = false;/);
+test('reviewed candidate enables the image-upload surface and preserves its module guards', () => {
+  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = true;/);
   assert.match(COACH, /if \(COACH_IMAGE_UPLOAD_ENABLED && window\.VDSEN_COACH_IMAGE_MOUNT/);
 });
 

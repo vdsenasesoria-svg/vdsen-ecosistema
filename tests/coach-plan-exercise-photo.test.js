@@ -671,7 +671,7 @@ test('VM: vdsen-cliente.html enforces 4-tier visual priority, substitution isola
 });
 
 test('vdsen-coach.html preserves gate, visual-only scope, lifecycle cleanup, Escape ordering, and PR #259 menu contracts', () => {
-  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = false;/, 'Production gate remains false until storage.rules release');
+  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = true;/, 'Reviewed candidate enables uploads after the Storage rules publication; release still requires Firestore rules and cross-service IAM');
   assert.equal(/window\.__vdsen[A-Za-z]*\s*=/.test(COACH), false, 'DEBUG-01: no window.__vdsen* global');
 
   const openFn = extractFn(COACH, 'async function _openPlanExercisePhoto(dayIdx, exIdx)');
