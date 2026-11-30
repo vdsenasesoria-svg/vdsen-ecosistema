@@ -10,6 +10,11 @@ on:
         description: Release reason
         required: false
         type: string
+      inspect_only:
+        description: Read-only permission, index and Rules readiness; never publishes or suspends cohorts
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -17,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gates:
-    if: github.ref == 'refs/heads/codex/client-app-next'
+    if: github.ref == 'refs/heads/codex/client-app-next' && inputs.inspect_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -68,9 +73,55 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  release:
-    needs: gates
+  readiness:
     if: github.ref == 'refs/heads/codex/client-app-next'
+    environment: Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      RUNTIME_SHA: ${{ inputs.runtime_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - id: readiness_google
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          token_format: access_token
+          create_credentials_file: false
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/firebase.readonly
+      - name: Verify effective release permissions, READY index and compatible captured Rules (read-only)
+        run: node scripts/release/rules-readiness.cjs
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.readiness_google.outputs.access_token }}
+      - name: Rules readiness evidence (not a mutation authorization)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rules-readiness-${{ github.run_id }}
+          path: release-output/rules-readiness.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  release:
+    needs: [gates, readiness]
+    if: github.ref == 'refs/heads/codex/client-app-next' && inputs.inspect_only != true
     environment: Production
     runs-on: ubuntu-latest
     timeout-minutes: 15

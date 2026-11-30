@@ -214,10 +214,13 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assertAppReleaseCoherence(STATE);
   assertPublishedRulesCoherence(STATE);
 
-  assert.equal(STATE.rollback_deployment, 'dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8');
-  assert.equal(STATE.rollback_runtime_sha, '3fc264e23d67a8ecb1611a6c8af04ad739f422da');
-  assert.equal(STATE.app_release.safe_recovery_deployment, 'dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8');
-  assert.equal(STATE.app_release.safe_recovery_runtime_sha, '3fc264e23d67a8ecb1611a6c8af04ad739f422da');
+  // Fase B2 changes the reviewed recovery destination, never the already recorded release event.
+  assert.equal(STATE.rollback_deployment, NEW_DEPLOYMENT);
+  assert.equal(STATE.rollback_runtime_sha, NEW_SHA);
+  assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
+  assert.equal(STATE.app_release.safe_recovery_runtime_sha, NEW_SHA);
+  assert.ok(STATE.observation_source.includes('Historical rollback provenance remains dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8'));
+  assert.ok(STATE.observation_source.includes('3fc264e23d67a8ecb1611a6c8af04ad739f422da, run 43132135716'));
   assert.equal(STATE.numeric_apply_enabled, false);
   assert.ok(
     (STATE.production_deployment === NEW_DEPLOYMENT && STATE.app_release.previous_deployment === PREV_DEPLOYMENT) ||

@@ -417,7 +417,8 @@ test('release apply path is rules_only: pinned immutable provenance, no deploy/p
   // Rollback order and pinned identities.
   const rec = src.slice(src.indexOf('async function recover'), src.indexOf('async function apply()'));
   assert.ok(rec.indexOf('restoreRules(') < rec.indexOf('switchApp('));
-  assert.equal(state.rollback_deployment, 'dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8'); assert.equal(state.rollback_runtime_sha, '3fc264e23d67a8ecb1611a6c8af04ad739f422da');
+  // Fase B2 selects the existing, independently pinned SAFE_OFF anchor after the old reviewed GET returned 404.
+  assert.equal(state.rollback_deployment, 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT'); assert.equal(state.rollback_runtime_sha, 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f');
   assert.match(state.runtime_sha, /^[0-9a-f]{40}$/);
   assert.notEqual(state.runtime_sha, state.rollback_runtime_sha);
   assert.equal(state.rules_transition.rollback_order, 'rules_then_app');
