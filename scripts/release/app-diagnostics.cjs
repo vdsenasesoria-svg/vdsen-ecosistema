@@ -181,15 +181,12 @@ async function probe(label, url, token) {
         }
       } catch (e) { shape = 'body-not-json'; }
     } else {
-      // Read a bounded slice of the error to identify the parameter problem, then redact.
-      try {
-        const t = (await r.text()).slice(0, 400);
-        shape = 'error=' + t.replace(/[A-Za-z0-9_-]{20,}/g, '<redacted>').replace(/\s+/g, ' ').slice(0, 200);
-      } catch (e) { shape = 'error-unreadable'; }
+      // HTTP status and the static operation label identify the failed read without consuming its body.
+      shape = 'error-body-withheld';
     }
     return { label, status: r.status, ok: r.ok, ms: Date.now() - started, detail: shape };
   } catch (e) {
-    return { label, status: 'NETWORK', ok: false, ms: Date.now() - started, detail: e.message.slice(0, 120) };
+    return { label, status: 'NETWORK', ok: false, ms: Date.now() - started, detail: 'transport-error' };
   }
 }
 
@@ -307,6 +304,7 @@ async function diagnose() {
     ['project domains (v9)', base + '/v9/projects/' + project + '/domains' + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['project (v9)', base + '/v9/projects/' + project + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['get deployment (v13)', base + '/v13/deployments/' + encodeURIComponent(s.production_deployment) + '?teamId=' + encodeURIComponent(s.vercel_team)],
+    ['get reviewed rollback deployment (v13)', base + '/v13/deployments/' + encodeURIComponent(s.rollback_deployment) + '?teamId=' + encodeURIComponent(s.vercel_team)],
     ['alias by hostname (v4)', base + '/v4/aliases/' + encodeURIComponent(new URL(s.production_origin).hostname) + '?teamId=' + encodeURIComponent(s.vercel_team)],
   ];
 
@@ -320,6 +318,7 @@ async function diagnose() {
   // Strict GET-only accreditation of the legacy armed deployment retirement.
   const legacyCheck = await verifyLegacyDeploymentRetirement(s, token);
   const driftEvidence = await collectDriftAndProjectEvidence(s, token);
+  const reviewedRollback = await require('./rollback-readiness.cjs').verifyReviewedRollback(s, token);
 
   const lines = ['## App lane read diagnostics', '', '| read | status | ms | detail |', '|---|---|---|---|'];
   for (const r of results) lines.push('| ' + r.label + ' | ' + r.status + ' | ' + r.ms + ' | ' + String(r.detail).replace(/\|/g, '/') + ' |');
@@ -336,11 +335,12 @@ async function diagnose() {
     '| verdict | **' + legacyCheck.verdict + '** |'
   );
   lines.push('', '### Drift & project git metadata (read-only)', '', '```json', JSON.stringify(driftEvidence, null, 2), '```');
+  lines.push('', '### Reviewed SAFE_OFF rollback readiness (GET-only)', '', '```json', JSON.stringify(reviewedRollback, null, 2), '```');
   lines.push('', 'No token, variable value or response body is printed. Candidate: ' + (process.env.APP_RUNTIME_SHA || '(none)'));
   const summary = lines.join('\n');
 
   fs.mkdirSync('release-output', { recursive: true });
-  fs.writeFileSync('release-output/app-diagnostics.json', JSON.stringify({ sdk_version: sdkVersion, results, shape, legacy_deployment_check: legacyCheck, drift_evidence: driftEvidence }, null, 2) + '\n');
+  fs.writeFileSync('release-output/app-diagnostics.json', JSON.stringify({ sdk_version: sdkVersion, results, shape, legacy_deployment_check: legacyCheck, drift_evidence: driftEvidence, reviewed_rollback_check: reviewedRollback }, null, 2) + '\n');
   try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n'); } catch (e) {}
   console.log(summary);
 }
@@ -389,6 +389,7 @@ if (require.main === module) {
   diagnose().catch((e) => { console.error('DIAGNOSE FAILED: ' + e.message); process.exitCode = 1; });
 }
 module.exports = {
+  probe,
   diagnose,
   probe,
   state,

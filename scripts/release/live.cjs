@@ -23,17 +23,17 @@ function testGates() {
     assert.deepEqual(r.critical_failure_ids, []);
   }
 }
-async function api(url, token, method = 'GET', body) {
+async function api(url, token, method = 'GET', body, operation = 'unclassified') {
   assert.ok(token, 'Missing workflow credential');
   const r = await fetch(url, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000), redirect: 'error' });
-  assert.ok(r.ok, 'API ' + method + ' failed: HTTP ' + r.status); // Never print response bodies or tokens.
+  assert.ok(r.ok, 'API ' + method + ' failed: HTTP ' + r.status + ' [' + operation + ']'); // Static operation names only; never print URLs, response bodies or tokens.
   const text = await r.text();
   return text ? JSON.parse(text) : {};
 }
-const google = (path, method, body) => api('https://firebaserules.googleapis.com/v1/' + path, process.env.GOOGLE_ACCESS_TOKEN, method, body);
-const vercel = (s, path, method) => api('https://api.vercel.com' + path + '?teamId=' + encodeURIComponent(s.vercel_team), process.env.VERCEL_TOKEN, method);
+const google = (path, method, body) => api('https://firebaserules.googleapis.com/v1/' + path, process.env.GOOGLE_ACCESS_TOKEN, method, body, 'firebase.rules');
+const vercel = (s, path, method, operation) => api('https://api.vercel.com' + path + '?teamId=' + encodeURIComponent(s.vercel_team), process.env.VERCEL_TOKEN, method, undefined, operation);
 const releaseName = s => 'projects/' + s.firebase_project + '/releases/cloud.firestore';
-const deployment = (s, id) => vercel(s, '/v13/deployments/' + encodeURIComponent(id));
+const deployment = (s, id) => vercel(s, '/v13/deployments/' + encodeURIComponent(id), 'GET', id === s.rollback_deployment ? 'vercel.rollback-deployment' : 'vercel.production-deployment');
 async function liveRules(s) {
   const release = await google(releaseName(s));
   assert.ok(release.rulesetName.startsWith('projects/' + s.firebase_project + '/rulesets/'));
@@ -52,7 +52,7 @@ async function verifyIndex(s) {
   const matches = [];
   do {
     const url = 'https://firestore.googleapis.com/v1/projects/' + s.firebase_project + '/databases/(default)/collectionGroups/' + s.required_index.collectionGroup + '/indexes' + (page ? '?pageToken=' + encodeURIComponent(page) : ''); // No pageSize: live Firestore rejects it with HTTP 400.
-    const data = await api(url, process.env.GOOGLE_ACCESS_TOKEN);
+    const data = await api(url, process.env.GOOGLE_ACCESS_TOKEN, 'GET', undefined, 'firestore.required-index');
     matches.push(...(data.indexes || []).filter(x => indexMatches(s.required_index, x)));
     page = data.nextPageToken || '';
   } while (page);
@@ -61,7 +61,7 @@ async function verifyIndex(s) {
   return 'READY';
 }
 async function currentApp(s) {
-  const a = await vercel(s, '/v4/aliases/' + new URL(s.production_origin).hostname);
+  const a = await vercel(s, '/v4/aliases/' + new URL(s.production_origin).hostname, 'GET', 'vercel.production-alias');
   assert.equal(a.projectId, s.production_project);
   assert.ok(a.deployment?.id, 'Missing production alias deployment');
   return a.deployment.id;
