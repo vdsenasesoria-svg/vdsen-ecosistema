@@ -6,4 +6,6 @@ La identidad del propietario está en `%LOCALAPPDATA%\VDSEN\diagnostic-age\ident
 
 La cobertura `PARTIAL` identifica ausencia de cliente, incompatibilidad de coach, plan ausente, extracción incompleta o evidencia histórica insuficiente. `COMPLETE` describe únicamente la comparación de los miembros retenidos; no demuestra la legitimidad ni causa del cambio. La causa permanece `UNKNOWN`.
 
+El diagnóstico obtiene un `readTime` de Firestore y consulta las demás evidencias en esa misma instantánea. Una consulta de pertenencia limitada al documento de cohorte y al UID verifica la inclusión sin descargar el arreglo completo; las ventanas se solicitan mediante máscaras por UID solo después de comprobar su coach. Fallos de permisos, índices o lectura de la instantánea bloquean el resultado. La instantánea acredita el estado a ese `readTime`, no garantiza que siga vigente después.
+
 El código de Coach puede registrar `clients/{clientId}/plan_activations/{activationId}` cuando la activación autoritativa está habilitada y crear `plans_backup/{previousId}__replaced_by__{newId}` en ciertas sustituciones. Esas rutas no prueban por sí solas una edición de PID ni su legitimidad, y su existencia para este caso no está comprobada. El diagnóstico actual no las consulta. Un registro ausente o sin vinculación suficiente no acredita pérdida ni cambio legítimo.

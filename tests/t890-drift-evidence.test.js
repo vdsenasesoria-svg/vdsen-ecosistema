@@ -26,13 +26,55 @@ function fixture(options = {}) {
   if (options.missingClient) delete docs['clients/' + uid];
   if (options.missingPlan) delete docs['plans/new-plan'];
   if (options.invalidPlan) docs['plans/new-plan'].days = [{ exercises: [{ exerciseName: 'missing PID' }] }];
+  if (options.invalidPid) docs['plans/new-plan'].days = [{ exercises: [{ prescriptionExerciseId: 'bad pid' }] }];
+  if (options.mixedCoach) {
+    docs['coaches/' + coach].autoApplyCanary.cohorts[cohort].clientIds.push('foreign-client');
+    docs['clients/foreign-client'] = { coachId: 'other-coach', activePlanId: 'foreign-plan' };
+    docs['releaseControl/numericPilot_cohort_' + cohort].windows['foreign-client'] = { uid: 'foreign-client', pids: ['private-other'] };
+  }
   const reads = [];
+  const snapshot = structuredClone(docs);
+  const snapTime = '2026-11-30T00:00:00.000000Z';
   const fetcher = async (url, init = {}) => {
+    const request = String(url);
+    if (request.endsWith(':batchGet')) {
+      const body = JSON.parse(init.body);
+      assert.deepEqual(body.documents, ['projects/vdsen-ecosistema/databases/(default)/documents/coaches/' + coach]);
+      assert.ok(body.mask.fieldPaths.every(f => !f.includes('prescriptionExerciseIds')));
+      reads.push('snapshot');
+      if (options.concurrentMutation) {
+        docs['plans/new-plan'].days = [{ exercises: [{ prescriptionExerciseId: 'changed-later' }] }];
+        docs['releaseControl/numericPilot_cohort_' + cohort].windows[uid].pids = ['changed-later'];
+        docs['coaches/' + coach].autoApplyCanary.cohorts[cohort].clientIds = [];
+      }
+      return { status: 200, json: async () => [{ readTime: snapTime, found: { name: body.documents[0], fields: ops.toFsFields(snapshot['coaches/' + coach]) } }] };
+    }
+    if (request.endsWith(':runQuery')) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.readTime, snapTime);
+      assert.equal(body.structuredQuery.where.compositeFilter.filters[1].fieldFilter.value.stringValue, uid);
+      assert.deepEqual(body.structuredQuery.select.fields, [{ fieldPath: 'cohortId' }]);
+      reads.push('membership');
+      if (options.membershipMismatch) return { status: 200, json: async () => [{ readTime: snapTime }] };
+      if (options.missingIndex) return { status: 400 };
+      return { status: 200, json: async () => [{ document: { name: 'projects/vdsen-ecosistema/databases/(default)/documents/releaseControl/autonomousProgression_cohort_' + cohort } }] };
+    }
     assert.ok(!init.method || init.method === 'GET', 'unexpected write');
-    const key = String(url).split('/documents/')[1];
+    const parsed = new URL(request);
+    assert.equal(parsed.searchParams.get('readTime'), snapTime);
+    const masks = parsed.searchParams.getAll('mask.fieldPaths');
+    assert.ok(masks.length > 0);
+    const key = parsed.pathname.split('/documents/')[1];
     reads.push(key);
+    if (key === 'clients/foreign-client') assert.deepEqual(masks, ['coachId']);
     if (options.denied && key === 'clients/' + uid) return { status: 403 };
-    return docs[key] ? { status: 200, json: async () => ({ name: 'documents/' + key, fields: ops.toFsFields(docs[key]) }) } : { status: 404 };
+    if (!snapshot[key]) return { status: 404 };
+    let data = snapshot[key];
+    if (key.startsWith('releaseControl/numericPilot_')) {
+      assert.ok(masks.includes('windows.`' + uid + '`'));
+      data = { ...data, windows: { [uid]: data.windows[uid] } };
+    }
+    return { status: 200, json: async () => ({ name: 'documents/' + key, fields: ops.toFsFields(data) }) };
   };
   return { reads, args: { projectId: 'vdsen-ecosistema', googleToken: 'secret-token', coachId: coach, diagnosticScope: { cohortId: cohort, operationId: op }, fetcher } };
 }
@@ -95,7 +137,7 @@ test('expired authorization remains historical, not operational', async () => {
 
 test('permission failure propagates without writing', async () => {
   const f = fixture({ denied: true });
-  await assert.rejects(ops.detectPlanChangeDrift(f.args), /FS_GET_FAILED/);
+  await assert.rejects(ops.detectPlanChangeDrift(f.args), /DIAGNOSTIC_READ_FAILED/);
 });
 
 test('missing historical PID evidence cannot establish a change', () => {
@@ -116,5 +158,46 @@ test('a different cohort or operation cannot be used as retained authorization',
 test('window identity is checked before reading the client', async () => {
   const f = fixture({ window: { uid: 'different-client' } });
   await assert.rejects(ops.detectPlanChangeDrift(f.args), /DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH/);
-  assert.ok(!f.reads.some(p => p.startsWith('clients/')));
+  assert.ok(!f.reads.some(p => p.startsWith('plans/')));
+});
+
+test('invalid PIDs and null hashes cannot be accepted as comparisons', () => {
+  const bad = { pids: ['bad pid'], pidsHash: null };
+  assert.equal(compareAuthorization(bad, bad).reason, 'PID_HASH_INCONSISTENT');
+  assert.equal(compareAuthorization({ pids: ['good'], pidsHash: C.computePidsHash(['good']) }, bad).reason, 'PID_HASH_INCONSISTENT');
+  assert.equal(compareAuthorization({ pids: ['same', 'same'], pidsHash: null }, bad).reason, 'PID_HASH_INCONSISTENT');
+});
+
+test('invalid current PID makes coverage partial', async () => {
+  const report = await ops.detectPlanChangeDrift(fixture({ invalidPid: true }).args);
+  assert.equal(report.coverageStatus, 'PARTIAL');
+  assert.equal(report.coverage.compared, 0);
+  assert.equal(report.entries[0].reason, 'PID_HASH_INCONSISTENT');
+});
+
+test('mixed coaches never cause reads of foreign windows or plans', async () => {
+  const f = fixture({ mixedCoach: true });
+  const report = await ops.detectPlanChangeDrift(f.args);
+  assert.equal(report.coverageStatus, 'PARTIAL');
+  assert.equal(report.coverage.coachMismatch, 1);
+  assert.ok(!f.reads.includes('plans/foreign-plan'));
+  assert.doesNotMatch(JSON.stringify(report), /private-other/);
+});
+
+test('plan, window and membership changes after anchor do not alter snapshot', async () => {
+  const f = fixture({ concurrentMutation: true });
+  const report = await ops.detectPlanChangeDrift(f.args);
+  assert.equal(report.readTime, '2026-11-30T00:00:00.000000Z');
+  assert.equal(report.coverageStatus, 'COMPLETE');
+  assert.deepEqual(report.entries[0].addedPids, ['new-pid']);
+  assert.deepEqual(report.entries[0].removedPids, ['old-pid']);
+  assert.doesNotMatch(JSON.stringify(report), /changed-later/);
+});
+
+test('membership mismatch and query failure stop before window and plan reads', async () => {
+  for (const options of [{ membershipMismatch: true }, { missingIndex: true }]) {
+    const f = fixture(options);
+    await assert.rejects(ops.detectPlanChangeDrift(f.args), /DIAGNOSTIC_MEMBERSHIP/);
+    assert.ok(!f.reads.some(p => p.startsWith('releaseControl/numericPilot_') || p.startsWith('plans/')));
+  }
 });

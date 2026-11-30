@@ -1673,28 +1673,58 @@ async function detectScopedPlanDrift(opts) {
   const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
   assert.equal(projectId, 'vdsen-ecosistema', 'DIAGNOSTIC_PROJECT_INVALID');
   assert.ok(safeId(coachId) && /^cohort-\d{2}$/.test(cohortId || '') && safeId(operationId), 'DIAGNOSTIC_SCOPE_INVALID');
-  const fences = await fetchCohortFences(projectId, googleToken, cohortId, coachId, fetcher);
-  const rel = fences.releaseFence, num = fences.numericFence, coach = fences.coachCanaryCohort;
-  assert.ok(rel && num && coach, 'DIAGNOSTIC_AUTHORIZATION_MISSING');
-  assert.ok(rel.cohortId === cohortId && num.cohortId === cohortId &&
-    rel.operationId === operationId && num.operationId === operationId && coach.operationId === operationId,
-  'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
-  const ids = rel.clientIds;
+  const base = fsBase(projectId);
+  const coachPath = 'coaches/' + coachId;
+  const cohortField = 'autoApplyCanary.cohorts.`' + cohortId + '`';
+  const anchor = await fetcher(base + ':batchGet', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ documents: [docName(projectId, coachPath)], mask: { fieldPaths: [cohortField + '.clientIds', cohortField + '.operationId', cohortField + '.enabled'] } }) });
+  assert.equal(anchor.status, 200, 'DIAGNOSTIC_SNAPSHOT_FAILED');
+  const anchorRows = await anchor.json();
+  assert.ok(Array.isArray(anchorRows) && anchorRows.length === 1 && anchorRows[0].found &&
+    typeof anchorRows[0].readTime === 'string' && Number.isFinite(Date.parse(anchorRows[0].readTime)), 'DIAGNOSTIC_SNAPSHOT_INVALID');
+  const readTime = anchorRows[0].readTime;
+  const coachDoc = fromFsDoc(anchorRows[0].found);
+  const coach = coachDoc?.autoApplyCanary?.cohorts?.[cohortId];
+  assert.ok(coach && coach.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
+  const ids = coach.clientIds;
   assert.ok(Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_COHORT_CLIENTS &&
-    ids.every(safeId) && new Set(ids).size === ids.length &&
-    _sameSortedArray(ids, coach.clientIds) && num.windows && typeof num.windows === 'object' &&
-    _sameSortedArray(ids, Object.keys(num.windows)), 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
+    ids.every(safeId) && new Set(ids).size === ids.length, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
+  const read = async (docPath, fields) => {
+    const query = new URLSearchParams();
+    for (const field of fields) query.append('mask.fieldPaths', field);
+    query.set('readTime', readTime);
+    const res = await fetcher(base + '/' + docPath + '?' + query.toString(), { headers: { authorization: 'Bearer ' + googleToken } });
+    if (res.status === 404) return null;
+    assert.equal(res.status, 200, 'DIAGNOSTIC_READ_FAILED');
+    return fromFsDoc(await res.json());
+  };
+  const relPath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
+  const rel = await read(relPath, ['cohortId', 'operationId', 'enabled']);
+  assert.ok(rel && rel.cohortId === cohortId && rel.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
   const entries = [];
   const coverage = { expected: ids.length, compared: 0, clientMissing: 0, coachMismatch: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
   for (const uid of ids) {
-    const previous = num.windows[uid];
+    const identity = await read('clients/' + uid, ['coachId']);
+    if (!identity) { coverage.clientMissing++; entries.push({ reason: 'CLIENT_MISSING', classification: 'UNKNOWN' }); continue; }
+    if (identity.coachId !== coachId) { coverage.coachMismatch++; entries.push({ reason: 'COACH_MISMATCH', classification: 'UNKNOWN' }); continue; }
+    const membershipQuery = await fetcher(base + ':runQuery', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ readTime, structuredQuery: { from: [{ collectionId: 'releaseControl' }], select: { fields: [{ fieldPath: 'cohortId' }] },
+        where: { compositeFilter: { op: 'AND', filters: [
+          { fieldFilter: { field: { fieldPath: '__name__' }, op: 'EQUAL', value: { referenceValue: docName(projectId, relPath) } } },
+          { fieldFilter: { field: { fieldPath: 'clientIds' }, op: 'ARRAY_CONTAINS', value: { stringValue: uid } } },
+        ] } } } }) });
+    assert.equal(membershipQuery.status, 200, 'DIAGNOSTIC_MEMBERSHIP_QUERY_FAILED');
+    const membership = await membershipQuery.json();
+    assert.ok(Array.isArray(membership) && membership.filter(x => x.document && x.document.name === docName(projectId, relPath)).length === 1, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
+    const num = await read('releaseControl/numericPilot_cohort_' + cohortId, ['cohortId', 'operationId', 'enabled', 'windows.`' + uid + '`']);
+    assert.ok(num && num.cohortId === cohortId && num.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
+    const previous = num.windows?.[uid];
     assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
-    const client = await fsGet(projectId, googleToken, 'clients/' + uid, fetcher);
-    if (!client) { coverage.clientMissing++; entries.push({ reason: 'CLIENT_MISSING', classification: 'UNKNOWN' }); continue; }
-    if (client.coachId !== coachId) { coverage.coachMismatch++; entries.push({ reason: 'COACH_MISMATCH', classification: 'UNKNOWN' }); continue; }
+    const client = await read('clients/' + uid, ['coachId', 'activePlanId']);
+    assert.ok(client && client.coachId === coachId, 'DIAGNOSTIC_CLIENT_IDENTITY_MISMATCH');
     assert.ok(safeId(client.activePlanId), 'DIAGNOSTIC_PLAN_ID_INVALID');
-    const plan = await fsGet(projectId, googleToken, 'plans/' + client.activePlanId, fetcher);
+    const plan = await read('plans/' + client.activePlanId, ['clientId', 'coachId', 'days']);
     if (!plan) {
       coverage.planMissing++;
       entries.push({ uid, authorizationState: 'HISTORICAL_UNKNOWN', historicalEvidence: 'RETAINED_COHORT_WINDOW',
@@ -1727,7 +1757,7 @@ async function detectScopedPlanDrift(opts) {
   }
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId,
     coverageStatus: coverage.compared === coverage.expected ? 'COMPLETE' : 'PARTIAL', coverage,
-    classification: 'UNKNOWN', limitation: 'Retained windows do not establish the cause or authorize ARM.', entries,
+    classification: 'UNKNOWN', limitation: 'Snapshot is historical and does not establish cause or authorize ARM.', readTime, entries,
     checkedAt: new Date().toISOString() };
 }
 

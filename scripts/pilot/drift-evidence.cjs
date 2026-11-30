@@ -9,7 +9,9 @@ function compareAuthorization(previous, current) {
       previousPidsHash: previous?.pidsHash || null, currentPidsHash: current?.pidsHash || null };
   }
   const { computePidsHash } = require('../../api/_numericPilotContract.js');
-  if (computePidsHash(previous.pids) !== previous.pidsHash || computePidsHash(current.pids) !== current.pidsHash) {
+  const previousHash = computePidsHash(previous.pids), currentHash = computePidsHash(current.pids);
+  if (!previousHash || !currentHash || !/^[a-f0-9]{64}$/.test(previous.pidsHash || '') ||
+      !/^[a-f0-9]{64}$/.test(current.pidsHash || '') || previousHash !== previous.pidsHash || currentHash !== current.pidsHash) {
     return { classification: 'UNKNOWN', reason: 'PID_HASH_INCONSISTENT', previousPlanId: previous.planId || null,
       currentPlanId: current.planId || null, previousPidsHash: previous.pidsHash || null, currentPidsHash: current.pidsHash || null };
   }
