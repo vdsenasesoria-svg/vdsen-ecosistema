@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const L = require('../scripts/release/lib.cjs');
 const { readonlyInvocation, testPermissions, inspectRulesReadiness, REQUIRED_PERMISSIONS } = require('../scripts/release/rules-readiness.cjs');
-const state = require('../.release/vdsen-client.json');
+// Exercise the immutable reviewed rules-only package even after the live manifest moves to app_only.
+const RULES_PACKAGE = '15fdb59058bef9d006960a7d87368b6406ef4e95';
+const state = JSON.parse(L.git('show', RULES_PACKAGE + ':.release/vdsen-client.json'));
 
 test('permission readiness queries only the fixed project without changing an IAM policy', async () => {
   let called = false;
@@ -44,7 +46,7 @@ function fixtures() {
   const content = fs.readFileSync(state.rules_transition.rollback_source_path, 'utf8');
   const current = { ruleset: 'projects/vdsen-ecosistema/rulesets/fictitious-unit-fixture',
     sha256: L.hash(content), source: { files: [{ name: 'firestore.rules', content }] } };
-  return { current, deps: { testPermissions: async () => ({ status: 'PASS', granted: [...REQUIRED_PERMISSIONS] }),
+  return { current, deps: { packageSha: RULES_PACKAGE, testPermissions: async () => ({ status: 'PASS', granted: [...REQUIRED_PERMISSIONS] }),
     verifyIndex: async () => 'READY', liveRules: async () => current } };
 }
 
@@ -55,7 +57,7 @@ test('readiness captures compatible live rollback source and exact target withou
   assert.equal(result.index_status, 'READY');
   assert.equal(result.captured_rollback_rules.sha256, state.rules_transition.rollback_sha256);
   assert.equal(result.target_sha256, state.rules_transition.target_sha256);
-  assert.equal(result.package_sha, L.git('rev-parse', 'HEAD').trim());
+  assert.equal(result.package_sha, RULES_PACKAGE);
   assert.ok(!JSON.stringify(result).includes('private-test-credential'));
 });
 
@@ -103,4 +105,10 @@ test('inspect_only cannot reach the release job or weaken its original unit/emul
   assert.match(readiness, /create_credentials_file: false/);
   assert.match(readiness, /rules-readiness\.cjs/);
   assert.ok(!/VERCEL_TOKEN|live\.cjs apply|setIamPolicy|firebase deploy|contents: write|actions: write/.test(readiness));
+});
+
+test('app_only cannot use Rules readiness or reach permission queries', async () => {
+  await assert.rejects(inspectRulesReadiness({ ...state, release_mode: 'app_only' }, '', {
+    testPermissions: async () => assert.fail('app_only must stop before credential use'),
+  }), error => error.readinessStage === 'CONFIGURATION');
 });
