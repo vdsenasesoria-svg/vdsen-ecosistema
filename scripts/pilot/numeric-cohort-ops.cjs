@@ -1522,6 +1522,8 @@ async function main() {
     return;
   }
   if (cmd === 'diagnose-scoped-drift') {
+    assert.ok(env.INPUT_COACH === 'z82EDPvsCaabfMN3eGAP3rpxeMt1' && cohortId === 'cohort-01' &&
+      env.INPUT_OPERATION === 'COACH3B-RECOVER-20261129-02-cohort-01', 'DIAGNOSTIC_SCOPE_NOT_APPROVED');
     const rep = await detectPlanChangeDrift({ projectId, googleToken, coachId: env.INPUT_COACH,
       diagnosticScope: { cohortId, operationId: env.INPUT_OPERATION } });
     const evidence = require('./drift-custody.cjs').encryptReport(rep, {
@@ -1674,69 +1676,103 @@ async function detectScopedPlanDrift(opts) {
   assert.equal(projectId, 'vdsen-ecosistema', 'DIAGNOSTIC_PROJECT_INVALID');
   assert.ok(safeId(coachId) && /^cohort-\d{2}$/.test(cohortId || '') && safeId(operationId), 'DIAGNOSTIC_SCOPE_INVALID');
   const base = fsBase(projectId);
+  const begin = await fetcher(base + ':beginTransaction', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ options: { readOnly: {} } }) });
+  assert.equal(begin.status, 200, 'DIAGNOSTIC_SNAPSHOT_FAILED');
+  const tx = (await begin.json()).transaction;
+  assert.ok(typeof tx === 'string' && /^[A-Za-z0-9+/=_-]+$/.test(tx), 'DIAGNOSTIC_SNAPSHOT_INVALID');
+  try {
   const coachPath = 'coaches/' + coachId;
   const cohortField = 'autoApplyCanary.cohorts.`' + cohortId + '`';
-  const anchor = await fetcher(base + ':batchGet', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
-    body: JSON.stringify({ documents: [docName(projectId, coachPath)], mask: { fieldPaths: [cohortField + '.clientIds', cohortField + '.operationId', cohortField + '.enabled'] } }) });
-  assert.equal(anchor.status, 200, 'DIAGNOSTIC_SNAPSHOT_FAILED');
-  const anchorRows = await anchor.json();
-  assert.ok(Array.isArray(anchorRows) && anchorRows.length === 1 && anchorRows[0].found &&
-    typeof anchorRows[0].readTime === 'string' && Number.isFinite(Date.parse(anchorRows[0].readTime)), 'DIAGNOSTIC_SNAPSHOT_INVALID');
-  const readTime = anchorRows[0].readTime;
-  const coachDoc = fromFsDoc(anchorRows[0].found);
+  const versions = new Map(), checks = [];
+  const remember = (name, version) => {
+    assert.ok(typeof version === 'string' && Number.isFinite(Date.parse(version)), 'DIAGNOSTIC_VERSION_MISSING');
+    if (versions.has(name)) assert.equal(version, versions.get(name), 'DIAGNOSTIC_CONCURRENT_CHANGE');
+    else versions.set(name, version);
+  };
+  const read = async (docPath, fields) => {
+    const get = async () => {
+      const res = await fetcher(base + ':batchGet', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+        body: JSON.stringify({ documents: [docName(projectId, docPath)], mask: { fieldPaths: fields }, transaction: tx }) });
+      assert.equal(res.status, 200, 'DIAGNOSTIC_READ_FAILED');
+      const rows = await res.json();
+      assert.ok(Array.isArray(rows) && rows.length === 1 && (rows[0].found || rows[0].missing === docName(projectId, docPath)), 'DIAGNOSTIC_READ_INVALID');
+      if (rows[0].found) assert.equal(rows[0].found.name, docName(projectId, docPath), 'DIAGNOSTIC_READ_INVALID');
+      return rows[0].found || null;
+    };
+    const raw = await get();
+    if (raw) remember(docPath, raw.updateTime);
+    checks.push(async () => {
+      const latest = await get();
+      assert.equal(!!latest, !!raw, 'DIAGNOSTIC_CONCURRENT_CHANGE');
+      if (latest) assert.equal(latest.updateTime, raw.updateTime, 'DIAGNOSTIC_CONCURRENT_CHANGE');
+    });
+    return fromFsDoc(raw);
+  };
+  const coachDoc = await read(coachPath, [cohortField + '.clientIds', cohortField + '.operationId', cohortField + '.enabled']);
   const coach = coachDoc?.autoApplyCanary?.cohorts?.[cohortId];
   assert.ok(coach && coach.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
   const ids = coach.clientIds;
   assert.ok(Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_COHORT_CLIENTS &&
     ids.every(safeId) && new Set(ids).size === ids.length, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
-  const read = async (docPath, fields) => {
-    const query = new URLSearchParams();
-    for (const field of fields) query.append('mask.fieldPaths', field);
-    query.set('readTime', readTime);
-    const res = await fetcher(base + '/' + docPath + '?' + query.toString(), { headers: { authorization: 'Bearer ' + googleToken } });
-    if (res.status === 404) return null;
-    assert.equal(res.status, 200, 'DIAGNOSTIC_READ_FAILED');
-    return fromFsDoc(await res.json());
-  };
   const relPath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
   const rel = await read(relPath, ['cohortId', 'operationId', 'enabled']);
   assert.ok(rel && rel.cohortId === cohortId && rel.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
   const entries = [];
-  const coverage = { expected: ids.length, compared: 0, clientMissing: 0, coachMismatch: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
+  const coverage = { expected: ids.length, compared: 0, clientUnavailable: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
   for (const uid of ids) {
-    const identity = await read('clients/' + uid, ['coachId']);
-    if (!identity) { coverage.clientMissing++; entries.push({ reason: 'CLIENT_MISSING', classification: 'UNKNOWN' }); continue; }
-    if (identity.coachId !== coachId) { coverage.coachMismatch++; entries.push({ reason: 'COACH_MISMATCH', classification: 'UNKNOWN' }); continue; }
-    const membershipQuery = await fetcher(base + ':runQuery', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
-      body: JSON.stringify({ readTime, structuredQuery: { from: [{ collectionId: 'releaseControl' }], select: { fields: [{ fieldPath: 'cohortId' }] },
+    const query = async body => {
+      body.transaction = tx;
+      const run = async () => {
+        const res = await fetcher(base + ':runQuery', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        assert.equal(res.status, 200, 'DIAGNOSTIC_MEMBERSHIP_QUERY_FAILED');
+        const rows = await res.json(); assert.ok(Array.isArray(rows), 'DIAGNOSTIC_QUERY_INVALID');
+        return rows.filter(row => row.document).map(row => ({ name: row.document.name, updateTime: row.document.updateTime }));
+      };
+      const docs = await run();
+      for (const doc of docs) remember(doc.name.split('/documents/')[1], doc.updateTime);
+      checks.push(async () => assert.deepEqual(await run(), docs, 'DIAGNOSTIC_CONCURRENT_CHANGE'));
+      return docs;
+    };
+    const identities = await query({ structuredQuery: { from: [{ collectionId: 'clients' }], select: { fields: [{ fieldPath: 'coachId' }] },
+        where: { compositeFilter: { op: 'AND', filters: [
+          { fieldFilter: { field: { fieldPath: '__name__' }, op: 'EQUAL', value: { referenceValue: docName(projectId, 'clients/' + uid) } } },
+          { fieldFilter: { field: { fieldPath: 'coachId' }, op: 'EQUAL', value: { stringValue: coachId } } },
+        ] } } } });
+    if (identities.filter(x => x.name === docName(projectId, 'clients/' + uid)).length !== 1) {
+      coverage.clientUnavailable++; entries.push({ reason: 'CLIENT_MISSING_OR_UNAUTHORIZED', classification: 'UNKNOWN' }); continue;
+    }
+    const membership = await query({ structuredQuery: { from: [{ collectionId: 'releaseControl' }], select: { fields: [{ fieldPath: 'cohortId' }] },
         where: { compositeFilter: { op: 'AND', filters: [
           { fieldFilter: { field: { fieldPath: '__name__' }, op: 'EQUAL', value: { referenceValue: docName(projectId, relPath) } } },
           { fieldFilter: { field: { fieldPath: 'clientIds' }, op: 'ARRAY_CONTAINS', value: { stringValue: uid } } },
-        ] } } } }) });
-    assert.equal(membershipQuery.status, 200, 'DIAGNOSTIC_MEMBERSHIP_QUERY_FAILED');
-    const membership = await membershipQuery.json();
-    assert.ok(Array.isArray(membership) && membership.filter(x => x.document && x.document.name === docName(projectId, relPath)).length === 1, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
+        ] } } } });
+    assert.ok(membership.filter(x => x.name === docName(projectId, relPath)).length === 1, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
     const num = await read('releaseControl/numericPilot_cohort_' + cohortId, ['cohortId', 'operationId', 'enabled', 'windows.`' + uid + '`']);
     assert.ok(num && num.cohortId === cohortId && num.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
     const previous = num.windows?.[uid];
-    assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
+    assert.ok(previous && previous.uid === uid && previous.operationId === operationId && previous.cohortId === cohortId &&
+      previous.schema === C.COHORT_SCHEMA && previous.mode === 'NUMERIC_APPLY', 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
     const client = await read('clients/' + uid, ['coachId', 'activePlanId']);
     assert.ok(client && client.coachId === coachId, 'DIAGNOSTIC_CLIENT_IDENTITY_MISMATCH');
     assert.ok(safeId(client.activePlanId), 'DIAGNOSTIC_PLAN_ID_INVALID');
-    const plan = await read('plans/' + client.activePlanId, ['clientId', 'coachId', 'days']);
-    if (!plan) {
+    const planIdentity = await read('plans/' + client.activePlanId, ['clientId', 'coachId']);
+    if (!planIdentity) {
       coverage.planMissing++;
       entries.push({ uid, authorizationState: 'HISTORICAL_UNKNOWN', historicalEvidence: 'RETAINED_COHORT_WINDOW',
         classification: 'UNKNOWN', reason: 'CURRENT_PLAN_MISSING', previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
       continue;
     }
-    assert.ok(plan.clientId === uid && plan.coachId === coachId, 'DIAGNOSTIC_PLAN_SCOPE_MISMATCH');
+    assert.ok(planIdentity.clientId === uid && planIdentity.coachId === coachId, 'DIAGNOSTIC_PLAN_SCOPE_MISMATCH');
+    const plan = await read('plans/' + client.activePlanId, ['clientId', 'coachId', 'days']);
+    assert.ok(plan && plan.clientId === uid && plan.coachId === coachId, 'DIAGNOSTIC_PLAN_SCOPE_MISMATCH');
     const structurallyValid = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
       day && Array.isArray(day.exercises) && day.exercises.length > 0 && day.exercises.every(ex => ex && typeof ex === 'object'));
     const extracted = extractPlanPids(plan);
-    if (!structurallyValid || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
+    const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => ex.exerciseType !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
+    if (!structurallyValid || !C.computePidsHash(rawPids) || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
       coverage.invalidExtraction++;
       entries.push({ uid, classification: 'UNKNOWN', reason: 'CURRENT_PID_EXTRACTION_INCOMPLETE', previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
@@ -1744,6 +1780,12 @@ async function detectScopedPlanDrift(opts) {
     }
     const pids = extracted.pids;
     const comparison = compare(previous, { planId: client.activePlanId, pids, pidsHash: C.computePidsHash(pids) });
+    if (!Array.isArray(previous.pids) || !Number.isInteger(previous.pidCount) || previous.pidCount !== previous.pids.length) {
+      comparison.classification = 'UNKNOWN';
+      comparison.reason = 'HISTORICAL_PID_COUNT_MISMATCH';
+      delete comparison.addedPids;
+      delete comparison.removedPids;
+    }
     if (comparison.reason !== 'CHANGE_CAUSE_NOT_ATTESTED') coverage.historicalInsufficient++;
     else coverage.compared++;
     const unchanged = comparison.reason === 'CHANGE_CAUSE_NOT_ATTESTED' &&
@@ -1755,10 +1797,16 @@ async function detectScopedPlanDrift(opts) {
     entries.push({ uid, authorizationState: suspended ? 'SUSPENDED' : !Number.isFinite(expires) ? 'HISTORICAL_UNKNOWN' : expires <= Date.now() ? 'EXPIRED' : 'NOT_EXPIRED_UNVERIFIED',
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
+  for (const check of checks) await check();
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId,
-    coverageStatus: coverage.compared === coverage.expected ? 'COMPLETE' : 'PARTIAL', coverage,
-    classification: 'UNKNOWN', limitation: 'Snapshot is historical and does not establish cause or authorize ARM.', readTime, entries,
+    coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
+    classification: 'UNKNOWN', limitation: 'Reverse cohort membership is not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
     checkedAt: new Date().toISOString() };
+  } finally {
+    const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+      body: JSON.stringify({ transaction: tx }) });
+    assert.equal(end.status, 200, 'DIAGNOSTIC_TRANSACTION_CLOSE_FAILED');
+  }
 }
 
 async function renewDriftedCohort(opts) {
