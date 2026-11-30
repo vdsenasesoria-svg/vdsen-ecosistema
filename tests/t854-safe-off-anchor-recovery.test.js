@@ -214,7 +214,7 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assertAppReleaseCoherence(STATE);
   assertPublishedRulesCoherence(STATE);
 
-  // Fase B2 changes the reviewed recovery destination, never the already recorded release event.
+  // Fase B2 keeps recovery roles pinned; every accredited release event retains its exact provenance.
   assert.equal(STATE.rollback_deployment, NEW_DEPLOYMENT);
   assert.equal(STATE.rollback_runtime_sha, NEW_SHA);
   assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
@@ -365,6 +365,22 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
       STATE.app_release.previous_runtime_sha === '8b86bd9b69ee2760be4fff650adb2c2c2c1c462a' &&
       STATE.observation_source.includes('sha256:4766ac99ab941994f2b5cb78363844afa93de129d592746cd5da2a42fc6bebe4') &&
       STATE.observation_source.includes('sha256:a44bafc4bd35f8223099bf846e1158a1dd61eb1a89ef3503a8d07768ca5345aa') &&
+      STATE.observation_source.includes(NEW_DEPLOYMENT) &&
+      STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
+    ) ||
+    (
+      // Fase B2: exact actual APP-ONLY publication, independently accredited by its official artifact.
+      STATE.production_deployment === 'dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP' &&
+      STATE.runtime_sha === 'ba751d1c55cd983a8a94ec1f0750418b38e59959' &&
+      STATE.app_release.source_release_run === '46331280748' &&
+      STATE.app_release.completed_at === '2026-11-30T01:01:07Z' &&
+      STATE.app_release.previous_deployment === 'dpl_6MGQMrVHCm9WtQ5AbZ9pEM6zm8Z3' &&
+      STATE.app_release.previous_runtime_sha === '220b63f0fd04e492a0fee6e672816fc8108ba488' &&
+      STATE.app_release.verified_surfaces === 46 &&
+      STATE.published_rules.source_release_run === '46329039938' &&
+      STATE.published_rules.sha256 === '72bc064271b6e6b609621213b027591a60da69f064f5978a987860c9d9687b6c' &&
+      STATE.observation_source.includes('sha256:c14b0970d1850c01761f11f87471ba9878138b0cd2d4f5e34e8d80fa572c083f') &&
+      STATE.observation_source.includes('sha256:4766ac99ab941994f2b5cb78363844afa93de129d592746cd5da2a42fc6bebe4') &&
       STATE.observation_source.includes(NEW_DEPLOYMENT) &&
       STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
     ),
