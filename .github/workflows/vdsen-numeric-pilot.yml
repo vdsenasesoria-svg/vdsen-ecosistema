@@ -113,6 +113,12 @@ jobs:
       - name: Enforce invocation authorization and canonical constraints
         run: node -e "require('./scripts/pilot/numeric-pilot-ops.cjs').invocation(process.env, process.env.INPUT_ACTION)"
 
+      - name: Block diagnostic pending private evidence custody
+        if: inputs.action == 'diagnose-scoped-drift'
+        run: |
+          echo 'Diagnostic disabled: private evidence custody is not accredited.' >&2
+          exit 1
+
       - name: Create output directory
         run: mkdir -p "$REPORT_DIR"
 
@@ -314,7 +320,7 @@ jobs:
             --out "$REPORT_DIR/arm-fences-result.json"
 
       - name: Upload evidence artifact
-        if: always()
+        if: always() && inputs.action != 'diagnose-scoped-drift'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: numeric-pilot-evidence-${{ github.run_id }}

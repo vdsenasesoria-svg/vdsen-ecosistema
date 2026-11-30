@@ -1683,24 +1683,37 @@ async function detectScopedPlanDrift(opts) {
     _sameSortedArray(ids, coach.clientIds) && num.windows && typeof num.windows === 'object' &&
     _sameSortedArray(ids, Object.keys(num.windows)), 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
   const entries = [];
-  let excludedByCoach = 0;
+  const coverage = { expected: ids.length, compared: 0, clientMissing: 0, coachMismatch: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
   for (const uid of ids) {
     const client = await fsGet(projectId, googleToken, 'clients/' + uid, fetcher);
-    if (!client || client.coachId !== coachId) { excludedByCoach++; continue; }
+    if (!client) { coverage.clientMissing++; entries.push({ reason: 'CLIENT_MISSING', classification: 'UNKNOWN' }); continue; }
+    if (client.coachId !== coachId) { coverage.coachMismatch++; entries.push({ reason: 'COACH_MISMATCH', classification: 'UNKNOWN' }); continue; }
     const previous = num.windows[uid];
     assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
     assert.ok(safeId(client.activePlanId), 'DIAGNOSTIC_PLAN_ID_INVALID');
     const plan = await fsGet(projectId, googleToken, 'plans/' + client.activePlanId, fetcher);
     if (!plan) {
+      coverage.planMissing++;
       entries.push({ uid, authorizationState: 'HISTORICAL_UNKNOWN', historicalEvidence: 'RETAINED_COHORT_WINDOW',
         classification: 'UNKNOWN', reason: 'CURRENT_PLAN_MISSING', previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
       continue;
     }
     assert.ok(plan.clientId === uid && plan.coachId === coachId, 'DIAGNOSTIC_PLAN_SCOPE_MISMATCH');
-    const pids = extractPlanPids(plan).pids;
+    const structurallyValid = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
+      day && Array.isArray(day.exercises) && day.exercises.length > 0 && day.exercises.every(ex => ex && typeof ex === 'object'));
+    const extracted = extractPlanPids(plan);
+    if (!structurallyValid || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
+      coverage.invalidExtraction++;
+      entries.push({ uid, classification: 'UNKNOWN', reason: 'CURRENT_PID_EXTRACTION_INCOMPLETE', previousPlanId: previous.planId || null,
+        currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
+      continue;
+    }
+    const pids = extracted.pids;
     const comparison = compare(previous, { planId: client.activePlanId, pids, pidsHash: C.computePidsHash(pids) });
+    if (comparison.reason !== 'CHANGE_CAUSE_NOT_ATTESTED') coverage.historicalInsufficient++;
+    else coverage.compared++;
     const unchanged = comparison.reason === 'CHANGE_CAUSE_NOT_ATTESTED' &&
       comparison.previousPlanId === comparison.currentPlanId && comparison.previousPidsHash === comparison.currentPidsHash &&
       comparison.addedPids.length === 0 && comparison.removedPids.length === 0;
@@ -1711,7 +1724,8 @@ async function detectScopedPlanDrift(opts) {
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId,
-    classification: 'UNKNOWN', limitation: 'Retained windows do not establish the cause or authorize ARM.', excludedByCoach, entries,
+    coverageStatus: coverage.compared === coverage.expected ? 'COMPLETE' : 'PARTIAL', coverage,
+    classification: 'UNKNOWN', limitation: 'Retained windows do not establish the cause or authorize ARM.', entries,
     checkedAt: new Date().toISOString() };
 }
 

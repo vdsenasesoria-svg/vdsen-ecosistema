@@ -23,6 +23,9 @@ function fixture(options = {}) {
     ['clients/' + uid]: { coachId: options.otherCoach ? 'coach-other' : coach, activePlanId: 'new-plan', email: 'private@example.invalid' },
     'plans/new-plan': { clientId: uid, coachId: coach, days: [{ exercises: [{ prescriptionExerciseId: 'new-pid' }] }] },
   };
+  if (options.missingClient) delete docs['clients/' + uid];
+  if (options.missingPlan) delete docs['plans/new-plan'];
+  if (options.invalidPlan) docs['plans/new-plan'].days = [{ exercises: [{ exerciseName: 'missing PID' }] }];
   const reads = [];
   const fetcher = async (url, init = {}) => {
     assert.ok(!init.method || init.method === 'GET', 'unexpected write');
@@ -56,8 +59,31 @@ test('invalid scope fails before any read', async () => {
 test('another coach does not cause a plan read or result disclosure', async () => {
   const f = fixture({ otherCoach: true });
   const report = await ops.detectPlanChangeDrift(f.args);
-  assert.deepEqual(report.entries, []);
+  assert.equal(report.coverageStatus, 'PARTIAL');
+  assert.equal(report.entries[0].reason, 'COACH_MISMATCH');
   assert.ok(!f.reads.includes('plans/new-plan'));
+});
+
+test('incomplete client, plan, extraction and historical evidence are explicit', async () => {
+  for (const [options, field, reason] of [
+    [{ missingClient: true }, 'clientMissing', 'CLIENT_MISSING'],
+    [{ missingPlan: true }, 'planMissing', 'CURRENT_PLAN_MISSING'],
+    [{ invalidPlan: true }, 'invalidExtraction', 'CURRENT_PID_EXTRACTION_INCOMPLETE'],
+    [{ window: { pids: null } }, 'historicalInsufficient', 'AUTHORIZATION_OR_PID_EVIDENCE_MISSING'],
+  ]) {
+    const report = await ops.detectPlanChangeDrift(fixture(options).args);
+    assert.equal(report.coverageStatus, 'PARTIAL');
+    assert.equal(report.coverage[field], 1);
+    assert.equal(report.entries[0].reason, reason);
+    assert.equal(report.entries[0].classification, 'UNKNOWN');
+  }
+});
+
+test('diagnostic workflow blocks before auth and never uploads its sensitive artifact', () => {
+  const fs = require('node:fs');
+  const workflow = fs.readFileSync(require('node:path').join(__dirname, '../.github/workflows/vdsen-numeric-pilot.yml'), 'utf8');
+  assert.ok(workflow.indexOf('Block diagnostic pending private evidence custody') < workflow.indexOf('- id: google'));
+  assert.match(workflow, /always\(\) && inputs\.action != 'diagnose-scoped-drift'/);
 });
 
 test('expired authorization remains historical, not operational', async () => {
