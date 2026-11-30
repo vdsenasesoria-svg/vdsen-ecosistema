@@ -112,5 +112,5 @@ test('Exercise catalog exposes 1-tap photo filter (Sin foto / Con foto) and safe
   assert.match(filterFn, /photo === 'without' && hasPhoto/);
   assert.match(filterFn, /photo === 'with' && !hasPhoto/);
 
-  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = false;/);
+  assert.match(COACH, /var COACH_IMAGE_UPLOAD_ENABLED = true;/);
 });
