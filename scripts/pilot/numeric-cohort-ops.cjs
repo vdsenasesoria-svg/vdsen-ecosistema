@@ -1524,9 +1524,11 @@ async function main() {
   if (cmd === 'diagnose-scoped-drift') {
     const rep = await detectPlanChangeDrift({ projectId, googleToken, coachId: env.INPUT_COACH,
       diagnosticScope: { cohortId, operationId: env.INPUT_OPERATION } });
-    fs.mkdirSync(reportDir, { recursive: true });
-    fs.writeFileSync(path.join(reportDir, 'scoped-plan-drift.json'), JSON.stringify(rep, null, 2) + '\n');
-    console.log('Scoped diagnostic complete; details in protected artifact.');
+    const evidence = require('./drift-custody.cjs').encryptReport(rep, {
+      recipient: env.DRIFT_RECIPIENT, ageBinary: env.DRIFT_AGE_BINARY,
+      directory: path.join(reportDir, 'encrypted'), runId: env.GITHUB_RUN_ID, codeSha: env.GITHUB_SHA,
+    });
+    console.log(JSON.stringify(evidence));
     return;
   }
   if (cmd === 'renew-cohort') {

@@ -79,11 +79,13 @@ test('incomplete client, plan, extraction and historical evidence are explicit',
   }
 });
 
-test('diagnostic workflow blocks before auth and never uploads its sensitive artifact', () => {
+test('diagnostic workflow pins encryption and uploads only ciphertext and custody evidence', () => {
   const fs = require('node:fs');
   const workflow = fs.readFileSync(require('node:path').join(__dirname, '../.github/workflows/vdsen-numeric-pilot.yml'), 'utf8');
-  assert.ok(workflow.indexOf('Block diagnostic pending private evidence custody') < workflow.indexOf('- id: google'));
+  assert.match(workflow, /cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10/);
   assert.match(workflow, /always\(\) && inputs\.action != 'diagnose-scoped-drift'/);
+  assert.match(workflow, /scoped-plan-drift\.json\.age/);
+  assert.match(workflow, /retention-days: 1/);
 });
 
 test('expired authorization remains historical, not operational', async () => {

@@ -1,6 +1,8 @@
 # T890 — custodia y límites del diagnóstico
 
-El repositorio es público. Los artefactos ordinarios de Actions no constituyen un canal cuya restricción al propietario haya sido acreditada para identificadores de clientes, planes y PID. El diagnóstico queda deliberadamente bloqueado antes de obtener credenciales y su acción no publica artefactos. No habilitarlo hasta aprobar una vía de custodia privada y su control de acceso y retención, sin ampliar IAM ni exponer secretos.
+El repositorio es público. El informe detallado se entrega a age por stdin y solo se sube el resultado cifrado, con retención de un día; el manifiesto público contiene cobertura, huella del destinatario, SHA-256 del cifrado, run y SHA de código. Un fallo impide la subida. El destinatario y el ejecutable age 1.3.2 están fijados en el código y requieren revisión independiente antes de integración y ejecución productiva. No se incorporan secretos a Actions ni se amplía IAM.
+
+La identidad del propietario está en `%LOCALAPPDATA%\VDSEN\diagnostic-age\identity.dpapi`, protegida por DPAPI CurrentUser y ACL sin herencia para el usuario local. La clave privada no se registra en Git, Actions ni logs. El descifrado local requiere la misma cuenta Windows y debe validar antes el run, SHA y hash cifrado; la identidad se proporciona a age por stdin, nunca como archivo temporal de texto plano. DPAPI no protege frente a un proceso comprometido ejecutado como ese mismo usuario; la disponibilidad depende del perfil y sus respaldos. No eliminar la identidad mientras existan informes que deban poder abrirse.
 
 La cobertura `PARTIAL` identifica ausencia de cliente, incompatibilidad de coach, plan ausente, extracción incompleta o evidencia histórica insuficiente. `COMPLETE` describe únicamente la comparación de los miembros retenidos; no demuestra la legitimidad ni causa del cambio. La causa permanece `UNKNOWN`.
 
