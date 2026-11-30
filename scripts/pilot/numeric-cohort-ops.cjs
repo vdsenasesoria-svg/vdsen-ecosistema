@@ -1686,11 +1686,11 @@ async function detectScopedPlanDrift(opts) {
   const coverage = { expected: ids.length, compared: 0, clientMissing: 0, coachMismatch: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
   for (const uid of ids) {
+    const previous = num.windows[uid];
+    assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
     const client = await fsGet(projectId, googleToken, 'clients/' + uid, fetcher);
     if (!client) { coverage.clientMissing++; entries.push({ reason: 'CLIENT_MISSING', classification: 'UNKNOWN' }); continue; }
     if (client.coachId !== coachId) { coverage.coachMismatch++; entries.push({ reason: 'COACH_MISMATCH', classification: 'UNKNOWN' }); continue; }
-    const previous = num.windows[uid];
-    assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
     assert.ok(safeId(client.activePlanId), 'DIAGNOSTIC_PLAN_ID_INVALID');
     const plan = await fsGet(projectId, googleToken, 'plans/' + client.activePlanId, fetcher);
     if (!plan) {

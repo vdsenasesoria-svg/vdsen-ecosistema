@@ -110,3 +110,9 @@ test('a different cohort or operation cannot be used as retained authorization',
   await assert.rejects(ops.detectPlanChangeDrift(f.args), /DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH/);
   assert.ok(!f.reads.some(p => p.startsWith('clients/')));
 });
+
+test('window identity is checked before reading the client', async () => {
+  const f = fixture({ window: { uid: 'different-client' } });
+  await assert.rejects(ops.detectPlanChangeDrift(f.args), /DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH/);
+  assert.ok(!f.reads.some(p => p.startsWith('clients/')));
+});
