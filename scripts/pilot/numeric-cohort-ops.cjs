@@ -1521,6 +1521,14 @@ async function main() {
     if (rep.status === 'BLOCKED_NEW_PLAN_INVALID') process.exitCode = 1;
     return;
   }
+  if (cmd === 'diagnose-scoped-drift') {
+    const rep = await detectPlanChangeDrift({ projectId, googleToken, coachId: env.INPUT_COACH,
+      diagnosticScope: { cohortId, operationId: env.INPUT_OPERATION } });
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'scoped-plan-drift.json'), JSON.stringify(rep, null, 2) + '\n');
+    console.log('Scoped diagnostic complete; details in protected artifact.');
+    return;
+  }
   if (cmd === 'renew-cohort') {
     assert.ok(cohortId, 'COHORT_ID_REQUIRED');
     const rep = await renewDriftedCohort({
@@ -1563,6 +1571,7 @@ async function main() {
 // activates a new routine, and plan targeted renewal ONLY for affected cohorts without
 // interrupting unaffected cohorts or expanding the commercial roster.
 async function detectPlanChangeDrift(opts) {
+  if (opts.diagnosticScope) return detectScopedPlanDrift(opts);
   const { projectId, googleToken, coachId, outFile, expectedRuntimeSha, fetcher = globalThis.fetch, commercialRosterPath } = opts;
   const reg = loadCommercialRoster(commercialRosterPath);
   const manifest = await loadLiveRoster(projectId, googleToken, { fetcher, commercialRegistry: reg });
@@ -1652,6 +1661,58 @@ async function detectPlanChangeDrift(opts) {
     fs.writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');
   }
   return report;
+}
+
+// Diagnostic mode reads only the selected retained authorization and its members.
+// It never feeds the renewal path or confers operational authority.
+async function detectScopedPlanDrift(opts) {
+  const { projectId, googleToken, coachId, diagnosticScope, fetcher = globalThis.fetch } = opts;
+  const { cohortId, operationId } = diagnosticScope || {};
+  const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+  assert.equal(projectId, 'vdsen-ecosistema', 'DIAGNOSTIC_PROJECT_INVALID');
+  assert.ok(safeId(coachId) && /^cohort-\d{2}$/.test(cohortId || '') && safeId(operationId), 'DIAGNOSTIC_SCOPE_INVALID');
+  const fences = await fetchCohortFences(projectId, googleToken, cohortId, coachId, fetcher);
+  const rel = fences.releaseFence, num = fences.numericFence, coach = fences.coachCanaryCohort;
+  assert.ok(rel && num && coach, 'DIAGNOSTIC_AUTHORIZATION_MISSING');
+  assert.ok(rel.cohortId === cohortId && num.cohortId === cohortId &&
+    rel.operationId === operationId && num.operationId === operationId && coach.operationId === operationId,
+  'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
+  const ids = rel.clientIds;
+  assert.ok(Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_COHORT_CLIENTS &&
+    ids.every(safeId) && new Set(ids).size === ids.length &&
+    _sameSortedArray(ids, coach.clientIds) && num.windows && typeof num.windows === 'object' &&
+    _sameSortedArray(ids, Object.keys(num.windows)), 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
+  const entries = [];
+  let excludedByCoach = 0;
+  const compare = require('./drift-evidence.cjs').compareAuthorization;
+  for (const uid of ids) {
+    const client = await fsGet(projectId, googleToken, 'clients/' + uid, fetcher);
+    if (!client || client.coachId !== coachId) { excludedByCoach++; continue; }
+    const previous = num.windows[uid];
+    assert.ok(previous && previous.uid === uid && previous.operationId === operationId, 'DIAGNOSTIC_WINDOW_IDENTITY_MISMATCH');
+    assert.ok(safeId(client.activePlanId), 'DIAGNOSTIC_PLAN_ID_INVALID');
+    const plan = await fsGet(projectId, googleToken, 'plans/' + client.activePlanId, fetcher);
+    if (!plan) {
+      entries.push({ uid, authorizationState: 'HISTORICAL_UNKNOWN', historicalEvidence: 'RETAINED_COHORT_WINDOW',
+        classification: 'UNKNOWN', reason: 'CURRENT_PLAN_MISSING', previousPlanId: previous.planId || null,
+        currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
+      continue;
+    }
+    assert.ok(plan.clientId === uid && plan.coachId === coachId, 'DIAGNOSTIC_PLAN_SCOPE_MISMATCH');
+    const pids = extractPlanPids(plan).pids;
+    const comparison = compare(previous, { planId: client.activePlanId, pids, pidsHash: C.computePidsHash(pids) });
+    const unchanged = comparison.reason === 'CHANGE_CAUSE_NOT_ATTESTED' &&
+      comparison.previousPlanId === comparison.currentPlanId && comparison.previousPidsHash === comparison.currentPidsHash &&
+      comparison.addedPids.length === 0 && comparison.removedPids.length === 0;
+    if (unchanged) continue;
+    const expires = Date.parse(previous.expiresAt || '');
+    const suspended = rel.enabled !== true || num.enabled !== true || coach.enabled !== true || previous.enabled !== true;
+    entries.push({ uid, authorizationState: suspended ? 'SUSPENDED' : !Number.isFinite(expires) ? 'HISTORICAL_UNKNOWN' : expires <= Date.now() ? 'EXPIRED' : 'NOT_EXPIRED_UNVERIFIED',
+      historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
+  }
+  return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId,
+    classification: 'UNKNOWN', limitation: 'Retained windows do not establish the cause or authorize ARM.', excludedByCoach, entries,
+    checkedAt: new Date().toISOString() };
 }
 
 async function renewDriftedCohort(opts) {
