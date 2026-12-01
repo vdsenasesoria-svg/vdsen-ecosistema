@@ -6261,8 +6261,25 @@ function _setsRepsLabel(sets) {
 // writes a plan, changes an input, or turns a PENDING recommendation into an
 // applied prescription.  A zero/absent load means precisely "not prescribed",
 // never an invented machine increment.
-function _expressTargetLabel(overlay) {
-  return overlay ? 'OBJETIVO VDSEN APLICADO' : 'OBJETIVO COACH';
+function _expressTargetLabel(overlay, reps, rir) {
+  if (!overlay) return 'OBJETIVO COACH';
+  var pair = Array.isArray(overlay.sets) && overlay.sets[0];
+  if (!pair || !pair.base || !pair.effective) return 'OBJETIVO DE ESTA SERIE';
+  var changedShown = function(field, shown) {
+    var before = pair.base[field], after = pair.effective[field];
+    return before != null && after != null && shown != null &&
+      String(before) !== String(after) && String(after) === String(shown);
+  };
+  return changedShown('repsTarget', reps) || changedShown('rirTarget', rir)
+    ? 'OBJETIVO VDSEN APLICADO' : 'OBJETIVO COACH';
+}
+function _expressTargetHtml(overlay, reps, rir) {
+  var label = _expressTargetLabel(overlay, reps, rir);
+  var source = label === 'OBJETIVO VDSEN APLICADO' ? 'AUTOAJUSTE VDSEN' : label === 'OBJETIVO COACH' ? 'COACH' : 'NO DETERMINADO';
+  return '<div class="sp-target" data-effective-target="1" data-target-source="'+source+'">'+
+    '<span class="sp-t-l">'+label+'</span>'+
+    '<span class="sp-t-v"><b>'+_escHTml(String(reps))+'</b> reps</span>'+
+    '<span class="sp-t-r">RIR '+_escHTml(String(rir))+'</span></div>';
 }
 function _effectiveSetTargetHtml(setSpec, provenance, unit, isIsometric, detail) {
   if (!setSpec || typeof setSpec !== 'object') return '';
@@ -7583,11 +7600,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         if (_isY3T || !repsTarget || repsTarget === 'SST' || repsTarget === 'SST-RIV' || repsTarget === 'AMRAP') return '';
         // T486: OBJETIVO = the Coach-authored prescription (reps/RIR) only; a legacy recommended load is
         // shown separately as a non-applied recommendation, never as the target.
-        return '<div class="sp-target" data-effective-target="1" data-target-source="'+(_ovEff ? 'AUTOAJUSTE VDSEN' : 'COACH')+'">'+
-          '<span class="sp-t-l">'+_expressTargetLabel(_ovEff)+'</span>'+
-          '<span class="sp-t-v"><b>'+repsTarget+'</b> reps</span>'+
-          '<span class="sp-t-r">RIR '+baseRIR+'</span>'+
-        '</div>';
+        return _expressTargetHtml(_ovEff, repsTarget, baseRIR);
       })()+
       (_isY3T ? '' : _exSetNotesHtml(ej))+
       '<div class="sp-fields">'+
@@ -9799,6 +9812,10 @@ function _renderSavedTrainingHistory(container) {
   panel.addEventListener('toggle', function () { if (panel.open) return load(); });
 }
 
+function _sessionViewLabel(week, realWeek, lifecycle) {
+  return week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0
+    ? 'HISTORIAL · ' : 'SESIÓN SELECCIONADA · ';
+}
 function renderEntrenamiento() {
   if (!PLAN || !PLAN.entrenamiento) return;
   // Clear session timer before re-render
@@ -10115,7 +10132,7 @@ function renderEntrenamiento() {
     // Session header
     '<div class="tab-appear session-head tr-head">'+
       '<div class="tr-id">'+
-        '<div class="kick'+(CURRENT_WEEK!==REAL_WEEK?' stale':'')+'">'+(CURRENT_WEEK<REAL_WEEK || isDone || _isPartialClosed || _isSkipped ? 'HISTORIAL · ' : 'SESIÓN SELECCIONADA · ')+'SEM '+CURRENT_WEEK+' · '+getSemProgresion(CURRENT_WEEK)+(CURRENT_WEEK!==REAL_WEEK?' (VISTA)':'')+'</div>'+
+        '<div class="kick'+(CURRENT_WEEK!==REAL_WEEK?' stale':'')+'">'+_sessionViewLabel(CURRENT_WEEK, REAL_WEEK, _lifecycleState)+'SEM '+CURRENT_WEEK+' · '+getSemProgresion(CURRENT_WEEK)+(CURRENT_WEEK!==REAL_WEEK?' (VISTA)':'')+'</div>'+
         '<h2 class="tr-title">'+_escHTml(_stripDayNo((ses.dia||'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[:\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[—–:\s]*/i,'').trim()))+'</h2>'+
         '<div class="tr-sub">'+
           (function(){var _ejAct=ejercicios.filter(function(ej){return isTechniqueActive(ej,CURRENT_WEEK);});var _tot=_ejAct.length;var _dn=ejercicios.filter(function(ej,_ei){return isTechniqueActive(ej,CURRENT_WEEK)&&_isExerciseFullyDone(DIA_ACTIVO,_ei,ej);}).length;return _dn===_tot&&_tot>0?'<span class="ok">'+_tot+'/'+_tot+' ejercicios ✓</span>':'<span>'+_dn+'/'+_tot+' ejercicios</span>';})()+'</div>'+
