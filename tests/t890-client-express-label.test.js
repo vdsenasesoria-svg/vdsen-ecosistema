@@ -28,6 +28,8 @@ test('real express renderer attributes reps and RIR separately for each canonica
     assert.match(html, /RIR 2 · Coach<\/span>/);
   }
   const o = resolved('REPS', 9); assert.match(ctx.target(o, 10, 2), /reps · No determinado/);
+  const carried = { ...o, provenance: 'CARRIED_OVERLAY' };
+  assert.match(ctx.target(carried, 9, 2), /reps · VDSEN aplicado/);
   assert.match(ctx.target(null, 10, 2), /reps · Coach/);
   assert.match(ctx.target({ status: 'PENDING', sets: [] }, 10, 2), /reps · No determinado/);
   assert.doesNotMatch(ctx.target({ status: 'PENDING', sets: [] }, 10, 2), /VDSEN aplicado/);

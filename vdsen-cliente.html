@@ -6263,7 +6263,7 @@ function _setsRepsLabel(sets) {
 // never an invented machine increment.
 function _expressTargetLabel(overlay, field, shown) {
   if (!overlay) return 'Coach';
-  if (overlay.provenance !== 'CANONICAL_OVERLAY') return 'No determinado';
+  if (overlay.provenance !== 'CANONICAL_OVERLAY' && overlay.provenance !== 'CARRIED_OVERLAY') return 'No determinado';
   var pair = Array.isArray(overlay.sets) && overlay.sets[0];
   if (!pair || !pair.base || !pair.effective) return 'No determinado';
   var before = pair.base[field], after = pair.effective[field];
