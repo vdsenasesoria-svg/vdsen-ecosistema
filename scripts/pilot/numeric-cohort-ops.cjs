@@ -1684,7 +1684,7 @@ async function detectScopedPlanDrift(opts) {
   try {
   const coachPath = 'coaches/' + coachId;
   const cohortField = 'autoApplyCanary.cohorts.`' + cohortId + '`';
-  const versions = new Map(), checks = [];
+  const versions = new Map(), checks = [], retainedWindowValues = new Map();
   const remember = (name, version) => {
     assert.ok(typeof version === 'string' && Number.isFinite(Date.parse(version)), 'DIAGNOSTIC_VERSION_MISSING');
     if (versions.has(name)) assert.equal(version, versions.get(name), 'DIAGNOSTIC_CONCURRENT_CHANGE');
@@ -1702,6 +1702,10 @@ async function detectScopedPlanDrift(opts) {
     };
     const raw = await get();
     if (raw) remember(docPath, raw.updateTime);
+    if (raw && docPath === 'releaseControl/numericPilot_cohort_' + cohortId) {
+      const windowFields = raw.fields?.windows?.mapValue?.fields || {};
+      for (const [uid, value] of Object.entries(windowFields)) retainedWindowValues.set(uid, value);
+    }
     checks.push(async () => {
       const latest = await get();
       assert.equal(!!latest, !!raw, 'DIAGNOSTIC_CONCURRENT_CHANGE');
@@ -1804,10 +1808,34 @@ async function detectScopedPlanDrift(opts) {
     entries.push({ uid, authorizationState: suspended ? 'SUSPENDED' : !Number.isFinite(expires) ? 'HISTORICAL_UNKNOWN' : expires <= Date.now() ? 'EXPIRED' : 'NOT_EXPIRED_UNVERIFIED',
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
+  // Query map equality server-side: the expected map contains only windows
+  // read after ownership validation. Project only cohortId; a non-match does
+  // not reveal keys or contents belonging to any unexpected identity.
+  let orphanWindowStatus = 'UNKNOWN';
+  if (reverseMembershipStatus === 'MATCH' && retainedWindowValues.size === ids.length && ids.every(uid => retainedWindowValues.has(uid))) {
+    const numericPath = 'releaseControl/numericPilot_cohort_' + cohortId;
+    const fields = Object.fromEntries(ids.map(uid => [uid, retainedWindowValues.get(uid)]));
+    const body = { transaction: tx, structuredQuery: { from: [{ collectionId: 'releaseControl' }],
+      select: { fields: [{ fieldPath: 'cohortId' }] }, where: { compositeFilter: { op: 'AND', filters: [
+        { fieldFilter: { field: { fieldPath: '__name__' }, op: 'EQUAL', value: { referenceValue: docName(projectId, numericPath) } } },
+        { fieldFilter: { field: { fieldPath: 'windows' }, op: 'EQUAL', value: { mapValue: { fields } } } },
+      ] } } } };
+    const response = await fetcher(base + ':runQuery', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (response.status === 200) {
+      const rows = await response.json();
+      assert.ok(Array.isArray(rows), 'DIAGNOSTIC_QUERY_INVALID');
+      const matches = rows.filter(row => row.document);
+      assert.ok(matches.length <= 1 && matches.every(row => row.document.name === docName(projectId, numericPath)), 'DIAGNOSTIC_QUERY_INVALID');
+      if (matches.length) remember(numericPath, matches[0].document.updateTime);
+      // A match is provisional until index configuration and truncation limits
+      // are independently established for production; never infer exhaustiveness.
+      orphanWindowStatus = matches.length ? 'MAP_MATCH_UNVERIFIED_INDEX' : 'MAP_MISMATCH';
+    }
+  }
   for (const check of checks) await check();
-  return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus,
+  return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus, orphanWindowStatus,
     coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
-    classification: 'UNKNOWN', limitation: 'Release/coach membership is compared, but orphan windows and roster completeness are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
+    classification: 'UNKNOWN', limitation: 'Roster completeness and fleet-wide consistency are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
     checkedAt: new Date().toISOString() };
   } finally {
     const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },

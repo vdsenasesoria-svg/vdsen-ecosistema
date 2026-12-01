@@ -55,6 +55,16 @@ function fixture(options = {}) {
     if (request.endsWith(':runQuery')) {
       const body = JSON.parse(init.body);
       assert.equal(body.transaction, 'dGVzdA==');
+      const filters = body.structuredQuery.where.compositeFilter.filters;
+      if (filters[1].fieldFilter.field.fieldPath === 'windows') {
+        assert.deepEqual(body.structuredQuery.select.fields, [{ fieldPath: 'cohortId' }]);
+        assert.deepEqual(Object.keys(filters[1].fieldFilter.value.mapValue.fields), [uid]);
+        reads.push('window-map-equality');
+        if (options.windowQueryDenied) return { status: 403 };
+        return { status: 200, json: async () => options.orphanWindow ? [{}] : [{ document: {
+          name: 'projects/vdsen-ecosistema/databases/(default)/documents/releaseControl/numericPilot_cohort_' + cohort,
+          updateTime: snapTime } }] };
+      }
       if (body.structuredQuery.from[0].collectionId === 'clients') {
         const filters = body.structuredQuery.where.compositeFilter.filters;
         const clientName = filters[0].fieldFilter.value.referenceValue;
@@ -112,6 +122,17 @@ test('scoped diagnostic reads selected cohort and members only, including suspen
   assert.ok(f.reads.every(p => !p.includes('cohort-02') && p !== 'clients'));
   assert.doesNotMatch(JSON.stringify(report), /secret-token|private@example/);
   assert.equal(report.reverseMembershipStatus, 'MATCH');
+  assert.equal(report.orphanWindowStatus, 'MAP_MATCH_UNVERIFIED_INDEX');
+});
+
+test('window map equality detects unexpected keys and fails closed on denied queries', async () => {
+  for (const [options, expected] of [[{ orphanWindow: true }, 'MAP_MISMATCH'], [{ windowQueryDenied: true }, 'UNKNOWN']]) {
+    const f = fixture(options), report = await ops.detectPlanChangeDrift(f.args);
+    assert.equal(report.orphanWindowStatus, expected);
+    assert.equal(report.coverageStatus, 'PARTIAL');
+    assert.ok(f.reads.includes('window-map-equality'));
+    assert.ok(f.maskReads.filter(x => x.key.startsWith('releaseControl/numericPilot_')).every(x => !x.masks.includes('windows')));
+  }
 });
 
 test('reverse membership detects extra release identity without reading its data', async () => {
