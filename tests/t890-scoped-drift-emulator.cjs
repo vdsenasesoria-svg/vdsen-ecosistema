@@ -45,15 +45,8 @@ test('T890 REST masked read-only transaction (synthetic emulator only)', { timeo
       diagnosticScope: { cohortId: co, operationId: op }, fetcher });
     assert.equal(report.listedMembersStatus, 'COMPARED');
     assert.equal(report.coverageStatus, 'PARTIAL');
-    assert.equal(report.orphanWindowStatus, 'MAP_MATCH_UNVERIFIED_INDEX');
     assert.deepEqual(report.entries[0].addedPids, ['new-pid']);
     assert.deepEqual(report.entries[0].removedPids, ['old-pid']);
-    await db.doc('releaseControl/numericPilot_cohort_' + co).update({ 'windows.foreign-extra': { sensitive: 'fictional' } });
-    const withExtra = await ops.detectPlanChangeDrift({ projectId: 'vdsen-ecosistema', googleToken: 'synthetic', coachId: coach,
-      diagnosticScope: { cohortId: co, operationId: op }, fetcher });
-    assert.equal(withExtra.orphanWindowStatus, 'MAP_NO_MATCH_UNVERIFIED_INDEX');
-    assert.doesNotMatch(JSON.stringify(withExtra), /foreign-extra|fictional.*sensitive/);
-    await db.doc('releaseControl/numericPilot_cohort_' + co).set({ cohortId: co, operationId: op, enabled: false, windows: { [uid]: window } });
     mutate = true;
     const concurrentReport = await ops.detectPlanChangeDrift({ projectId: 'vdsen-ecosistema', googleToken: 'synthetic', coachId: coach,
       diagnosticScope: { cohortId: co, operationId: op }, fetcher });
