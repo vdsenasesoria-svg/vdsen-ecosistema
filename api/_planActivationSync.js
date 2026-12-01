@@ -786,7 +786,9 @@ function makeHandler(deps) {
       relDoc.clientIds.includes(clientId) && ccDoc.clientIds.includes(clientId) &&
       _sameSorted(relDoc.clientIds, ccDoc.clientIds) && new Set(relDoc.clientIds).size === relDoc.clientIds.length &&
       numDoc.expiresAt === expiresAt && ccDoc.expiresAt === expiresAt && prevWin.expiresAt === expiresAt &&
-      typeof numDoc.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) && prevWin.runtimeSha === numDoc.runtimeSha
+      typeof numDoc.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) && prevWin.runtimeSha === numDoc.runtimeSha &&
+      prevWin.schema === C.COHORT_SCHEMA && C.windowValid(prevWin, nowMs) &&
+      planCheck.pids.every(pid => C.scopeValid(coachDoc.autoApplyCanary, clientId, pid, planDoc, { cohort: true, cohortId }))
     );
     const claimsCurrentPlan = prevWin?.planId === planId && prevWin?.pidsHash === planCheck.pidsHash &&
       prevWin?.pidCount === planCheck.pidCount && _sameSorted(prevWin?.pids, planCheck.pids);

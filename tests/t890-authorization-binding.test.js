@@ -6,15 +6,15 @@ const C = require('../api/_numericPilotContract.js');
 
 function setup() {
   const uid = 'client001', coach = 'coach001', plan = 'plan001', cohort = 'cohort-01';
-  const expiry = '2099-01-01T00:00:00Z', sha = 'a'.repeat(40), pids = ['pid001'];
-  const win = { uid, cohortId: cohort, planId: plan, enabled: true, operationId: 'op-001',
-    expiresAt: expiry, runtimeSha: sha, pids, pidsHash: C.computePidsHash(pids), pidCount: 1 };
+  const expiry = '2026-01-30T00:00:00Z', sha = 'a'.repeat(40), pids = ['pid001'];
+  const win = { schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid, cohortId: cohort, planId: plan, enabled: true, operationId: 'op-00001',
+    startsAt: '2025-12-31T00:00:00Z', expiresAt: expiry, runtimeSha: sha, pids, pidsHash: C.computePidsHash(pids), pidCount: 1 };
   const data = {
-    ['coaches/' + coach]: { autoApplyCanary: { enabled: true, cohorts: { [cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, clientIds: [uid] } } } },
+    ['coaches/' + coach]: { autoApplyCanary: { enabled: true, cohorts: { [cohort]: { enabled: true, cohortId: cohort, operationId: 'op-00001', expiresAt: expiry, clientIds: [uid], prescriptionExerciseIds: pids } } } },
     ['clients/' + uid]: { coachId: coach, activePlanId: plan },
     ['plans/' + plan]: { coachId: coach, clientId: uid, status: 'active', updatedAt: '2026-01-01T00:00:00Z', days: [{ exercises: [{ prescriptionExerciseId: 'pid001' }] }] },
-    ['releaseControl/autonomousProgression_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, clientIds: [uid] },
-    ['releaseControl/numericPilot_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, runtimeSha: sha, windows: { [uid]: win } },
+    ['releaseControl/autonomousProgression_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-00001', expiresAt: expiry, clientIds: [uid] },
+    ['releaseControl/numericPilot_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-00001', expiresAt: expiry, runtimeSha: sha, windows: { [uid]: win } },
   };
   const reads = [], writes = [];
   const db = { collection: name => ({ doc: id => ({ get: async () => {
@@ -43,6 +43,11 @@ test('enabled but inconsistent operation, membership or parent cannot authorize 
     f => { f.data['releaseControl/autonomousProgression_cohort_' + f.cohort].clientIds = ['other001']; },
     f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].operationId = 'other-op'; },
     f => { f.data['coaches/' + f.coach].autoApplyCanary.enabled = false; },
+    f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].startsAt = '2026-01-02T00:00:00Z'; },
+    f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].startsAt = '2025-11-01T00:00:00Z'; },
+    f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].schema = 'invalid'; },
+    f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].mode = 'invalid'; },
+    f => { f.data['coaches/' + f.coach].autoApplyCanary.cohorts[f.cohort].prescriptionExerciseIds = ['otherpid']; },
   ]) {
     const f = setup(); mutate(f); const r = await f.invoke();
     assert.equal(r.code, 409); assert.equal(r.body.numericApplyAuthorized, false);
