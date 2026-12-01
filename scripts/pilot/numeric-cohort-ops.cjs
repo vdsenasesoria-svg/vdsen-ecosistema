@@ -1829,13 +1829,13 @@ async function detectScopedPlanDrift(opts) {
       if (matches.length) remember(numericPath, matches[0].document.updateTime);
       // A match is provisional until index configuration and truncation limits
       // are independently established for production; never infer exhaustiveness.
-      orphanWindowStatus = matches.length ? 'MAP_MATCH_UNVERIFIED_INDEX' : 'MAP_MISMATCH';
+      orphanWindowStatus = matches.length ? 'MAP_MATCH_UNVERIFIED_INDEX' : 'MAP_NO_MATCH_UNVERIFIED_INDEX';
     }
   }
   for (const check of checks) await check();
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus, orphanWindowStatus,
     coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
-    classification: 'UNKNOWN', limitation: 'Roster completeness and fleet-wide consistency are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
+    classification: 'UNKNOWN', limitation: 'Orphan windows, roster completeness and fleet-wide consistency are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
     checkedAt: new Date().toISOString() };
   } finally {
     const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },

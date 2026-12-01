@@ -51,7 +51,7 @@ test('T890 REST masked read-only transaction (synthetic emulator only)', { timeo
     await db.doc('releaseControl/numericPilot_cohort_' + co).update({ 'windows.foreign-extra': { sensitive: 'fictional' } });
     const withExtra = await ops.detectPlanChangeDrift({ projectId: 'vdsen-ecosistema', googleToken: 'synthetic', coachId: coach,
       diagnosticScope: { cohortId: co, operationId: op }, fetcher });
-    assert.equal(withExtra.orphanWindowStatus, 'MAP_MISMATCH');
+    assert.equal(withExtra.orphanWindowStatus, 'MAP_NO_MATCH_UNVERIFIED_INDEX');
     assert.doesNotMatch(JSON.stringify(withExtra), /foreign-extra|fictional.*sensitive/);
     await db.doc('releaseControl/numericPilot_cohort_' + co).set({ cohortId: co, operationId: op, enabled: false, windows: { [uid]: window } });
     mutate = true;

@@ -125,8 +125,8 @@ test('scoped diagnostic reads selected cohort and members only, including suspen
   assert.equal(report.orphanWindowStatus, 'MAP_MATCH_UNVERIFIED_INDEX');
 });
 
-test('window map equality detects unexpected keys and fails closed on denied queries', async () => {
-  for (const [options, expected] of [[{ orphanWindow: true }, 'MAP_MISMATCH'], [{ windowQueryDenied: true }, 'UNKNOWN']]) {
+test('window map equality reports unverified non-match and fails closed on denied queries', async () => {
+  for (const [options, expected] of [[{ orphanWindow: true }, 'MAP_NO_MATCH_UNVERIFIED_INDEX'], [{ windowQueryDenied: true }, 'UNKNOWN']]) {
     const f = fixture(options), report = await ops.detectPlanChangeDrift(f.args);
     assert.equal(report.orphanWindowStatus, expected);
     assert.equal(report.coverageStatus, 'PARTIAL');
