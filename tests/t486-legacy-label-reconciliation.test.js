@@ -40,12 +40,24 @@ test('T486.3 (T551) no invented numeric progression suggestion remains (fixed +2
   assert.ok(!/step\s*=\s*unit === 'LB' \? 5 : 2\.5/.test(client));
 });
 
-test('T486.4 the OBJETIVO block shows only Coach-authored reps/RIR', () => {
+test('T486.4 the OBJETIVO block keeps unapplied recommendations out of the effective target', () => {
   const i = client.indexOf('// T486: OBJETIVO = the Coach-authored prescription');
   assert.ok(i > 0);
   const block = client.slice(i, client.indexOf("})()+", i));
   assert.ok(!/progrec|newLoad|_exLoad/.test(block));
-  assert.ok(/repsTarget\+'(<\/b>)? reps/.test(block) && /RIR '\+baseRIR/.test(block));
+  assert.match(block, /_expressTargetHtml\(_ovEff, repsTarget, baseRIR\)/);
+  const rendered = { _escHTml: s => String(s) };
+  vm.createContext(rendered);
+  vm.runInContext(fnSource('_expressTargetLabel') + '\n' + fnSource('_expressTargetHtml'), rendered);
+  const coachHtml = rendered._expressTargetHtml(null, 8, 2);
+  assert.match(coachHtml, /<b>8<\/b> reps · Coach/);
+  assert.match(coachHtml, /RIR 2 · Coach/);
+  const unchanged = { provenance: 'CANONICAL_OVERLAY', sets: [{ base: { repsTarget: 8, rirTarget: 2 }, effective: { repsTarget: 8, rirTarget: 2 } }] };
+  assert.match(rendered._expressTargetHtml(unchanged, 8, 2), /reps · Coach/);
+  const applied = { provenance: 'CANONICAL_OVERLAY', sets: [{ base: { repsTarget: 8, rirTarget: 2 }, effective: { repsTarget: 9, rirTarget: 2 } }] };
+  const appliedHtml = rendered._expressTargetHtml(applied, 9, 2);
+  assert.match(appliedHtml, /reps · VDSEN aplicado/);
+  assert.match(appliedHtml, /RIR 2 · Coach/);
 });
 
 test('T486.5 (T500) no athlete-facing recommendation label remains; fatigue signals are informational', () => {

@@ -411,6 +411,38 @@ test('T700 COMPONENT_BROWSER_QA: verifies real visual layout, tokens, steppers a
     assert.equal(specialCaseContract.result.value.repsLabel, 'SEGUNDOS', 'Isometric exercises must display SEGUNDOS');
     assert.equal(specialCaseContract.result.value.repsPh, 'seg', 'Isometric placeholder must be seg');
 
+    // T890: capture the actual express-target renderer with fictional values.
+    // This is a component check, not an authenticated end-to-end acceptance.
+    const targetStates = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const box = document.getElementById('t700-synthetic-test-container');
+        if (typeof _expressTargetHtml !== 'function' || typeof _sessionViewLabel !== 'function') return { available: false };
+        const applied = { provenance: 'CANONICAL_OVERLAY', sets: [{ base: { repsTarget: 8, rirTarget: 2 }, effective: { repsTarget: 9, rirTarget: 2 } }] };
+        const pending = { status: 'PENDING', sets: [] };
+        box.innerHTML = '<div id="qa-coach">' + _expressTargetHtml(null, 8, 2) + '</div>' +
+          '<div id="qa-applied">' + _expressTargetHtml(applied, 9, 2) + '</div>' +
+          '<div id="qa-pending">' + _expressTargetHtml(pending, 8, 2) + '</div>' +
+          '<div id="qa-history">' + _sessionViewLabel(1, 2, 'COMPLETE') + 'SEM 1</div>';
+        window.scrollTo(0, 0);
+        return { available: true, coach: document.getElementById('qa-coach').innerText,
+          applied: document.getElementById('qa-applied').innerText,
+          pending: document.getElementById('qa-pending').innerText,
+          history: document.getElementById('qa-history').innerText };
+      })()`, returnByValue: true
+    });
+    const state = targetStates.result.value;
+    assert.equal(state.available, true);
+    assert.match(state.coach, /reps · Coach/);
+    assert.match(state.applied, /reps · VDSEN aplicado/);
+    assert.match(state.applied, /RIR 2 · Coach/);
+    assert.doesNotMatch(state.pending, /VDSEN aplicado/);
+    assert.match(state.history, /HISTORIAL/);
+    for (const vp of [VIEWPORTS[0], VIEWPORTS[5]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.width < 768 });
+      const screenshot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      fs.writeFileSync(path.join(SCREENSHOT_DIR, `t890-target-${vp.name}.png`), Buffer.from(screenshot.data, 'base64'));
+    }
+
   } finally {
     if (cdp) await cdp.close();
     chromeProc.kill('SIGTERM');

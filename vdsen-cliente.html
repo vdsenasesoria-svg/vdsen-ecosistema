@@ -6261,25 +6261,22 @@ function _setsRepsLabel(sets) {
 // writes a plan, changes an input, or turns a PENDING recommendation into an
 // applied prescription.  A zero/absent load means precisely "not prescribed",
 // never an invented machine increment.
-function _expressTargetLabel(overlay, reps, rir) {
-  if (!overlay) return 'OBJETIVO COACH';
+function _expressTargetLabel(overlay, field, shown) {
+  if (!overlay) return 'Coach';
+  if (overlay.provenance !== 'CANONICAL_OVERLAY') return 'No determinado';
   var pair = Array.isArray(overlay.sets) && overlay.sets[0];
-  if (!pair || !pair.base || !pair.effective) return 'OBJETIVO DE ESTA SERIE';
-  var changedShown = function(field, shown) {
-    var before = pair.base[field], after = pair.effective[field];
-    return before != null && after != null && shown != null &&
-      String(before) !== String(after) && String(after) === String(shown);
-  };
-  return changedShown('repsTarget', reps) || changedShown('rirTarget', rir)
-    ? 'OBJETIVO VDSEN APLICADO' : 'OBJETIVO COACH';
+  if (!pair || !pair.base || !pair.effective) return 'No determinado';
+  var before = pair.base[field], after = pair.effective[field];
+  if (before == null || after == null || shown == null || String(after) !== String(shown)) return 'No determinado';
+  return String(before) !== String(after) ? 'VDSEN aplicado' : 'Coach';
 }
 function _expressTargetHtml(overlay, reps, rir) {
-  var label = _expressTargetLabel(overlay, reps, rir);
-  var source = label === 'OBJETIVO VDSEN APLICADO' ? 'AUTOAJUSTE VDSEN' : label === 'OBJETIVO COACH' ? 'COACH' : 'NO DETERMINADO';
-  return '<div class="sp-target" data-effective-target="1" data-target-source="'+source+'">'+
-    '<span class="sp-t-l">'+label+'</span>'+
-    '<span class="sp-t-v"><b>'+_escHTml(String(reps))+'</b> reps</span>'+
-    '<span class="sp-t-r">RIR '+_escHTml(String(rir))+'</span></div>';
+  var repsSource = _expressTargetLabel(overlay, 'repsTarget', reps);
+  var rirSource = _expressTargetLabel(overlay, 'rirTarget', rir);
+  return '<div class="sp-target" data-effective-target="1">'+
+    '<span class="sp-t-l">ENTRENAMIENTO A EJECUTAR</span>'+
+    '<span class="sp-t-v"><b>'+_escHTml(String(reps))+'</b> reps · '+repsSource+'</span>'+
+    '<span class="sp-t-r">RIR '+_escHTml(String(rir))+' · '+rirSource+'</span></div>';
 }
 function _effectiveSetTargetHtml(setSpec, provenance, unit, isIsometric, detail) {
   if (!setSpec || typeof setSpec !== 'object') return '';

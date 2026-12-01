@@ -19,17 +19,18 @@ function resolved(dimension, appliedValue, extra = {}) {
   Object.assign(a.overlay, { dimension, appliedValue, unit: dimension === 'SETS' ? 'SETS' : 'KG' }, extra);
   return eff.resolveEffective(F.effectiveInput(a, { canonicalOverlayRead: true, unit: 'KG' }));
 }
-test('real express renderer attributes only shown values changed by a canonical overlay', () => {
-  for (const [dimension, value, expected] of [['LOAD', 12.5, 'COACH'], ['SETS', 4, 'COACH'], ['REPS', 9, 'AUTOAJUSTE VDSEN']]) {
+test('real express renderer attributes reps and RIR separately for each canonical overlay', () => {
+  for (const [dimension, value, repsSource] of [['LOAD', 12.5, 'Coach'], ['SETS', 4, 'Coach'], ['REPS', 9, 'VDSEN aplicado']]) {
     const o = resolved(dimension, value), set = o.sets[0].effective;
     assert.equal(o.provenance, 'CANONICAL_OVERLAY');
     const html = ctx.target(o, set.repsTarget, set.rirTarget);
-    assert.match(html, new RegExp('data-target-source="' + expected + '"'));
-    if (dimension !== 'REPS') assert.doesNotMatch(html, /OBJETIVO VDSEN APLICADO/);
+    assert.match(html, new RegExp('reps · ' + repsSource + '</span>'));
+    assert.match(html, /RIR 2 · Coach<\/span>/);
   }
-  const o = resolved('REPS', 9); assert.match(ctx.target(o, 10, 2), /data-target-source="COACH"/);
-  assert.match(ctx.target(null, 10, 2), /OBJETIVO COACH/);
-  assert.match(ctx.target({ sets: [] }, 10, 2), /NO DETERMINADO/);
+  const o = resolved('REPS', 9); assert.match(ctx.target(o, 10, 2), /reps · No determinado/);
+  assert.match(ctx.target(null, 10, 2), /reps · Coach/);
+  assert.match(ctx.target({ status: 'PENDING', sets: [] }, 10, 2), /reps · No determinado/);
+  assert.doesNotMatch(ctx.target({ status: 'PENDING', sets: [] }, 10, 2), /VDSEN aplicado/);
 });
 test('selected historical or closed session is labeled as history', () => {
   assert.equal(ctx.session(1, 2, 'IN_PROGRESS'), 'HISTORIAL · ');
