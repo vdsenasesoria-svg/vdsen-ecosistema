@@ -9166,7 +9166,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
     _assignJournalClear(opKey);
     if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);
-    if (outcome === 'COMMITTED' && typeof _syncPlanEngineAfterActivation === 'function') {
+    // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
+    // the idempotent server reconciliation that the first attempt may have missed.
+    if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(o.clientId, planId);
     }
     return { planId, outcome, prevPlanId: prevId };
