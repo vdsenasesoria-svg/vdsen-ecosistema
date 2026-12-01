@@ -123,12 +123,13 @@ test('T858.3 App Cliente & App Coach wire cross-plan isolation into loadPlan, Da
 
 test('T858.4 _initNewPlanWeekOne initializes Week 1 on new plan while preserving previous meso & exerciseHistory, and never overwrites existing sets', async () => {
   const store = new Map();
+  store.set('clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN });
   const oldRoot = makeOldPlanRootLog();
   store.set('logs/ayrton', structuredClone(oldRoot));
   store.set('logs/ayrton/mesos/' + OLD_PLAN, structuredClone(oldRoot));
 
   const ctx = {
-    Date, Object, Promise, console,
+    Date, Object, Promise, console, currentCoach: { uid: 'coach-1' },
     doc: (_db, ...segs) => segs.join('/'),
     db: {},
     runTransaction: async (_db, fn) => {
@@ -164,6 +165,23 @@ test('T858.4 _initNewPlanWeekOne initializes Week 1 on new plan while preserving
   store.set('logs/ayrton/mesos/' + NEW_PLAN, structuredClone(newMeso));
   await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN);
   assert.equal(store.get('logs/ayrton/mesos/' + NEW_PLAN).entries.log_1_0_0_s0.carga, 4.5, 'existing real workout sets never overwritten');
+});
+
+test('T858: delayed initialization never overwrites a newer active plan or a different coach', async () => {
+  for (const client of [{ coachId: 'coach-1', activePlanId: 'newer-plan' }, { coachId: 'other-coach', activePlanId: NEW_PLAN }, null]) {
+    const store = new Map([['logs/ayrton', { planId: 'newer-plan', entries: { log_1: { reps: 8 } } }]]);
+    if (client) store.set('clients/ayrton', client);
+    const before = structuredClone([...store]);
+    let writeCount = 0;
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: () => { writeCount++; } }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN);
+    assert.equal(writeCount, 0, 'stale initialization must not write');
+    assert.deepEqual([...store], before);
+  }
 });
 
 test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 real sets Week 1 Day 1 (NEEDS_EVIDENCE, returning athlete)', () => {
