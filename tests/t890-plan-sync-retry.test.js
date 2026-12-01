@@ -31,11 +31,33 @@ test('lost activation acknowledgement can leave log initialization pending; retr
   await assert.rejects(h.ctx._assignPlanTxn(req), /ack lost/);
   assert.equal(init.length, 0, 'post-commit initializer did not run after lost acknowledgement');
   h.st.hooks.failCommit = null;
-  const result = await h.ctx._assignPlanTxn(req);
-  assert.equal(result.outcome, 'ALREADY_ASSIGNED');
+  await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
   assert.equal(init.length, 0, 'existing behavior leaves initialization unresolved');
-  assert.equal(result.logInitialization, 'PENDING');
-  assert.ok(h.toasts.some(t => /bitácora pendiente/.test(t.m)));
-  assert.deepEqual(sync, [['cl1', 't883-abcdefgh']]);
+  const afterRetry = structuredClone(h.st.data);
+  await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
+  assert.deepEqual(h.st.data, afterRetry, 'third attempt does not create another plan or rewrite the log');
+  assert.deepEqual(sync, [['cl1', 't883-abcdefgh'], ['cl1', 't883-abcdefgh']]);
   assert.deepEqual(h.st.data['logs/cl1'], oldLog, 'retry must not alter historical evidence');
+  const saved = JSON.parse(h.ls.vdsen_assign_journal_v1);
+  assert.ok(Object.values(saved).some(x => x.planId === 't883-abcdefgh' && x.logInitializationPending === true));
+  for (const value of Object.values(saved)) value.at = 0;
+  h.ls.vdsen_assign_journal_v1 = JSON.stringify(saved);
+  await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
+  assert.deepEqual(h.st.data, afterRetry, 'pending entry must not expire into a duplicate plan');
+  h.ctx._recoverAmbiguousLogInitialization = async () => 'READY';
+  const resolved = await h.ctx._assignPlanTxn(req);
+  assert.equal(resolved.logInitialization, 'READY');
+  const next = await h.ctx._assignPlanTxn({ ...req, explicitPlanId: null, expectedPrevPlanId: 't883-abcdefgh' });
+  assert.notEqual(next.planId, 't883-abcdefgh', 'after resolution an intentional renewal remains possible');
+});
+
+test('unavailable journal rejects activation before writing any plan or client', async () => {
+  const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
+    'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' } });
+  h.ctx.localStorage.setItem = () => { throw new Error('storage denied'); };
+  const before = structuredClone(h.st.data);
+  await assert.rejects(h.ctx._assignPlanTxn({ kind: 'import', sourceKey: 'source', clientId: 'cl1',
+    expectedPrevPlanId: 'old-plan', buildPlanDoc: () => ({ status: 'active' }) }), e => e.assignCode === 'JOURNAL_UNAVAILABLE');
+  assert.deepEqual(h.st.data, before);
+  assert.equal(h.st.log.commits, 0);
 });

@@ -9045,7 +9045,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // ── T591-C ── ONE assignment engine for EVERY route that replaces a client's active plan (import, manual, template ×2, duplicate ×2) ────────────────
   // One Firestore transaction writes, all or nothing: the new plan + clients/{id}.activePlanId + the backup of the outgoing plan + its historical retirement.
   //  · Ownership (coachId) and the active plan the Coach saw (expectedPrevPlanId) are RE-CHECKED inside the transaction: a change made elsewhere aborts it, nothing is written.
-  //  · Idempotent, also across a reload: the plan id of an unresolved attempt lives in a small journal (localStorage, same coach, 24 h). A retry — after a lost acknowledgement, a double click or a
+  //  · Idempotent, also across a reload: the plan id of an unresolved attempt lives in a small journal (localStorage, same coach, 24 h; log-initialization blocks remain until resolved). A retry — after a lost acknowledgement, a double click or a
   //    reload — reuses that id: if the client already points to it the operation is reported as already done and nothing is written again. The journal entry is cleared on success and on a
   //    definitive failure (nothing was written); it is kept on an ambiguous failure (network / timeout) precisely so that the retry can recognise a commit that did happen.
   //  · The backup id is <outgoingPlanId>__replaced_by__<newPlanId>: one backup per replacement, never duplicated, never colliding with another replacement.
@@ -9053,7 +9053,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   const _ASSIGN_JOURNAL = 'vdsen_assign_journal_v1';
   function _journalRead() { try { const j = JSON.parse(localStorage.getItem(_ASSIGN_JOURNAL) || '{}'); return (j && typeof j === 'object' && !Array.isArray(j)) ? j : {}; } catch (e) { return {}; } }
   function _journalWrite(j) { try { localStorage.setItem(_ASSIGN_JOURNAL, JSON.stringify(j)); } catch (e) { /* storage unavailable: the in-flight guards still apply */ } }
-  function _journalFresh(j) { const now = Date.now(); Object.keys(j).forEach((k) => { if (!j[k] || now - j[k].at > 86400000 || j[k].coach !== (currentCoach && currentCoach.uid)) delete j[k]; }); return j; }
+  function _journalFresh(j) { const now = Date.now(); Object.keys(j).forEach((k) => { if (!j[k] || (!j[k].logInitializationPending && now - j[k].at > 86400000) || j[k].coach !== (currentCoach && currentCoach.uid)) delete j[k]; }); return j; }
   function _assignOpKey(kind, sourceKey, clientId) { return kind + ':' + clientId + ':' + _fnv(String(sourceKey)); }
   function _assignPeekPlanId(opKey) { const e = _journalFresh(_journalRead())[opKey]; return e ? e.planId : null; }
   function _assignPlanId(opKey, explicitPlanId) {
@@ -9068,6 +9068,13 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     return e.planId;
   }
   function _assignJournalClear(opKey) { const j = _journalRead(); if (opKey in j) { delete j[opKey]; _journalWrite(j); } }
+  function _assignJournalMarkPending(opKey) {
+    const j = _journalFresh(_journalRead());
+    if (!j[opKey]) return false;
+    j[opKey].logInitializationPending = true;
+    _journalWrite(j);
+    return !!_journalRead()[opKey]?.logInitializationPending;
+  }
   function _importSourceKey(planObj) { return JSON.stringify([planObj.weeks || null, planObj.rirByWeek || null, planObj.days]); }
   // Strict read of the client's active plan (an error propagates: it is the "expected previous plan" of the operation).
   async function _readActivePlanIdStrict(clientId) { const s = await getDoc(doc(db, 'clients', clientId)); if (!s.exists()) throw _assignErr('CLIENT_NOT_FOUND', 'Cliente no encontrado'); return s.data().activePlanId || null; }
@@ -9088,6 +9095,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   function _assignFailMessage(e) {
     const code = e && e.assignCode;
+    if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
+    if (code === 'JOURNAL_UNAVAILABLE') return '⚠️ No se puede conservar el intento de activación en este dispositivo. No se guardó nada; revisa el almacenamiento antes de reintentar.';
     if (code === 'CONFLICT') return '⚠️ El plan activo de este cliente cambió mientras confirmabas (otra pestaña o dispositivo). NO se guardó nada: vuelve a abrir al cliente y repite la operación.';
     if (code === 'NOT_OWNER') return '❌ No tenés permiso sobre este cliente. No se guardó nada.';
     if (code === 'CLIENT_NOT_FOUND') return 'Cliente no encontrado en Firestore. No se guardó nada.';
@@ -9109,12 +9118,18 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (!currentCoach) throw _assignErr('NOT_OWNER', 'Sin sesión de coach');
     const opKey = _assignOpKey(o.kind, o.sourceKey, o.clientId), reused = !!_assignPeekPlanId(opKey);
     let planId = _assignPlanId(opKey, o.explicitPlanId);
+    // A transaction without a recoverable journal could be duplicated after a lost ACK.
+    if (_assignPeekPlanId(opKey) !== planId) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     if (reused) {
       // A reused id may belong to an attempt that DID commit and was replaced afterwards: never overwrite that historical plan, mint a fresh id.
       // (A plan that does not exist reads as denied by the rules, so absence is the .catch.)
       const _exists = await getDoc(doc(db, 'plans', planId)).then((x) => x.exists()).catch(() => false);
-      if (_exists && (await _readActivePlanIdStrict(o.clientId)) !== planId) { _assignJournalClear(opKey); planId = _assignPlanId(opKey); }
+      if (_exists && (await _readActivePlanIdStrict(o.clientId)) !== planId) {
+        if (_journalRead()[opKey]?.logInitializationPending) throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+        _assignJournalClear(opKey); planId = _assignPlanId(opKey);
+      }
     }
+    if (_assignPeekPlanId(opKey) !== planId) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     const planRef = doc(db, 'plans', planId), cRef = doc(db, 'clients', o.clientId), nowIso = new Date().toISOString();
     let outcome = null, prevId = null;
     try {
@@ -9164,7 +9179,6 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       else if (e && typeof e === 'object') e.assignAmbiguous = true;   // network / timeout: the journal keeps the id so that a retry can recognise a commit that did happen
       throw e;
     }
-    _assignJournalClear(opKey);
     if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);
     // A lost transaction acknowledgement can skip post-commit initialization.
     // Retry only the narrowly safe empty-log case; preserve all existing logs.
@@ -9172,14 +9186,14 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (outcome === 'ALREADY_ASSIGNED' && reused && typeof _recoverAmbiguousLogInitialization === 'function') {
       logInitialization = await _recoverAmbiguousLogInitialization(o.clientId, planId);
     }
+    if (logInitialization === 'PENDING') _assignJournalMarkPending(opKey);
+    else _assignJournalClear(opKey);
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
     if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(o.clientId, planId);
     }
-    if (logInitialization === 'PENDING' && typeof showToast === 'function') {
-      showToast('⚠️ Plan activo; inicialización de bitácora pendiente de revisión.', true);
-    }
+    if (logInitialization === 'PENDING') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     return { planId, outcome, prevPlanId: prevId, logInitialization };
   }
   // T858: strict cross-plan log isolation for Coach Dashboard & Monitor.
