@@ -55,3 +55,29 @@ test('enabled but inconsistent operation, membership or parent cannot authorize 
     assert.equal(f.writes.length, 0); assert.ok(!f.reads.includes('releaseControl/autoCohortRenewalControl'));
   }
 });
+
+test('non-boolean enabled flags fail closed without writes or dispatch', async () => {
+  for (const name of ['release', 'numeric', 'canary', 'cohort', 'window']) {
+    for (const bad of ['true', 'false', 1, null]) {
+      const f = setup();
+      const canary = f.data['coaches/' + f.coach].autoApplyCanary;
+      const rel = f.data['releaseControl/autonomousProgression_cohort_' + f.cohort];
+      const num = f.data['releaseControl/numericPilot_cohort_' + f.cohort];
+      const target = { release: rel, numeric: num, canary, cohort: canary.cohorts[f.cohort], window: num.windows[f.uid] }[name];
+      target.enabled = bad;
+      const r = await f.invoke();
+      assert.equal(r.code, 409, name); assert.equal(r.body.numericApplyAuthorized, false);
+      assert.equal(r.body.errorCode, 'AUTHORIZATION_FLAG_INVALID'); assert.equal(f.writes.length, 0);
+      assert.ok(!f.reads.includes('releaseControl/autoCohortRenewalControl'));
+    }
+  }
+});
+
+test('a boolean false remains a valid disabled fence', async () => {
+  const f = setup();
+  f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].enabled = false;
+  // This narrow mock deliberately has no operation-ledger subcollection. Reaching
+  // it shows the disabled flag passed type validation and took the renewal path.
+  await assert.rejects(f.invoke(), /collection is not a function/);
+  assert.equal(f.writes.length, 0);
+});

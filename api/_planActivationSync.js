@@ -768,6 +768,14 @@ function makeHandler(deps) {
     const prevWin = numDoc && numDoc.windows && numDoc.windows[clientId] ? numDoc.windows[clientId] : null;
     const previousPlanId = prevWin ? (prevWin.planId || null) : null;
 
+    // Reject malformed persisted flags before deciding whether to dispatch a
+    // renewal. In particular, the string "true" is never an enabled fence.
+    const flagDocs = [relDoc, numDoc, coachDoc.autoApplyCanary, ccDoc, prevWin];
+    if (flagDocs.some(doc => doc && typeof doc.enabled !== 'boolean')) {
+      return res.status(409).json({ status: 'AUTHORIZATION_BINDING_MISMATCH', engineState: 'BLOCKED_INCOMPATIBLE',
+        commercialAuthorized: true, numericApplyAuthorized: false, renewed: false, errorCode: 'AUTHORIZATION_FLAG_INVALID' });
+    }
+
     // 5. Idempotency check: if already exact-match & unexpired, no writes needed
     const expiresAt = (relDoc && relDoc.expiresAt) || (numDoc && numDoc.expiresAt) || deps.defaultExpiresAt || null;
     const startsAt = (relDoc && relDoc.startsAt) || (numDoc && numDoc.startsAt) || nowIso.replace(/\.\d{3}Z$/, 'Z');
@@ -776,7 +784,7 @@ function makeHandler(deps) {
 
     // A fully enabled but structurally inconsistent fence is not a normal
     // plan renewal. Stop before dispatching or mutating any operation.
-    const fullyEnabled = !!(relDoc?.enabled && numDoc?.enabled && ccDoc?.enabled && prevWin?.enabled);
+    const fullyEnabled = relDoc?.enabled === true && numDoc?.enabled === true && ccDoc?.enabled === true && prevWin?.enabled === true;
     const bindingConsistent = !!(
       coachDoc.autoApplyCanary?.enabled === true &&
       relDoc?.cohortId === cohortId && numDoc?.cohortId === cohortId && ccDoc?.cohortId === cohortId && prevWin?.cohortId === cohortId &&
