@@ -15,7 +15,7 @@ function fixture() {
 
 test('compares suspended input without authorizing ARM or leaking identifiers', () => {
   const input = fixture(), before = structuredClone(input), result = comparePrearmEvidence(input);
-  assert.deepEqual(result, { status: 'INPUTS_MATCH', reasons: [], eligibleCount: 1, assignedCount: 1, currentPidCount: 1, armAuthorized: false });
+  assert.deepEqual(result, { status: 'INPUTS_MATCH', evidenceStatus: 'PROVIDED_SETS_VALID', membershipStatus: 'INPUTS_MATCH', authorizationStatus: 'INPUTS_MATCH', reasons: [], eligibleCount: 1, assignedCount: 1, currentPidCount: 1, armAuthorized: false });
   assert.deepEqual(input, before);
   assert.doesNotMatch(JSON.stringify(result), /client|coach|pid-a|snapshot/);
 });
@@ -48,4 +48,17 @@ test('activation is not proof of authorization', () => {
     activation: { coachId: 'coach', clientId: 'client', previousPlanId: 'old', newPlanId: 'new', at: '2026-01-01T00:00:00Z' } };
   assert.deepEqual(classifyTransition(s), { classification: 'UNKNOWN', reason: 'TRANSITION_RECORDED_AUTHORIZATION_UNPROVEN' });
   s.activation.coachId = 'other'; assert.equal(classifyTransition(s).reason, 'TRANSITION_UNPROVEN');
+});
+
+test('valid but stale authorization differs from incomplete evidence', () => {
+  const x = fixture(); x.cohorts[0].plans[0].planId = 'new-plan';
+  const stale = comparePrearmEvidence(x);
+  assert.equal(stale.evidenceStatus, 'PROVIDED_SETS_VALID');
+  assert.equal(stale.membershipStatus, 'INPUTS_MATCH');
+  assert.equal(stale.authorizationStatus, 'DRIFT');
+  assert.equal(stale.armAuthorized, false);
+  x.cohorts[0].windows = [];
+  const missing = comparePrearmEvidence(x);
+  assert.equal(missing.evidenceStatus, 'INCOMPLETE');
+  assert.equal(missing.authorizationStatus, 'UNKNOWN');
 });

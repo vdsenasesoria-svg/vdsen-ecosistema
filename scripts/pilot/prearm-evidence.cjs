@@ -14,7 +14,7 @@ function comparePrearmEvidence(input) {
       !input.sources || input.sources.universeComplete !== true || input.sources.cohortsComplete !== true ||
       input.sources.windowsComplete !== true || input.sources.plansComplete !== true ||
       input.sources.consistency !== 'READ_ONLY_TRANSACTION' || !safeId(input.sources.snapshotId)) {
-    return { status: 'PARTIAL', reasons: ['INCOMPLETE_INPUT'], eligibleCount: 0, assignedCount: 0, currentPidCount: 0, armAuthorized: false };
+    return { status: 'PARTIAL', evidenceStatus: 'INCOMPLETE', membershipStatus: 'UNKNOWN', authorizationStatus: 'UNKNOWN', reasons: ['INCOMPLETE_INPUT'], eligibleCount: 0, assignedCount: 0, currentPidCount: 0, armAuthorized: false };
   }
   const eligible = new Set(input.eligible), assigned = new Set(), cohortIds = new Set(), allPids = new Set();
   let currentPidCount = 0;
@@ -46,7 +46,12 @@ function comparePrearmEvidence(input) {
     }
   }
   for (const uid of eligible) if (!assigned.has(uid)) fail('ELIGIBLE_UNASSIGNED');
-  return { status: failures.size ? 'PARTIAL' : 'INPUTS_MATCH', reasons: [...failures].sort(),
+  const incomplete = ['INVALID_COHORT', 'INCOMPLETE_OR_ORPHAN_RECORD', 'IDENTITY_MISMATCH', 'INVALID_PID_EVIDENCE'];
+  const membershipErrors = ['DUPLICATE_ASSIGNMENT', 'INELIGIBLE_ASSIGNED', 'ELIGIBLE_UNASSIGNED', 'DUPLICATE_PID'];
+  const evidenceStatus = incomplete.some(x => failures.has(x)) ? 'INCOMPLETE' : 'PROVIDED_SETS_VALID';
+  const membershipStatus = evidenceStatus === 'INCOMPLETE' ? 'UNKNOWN' : membershipErrors.some(x => failures.has(x)) ? 'MISMATCH' : 'INPUTS_MATCH';
+  const authorizationStatus = evidenceStatus === 'INCOMPLETE' ? 'UNKNOWN' : failures.has('AUTHORIZATION_DRIFT') ? 'DRIFT' : 'INPUTS_MATCH';
+  return { status: failures.size ? 'PARTIAL' : 'INPUTS_MATCH', evidenceStatus, membershipStatus, authorizationStatus, reasons: [...failures].sort(),
     eligibleCount: eligible.size, assignedCount: assigned.size, currentPidCount, armAuthorized: false };
 }
 
