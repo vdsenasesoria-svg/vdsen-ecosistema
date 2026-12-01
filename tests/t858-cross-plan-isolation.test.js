@@ -184,6 +184,47 @@ test('T858: delayed initialization never overwrites a newer active plan or a dif
   }
 });
 
+test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {
+  for (const existing of [false, true]) {
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }]]);
+    if (existing) store.set('logs/ayrton', { planId: OLD_PLAN, entries: { log_1: { reps: 8 } } });
+    const before = structuredClone([...store]);
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: (ref, value) => store.set(ref, structuredClone(value)) }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), existing ? 'PENDING' : 'READY');
+    if (existing) assert.deepEqual([...store], before);
+    else {
+      assert.equal(store.get('logs/ayrton').planId, NEW_PLAN);
+      assert.equal(store.get('logs/ayrton/mesos/' + NEW_PLAN).planId, NEW_PLAN);
+      const initialized = structuredClone([...store]);
+      assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'READY');
+      assert.deepEqual([...store], initialized);
+    }
+  }
+});
+
+test('ambiguous recovery refuses stale, foreign, denied or partially initialized evidence', async () => {
+  for (const scenario of ['stale', 'foreign', 'denied', 'root-only', 'meso-only']) {
+    const store = new Map([['clients/ayrton', { coachId: scenario === 'foreign' ? 'other' : 'coach-1',
+      activePlanId: scenario === 'stale' ? 'newer-plan' : NEW_PLAN }]]);
+    if (scenario === 'root-only') store.set('logs/ayrton', { planId: NEW_PLAN, entries: {} });
+    if (scenario === 'meso-only') store.set('logs/ayrton/mesos/' + NEW_PLAN, { planId: NEW_PLAN, entries: {} });
+    const before = structuredClone([...store]); let writes = 0;
+    const ctx = { Date, Object, Promise, console: { warn() {} }, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => scenario === 'denied' ? Promise.reject(new Error('permission-denied')) : fn({
+        get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: () => { writes++; } }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'PENDING', scenario);
+    assert.equal(writes, 0, scenario);
+    assert.deepEqual([...store], before, scenario);
+  }
+});
+
 test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 real sets Week 1 Day 1 (NEEDS_EVIDENCE, returning athlete)', () => {
   const nowIso = '2026-11-21T21:00:00.000Z';
   const planActivated = '2026-11-21T06:00:00.000Z';

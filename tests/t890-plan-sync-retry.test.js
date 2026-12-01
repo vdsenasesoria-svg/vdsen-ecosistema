@@ -23,6 +23,7 @@ test('lost activation acknowledgement can leave log initialization pending; retr
     'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' }, 'logs/cl1': oldLog });
   const sync = [], init = [];
   h.ctx._initNewPlanWeekOne = async (...args) => { init.push(args); };
+  h.ctx._recoverAmbiguousLogInitialization = async () => 'PENDING';
   h.ctx._syncPlanEngineAfterActivation = async (...args) => { sync.push(args); };
   const req = { kind: 'import', sourceKey: 'same', clientId: 'cl1', expectedPrevPlanId: 'old-plan',
     explicitPlanId: 't883-abcdefgh', buildPlanDoc: () => ({ clientId: 'cl1', coachId: 'c1', status: 'active' }) };
@@ -33,6 +34,8 @@ test('lost activation acknowledgement can leave log initialization pending; retr
   const result = await h.ctx._assignPlanTxn(req);
   assert.equal(result.outcome, 'ALREADY_ASSIGNED');
   assert.equal(init.length, 0, 'existing behavior leaves initialization unresolved');
+  assert.equal(result.logInitialization, 'PENDING');
+  assert.ok(h.toasts.some(t => /bitácora pendiente/.test(t.m)));
   assert.deepEqual(sync, [['cl1', 't883-abcdefgh']]);
   assert.deepEqual(h.st.data['logs/cl1'], oldLog, 'retry must not alter historical evidence');
 });

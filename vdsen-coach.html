@@ -9166,12 +9166,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
     _assignJournalClear(opKey);
     if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);
+    // A lost transaction acknowledgement can skip post-commit initialization.
+    // Retry only the narrowly safe empty-log case; preserve all existing logs.
+    let logInitialization = null;
+    if (outcome === 'ALREADY_ASSIGNED' && reused && typeof _recoverAmbiguousLogInitialization === 'function') {
+      logInitialization = await _recoverAmbiguousLogInitialization(o.clientId, planId);
+    }
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
     if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(o.clientId, planId);
     }
-    return { planId, outcome, prevPlanId: prevId };
+    if (logInitialization === 'PENDING' && typeof showToast === 'function') {
+      showToast('⚠️ Plan activo; inicialización de bitácora pendiente de revisión.', true);
+    }
+    return { planId, outcome, prevPlanId: prevId, logInitialization };
   }
   // T858: strict cross-plan log isolation for Coach Dashboard & Monitor.
   // Never attribute a previous plan's root log (or legacy-unbound root log) to a new activePlanId.
@@ -10037,6 +10046,28 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // preserving exerciseHistory and NEVER touching logs/{clientId}/mesos/{prevPlanId}.
   // Uses runTransaction so concurrent activations or a concurrent athlete first-save
   // can never overwrite logged entries.
+  async function _recoverAmbiguousLogInitialization(clientId, planId) {
+    if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
+    try {
+      return await runTransaction(db, async function(tx) {
+        const client = await tx.get(doc(db, 'clients', clientId));
+        if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return 'PENDING';
+        const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
+        const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
+        if (root.exists() || meso.exists()) {
+          return root.exists() && meso.exists() && root.data().planId === planId && meso.data().planId === planId ? 'READY' : 'PENDING';
+        }
+        const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
+        tx.set(mesoRef, payload);
+        tx.set(rootRef, payload);
+        return 'READY';
+      });
+    } catch (e) {
+      console.warn('[T858] ambiguous log initialization pending:', e && e.message);
+      return 'PENDING';
+    }
+  }
+
   async function _initNewPlanWeekOne(clientId, newPlanId, prevPlanId) {
     if (!clientId || !newPlanId || newPlanId === prevPlanId) return;
     try {
