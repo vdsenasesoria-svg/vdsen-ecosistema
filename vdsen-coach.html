@@ -10119,7 +10119,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       });
       var data = await resp.json().catch(function() { return null; });
       if (!resp.ok || !data || typeof data !== 'object') {
-        var failObj = Object.assign({ status: 'RENEWAL_FAILED', engineState: 'COACH_INTERVENTION_REQUIRED', numericApplyAuthorized: false }, data || {});
+        // A failed HTTP response cannot authorize the motor even if its body
+        // contains stale or contradictory success fields.
+        var failObj = Object.assign({}, data || {}, { status: 'RENEWAL_FAILED', engineState: 'COACH_INTERVENTION_REQUIRED', numericApplyAuthorized: false });
         if (typeof window !== 'undefined') window._lastPlanEngineSync = failObj;
         _setStatusUi(_renderPlanEngineSyncStatus(failObj), failObj.errorCode || ('HTTP ' + resp.status));
         return failObj;
