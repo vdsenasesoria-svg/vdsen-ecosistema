@@ -774,8 +774,29 @@ function makeHandler(deps) {
     const runtimeSha = (numDoc && numDoc.runtimeSha) || deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || null;
     const unexpired = typeof expiresAt === 'string' && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) > nowMs;
 
+    // A fully enabled but structurally inconsistent fence is not a normal
+    // plan renewal. Stop before dispatching or mutating any operation.
+    const fullyEnabled = !!(relDoc?.enabled && numDoc?.enabled && ccDoc?.enabled && prevWin?.enabled);
+    const bindingConsistent = !!(
+      coachDoc.autoApplyCanary?.enabled === true &&
+      relDoc?.cohortId === cohortId && numDoc?.cohortId === cohortId && ccDoc?.cohortId === cohortId && prevWin?.cohortId === cohortId &&
+      typeof numDoc?.operationId === 'string' && numDoc.operationId.length > 0 &&
+      relDoc.operationId === numDoc.operationId && ccDoc.operationId === numDoc.operationId && prevWin.operationId === numDoc.operationId &&
+      prevWin.uid === clientId && Array.isArray(relDoc.clientIds) && Array.isArray(ccDoc.clientIds) &&
+      relDoc.clientIds.includes(clientId) && ccDoc.clientIds.includes(clientId) &&
+      _sameSorted(relDoc.clientIds, ccDoc.clientIds) && new Set(relDoc.clientIds).size === relDoc.clientIds.length &&
+      numDoc.expiresAt === expiresAt && ccDoc.expiresAt === expiresAt && prevWin.expiresAt === expiresAt &&
+      typeof numDoc.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) && prevWin.runtimeSha === numDoc.runtimeSha
+    );
+    const claimsCurrentPlan = prevWin?.planId === planId && prevWin?.pidsHash === planCheck.pidsHash &&
+      prevWin?.pidCount === planCheck.pidCount && _sameSorted(prevWin?.pids, planCheck.pids);
+    if (fullyEnabled && claimsCurrentPlan && !bindingConsistent) {
+      return res.status(409).json({ status: 'AUTHORIZATION_BINDING_MISMATCH', engineState: 'BLOCKED_INCOMPATIBLE',
+        commercialAuthorized: true, numericApplyAuthorized: false, renewed: false, errorCode: 'AUTHORIZATION_BINDING_MISMATCH' });
+    }
+
     const alreadyExact = !!(
-      relDoc && relDoc.enabled === true &&
+      bindingConsistent && relDoc && relDoc.enabled === true &&
       numDoc && numDoc.enabled === true &&
       ccDoc && ccDoc.enabled === true &&
       prevWin && prevWin.enabled === true &&

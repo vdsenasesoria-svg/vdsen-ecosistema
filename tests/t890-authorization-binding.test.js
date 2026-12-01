@@ -1,0 +1,52 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const handler = require('../api/_planActivationSync.js');
+const C = require('../api/_numericPilotContract.js');
+
+function setup() {
+  const uid = 'client001', coach = 'coach001', plan = 'plan001', cohort = 'cohort-01';
+  const expiry = '2099-01-01T00:00:00Z', sha = 'a'.repeat(40), pids = ['pid001'];
+  const win = { uid, cohortId: cohort, planId: plan, enabled: true, operationId: 'op-001',
+    expiresAt: expiry, runtimeSha: sha, pids, pidsHash: C.computePidsHash(pids), pidCount: 1 };
+  const data = {
+    ['coaches/' + coach]: { autoApplyCanary: { enabled: true, cohorts: { [cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, clientIds: [uid] } } } },
+    ['clients/' + uid]: { coachId: coach, activePlanId: plan },
+    ['plans/' + plan]: { coachId: coach, clientId: uid, status: 'active', updatedAt: '2026-01-01T00:00:00Z', days: [{ exercises: [{ prescriptionExerciseId: 'pid001' }] }] },
+    ['releaseControl/autonomousProgression_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, clientIds: [uid] },
+    ['releaseControl/numericPilot_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-001', expiresAt: expiry, runtimeSha: sha, windows: { [uid]: win } },
+  };
+  const reads = [], writes = [];
+  const db = { collection: name => ({ doc: id => ({ get: async () => {
+    const key = name + '/' + id; reads.push(key); return { exists: !!data[key], data: () => data[key] };
+  }, set: async () => { writes.push('set'); } }) }) };
+  const h = handler.makeHandler({ db, verifyIdToken: async () => ({ uid: coach }),
+    commercialRoster: { schema: 'vdsen-commercial-roster-v1', activeUids: [uid], inactiveUids: [], confirmedBy: 'owner' },
+    clock: () => '2026-01-01T00:00:00Z', autoRenewalEnabled: true });
+  async function invoke() {
+    let code, body;
+    await h({ method: 'POST', headers: { authorization: 'Bearer synthetic' }, body: { clientId: uid, planId: plan } },
+      { setHeader() {}, status(v) { code = v; return this; }, json(v) { body = v; return this; } });
+    return { code, body };
+  }
+  return { data, reads, writes, invoke, uid, coach, cohort };
+}
+
+test('fully bound individual window may report verified; guard state remains separate', async () => {
+  const f = setup(), r = await f.invoke();
+  assert.equal(r.body.status, 'AUTHORIZED_VERIFIED');
+  assert.equal(f.writes.length, 0);
+});
+
+test('enabled but inconsistent operation, membership or parent cannot authorize or dispatch', async () => {
+  for (const mutate of [
+    f => { f.data['releaseControl/autonomousProgression_cohort_' + f.cohort].clientIds = ['other001']; },
+    f => { f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].operationId = 'other-op'; },
+    f => { f.data['coaches/' + f.coach].autoApplyCanary.enabled = false; },
+  ]) {
+    const f = setup(); mutate(f); const r = await f.invoke();
+    assert.equal(r.code, 409); assert.equal(r.body.numericApplyAuthorized, false);
+    assert.equal(r.body.errorCode, 'AUTHORIZATION_BINDING_MISMATCH');
+    assert.equal(f.writes.length, 0); assert.ok(!f.reads.includes('releaseControl/autoCohortRenewalControl'));
+  }
+});
