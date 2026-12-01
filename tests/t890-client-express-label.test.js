@@ -13,7 +13,7 @@ function extract(name) {
   throw new Error('function missing: ' + name);
 }
 const ctx = { _escHTml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') };
-vm.runInNewContext(extract('_expressTargetLabel') + '\n' + extract('_expressTargetHtml') + '\n' + extract('_sessionViewLabel') + '\nthis.target = _expressTargetHtml; this.session = _sessionViewLabel;', ctx);
+vm.runInNewContext(extract('_expressTargetLabel') + '\n' + extract('_expressTargetHtml') + '\n' + extract('_sessionTargetTitle') + '\n' + extract('_sessionViewLabel') + '\nthis.target = _expressTargetHtml; this.session = _sessionViewLabel; this.title = _sessionTargetTitle;', ctx);
 function resolved(dimension, appliedValue, extra = {}) {
   const a = F.applied(F.scenario());
   Object.assign(a.overlay, { dimension, appliedValue, unit: dimension === 'SETS' ? 'SETS' : 'KG' }, extra);
@@ -38,7 +38,34 @@ test('selected historical or closed session is labeled as history', () => {
   assert.equal(ctx.session(1, 2, 'IN_PROGRESS'), 'HISTORIAL · ');
   for (const status of ['COMPLETE', 'PARTIAL', 'SKIPPED']) assert.equal(ctx.session(2, 2, status), 'HISTORIAL · ');
   assert.equal(ctx.session(2, 2, 'IN_PROGRESS'), 'SESIÓN SELECCIONADA · ');
-  assert.equal(ctx.session(3, 2, 'NOT_STARTED'), 'SESIÓN SELECCIONADA · ');
+  assert.equal(ctx.session(3, 2, 'NOT_STARTED'), 'SEMANA FUTURA · ');
+  for (const status of ['COMPLETE', 'PARTIAL', 'SKIPPED']) assert.match(ctx.target(null, 8, 2, ctx.title(2, 2, status)), /REFERENCIA · SESIÓN ANTERIOR/);
+  assert.match(ctx.target(null, 8, 2, ctx.title(1, 2, 'NOT_STARTED')), /REFERENCIA · SESIÓN ANTERIOR/);
+  assert.match(ctx.target(null, 8, 2, ctx.title(3, 2, 'NOT_STARTED')), /REFERENCIA · SESIÓN FUTURA/);
   assert.match(src, /_sessionViewLabel\(CURRENT_WEEK, REAL_WEEK, _lifecycleState\)/);
-  assert.match(src, /_expressTargetHtml\(_ovEff, repsTarget, baseRIR\)/);
+  assert.match(src, /_expressTargetHtml\(_ovEff, repsTarget, baseRIR,\s*_sessionTargetTitle\(CURRENT_WEEK, REAL_WEEK, _getSessionLifecycleState\(LOGS, CURRENT_WEEK, di\)\)\)/);
+});
+
+test('real week and day navigation preserve logs and real week while rendered target stays contextual', () => {
+  const nav = { CURRENT_WEEK: 2, REAL_WEEK: 2, DIA_ACTIVO: 1, EJ_ACTIVO: 0,
+    LOGS: { done_1_0: true, log_1_0_0_s0: { done: true, reps: 8 } }, window: {},
+    localStorage: { setItem() {} }, stopRestTimer() {}, renderResumen() {}, getSesiones: () => [{}, {}],
+    _escHTml: s => String(s), rendered: [] };
+  vm.createContext(nav);
+  vm.runInContext(['_getSessionCompletionState', '_sessionHasRealLoggedSets', '_getSessionLifecycleState',
+    '_sessionTargetTitle', '_expressTargetLabel', '_expressTargetHtml', '_autoAdvanceDia', 'setWeek', 'selDia'].map(extract).join('\n') + `
+    function renderEntrenamiento() {
+      rendered.push(_expressTargetHtml(null, 8, 2, _sessionTargetTitle(CURRENT_WEEK, REAL_WEEK,
+        _getSessionLifecycleState(LOGS, CURRENT_WEEK, DIA_ACTIVO))));
+    }`, nav);
+  const before = JSON.stringify(nav.LOGS);
+  nav.setWeek(1); nav.selDia(0);
+  assert.match(nav.rendered.at(-1), /REFERENCIA · SESIÓN ANTERIOR/);
+  assert.doesNotMatch(nav.rendered.at(-1), /ENTRENAMIENTO A EJECUTAR/);
+  assert.equal(nav.REAL_WEEK, 2);
+  assert.equal(JSON.stringify(nav.LOGS), before);
+  nav.setWeek(2);
+  assert.match(nav.rendered.at(-1), /OBJETIVO · SESIÓN SELECCIONADA/);
+  assert.equal(nav.REAL_WEEK, 2);
+  assert.equal(JSON.stringify(nav.LOGS), before);
 });

@@ -6270,11 +6270,16 @@ function _expressTargetLabel(overlay, field, shown) {
   if (before == null || after == null || shown == null || String(after) !== String(shown)) return 'No determinado';
   return String(before) !== String(after) ? 'VDSEN aplicado' : 'Coach';
 }
-function _expressTargetHtml(overlay, reps, rir) {
+function _sessionTargetTitle(week, realWeek, lifecycle) {
+  if (week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0) return 'REFERENCIA · SESIÓN ANTERIOR';
+  if (week > realWeek) return 'REFERENCIA · SESIÓN FUTURA';
+  return 'OBJETIVO · SESIÓN SELECCIONADA';
+}
+function _expressTargetHtml(overlay, reps, rir, title) {
   var repsSource = _expressTargetLabel(overlay, 'repsTarget', reps);
   var rirSource = _expressTargetLabel(overlay, 'rirTarget', rir);
   return '<div class="sp-target" data-effective-target="1">'+
-    '<span class="sp-t-l">ENTRENAMIENTO A EJECUTAR</span>'+
+    '<span class="sp-t-l">'+_escHTml(title || 'OBJETIVO · SESIÓN SELECCIONADA')+'</span>'+
     '<span class="sp-t-v"><b>'+_escHTml(String(reps))+'</b> reps · '+repsSource+'</span>'+
     '<span class="sp-t-r">RIR '+_escHTml(String(rir))+' · '+rirSource+'</span></div>';
 }
@@ -7597,7 +7602,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         if (_isY3T || !repsTarget || repsTarget === 'SST' || repsTarget === 'SST-RIV' || repsTarget === 'AMRAP') return '';
         // T486: OBJETIVO = the Coach-authored prescription (reps/RIR) only; a legacy recommended load is
         // shown separately as a non-applied recommendation, never as the target.
-        return _expressTargetHtml(_ovEff, repsTarget, baseRIR);
+        return _expressTargetHtml(_ovEff, repsTarget, baseRIR,
+          _sessionTargetTitle(CURRENT_WEEK, REAL_WEEK, _getSessionLifecycleState(LOGS, CURRENT_WEEK, di)));
       })()+
       (_isY3T ? '' : _exSetNotesHtml(ej))+
       '<div class="sp-fields">'+
@@ -9810,8 +9816,8 @@ function _renderSavedTrainingHistory(container) {
 }
 
 function _sessionViewLabel(week, realWeek, lifecycle) {
-  return week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0
-    ? 'HISTORIAL · ' : 'SESIÓN SELECCIONADA · ';
+  if (week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0) return 'HISTORIAL · ';
+  return week > realWeek ? 'SEMANA FUTURA · ' : 'SESIÓN SELECCIONADA · ';
 }
 function renderEntrenamiento() {
   if (!PLAN || !PLAN.entrenamiento) return;

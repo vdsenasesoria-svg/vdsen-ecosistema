@@ -422,7 +422,7 @@ test('T700 COMPONENT_BROWSER_QA: verifies real visual layout, tokens, steppers a
         box.innerHTML = '<div id="qa-coach">' + _expressTargetHtml(null, 8, 2) + '</div>' +
           '<div id="qa-applied">' + _expressTargetHtml(applied, 9, 2) + '</div>' +
           '<div id="qa-pending">' + _expressTargetHtml(pending, 8, 2) + '</div>' +
-          '<div id="qa-history">' + _sessionViewLabel(1, 2, 'COMPLETE') + 'SEM 1</div>';
+          '<div id="qa-history">' + _expressTargetHtml(null, 8, 2, _sessionTargetTitle(1, 2, 'COMPLETE')) + '</div>';
         window.scrollTo(0, 0);
         return { available: true, coach: document.getElementById('qa-coach').innerText,
           applied: document.getElementById('qa-applied').innerText,
@@ -436,7 +436,8 @@ test('T700 COMPONENT_BROWSER_QA: verifies real visual layout, tokens, steppers a
     assert.match(state.applied, /reps · VDSEN aplicado/);
     assert.match(state.applied, /RIR 2 · Coach/);
     assert.doesNotMatch(state.pending, /VDSEN aplicado/);
-    assert.match(state.history, /HISTORIAL/);
+    assert.match(state.history, /REFERENCIA · SESIÓN ANTERIOR/);
+    assert.doesNotMatch(state.history, /ENTRENAMIENTO A EJECUTAR/);
     for (const vp of [VIEWPORTS[0], VIEWPORTS[5]]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.width < 768 });
       const screenshot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });

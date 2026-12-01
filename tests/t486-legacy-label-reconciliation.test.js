@@ -45,7 +45,7 @@ test('T486.4 the OBJETIVO block keeps unapplied recommendations out of the effec
   assert.ok(i > 0);
   const block = client.slice(i, client.indexOf("})()+", i));
   assert.ok(!/progrec|newLoad|_exLoad/.test(block));
-  assert.match(block, /_expressTargetHtml\(_ovEff, repsTarget, baseRIR\)/);
+  assert.match(block, /_expressTargetHtml\(_ovEff, repsTarget, baseRIR,/);
   const rendered = { _escHTml: s => String(s) };
   vm.createContext(rendered);
   vm.runInContext(fnSource('_expressTargetLabel') + '\n' + fnSource('_expressTargetHtml'), rendered);
