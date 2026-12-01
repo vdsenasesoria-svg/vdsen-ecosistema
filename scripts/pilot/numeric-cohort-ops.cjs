@@ -1716,8 +1716,15 @@ async function detectScopedPlanDrift(opts) {
   assert.ok(Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_COHORT_CLIENTS &&
     ids.every(safeId) && new Set(ids).size === ids.length, 'DIAGNOSTIC_MEMBERSHIP_MISMATCH');
   const relPath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
-  const rel = await read(relPath, ['cohortId', 'operationId', 'enabled']);
+  // The owner-authorized cohort list is read only as membership metadata.
+  // Do not use unexpected IDs to read a client, window, or plan.
+  const rel = await read(relPath, ['cohortId', 'operationId', 'enabled', 'clientIds']);
   assert.ok(rel && rel.cohortId === cohortId && rel.operationId === operationId, 'DIAGNOSTIC_AUTHORIZATION_SCOPE_MISMATCH');
+  const releaseIds = rel.clientIds;
+  const releaseListValid = Array.isArray(releaseIds) && releaseIds.length > 0 && releaseIds.length <= MAX_COHORT_CLIENTS &&
+    releaseIds.every(safeId) && new Set(releaseIds).size === releaseIds.length;
+  const reverseMembershipStatus = !releaseListValid ? 'UNKNOWN' :
+    ids.length === releaseIds.length && ids.every(uid => releaseIds.includes(uid)) ? 'MATCH' : 'MISMATCH';
   const entries = [];
   const coverage = { expected: ids.length, compared: 0, clientUnavailable: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
@@ -1798,9 +1805,9 @@ async function detectScopedPlanDrift(opts) {
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
   for (const check of checks) await check();
-  return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId,
+  return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus,
     coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
-    classification: 'UNKNOWN', limitation: 'Reverse cohort membership is not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
+    classification: 'UNKNOWN', limitation: 'Release/coach membership is compared, but orphan windows and roster completeness are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
     checkedAt: new Date().toISOString() };
   } finally {
     const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
