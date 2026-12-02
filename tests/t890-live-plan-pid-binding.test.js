@@ -66,6 +66,19 @@ test('proposed plan content digest rejects non-JSON values rather than coercing 
   }
 });
 
+test('draft training digest ignores unrelated administrative metadata but detects training edits', () => {
+  const p = { ...plan(), weeks: 6, daysPerWeek: 1, updatedAt: '2026-01-01', status: 'active', coachId: 'coach' };
+  const digest = contract.computeTrainingPrescriptionHash(p);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  const adminChange = { ...p, updatedAt: '2026-02-01', status: 'draft_approved', displayName: 'fictional' };
+  assert.equal(contract.computeTrainingPrescriptionHash(adminChange), digest);
+  const trainingChange = structuredClone(p); trainingChange.days[0].exercises[0].sets = [{ reps: 8 }];
+  assert.notEqual(contract.computeTrainingPrescriptionHash(trainingChange), digest);
+  const rirChange = { ...p, rirByWeek: { '1': 3 } };
+  assert.notEqual(contract.computeTrainingPrescriptionHash(rirChange), digest);
+  assert.equal(contract.computeTrainingPrescriptionHash({ days: [] }), null);
+});
+
 test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', () => {
   const p = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00Z', ...plan() };
   const win = { schema: contract.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach',

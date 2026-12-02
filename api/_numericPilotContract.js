@@ -3,7 +3,8 @@
 // Independent numeric pilot and multi-cohort contract. This validator grants no authority by itself.
 var crypto = require('node:crypto');
 var isDeepStrictEqual = require('node:util').isDeepStrictEqual;
-var exerciseTypeOf = require('./vdsen-plan-normalizer.js').exerciseTypeOf;
+var planNormalizer = require('./vdsen-plan-normalizer.js');
+var exerciseTypeOf = planNormalizer.exerciseTypeOf;
 var UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 var PLAN = 'yoQVsI7drVJbcHOg4sZQ';
 var PID = '506fb437-f151-499a-bbdb-512cd4d0b7c6';
@@ -63,6 +64,20 @@ function computePlanContentHash(plan) {
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
     return crypto.createHash('sha256').update(JSON.stringify(normalize(plan)), 'utf8').digest('hex');
   } catch (_) { return null; }
+}
+
+// Draft versioned training-only projection. It is not a deployed contract:
+// adding/removing fields requires independent compatibility review.
+function computeTrainingPrescriptionHash(plan) {
+  var result = planNormalizer.normalizeVdsenPlan(plan);
+  if (!result.ok) return null;
+  var normalized = result.plan;
+  var projection = { digestSchema: 'vdsen-training-prescription-sha256-v1',
+    weeks: normalized.weeks, daysPerWeek: normalized.daysPerWeek, days: normalized.days };
+  ['rirByWeek', 'carb_cycling_y3t', 'distribucion_zonas_carga'].forEach(function(key) {
+    if (normalized[key] !== undefined) projection[key] = normalized[key];
+  });
+  return computePlanContentHash(projection);
 }
 
 function hasMultiPidBinding(w) {
@@ -310,6 +325,7 @@ module.exports = {
   ledgerValid: ledgerValid,
   computePidsHash: computePidsHash,
   computePlanContentHash: computePlanContentHash,
+  computeTrainingPrescriptionHash: computeTrainingPrescriptionHash,
   snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
   validateFencedBindingV2: validateFencedBindingV2,

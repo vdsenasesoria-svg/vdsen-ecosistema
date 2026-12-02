@@ -35,6 +35,17 @@ handling of existing Firestore types require independent contract review before
 any producer or consumer relies on it. The primitive does not provide Firestore
 versioning, prove log readiness or enforce a fence on its own.
 
+`computeTrainingPrescriptionHash` is an additional unwired proposal based on
+the existing plan normalizer. Its versioned projection contains normalized
+training days, weeks, days-per-week and the existing training metadata fields
+`rirByWeek`, `carb_cycling_y3t` and `distribucion_zonas_carga`. It excludes
+root administrative fields and all log documents. The completeness of this
+field set and normalization of legacy values require independent review.
+The current V2 prototype still uses `computePlanContentHash` and Firestore
+`updateTime`; consequently even an administrative document update can block
+the binding. It must not be connected as the final prescription contract until
+the digest and version semantics are reconciled.
+
 `validateFencedBindingV2` is a prototype. It requires a
 full matching PID digest, a version encoded as Firestore seconds and nanoseconds,
 plan content digest, matching log maps, operation identity and one generation
