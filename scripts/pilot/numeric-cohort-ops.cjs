@@ -2189,6 +2189,9 @@ async function executeRenewCohortOperation(opts) {
     if (!injectedDocs) await commitVersion(bootWrites);
   }
   assert.ok(opDoc, 'PERSISTED_OPERATION_NOT_FOUND:' + operationId);
+  // V2 producer, protected workflow attestation and ledger finalization are
+  // not connected yet. Never let a versioned request take the legacy path.
+  assert.equal(opDoc.bindingVersion, undefined, 'VERSIONED_RENEWAL_WORKFLOW_NOT_READY');
   assert.ok(['REQUESTED', 'QUEUED', 'VALIDATING'].includes(opDoc.status), 'OPERATION_STATE_NOT_ELIGIBLE:' + opDoc.status);
   const cohortId = inputCohortId || opDoc.cohortId;
   const clientId = opDoc.clientId;

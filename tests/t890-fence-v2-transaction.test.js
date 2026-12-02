@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../api/_numericPilotContract.js');
 const { rearmV2Transaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
+const { executeRenewCohortOperation } = require('../scripts/pilot/numeric-cohort-ops.cjs');
 
 // Deterministic optimistic test double: all reads record versions, and the
 // commit is atomic only if every read version still matches. This is not a
@@ -53,4 +54,13 @@ test('V2 prototype aborts if plan, client, log or lock changes between validatio
     assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false, changed);
     assert.equal(db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].enabled, false, changed);
   }
+});
+
+test('versioned renewal cannot fall through to the legacy workflow', async () => {
+  let writes = 0;
+  await assert.rejects(executeRenewCohortOperation({ operationId: 'operation-1', io: {
+    readDoc: async path => path.endsWith('/operation-1') ? { bindingVersion: 2, status: 'REQUESTED' } : null,
+    writeDoc: async () => { writes++; },
+  } }), /VERSIONED_RENEWAL_WORKFLOW_NOT_READY/);
+  assert.equal(writes, 0);
 });

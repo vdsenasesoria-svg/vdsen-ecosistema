@@ -48,10 +48,15 @@ windows, legacy windows do not obtain these guarantees, and this check cannot
 establish cohort exhaustiveness.
 
 `rearmV2Transaction` is a separate, unwired Firestore transaction prototype.
-Its synthetic transaction double demonstrates read-set conflict handling but
-is not evidence of actual emulator behavior, IAM permission, deployment
-provenance, lifecycle reconciliation or integration with the protected workflow.
-It cannot authorize a production recovery.
+A synthetic transaction double and a localhost Firestore emulator test cover
+selected plan-change interleavings; they do not establish production IAM,
+deployment provenance, lifecycle reconciliation or protected workflow integration.
+The prototype leaves the operation in `REARMING`, while the consumer requires
+`RESERVED`; it does not create a usable authorization without a reviewed
+lifecycle transition and independent runtime binding.
+The legacy renewal path rejects explicitly versioned operations until a reviewed
+V2 producer, runtime attestation and ledger-finalization path are connected.
+The prototype cannot authorize a production recovery.
 
 Legacy windows do not contain these fields. A reviewed rollout must define
 fail-closed handling, initial binding, compatibility and rollback before any
