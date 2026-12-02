@@ -134,6 +134,10 @@ function normalizeVdsenPlan(input) {
  *
  * Never modifies prescriptions (loads, reps, RIR, exercises).
  */
+function exerciseTypeOf(ex) {
+  return String((ex && (ex.exerciseType || ex.tipo)) || '').toLowerCase().trim();
+}
+
 function validateVdsenPlan(normalized) {
   if (!normalized || typeof normalized !== 'object' || Array.isArray(normalized)) {
     return { ok: false, error: ERROR_CODES.PLAN_NOT_OBJECT, message: 'El plan normalizado debe ser un objeto' };
@@ -152,7 +156,7 @@ function validateVdsenPlan(normalized) {
     for (var ei = 0; ei < day.exercises.length; ei++) {
       var ex = day.exercises[ei];
       var sets = Array.isArray(ex.sets) ? ex.sets : [];
-      var exerciseType = String(ex.exerciseType || ex.tipo || '').toLowerCase().trim();
+      var exerciseType = exerciseTypeOf(ex);
       if (sets.length === 0 && exerciseType !== 'cardio') {
         return { ok: false, error: ERROR_CODES.EXERCISE_WITHOUT_SETS,
                  message: 'Ejercicio "' + (ex.exerciseName || '?') + '" no tiene series' };
@@ -208,6 +212,7 @@ function validateVdsenPlan(normalized) {
 }
 
 module.exports = {
+  exerciseTypeOf:      exerciseTypeOf,
   normalizeVdsenPlan:  normalizeVdsenPlan,
   validateVdsenPlan:   validateVdsenPlan,
   VALID_NIVEL_MEDIO:   VALID_NIVEL_MEDIO,

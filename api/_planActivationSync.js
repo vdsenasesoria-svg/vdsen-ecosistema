@@ -16,6 +16,7 @@
 
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
+const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 const LEDGER_SCHEMA = 'vdsen-numeric-operations-ledger-v1';
@@ -581,7 +582,7 @@ function validateNewPlanForEngine(plan) {
   if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
   for (const d of days) {
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || ex.exerciseType === 'cardio' || ex.tipo === 'cardio') continue;
+      if (!ex || exerciseTypeOf(ex) === 'cardio') continue;
       const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
       if (!pid) {
         missingPidExercises++;
@@ -636,10 +637,10 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
   const validDays = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
     day && typeof day === 'object' && !Array.isArray(day) && Array.isArray(day.exercises) && day.exercises.length > 0 &&
     day.exercises.every(ex => ex && typeof ex === 'object' && !Array.isArray(ex) &&
-      ((ex.exerciseType === 'cardio' || ex.tipo === 'cardio') || (Array.isArray(ex.sets) && ex.sets.length > 0 &&
+      (exerciseTypeOf(ex) === 'cardio' || (Array.isArray(ex.sets) && ex.sets.length > 0 &&
         ex.sets.every(set => set && typeof set === 'object' && !Array.isArray(set))))));
   const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
-    (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && ex.exerciseType !== 'cardio' && ex.tipo !== 'cardio')
+    (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && exerciseTypeOf(ex) !== 'cardio')
       .map(ex => ex.prescriptionExerciseId));
   const rawHash = C.computePidsHash(rawPids);
   if (!check.ok || !validDays || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||

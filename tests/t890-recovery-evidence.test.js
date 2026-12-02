@@ -46,3 +46,12 @@ test('matching invalid log values are not accepted as recovery evidence', () => 
     assert.equal(sync.validateRecoveryEvidence(f).ok, false);
   }
 });
+
+test('legacy cardio uses canonical type normalization without relaxing strength PIDs', () => {
+  for (const cardio of [{ exerciseType: 'CARDIO' }, { tipo: ' cardio ' }]) {
+    const f = fixture(); f.plan.days[0].exercises.push({ ...cardio, sets: [] });
+    assert.equal(sync.validateRecoveryEvidence(f).ok, true);
+  }
+  const f = fixture(); f.plan.days[0].exercises.push({ exerciseType: 'strength', tipo: 'cardio', sets: [{}] });
+  assert.equal(sync.validateRecoveryEvidence(f).ok, false);
+});
