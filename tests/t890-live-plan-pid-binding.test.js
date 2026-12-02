@@ -26,3 +26,20 @@ test('changed, added, removed, invalid or duplicate PID fails closed', () => {
 test('legacy single-PID contract retains its existing targeted checks', () => {
   assert.equal(contract.livePlanPidsMatch({ schema: contract.PILOT_SCHEMA, pid: 'legacy' }, plan()), true);
 });
+
+test('proposed plan content digest is stable across key ordering and sensitive to prescription changes', () => {
+  const a = { updatedAt: '2026-01-01T00:00:00Z', days: [{ exercises: [{ prescriptionExerciseId: 'p1', sets: [{ reps: 8 }] }] }] };
+  const b = { days: [{ exercises: [{ sets: [{ reps: 8 }], prescriptionExerciseId: 'p1' }] }], updatedAt: a.updatedAt };
+  const digest = contract.computePlanContentHash(a);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.equal(contract.computePlanContentHash(b), digest);
+  b.days[0].exercises[0].sets[0].reps = 9;
+  assert.notEqual(contract.computePlanContentHash(b), digest);
+});
+
+test('proposed plan content digest rejects non-JSON values rather than coercing them', () => {
+  const sparse = []; sparse.length = 1;
+  for (const value of [undefined, NaN, Infinity, -0, 9007199254740992, sparse, new Date()]) {
+    assert.equal(contract.computePlanContentHash({ value }), null);
+  }
+});

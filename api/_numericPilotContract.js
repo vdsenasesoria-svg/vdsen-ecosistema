@@ -30,6 +30,39 @@ function computePidsHash(pids) {
   return crypto.createHash('sha256').update(sorted.join(',')).digest('hex');
 }
 
+// Proposed binding primitive only: callers must still bind this digest to an
+// authoritative document version and verify both in their write transaction.
+// Firestore-specific values and non-JSON numbers fail closed rather than being
+// silently coerced by JSON.stringify.
+function computePlanContentHash(plan) {
+  function normalize(value) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value))) throw new Error('INVALID_NUMBER');
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return Array.from({ length: value.length }, function(_, i) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) throw new Error('SPARSE_ARRAY');
+        return normalize(value[i]);
+      });
+    }
+    if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) throw new Error('INVALID_VALUE');
+    if (Object.getOwnPropertySymbols(value).length) throw new Error('SYMBOL_KEY');
+    var normalized = Object.create(null);
+    Object.keys(value).sort().forEach(function(key) {
+      var descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) throw new Error('ACCESSOR');
+      normalized[key] = normalize(descriptor.value);
+    });
+    return normalized;
+  }
+  try {
+    if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
+    return crypto.createHash('sha256').update(JSON.stringify(normalize(plan)), 'utf8').digest('hex');
+  } catch (_) { return null; }
+}
+
 function hasMultiPidBinding(w) {
   return !!(w && typeof w.pidsHash === 'string' && SHA256_RE.test(w.pidsHash) && Number.isInteger(w.pidCount) && w.pidCount >= 1);
 }
@@ -223,6 +256,7 @@ module.exports = {
   transactionAllowed: transactionAllowed,
   ledgerValid: ledgerValid,
   computePidsHash: computePidsHash,
+  computePlanContentHash: computePlanContentHash,
   livePlanPidsMatch: livePlanPidsMatch,
   pidAuthorized: pidAuthorized,
   windowFieldsMatch: windowFieldsMatch,
