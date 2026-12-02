@@ -16,6 +16,7 @@
 
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
+const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 const LEDGER_SCHEMA = 'vdsen-numeric-operations-ledger-v1';
@@ -581,7 +582,7 @@ function validateNewPlanForEngine(plan) {
   if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
   for (const d of days) {
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || ex.exerciseType === 'cardio' || ex.tipo === 'cardio') continue;
+      if (!ex || exerciseTypeOf(ex) === 'cardio') continue;
       const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
       if (!pid) {
         missingPidExercises++;
@@ -622,6 +623,43 @@ function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
     .digest('hex')
     .slice(0, 12);
   return ('t878-renew-' + cohortId + '-' + digest).slice(0, 80);
+}
+
+// Read-only recovery evidence. Missing legacy fields remain blocked; this
+// check is not a substitute for the final transactional fence.
+function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationId, operation, rootLog, mesoLog }) {
+  if (!coachUid || !clientId || !client || client.coachId !== coachUid || !client.activePlanId ||
+      !plan || plan.coachId !== coachUid || plan.clientId !== clientId || !operation ||
+      operation.operationId !== operationId || operation.coachUid !== coachUid ||
+      operation.clientId !== clientId || operation.planId !== client.activePlanId)
+    return { ok: false, reason: 'IDENTITY_MISMATCH' };
+  const check = validateNewPlanForEngine(plan);
+  const validDays = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
+    day && typeof day === 'object' && !Array.isArray(day) && Array.isArray(day.exercises) && day.exercises.length > 0 &&
+    day.exercises.every(ex => ex && typeof ex === 'object' && !Array.isArray(ex) &&
+      (exerciseTypeOf(ex) === 'cardio' || (Array.isArray(ex.sets) && ex.sets.length > 0 &&
+        ex.sets.every(set => set && typeof set === 'object' && !Array.isArray(set))))));
+  const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
+    (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && exerciseTypeOf(ex) !== 'cardio')
+      .map(ex => ex.prescriptionExerciseId));
+  const rawHash = C.computePidsHash(rawPids);
+  if (!check.ok || !validDays || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
+      !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
+      operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
+      !_sameSorted(operation.pids, check.pids)) return { ok: false, reason: 'PLAN_EVIDENCE_MISMATCH' };
+  const validLog = log => log && log.planId === client.activePlanId && Number.isSafeInteger(log.currentWeek) && log.currentWeek > 0 &&
+    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => log[k] && typeof log[k] === 'object' && !Array.isArray(log[k]));
+  const comparable = value => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+    if (Array.isArray(value)) return Array.from({ length: value.length }, (_, i) => Object.hasOwn(value, i) && comparable(value[i])).every(Boolean);
+    if (!value || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) return false;
+    return Object.keys(value).every(key => comparable(value[key]));
+  };
+  if (!validLog(rootLog) || !validLog(mesoLog) || !comparable(rootLog) || !comparable(mesoLog) ||
+      !require('node:util').isDeepStrictEqual(rootLog, mesoLog))
+    return { ok: false, reason: 'LOG_EVIDENCE_MISMATCH' };
+  return { ok: true, planId: client.activePlanId, pidsHash: check.pidsHash };
 }
 
 function makeHandler(deps) {
@@ -1010,6 +1048,7 @@ function makeHandler(deps) {
           pids: planCheck.pids,
           pidCount: planCheck.pidCount,
           pidsHash: planCheck.pidsHash,
+          planUpdatedAt: planDoc.updatedAt,
           runtimeSha,
           startsAt,
           expiresAt,
@@ -1667,6 +1706,14 @@ function makeStatusHandler(deps) {
       operationId = candidates[0].id;
       if (!/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || opDoc.operationId !== operationId)
         return res.status(409).json({ error: 'OPERATION_IDENTITY_INVALID' });
+      const logRef = db.collection('logs').doc(clientId);
+      const [planSnap, rootSnap, mesoSnap] = await Promise.all([
+        db.collection('plans').doc(clientDoc.activePlanId).get(), logRef.get(),
+        logRef.collection('mesos').doc(clientDoc.activePlanId).get(),
+      ]);
+      const evidence = validateRecoveryEvidence({ coachUid, clientId, client: clientDoc, plan: _data(planSnap),
+        operationId, operation: opDoc, rootLog: _data(rootSnap), mesoLog: _data(mesoSnap) });
+      if (!evidence.ok) return res.status(409).json({ error: evidence.reason });
     } else {
       opDoc = _data(await operations.doc(operationId).get());
     }
@@ -1735,6 +1782,7 @@ function defaultHandler(req, res) {
 
 defaultHandler.makeHandler = makeHandler;
 defaultHandler.makeStatusHandler = makeStatusHandler;
+defaultHandler.validateRecoveryEvidence = validateRecoveryEvidence;
 defaultHandler.RENEWAL_STATES = RENEWAL_STATES;
 defaultHandler.resolveAutoRenewalMode = resolveAutoRenewalMode;
 defaultHandler.parseAndEvaluatePilotScope = parseAndEvaluatePilotScope;

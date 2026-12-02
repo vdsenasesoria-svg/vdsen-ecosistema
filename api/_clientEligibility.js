@@ -6,6 +6,7 @@
 
 var shadow = require('../assets/progression-auto-apply-shadow.js');
 var consumer = require('../assets/progression-application-consumer.js');
+var exerciseTypeOf = require('./vdsen-plan-normalizer.js').exerciseTypeOf;
 
 var RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 var RELEASE_MAX_CLIENTS = 10;
@@ -125,7 +126,7 @@ function isPlanStatusValid(plan, client) {
 
 function isCardioExercise(ex) {
   if (!ex || typeof ex !== 'object') return false;
-  return ex.exerciseType === 'cardio' || (!ex.exerciseType && ex.tipo === 'cardio');
+  return exerciseTypeOf(ex) === 'cardio';
 }
 
 function validateActivePlan(client, plan, requestedPlanId, clientId) {

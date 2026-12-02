@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
 
@@ -69,7 +70,7 @@ function extractPlanPids(plan) {
   let missingPidExercises = 0;
   for (const d of Array.isArray(plan && plan.days) ? plan.days : []) {
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || ex.exerciseType === 'cardio') continue;
+      if (!ex || exerciseTypeOf(ex) === 'cardio') continue;
       totalExercises++;
       if (typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
         pidSet.add(ex.prescriptionExerciseId.trim());
@@ -1771,7 +1772,7 @@ async function detectScopedPlanDrift(opts) {
     const structurallyValid = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
       day && Array.isArray(day.exercises) && day.exercises.length > 0 && day.exercises.every(ex => ex && typeof ex === 'object'));
     const extracted = extractPlanPids(plan);
-    const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => ex.exerciseType !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
+    const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => exerciseTypeOf(ex) !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
     if (!structurallyValid || !C.computePidsHash(rawPids) || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
       coverage.invalidExtraction++;
       entries.push({ uid, classification: 'UNKNOWN', reason: 'CURRENT_PID_EXTRACTION_INCOMPLETE', previousPlanId: previous.planId || null,
