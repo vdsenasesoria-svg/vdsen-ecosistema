@@ -1635,23 +1635,41 @@ function makeStatusHandler(deps) {
     if (!coachUid) return res.status(401).json({ error: 'AUTH_INVALID' });
 
     const q = (req.query && typeof req.query === 'object') ? req.query : {};
-    const operationId = typeof q.operationId === 'string' ? q.operationId.trim() : '';
+    let operationId = typeof q.operationId === 'string' ? q.operationId.trim() : '';
     const clientId = typeof q.clientId === 'string' ? q.clientId.trim() : '';
-    if (!operationId || !/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || !clientId) {
+    if (!clientId || clientId.includes('/') || (operationId && !/^[a-zA-Z0-9_-]{8,80}$/.test(operationId))) {
       return res.status(400).json({ error: 'OPERATION_AND_CLIENT_REQUIRED' });
     }
     const db = deps.db;
     if (!db) return res.status(503).json({ error: 'ADMIN_DB_UNAVAILABLE' });
 
-    const [clientSnap, opSnap] = await Promise.all([
-      db.collection('clients').doc(clientId).get(),
-      db.collection('releaseControl').doc('numericPilot').collection('operations').doc(operationId).get(),
-    ]);
+    const clientSnap = await db.collection('clients').doc(clientId).get();
     const clientDoc = _data(clientSnap);
     if (!clientDoc || clientDoc.coachId !== coachUid) {
       return res.status(403).json({ error: 'CLIENT_NOT_OWNED' });
     }
-    const opDoc = _data(opSnap);
+    const operations = db.collection('releaseControl').doc('numericPilot').collection('operations');
+    let opDoc;
+    if (!operationId) {
+      if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return res.status(409).json({ error: 'ACTIVE_PLAN_REQUIRED' });
+      // Bound the search to this already-authorized client. Ambiguity or a
+      // truncated result is never resolved by sorting or guessing.
+      const matches = await operations.where('clientId', '==', clientId).limit(101).get();
+      if (matches.size > 100) return res.status(409).json({ error: 'OPERATION_SEARCH_INCOMPLETE' });
+      const candidates = matches.docs.filter(s => {
+        const d = _data(s);
+        return d && d.clientId === clientId && d.coachUid === coachUid && d.planId === clientDoc.activePlanId &&
+          (IN_FLIGHT_RENEWAL_STATES.has(d.status) || d.status === RENEWAL_STATES.FAILED);
+      });
+      if (!candidates.length) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
+      if (candidates.length !== 1) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
+      opDoc = _data(candidates[0]);
+      operationId = candidates[0].id;
+      if (!/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || opDoc.operationId !== operationId)
+        return res.status(409).json({ error: 'OPERATION_IDENTITY_INVALID' });
+    } else {
+      opDoc = _data(await operations.doc(operationId).get());
+    }
     if (!opDoc) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
     if (opDoc.clientId !== clientId || (opDoc.coachUid && opDoc.coachUid !== coachUid)) {
       return res.status(403).json({ error: 'OPERATION_NOT_OWNED' });
