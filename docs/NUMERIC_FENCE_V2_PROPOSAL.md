@@ -35,14 +35,23 @@ handling of existing Firestore types require independent contract review before
 any producer or consumer relies on it. The primitive does not provide Firestore
 versioning, prove log readiness or enforce a fence on its own.
 
-`validateFencedBindingV2` is likewise an unconnected prototype. It requires a
+`validateFencedBindingV2` is a prototype. It requires a
 full matching PID digest, a version encoded as Firestore seconds and nanoseconds,
 plan content digest, matching log maps, operation identity and one generation
 across the window, fence, release and ledger. Its inputs are ordinary objects;
 only a real caller that reads them inside a Firestore write transaction could
 provide the required concurrency guarantee. The proposed conservative mirror
 equality and exact digest field set need compatibility review. The prototype is
-not wired into the existing runtime and cannot establish cohort exhaustiveness.
+used by the numeric materialization and application transactions only for
+explicit `bindingVersion: 2` windows. The producer does not yet emit those
+windows, legacy windows do not obtain these guarantees, and this check cannot
+establish cohort exhaustiveness.
+
+`rearmV2Transaction` is a separate, unwired Firestore transaction prototype.
+Its synthetic transaction double demonstrates read-set conflict handling but
+is not evidence of actual emulator behavior, IAM permission, deployment
+provenance, lifecycle reconciliation or integration with the protected workflow.
+It cannot authorize a production recovery.
 
 Legacy windows do not contain these fields. A reviewed rollout must define
 fail-closed handling, initial binding, compatibility and rollback before any
