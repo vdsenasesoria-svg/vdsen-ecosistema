@@ -3927,9 +3927,9 @@ function goTab(i) {
     _goTabSkipWeekReset = false; _pendingSetReveal = true; renderEntrenamiento();
     if (typeof _refreshProgressionAtSessionEntry === 'function') _refreshProgressionAtSessionEntry();
   }
-  else if (i === 2) renderNutricion();
-  else if (i === 3) renderCheckin();
-  else if (i === 4) renderPerfil();
+  else if (i === 2) { CURRENT_WEEK = REAL_WEEK; renderNutricion(); }
+  else if (i === 3) { CURRENT_WEEK = REAL_WEEK; renderCheckin(); }
+  else if (i === 4) { CURRENT_WEEK = REAL_WEEK; renderPerfil(); }
   else if (i === 0) renderResumen();
   // Restaurar posición de scroll del tab destino
   try { var saved = _tabScrollY[i]; if (saved != null) setTimeout(function(){ window.scrollTo(0, saved); }, 30); else window.scrollTo(0, 0); } catch(_){}

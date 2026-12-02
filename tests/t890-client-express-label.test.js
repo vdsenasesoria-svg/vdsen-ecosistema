@@ -89,3 +89,18 @@ test('real summary renderer keeps the historical training selection while render
   training.style.display = 'none'; s.renderResumen();
   assert.equal(s.CURRENT_WEEK, 2, 'opening Home retains its active-week contract');
 });
+
+test('leaving historical training for other tabs restores the active week before rendering', () => {
+  const observed = [];
+  const tabs = Array.from({ length: 5 }, () => ({ style: {}, classList: { add() {}, remove() {} }, offsetWidth: 1 }));
+  const ctx = { CURRENT_WEEK: 1, REAL_WEEK: 2, TABS: ['a', 'b', 'c', 'd', 'e'], _tabScrollY: {},
+    localStorage: { getItem: () => '1', setItem() {} }, window: { scrollY: 0, scrollTo() {} }, setTimeout() {},
+    document: { getElementById: id => tabs[['a', 'b', 'c', 'd', 'e'].indexOf(id)], querySelectorAll: () => [] },
+    _acquireWakeLock() {}, _releaseWakeLock() {}, _goTabSkipWeekReset: false, _pendingSetReveal: false,
+    renderNutricion() { observed.push(['nutrition', ctx.CURRENT_WEEK]); },
+    renderCheckin() { observed.push(['checkin', ctx.CURRENT_WEEK]); },
+    renderPerfil() { observed.push(['profile', ctx.CURRENT_WEEK]); }, renderResumen() {}, renderEntrenamiento() {} };
+  vm.createContext(ctx); vm.runInContext(extract('goTab'), ctx);
+  for (const tab of [2, 3, 4]) { ctx.CURRENT_WEEK = 1; ctx.goTab(tab); }
+  assert.deepEqual(observed, [['nutrition', 2], ['checkin', 2], ['profile', 2]]);
+});
