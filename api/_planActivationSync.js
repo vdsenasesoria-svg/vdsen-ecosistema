@@ -576,14 +576,21 @@ function validateNewPlanForEngine(plan) {
     reasons.push('PLAN_UPDATED_AT_MISSING_OR_INVALID');
   }
   const seen = new Set();
+  const cardioPids = new Set();
   let duplicatePids = 0;
   let missingPidExercises = 0;
   const days = Array.isArray(plan.days) ? plan.days : [];
   if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
   for (const d of days) {
+    const dayPids = new Set();
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || exerciseTypeOf(ex) === 'cardio') continue;
-      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
+      if (!ex) continue;
+      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId : '';
+      if (ex.prescriptionExerciseId != null && typeof ex.prescriptionExerciseId !== 'string') { missingPidExercises++; continue; }
+      if (pid && !/^[A-Za-z0-9_-]{1,128}$/.test(pid)) { missingPidExercises++; continue; }
+      if (pid && dayPids.has(pid)) duplicatePids++;
+      if (pid) dayPids.add(pid);
+      if (exerciseTypeOf(ex) === 'cardio') { if (pid) cardioPids.add(pid); continue; }
       if (!pid) {
         missingPidExercises++;
       } else if (seen.has(pid)) {
@@ -593,6 +600,7 @@ function validateNewPlanForEngine(plan) {
       }
     }
   }
+  for (const pid of cardioPids) if (seen.has(pid)) duplicatePids++;
   if (missingPidExercises > 0) reasons.push('MISSING_PRESCRIPTION_EXERCISE_ID');
   if (duplicatePids > 0) reasons.push('DUPLICATE_PRESCRIPTION_EXERCISE_ID');
   const pids = [...seen].sort();
