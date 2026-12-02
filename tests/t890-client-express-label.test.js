@@ -69,3 +69,23 @@ test('real week and day navigation preserve logs and real week while rendered ta
   assert.equal(nav.REAL_WEEK, 2);
   assert.equal(JSON.stringify(nav.LOGS), before);
 });
+
+test('real summary renderer keeps the historical training selection while rendering today on Home', () => {
+  const home = { innerHTML: '', querySelector() { return null; } };
+  const training = { style: { display: 'block' } };
+  const empty = () => '';
+  const s = { PLAN: {}, CURRENT_WEEK: 1, REAL_WEEK: 2, LOGS: {},
+    document: { getElementById(id) { return id === 'tabEntr' ? training : home; } },
+    countSessions: () => 1, countDone: () => 0, getSesiones: () => [], getTotalWeeks: () => 4,
+    _computeDeloadTriggers: () => ({ isDeload: false }), _detectMissingData: () => ({}),
+    _renderClientMissingHints: empty, _renderClientSra: empty, getTodaySummary: empty, buildWeekDayChips: empty,
+    buildStaleSessionHomeBanner: empty, buildAdvancedClientOverview: empty, buildMesocicloReportWidget: empty,
+    buildStreakWidget: empty, buildHistorialWidget: empty, buildBodyMapWidget: empty, buildVolumenWidget: empty,
+    buildVolumenMesocicloWidget: empty, buildRezagadosWidget: empty };
+  vm.createContext(s); vm.runInContext(extract('renderResumen'), s);
+  s.renderResumen();
+  assert.match(home.innerHTML, /HOY — SEM 2/);
+  assert.equal(s.CURRENT_WEEK, 1, 'background summary rendering must not redirect the selected historical session');
+  training.style.display = 'none'; s.renderResumen();
+  assert.equal(s.CURRENT_WEEK, 2, 'opening Home retains its active-week contract');
+});

@@ -5014,6 +5014,10 @@ function buildAdvancedClientOverview() {
 
 function renderResumen() {
   if (!PLAN) return;
+  const _selectedWeekBeforeSummary = CURRENT_WEEK;
+  const _trainingTab = document.getElementById('tabEntr');
+  const _restoreTrainingWeek = !!(_trainingTab && _trainingTab.style.display !== 'none');
+  try {
   // T318/T320 (real week-consistency fix): Home is "today," never a past-week
   // view -- if the client left CURRENT_WEEK pointed at an older week (e.g.
   // navigated there from Entrenamiento's week grid, then tapped the bottom
@@ -5100,6 +5104,9 @@ function renderResumen() {
     ${buildRezagadosWidget()}`;
   // T573: the informational recovery summary sits after the session, stats and progress bar (the trace itself is unchanged)
   (function(){ var h = document.getElementById('tabResumen'), sr = h && h.querySelector('.sra-summary'), pb = h && h.querySelector('.progress-bar'); if (sr && pb && pb.parentNode === h) h.insertBefore(sr, pb.nextSibling); })();
+  } finally {
+    if (_restoreTrainingWeek) CURRENT_WEEK = _selectedWeekBeforeSummary;
+  }
 }
 
 function buildStreakWidget() {
