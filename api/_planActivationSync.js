@@ -582,9 +582,14 @@ function validateNewPlanForEngine(plan) {
   const days = Array.isArray(plan.days) ? plan.days : [];
   if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
   for (const d of days) {
+    const dayPids = new Set();
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
       if (!ex) continue;
-      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
+      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId : '';
+      if (ex.prescriptionExerciseId != null && typeof ex.prescriptionExerciseId !== 'string') { missingPidExercises++; continue; }
+      if (pid && !/^[A-Za-z0-9_-]{1,128}$/.test(pid)) { missingPidExercises++; continue; }
+      if (pid && dayPids.has(pid)) duplicatePids++;
+      if (pid) dayPids.add(pid);
       if (exerciseTypeOf(ex) === 'cardio') { if (pid) cardioPids.add(pid); continue; }
       if (!pid) {
         missingPidExercises++;

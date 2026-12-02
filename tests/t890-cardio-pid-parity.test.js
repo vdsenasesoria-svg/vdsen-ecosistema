@@ -58,3 +58,20 @@ test('PID shared by cardio and strength is rejected regardless of order', () => 
     assert.deepEqual(result.created, []);
   }
 });
+
+test('malformed PIDs and same-day cardio duplicates fail closed across admission paths', () => {
+  const cases = [
+    [{ prescriptionExerciseId: ' p ', sets: [{}] }, { tipo: 'cardio', sets: [] }],
+    [{ prescriptionExerciseId: 'p', sets: [{}] }, { tipo: 'cardio', prescriptionExerciseId: ' p ', sets: [] }],
+    [{ prescriptionExerciseId: 'p', sets: [{}] }, { tipo: 'cardio', prescriptionExerciseId: 'c', sets: [] }, { tipo: 'cardio', prescriptionExerciseId: 'c', sets: [] }],
+    [{ prescriptionExerciseId: 'p', sets: [{}] }, { tipo: 'cardio', prescriptionExerciseId: 7, sets: [] }],
+  ];
+  for (const exercises of cases) {
+    const client = { status: 'active', coachId: 'coach', activePlanId: 'plan' };
+    const plan = { clientId: 'client', coachId: 'coach', status: 'active', updatedAt: '2026-01-01T00:00:00.000Z', days: [{ exercises }] };
+    assert.equal(sync.validateNewPlanForEngine(plan).ok, false);
+    const result = cohort.extractPlanPids(plan);
+    assert.ok(result.missingPidExercises > 0 || result.duplicatePidExercises > 0);
+    assert.equal(eligibility.validateActivePlan(client, plan, 'plan', 'client').valid, false);
+  }
+});

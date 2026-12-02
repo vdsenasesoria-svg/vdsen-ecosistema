@@ -147,6 +147,7 @@ function validateActivePlan(client, plan, requestedPlanId, clientId) {
 
   var exs = (plan.days || []).reduce(function(acc, d) { return acc.concat((d && d.exercises) || []); }, []);
   var pids = exs.map(function(e) { return e && e.prescriptionExerciseId; }).filter(function(x) { return typeof x === 'string' && x.length > 0; });
+  var pidFieldsValid = exs.every(function(e) { var pid = e && e.prescriptionExerciseId; return pid === undefined || pid === null || pid === '' || (typeof pid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(pid)); });
   var strengthExercises = exs.filter(function(e) { return e && !isCardioExercise(e); });
   var strengthPids = strengthExercises.map(function(e) { return e.prescriptionExerciseId; }).filter(function(x) { return typeof x === 'string' && x.length > 0; });
   var strengthPidSet = new Set(strengthPids);
@@ -157,7 +158,7 @@ function validateActivePlan(client, plan, requestedPlanId, clientId) {
   });
   var updatedMs = typeof plan.updatedAt === 'string' ? Date.parse(plan.updatedAt) : NaN;
   var planReady = exs.every(function(e) { return e && typeof e === 'object' && !Array.isArray(e); }) && strengthExercises.length > 0 &&
-    strengthPids.length === strengthExercises.length && !cardioCollision && !sameDayDup && Number.isFinite(updatedMs);
+    pidFieldsValid && strengthPids.length === strengthExercises.length && !cardioCollision && !sameDayDup && Number.isFinite(updatedMs);
   var priorities = !!(plan.musclePriorities && ((plan.musclePriorities.PRIORITARIO || []).length || (plan.musclePriorities.NO_PRIORITARIO || []).length));
   var ranges = exs.filter(function(e) { return e && e.repsRange; }).length;
   var createdMs = parseWallClockMs(plan.activatedAt) || parseWallClockMs(plan.createdAt) || (Number.isFinite(updatedMs) ? updatedMs : null);

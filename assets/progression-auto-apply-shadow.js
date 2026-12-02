@@ -285,9 +285,9 @@
   // -> { records, changed, created: [key], staled: [key] }   (pure; never mutates its inputs)
   // T589: a recommendation whose prescribed exercise the Coach declared cardio never becomes a progression candidate (minutes are not reps; cardio is not a set).
   function _isCardioRec(plan, rec) {
-    var pid = rec && rec.prescriptionExerciseId; if (!pid || !plan || !Array.isArray(plan.days)) return false;
+    var pid = rec && rec.prescriptionExerciseId; if (typeof pid !== 'string' || !pid || !plan || !Array.isArray(plan.days)) return false;
     for (var i = 0; i < plan.days.length; i++) { var exs = (plan.days[i] && plan.days[i].exercises) || [];
-      for (var j = 0; j < exs.length; j++) { if (exs[j] && exs[j].prescriptionExerciseId === pid && String(exs[j].exerciseType || exs[j].tipo || '').toLowerCase().trim() === 'cardio') return true; } }
+      for (var j = 0; j < exs.length; j++) { if (exs[j] && typeof exs[j].prescriptionExerciseId === 'string' && exs[j].prescriptionExerciseId.trim() === pid.trim() && String(exs[j].exerciseType || exs[j].tipo || '').toLowerCase().trim() === 'cardio') return true; } }
     return false;
   }
   function materializeRecords(input) {

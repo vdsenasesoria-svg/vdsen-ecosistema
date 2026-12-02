@@ -71,9 +71,14 @@ function extractPlanPids(plan) {
   let missingPidExercises = 0;
   let duplicatePidExercises = 0;
   for (const d of Array.isArray(plan && plan.days) ? plan.days : []) {
+    const dayPids = new Set();
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
       if (!ex) continue;
-      const rawPid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
+      const rawPid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId : '';
+      if (ex.prescriptionExerciseId != null && typeof ex.prescriptionExerciseId !== 'string') { missingPidExercises++; continue; }
+      if (rawPid && !/^[A-Za-z0-9_-]{1,128}$/.test(rawPid)) { missingPidExercises++; continue; }
+      if (rawPid && dayPids.has(rawPid)) duplicatePidExercises++;
+      if (rawPid) dayPids.add(rawPid);
       if (exerciseTypeOf(ex) === 'cardio') { if (rawPid) cardioPids.add(rawPid); continue; }
       totalExercises++;
       if (typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
