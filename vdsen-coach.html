@@ -15590,8 +15590,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const _segPendingInit = _segSum && Number((_segSum.pendingReviewCount != null ? _segSum.pendingReviewCount : _segSum.pendingCount) || 0) > 0;
 
     body.innerHTML = `
-      <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
         <p class="text-sm text-[#888]">${_escH(c.email || '')}${c.phone ? ' · ' + _escH(c.phone) : ''}</p>
         <div class="flex gap-2 flex-wrap">
           <button type="button" onclick="editClientInfo('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Editar info</button>
