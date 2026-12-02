@@ -19,6 +19,19 @@ test('confirmed plan with failed log initialization remains pending and cannot d
   assert.equal(syncCalls, 0, 'pending log initialization must not dispatch motor synchronization');
 });
 
+test('unknown or unavailable initialization never dispatches engine synchronization', async () => {
+  for (const init of [undefined, async () => undefined, async () => null, async () => 'UNKNOWN']) {
+    const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
+      'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' } });
+    h.ctx._initNewPlanWeekOne = init;
+    let syncCalls = 0; h.ctx._syncPlanEngineAfterActivation = async () => { syncCalls++; };
+    await assert.rejects(h.ctx._assignPlanTxn({ kind: 'import', sourceKey: 'synthetic', clientId: 'cl1',
+      expectedPrevPlanId: 'old-plan', buildPlanDoc: () => ({ clientId: 'cl1', coachId: 'c1', status: 'active' }) }),
+    e => e.assignCode === 'LOG_INIT_PENDING');
+    assert.equal(syncCalls, 0);
+  }
+});
+
 test('reconciles an already assigned plan after an ambiguous activation without rewriting it', async () => {
   const planId = 't883-abcdefgh';
   const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: planId },
