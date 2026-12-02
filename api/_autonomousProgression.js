@@ -128,6 +128,10 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       var numericFence = _data(await tx.get(_numericFenceRef(db, cohortId)));
       var releaseFence = _data(await tx.get(_releaseFenceRef(db, cohortId)));
       var fenceForClient = (numericFence && numericFence.windows && numericFence.windows[clientId]) || numericFence;
+      if ((numericFence && numericFence.bindingVersion !== undefined) || (freshWindow && freshWindow.bindingVersion !== undefined)) {
+        if (!numericFence || !freshWindow || numericFence.bindingVersion !== 2 || freshWindow.bindingVersion !== 2 ||
+            numericFence.fenceGeneration !== freshWindow.fenceGeneration) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      }
       activeFenceForClient = fenceForClient;
       var isCohort = freshWindow && freshWindow.schema === numericPilot.COHORT_SCHEMA;
       var releaseAllowed = releaseFence && Array.isArray(releaseFence.clientIds) &&
@@ -290,6 +294,10 @@ async function applyPending(db, clientId, planId, clock) {
       var nw = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
       var releaseFence = _data(await tx.get(_releaseFenceRef(db, cohortId)));
       var fenceForClient = (numericFence && numericFence.windows && numericFence.windows[clientId]) || numericFence;
+      if ((numericFence && numericFence.bindingVersion !== undefined) || (nw && nw.bindingVersion !== undefined)) {
+        if (!numericFence || !nw || numericFence.bindingVersion !== 2 || nw.bindingVersion !== 2 ||
+            numericFence.fenceGeneration !== nw.fenceGeneration) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      }
       var opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(authorizedWindow.operationId);
       var opDoc = _data(await tx.get(opRef));
       if (!opDoc) {

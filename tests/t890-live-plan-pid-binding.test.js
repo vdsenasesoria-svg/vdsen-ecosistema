@@ -20,6 +20,14 @@ test('cardio variants follow the canonical exercise type normalizer', () => {
     assert.equal(contract.livePlanPidsMatch(w, p), true);
   }
 });
+
+test('cardio PID collisions and malformed cardio IDs fail closed', () => {
+  for (const cardio of [{ tipo: 'cardio', prescriptionExerciseId: 'pid_a' },
+    { tipo: 'cardio', prescriptionExerciseId: ' bad ' }, { tipo: 'cardio', prescriptionExerciseId: 7 }]) {
+    const p = plan(); p.days[0].exercises[2] = cardio;
+    assert.equal(contract.livePlanPidsMatch(w, p), false);
+  }
+});
 test('changed, added, removed, invalid or duplicate PID fails closed', () => {
   for (const change of [
     p => { p.days[0].exercises[1].prescriptionExerciseId = 'other'; },
@@ -61,7 +69,7 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
   const input = { now: Date.parse('2026-01-01T12:00:00Z'), window: win, fence: { ...win, enabled: true },
     client: { coachId: 'coach', activePlanId: 'plan' }, plan: p, planVersion: win.planVersion,
     root: structuredClone(logs), meso: structuredClone(logs),
-    release: { enabled: true, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
+    release: { enabled: true, bindingVersion: 2, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
     operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', coachUid: 'coach', operationId: win.operationId,
       fenceGeneration: 7, windows: { client: { ...win } } } };
   assert.deepEqual(contract.validateFencedBindingV2(input), { ok: true });

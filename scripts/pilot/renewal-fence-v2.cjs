@@ -37,7 +37,7 @@ async function rearmV2Transaction(db, input) {
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
-    const proposed = { enabled: true, cohortId, operationId, fenceGeneration: generation,
+    const proposed = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: generation,
       expiresAt: windows[0].expiresAt, startsAt: windows[0].startsAt, clientIds: ids };
     const scope = (coach.autoApplyCanary && coach.autoApplyCanary.cohorts && coach.autoApplyCanary.cohorts[cohortId]) || null;
     assert.ok(!scope || scope.enabled === false, 'V2_COACH_FENCE_NOT_CLOSED');

@@ -81,17 +81,25 @@ function snapshotVersion(snapshot) {
 function livePlanPidsMatch(windowSpec, plan) {
   if (!hasMultiPidBinding(windowSpec)) return true; // legacy single-PID contract
   if (!plan || !Array.isArray(plan.days) || plan.days.length === 0) return false;
-  var pids = [];
+  var pids = [], strengthIds = new Set(), cardioIds = new Set();
   for (var i = 0; i < plan.days.length; i++) {
     var day = plan.days[i];
     if (!day || !Array.isArray(day.exercises)) return false;
+    var dayIds = new Set();
     for (var j = 0; j < day.exercises.length; j++) {
       var exercise = day.exercises[j];
       if (!exercise || typeof exercise !== 'object') return false;
-      if (exerciseTypeOf(exercise) === 'cardio') continue;
-      pids.push(exercise.prescriptionExerciseId);
+      var raw = exercise.prescriptionExerciseId;
+      if (raw != null && typeof raw !== 'string') return false;
+      if (raw && !ID_RE.test(raw)) return false;
+      if (raw && dayIds.has(raw)) return false;
+      if (raw) dayIds.add(raw);
+      if (exerciseTypeOf(exercise) === 'cardio') { if (raw) cardioIds.add(raw); continue; }
+      if (!raw || strengthIds.has(raw)) return false;
+      strengthIds.add(raw); pids.push(raw);
     }
   }
+  if (Array.from(cardioIds).some(function(pid) { return strengthIds.has(pid); })) return false;
   return pids.length === windowSpec.pidCount && computePidsHash(pids) === windowSpec.pidsHash;
 }
 
@@ -118,7 +126,7 @@ function validateFencedBindingV2(input) {
       })) return { ok: false, reason: 'LOG_BINDING_MISMATCH' };
   var fields = ['bindingVersion', 'fenceGeneration', 'coachId', 'uid', 'planId', 'planVersion', 'planContentHash', 'pidsHash', 'pidCount', 'operationId'];
   if (f.enabled !== true || !windowFieldsMatch(f, w) || fields.some(function(k) { return f[k] !== w[k]; }) ||
-      r.enabled !== true || r.operationId !== w.operationId || r.fenceGeneration !== w.fenceGeneration ||
+      r.enabled !== true || r.bindingVersion !== 2 || r.operationId !== w.operationId || r.fenceGeneration !== w.fenceGeneration ||
       r.cohortId !== w.cohortId || r.expiresAt !== w.expiresAt || !Array.isArray(r.clientIds) || r.clientIds.indexOf(w.uid) < 0 ||
       op.schema !== 'vdsen-numeric-operations-ledger-v1' || op.status !== (input.expectedOperationStatus || 'RESERVED') || op.operationId !== w.operationId || op.fenceGeneration !== w.fenceGeneration ||
       op.coachUid !== w.coachId || !op.windows || !Object.prototype.hasOwnProperty.call(op.windows, w.uid) || !op.windows[w.uid] ||
