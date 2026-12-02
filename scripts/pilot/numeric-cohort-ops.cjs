@@ -2396,6 +2396,12 @@ async function executeRenewCohortOperation(opts) {
     await transition('REARMING', { deploymentId: candidateDeploymentId, effectiveDeploymentProvenance });
     await checkStopFence();
     await verifyFencingLock('PRE_REARM');
+    const rearmClient = await readDoc('clients/' + clientId);
+    if (!rearmClient || rearmClient.coachId !== coachId || rearmClient.activePlanId !== expectedPlanId) {
+      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT');
+      err.code = 'PLAN_CHANGED_DURING_DEPLOYMENT';
+      throw err;
+    }
     fencesMutated = true;
     await rearmCohortFences({
       cohort: targetCohort,

@@ -395,6 +395,17 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
   assert.equal(rPlanDrift.rep.errorCode, 'PLAN_CHANGED_DURING_DEPLOYMENT');
   assert.equal(rPlanDrift.getAlias(), 'dpl_prev_live');
 
+  // Change the plan after the pre-promotion read but before the re-arm.
+  const rPostPromoteDrift = await runScenario((store, _get, setAlias) => ({
+    promoteDeployment: async ({ deploymentId }) => {
+      setAlias(deploymentId);
+      store.get('clients/client-c1').activePlanId = 'plan-c1-after-promote';
+      return { promoted: true, deploymentId, verifiedPublicPaths: 46 };
+    },
+  }));
+  assert.equal(rPostPromoteDrift.rep.status, 'ROLLED_BACK_VERIFIED');
+  assert.equal(rPostPromoteDrift.getAlias(), 'dpl_prev_live');
+
   for (const change of ['missing', 'unbound', 'foreign']) {
     const rInvalid = await runScenario((store) => ({
       buildDeployment: async () => {
