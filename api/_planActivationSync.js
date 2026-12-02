@@ -624,6 +624,25 @@ function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
   return ('t878-renew-' + cohortId + '-' + digest).slice(0, 80);
 }
 
+// Read-only recovery evidence. Missing legacy fields remain blocked; this
+// check is not a substitute for the final transactional fence.
+function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationId, operation, rootLog, mesoLog }) {
+  if (!coachUid || !clientId || !client || client.coachId !== coachUid || !client.activePlanId ||
+      !plan || plan.coachId !== coachUid || plan.clientId !== clientId || !operation ||
+      operation.operationId !== operationId || operation.coachUid !== coachUid ||
+      operation.clientId !== clientId || operation.planId !== client.activePlanId)
+    return { ok: false, reason: 'IDENTITY_MISMATCH' };
+  const check = validateNewPlanForEngine(plan);
+  if (!check.ok || !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
+      operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
+      !_sameSorted(operation.pids, check.pids)) return { ok: false, reason: 'PLAN_EVIDENCE_MISMATCH' };
+  const validLog = log => log && log.planId === client.activePlanId && Number.isSafeInteger(log.currentWeek) && log.currentWeek > 0 &&
+    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => log[k] && typeof log[k] === 'object' && !Array.isArray(log[k]));
+  if (!validLog(rootLog) || !validLog(mesoLog) || !require('node:util').isDeepStrictEqual(rootLog, mesoLog))
+    return { ok: false, reason: 'LOG_EVIDENCE_MISMATCH' };
+  return { ok: true, planId: client.activePlanId, pidsHash: check.pidsHash };
+}
+
 function makeHandler(deps) {
   deps = deps || {};
   return async function handler(req, res) {
@@ -1010,6 +1029,7 @@ function makeHandler(deps) {
           pids: planCheck.pids,
           pidCount: planCheck.pidCount,
           pidsHash: planCheck.pidsHash,
+          planUpdatedAt: planDoc.updatedAt,
           runtimeSha,
           startsAt,
           expiresAt,
@@ -1667,6 +1687,14 @@ function makeStatusHandler(deps) {
       operationId = candidates[0].id;
       if (!/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || opDoc.operationId !== operationId)
         return res.status(409).json({ error: 'OPERATION_IDENTITY_INVALID' });
+      const logRef = db.collection('logs').doc(clientId);
+      const [planSnap, rootSnap, mesoSnap] = await Promise.all([
+        db.collection('plans').doc(clientDoc.activePlanId).get(), logRef.get(),
+        logRef.collection('mesos').doc(clientDoc.activePlanId).get(),
+      ]);
+      const evidence = validateRecoveryEvidence({ coachUid, clientId, client: clientDoc, plan: _data(planSnap),
+        operationId, operation: opDoc, rootLog: _data(rootSnap), mesoLog: _data(mesoSnap) });
+      if (!evidence.ok) return res.status(409).json({ error: evidence.reason });
     } else {
       opDoc = _data(await operations.doc(operationId).get());
     }
@@ -1735,6 +1763,7 @@ function defaultHandler(req, res) {
 
 defaultHandler.makeHandler = makeHandler;
 defaultHandler.makeStatusHandler = makeStatusHandler;
+defaultHandler.validateRecoveryEvidence = validateRecoveryEvidence;
 defaultHandler.RENEWAL_STATES = RENEWAL_STATES;
 defaultHandler.resolveAutoRenewalMode = resolveAutoRenewalMode;
 defaultHandler.parseAndEvaluatePilotScope = parseAndEvaluatePilotScope;
