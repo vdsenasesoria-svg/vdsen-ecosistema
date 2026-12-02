@@ -9196,13 +9196,17 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       _assignJournalMarkPending(opKey);
       throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     }
-    _assignJournalClear(opKey);
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
+    let engineSync = null;
     if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
-      await _syncPlanEngineAfterActivation(o.clientId, planId);
+      engineSync = await _syncPlanEngineAfterActivation(o.clientId, planId);
     }
-    return { planId, outcome, prevPlanId: prevId, logInitialization };
+    const integrationVerified = !!(engineSync && engineSync.numericApplyAuthorized === true &&
+      (engineSync.status === 'AUTHORIZED_VERIFIED' || engineSync.status === 'RENEWED_VERIFIED'));
+    // Keep the same plan id for failed, ambiguous, queued or unavailable syncs.
+    if (integrationVerified) _assignJournalClear(opKey);
+    return { planId, outcome, prevPlanId: prevId, logInitialization, engineSync, integrationVerified };
   }
   // T858: strict cross-plan log isolation for Coach Dashboard & Monitor.
   // Never attribute a previous plan's root log (or legacy-unbound root log) to a new activePlanId.

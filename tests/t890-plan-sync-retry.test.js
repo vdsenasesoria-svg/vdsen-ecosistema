@@ -75,10 +75,30 @@ test('lost activation acknowledgement can leave log initialization pending; retr
   await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
   assert.deepEqual(h.st.data, afterRetry, 'pending entry must not expire into a duplicate plan');
   h.ctx._recoverAmbiguousLogInitialization = async () => 'READY';
+  h.ctx._syncPlanEngineAfterActivation = async () => ({ status: 'AUTHORIZED_VERIFIED', numericApplyAuthorized: true });
   const resolved = await h.ctx._assignPlanTxn(req);
   assert.equal(resolved.logInitialization, 'READY');
   const next = await h.ctx._assignPlanTxn({ ...req, explicitPlanId: null, expectedPrevPlanId: 't883-abcdefgh' });
   assert.notEqual(next.planId, 't883-abcdefgh', 'after resolution an intentional renewal remains possible');
+});
+
+test('a failed or queued sync retains the same assignment across browser reload and retry', async () => {
+  for (const syncResult of [null, { status: 'RENEWAL_FAILED' }, { status: 'QUEUED', operationId: 'synthetic' }]) {
+    const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
+      'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' } });
+    h.ctx._syncPlanEngineAfterActivation = async () => syncResult;
+    const req = { kind: 'import', sourceKey: 'synthetic', clientId: 'cl1', expectedPrevPlanId: 'old-plan',
+      buildPlanDoc: () => ({ coachId: 'c1', clientId: 'cl1', status: 'active' }) };
+    const first = await h.ctx._assignPlanTxn(req);
+    assert.equal(first.integrationVerified, false);
+    assert.ok(Object.values(JSON.parse(h.ls.vdsen_assign_journal_v1)).some(e => e.planId === first.planId));
+    const reloaded = harness({}, { st: h.st, ls: h.ls });
+    reloaded.ctx._syncPlanEngineAfterActivation = async () => syncResult;
+    const retry = await reloaded.ctx._assignPlanTxn(req);
+    assert.equal(retry.planId, first.planId);
+    assert.equal(retry.outcome, 'ALREADY_ASSIGNED');
+    assert.equal(Object.keys(h.st.data).filter(k => k.startsWith('plans/auto')).length, 1);
+  }
 });
 
 test('unavailable journal rejects activation before writing any plan or client', async () => {
