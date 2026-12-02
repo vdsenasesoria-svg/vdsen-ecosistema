@@ -593,8 +593,6 @@ function validateNewPlanForEngine(plan) {
       if (exerciseTypeOf(ex) === 'cardio') { if (pid) cardioPids.add(pid); continue; }
       if (!pid) {
         missingPidExercises++;
-      } else if (seen.has(pid)) {
-        duplicatePids++;
       } else {
         seen.add(pid);
       }
@@ -650,7 +648,7 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
   const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
     (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && exerciseTypeOf(ex) !== 'cardio')
       .map(ex => ex.prescriptionExerciseId));
-  const rawHash = C.computePidsHash(rawPids);
+  const rawHash = C.computePidsHash([...new Set(rawPids)]);
   if (!check.ok || !validDays || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
       !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
       operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
