@@ -5,7 +5,7 @@ const sync = require('../api/_planActivationSync.js');
 
 function fixture() {
   const plan = { coachId: 'coach', clientId: 'client', updatedAt: '2026-01-01T00:00:00.000Z',
-    days: [{ exercises: [{ prescriptionExerciseId: 'pid-1' }] }] };
+    days: [{ exercises: [{ prescriptionExerciseId: 'pid-1', sets: [{}] }] }] };
   const check = sync.validateNewPlanForEngine(plan);
   const log = { planId: 'plan', currentWeek: 2, entries: { a: { reps: 5 } }, exerciseHistory: { a: [1] }, exerciseUnits: { a: 'kg' } };
   return { coachUid: 'coach', clientId: 'client', client: { coachId: 'coach', activePlanId: 'plan' }, plan,
@@ -23,6 +23,7 @@ test('recovery evidence binds current owner, plan, version, PIDs and existing lo
     x => { x.plan.days[0].exercises[0].prescriptionExerciseId = 'pid-2'; },
     x => { x.operation.pidsHash = 'invalid'; }, x => { delete x.operation.planUpdatedAt; },
     x => { x.plan.days[0].exercises.push(null); }, x => { x.plan.days.push({ exercises: [] }); },
+    x => { delete x.plan.days[0].exercises[0].sets; }, x => { x.plan.days[0].exercises[0].sets = []; },
     x => { x.mesoLog.entries.a.reps = 6; }, x => { x.rootLog = null; },
   ]) { const candidate = fixture(); mutate(candidate); assert.equal(sync.validateRecoveryEvidence(candidate).ok, false); }
 });

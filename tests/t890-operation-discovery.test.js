@@ -13,7 +13,7 @@ function setup(rows, owner = 'coach') {
       return { size: docs.length, docs };
     } }; } };
   }, doc(id) { return { get: async () => snap(id, rows.find(r => r.id === id)?.data) }; } };
-  const plan = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00.000Z', days: [{ exercises: [{ prescriptionExerciseId: 'pid-1' }] }] };
+  const plan = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00.000Z', days: [{ exercises: [{ prescriptionExerciseId: 'pid-1', sets: [{}] }] }] };
   const log = { planId: 'plan', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
   const db = { collection(name) {
     if (name === 'clients') return { doc: id => ({ get: async () => snap(id, { coachId: owner, activePlanId: 'plan' }) }) };
