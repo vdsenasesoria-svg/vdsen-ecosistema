@@ -250,9 +250,9 @@ test('existing new-plan root is preserved when its mesocycle is absent', async (
 });
 
 test('previous-plan root evidence is not replaced for mismatched or non-finite archived entries', async () => {
-  for (const kind of ['different', 'non-finite', 'negative-zero']) {
-    const entries = { log_1: { reps: kind === 'non-finite' ? NaN : kind === 'negative-zero' ? -0 : 8 } };
-    const archive = { log_1: { reps: kind === 'non-finite' ? null : kind === 'negative-zero' ? 0 : 9 } };
+  for (const kind of ['different', 'non-finite', 'negative-zero', 'unsafe-integer']) {
+    const entries = { log_1: { reps: kind === 'non-finite' ? NaN : kind === 'negative-zero' ? -0 : kind === 'unsafe-integer' ? 9007199254740992 : 8 } };
+    const archive = { log_1: { reps: kind === 'non-finite' ? null : kind === 'negative-zero' ? 0 : kind === 'unsafe-integer' ? 9007199254740992 : 9 } };
     const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
       ['logs/fictional-client', { planId: OLD_PLAN, entries }],
       ['logs/fictional-client/mesos/' + OLD_PLAN, { planId: OLD_PLAN, entries: archive }]]);
