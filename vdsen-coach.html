@@ -10141,6 +10141,10 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
           return matchingEntries ? 'READY' : 'PENDING';
         }
+        // Existing mesocycle data may contain history or units even when its
+        // entries are empty; never replace it during initialization.
+        if (existingMeso) return 'PENDING';
+        if (existingRoot && existingRoot.planId === newPlanId) return 'PENDING';
         const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
         const fields = Object.keys(payload);
