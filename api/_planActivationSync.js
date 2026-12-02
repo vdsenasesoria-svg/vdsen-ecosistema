@@ -1657,6 +1657,13 @@ function makeStatusHandler(deps) {
       return res.status(403).json({ error: 'OPERATION_NOT_OWNED' });
     }
 
+    // An old verified operation is not evidence for the client's current plan.
+    if (!opDoc.planId || clientDoc.activePlanId !== opDoc.planId) {
+      return res.status(200).json({ schema: 'vdsen-plan-activation-status-v1', operationId,
+        status: 'SUPERSEDED', engineState: 'BLOCKED_INCOMPATIBLE', numericApplyAuthorized: false,
+        retryable: false, clientId, planId: opDoc.planId || null, errorCode: 'ACTIVE_PLAN_MISMATCH' });
+    }
+
     const st = opDoc.status || RENEWAL_STATES.AUTHORIZATION_PENDING;
     let engineState = 'AUTHORIZATION_PENDING';
     let numericApplyAuthorized = false;

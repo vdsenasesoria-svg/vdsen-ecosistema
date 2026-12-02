@@ -2354,8 +2354,8 @@ async function executeRenewCohortOperation(opts) {
     const liveAliasPrePromote = await getCurrentAlias();
     assert.equal(liveAliasPrePromote, previousDeploymentId, 'OPTIMISTIC_CONCURRENCY_ALIAS_CHANGED');
     const freshClientDoc = await readDoc('clients/' + clientId);
-    if (freshClientDoc && freshClientDoc.activePlanId && freshClientDoc.activePlanId !== expectedPlanId) {
-      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT:' + freshClientDoc.activePlanId);
+    if (!freshClientDoc || freshClientDoc.coachId !== coachId || freshClientDoc.activePlanId !== expectedPlanId) {
+      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT');
       err.code = 'PLAN_CHANGED_DURING_DEPLOYMENT';
       throw err;
     }
