@@ -13,6 +13,13 @@ test('numeric cohort binds the entire live PID set, independent of order', () =>
   const p = plan(); p.days[0].exercises.reverse();
   assert.equal(contract.livePlanPidsMatch(w, p), true);
 });
+
+test('cardio variants follow the canonical exercise type normalizer', () => {
+  for (const cardio of [{ exerciseType: 'CARDIO' }, { tipo: 'cardio' }, { exerciseType: ' cardio ' }]) {
+    const p = plan(); p.days[0].exercises[2] = cardio;
+    assert.equal(contract.livePlanPidsMatch(w, p), true);
+  }
+});
 test('changed, added, removed, invalid or duplicate PID fails closed', () => {
   for (const change of [
     p => { p.days[0].exercises[1].prescriptionExerciseId = 'other'; },
@@ -58,6 +65,11 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', coachUid: 'coach', operationId: win.operationId,
       fenceGeneration: 7, windows: { client: { ...win } } } };
   assert.deepEqual(contract.validateFencedBindingV2(input), { ok: true });
+  assert.equal(contract.windowFieldsMatch(win, { ...win }), true);
+  assert.equal(contract.windowFieldsMatch(win, { ...win, fenceGeneration: 8 }), false);
+  assert.equal(contract.windowFieldsMatch(win, { ...win, planVersion: '100:123456790' }), false);
+  assert.equal(contract.snapshotVersion({ updateTime: { seconds: 100, nanoseconds: 123456789 } }), win.planVersion);
+  assert.equal(contract.snapshotVersion({}), null);
   for (const change of [
     x => { x.client.activePlanId = 'replacement'; },
     x => { x.planVersion = '100:123456790'; },

@@ -3,6 +3,7 @@
 // Independent numeric pilot and multi-cohort contract. This validator grants no authority by itself.
 var crypto = require('node:crypto');
 var isDeepStrictEqual = require('node:util').isDeepStrictEqual;
+var exerciseTypeOf = require('./vdsen-plan-normalizer.js').exerciseTypeOf;
 var UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 var PLAN = 'yoQVsI7drVJbcHOg4sZQ';
 var PID = '506fb437-f151-499a-bbdb-512cd4d0b7c6';
@@ -68,6 +69,12 @@ function hasMultiPidBinding(w) {
   return !!(w && typeof w.pidsHash === 'string' && SHA256_RE.test(w.pidsHash) && Number.isInteger(w.pidCount) && w.pidCount >= 1);
 }
 
+function snapshotVersion(snapshot) {
+  var t = snapshot && snapshot.updateTime;
+  if (!t || !Number.isSafeInteger(t.seconds) || !Number.isInteger(t.nanoseconds) || t.nanoseconds < 0 || t.nanoseconds > 999999999) return null;
+  return String(t.seconds) + ':' + String(t.nanoseconds).padStart(9, '0');
+}
+
 // A stored authorization is not current merely because it contains the PID
 // being applied. Require the entire live non-cardio prescription to match the
 // authorized set; malformed, missing and duplicate IDs fail closed.
@@ -81,7 +88,7 @@ function livePlanPidsMatch(windowSpec, plan) {
     for (var j = 0; j < day.exercises.length; j++) {
       var exercise = day.exercises[j];
       if (!exercise || typeof exercise !== 'object') return false;
-      if (exercise.exerciseType === 'cardio') continue;
+      if (exerciseTypeOf(exercise) === 'cardio') continue;
       pids.push(exercise.prescriptionExerciseId);
     }
   }
@@ -113,7 +120,7 @@ function validateFencedBindingV2(input) {
   if (f.enabled !== true || !windowFieldsMatch(f, w) || fields.some(function(k) { return f[k] !== w[k]; }) ||
       r.enabled !== true || r.operationId !== w.operationId || r.fenceGeneration !== w.fenceGeneration ||
       r.cohortId !== w.cohortId || r.expiresAt !== w.expiresAt || !Array.isArray(r.clientIds) || r.clientIds.indexOf(w.uid) < 0 ||
-      op.schema !== 'vdsen-numeric-operations-ledger-v1' || op.status !== 'RESERVED' || op.operationId !== w.operationId || op.fenceGeneration !== w.fenceGeneration ||
+      op.schema !== 'vdsen-numeric-operations-ledger-v1' || op.status !== (input.expectedOperationStatus || 'RESERVED') || op.operationId !== w.operationId || op.fenceGeneration !== w.fenceGeneration ||
       op.coachUid !== w.coachId || !op.windows || !Object.prototype.hasOwnProperty.call(op.windows, w.uid) || !op.windows[w.uid] ||
       !windowFieldsMatch(op.windows[w.uid], w) ||
       fields.some(function(k) { return op.windows[w.uid][k] !== w[k]; })) return { ok: false, reason: 'FENCE_BINDING_MISMATCH' };
@@ -122,6 +129,7 @@ function validateFencedBindingV2(input) {
 
 function windowValid(w, now) {
   if (!w || (w.schema !== PILOT_SCHEMA && w.schema !== COHORT_SCHEMA) || w.mode !== 'NUMERIC_APPLY' ||
+      (w.bindingVersion !== undefined && (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA)) ||
       !w.uid || !w.planId ||
       !/^[a-f0-9]{40}$/.test(w.runtimeSha || '') || !/^[A-Za-z0-9-]{8,80}$/.test(w.operationId || '')) return false;
   if (w.schema === PILOT_SCHEMA) {
@@ -232,6 +240,10 @@ function windowFieldsMatch(a, b) {
   var baseKeys = ['schema', 'mode', 'uid', 'planId', 'runtimeSha', 'operationId', 'startsAt', 'expiresAt'];
   if (baseKeys.some(function(k) { return a[k] !== b[k]; })) return false;
   if (a.cohortId !== b.cohortId) return false;
+  if (a.bindingVersion !== undefined || b.bindingVersion !== undefined) {
+    var bindingKeys = ['bindingVersion', 'fenceGeneration', 'coachId', 'planVersion', 'planContentHash'];
+    if (a.bindingVersion !== 2 || b.bindingVersion !== 2 || bindingKeys.some(function(k) { return a[k] !== b[k]; })) return false;
+  }
   if (hasMultiPidBinding(a) || hasMultiPidBinding(b)) {
     return a.pidsHash === b.pidsHash && a.pidCount === b.pidCount;
   }
@@ -290,6 +302,7 @@ module.exports = {
   ledgerValid: ledgerValid,
   computePidsHash: computePidsHash,
   computePlanContentHash: computePlanContentHash,
+  snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
   validateFencedBindingV2: validateFencedBindingV2,
   pidAuthorized: pidAuthorized,

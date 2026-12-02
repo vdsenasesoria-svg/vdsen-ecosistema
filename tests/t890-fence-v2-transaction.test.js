@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../api/_numericPilotContract.js');
+const { rearmV2Transaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
+
+// Deterministic optimistic test double: all reads record versions, and the
+// commit is atomic only if every read version still matches. This is not a
+// substitute for a Firestore emulator or production permissions test.
+function fakeDb(initial, beforeCommit) {
+  const docs = structuredClone(initial), versions = Object.fromEntries(Object.keys(docs).map(k => [k, 100]));
+  return { docs, doc: path => path, async runTransaction(fn) {
+    const reads = {}, writes = [];
+    const tx = { async get(path) { const v = versions[path]; reads[path] = v;
+      const d = docs[path]; return { exists: d !== undefined, updateTime: d && { seconds: v, nanoseconds: 0 }, data: () => structuredClone(d) }; },
+      set(path, value, opts) { writes.push([path, structuredClone(value), opts]); } };
+    const result = await fn(tx);
+    if (beforeCommit) await beforeCommit({ docs, versions });
+    if (Object.keys(reads).some(path => versions[path] !== reads[path])) throw new Error('ABORTED');
+    for (const [path, value, opts] of writes) docs[path] = opts && opts.merge ? { ...docs[path], ...value } : value;
+    return result;
+  } };
+}
+function fixture() {
+  const plan = { coachId: 'coach', clientId: 'client', days: [{ exercises: [{ prescriptionExerciseId: 'pid1' }] }] };
+  const w = { schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach', cohortId: 'cohort-01',
+    planId: 'plan', planVersion: '100:000000000', planContentHash: C.computePlanContentHash(plan), pids: ['pid1'],
+    pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
+    operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
+  const log = { planId: 'plan', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  const docs = { 'clients/client': { coachId: 'coach', activePlanId: 'plan' }, 'plans/plan': plan,
+    'logs/client': log, 'logs/client/mesos/plan': log, 'coaches/coach': { autoApplyCanary: { enabled: false } },
+    'releaseControl/autonomousProgression_cohort_cohort-01': { enabled: false, cohortId: w.cohortId },
+    'releaseControl/numericPilot_cohort_cohort-01': { enabled: false, cohortId: w.cohortId },
+    'releaseControl/numericPilotGlobalLock': { activeOperationId: w.operationId, version: 1, leaseExpiresAt: '2026-01-01T18:00:00Z' },
+    'releaseControl/numericPilot/operations/operation-1': { schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING',
+      operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, fenceGeneration: 1, windows: { client: w } } };
+  return { docs, input: { coachId: 'coach', cohortId: w.cohortId, operationId: w.operationId,
+    generation: 1, windows: [w], now: Date.parse('2026-01-01T12:00:00Z') } };
+}
+test('V2 prototype commits only fence documents from consistent synthetic evidence', async () => {
+  const f = fixture(), db = fakeDb(f.docs), beforeLogs = structuredClone(db.docs['logs/client']);
+  const result = await rearmV2Transaction(db, f.input);
+  assert.equal(result.memberCount, 1);
+  assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, true);
+  assert.deepEqual(db.docs['logs/client'], beforeLogs);
+  assert.deepEqual(db.docs['plans/plan'], f.docs['plans/plan']);
+});
+test('V2 prototype aborts if plan, client, log or lock changes between validation and commit', async () => {
+  for (const changed of ['clients/client', 'plans/plan', 'logs/client', 'logs/client/mesos/plan', 'releaseControl/numericPilotGlobalLock']) {
+    const f = fixture(), db = fakeDb(f.docs, async ({ versions }) => { versions[changed]++; });
+    await assert.rejects(rearmV2Transaction(db, f.input), /ABORTED/, changed);
+    assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false, changed);
+    assert.equal(db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].enabled, false, changed);
+  }
+});
