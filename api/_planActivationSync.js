@@ -633,11 +633,14 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
       operation.clientId !== clientId || operation.planId !== client.activePlanId)
     return { ok: false, reason: 'IDENTITY_MISMATCH' };
   const check = validateNewPlanForEngine(plan);
+  const validDays = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
+    day && typeof day === 'object' && !Array.isArray(day) && Array.isArray(day.exercises) && day.exercises.length > 0 &&
+    day.exercises.every(ex => ex && typeof ex === 'object' && !Array.isArray(ex)));
   const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
     (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && ex.exerciseType !== 'cardio' && ex.tipo !== 'cardio')
       .map(ex => ex.prescriptionExerciseId));
   const rawHash = C.computePidsHash(rawPids);
-  if (!check.ok || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
+  if (!check.ok || !validDays || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
       !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
       operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
       !_sameSorted(operation.pids, check.pids)) return { ok: false, reason: 'PLAN_EVIDENCE_MISMATCH' };
