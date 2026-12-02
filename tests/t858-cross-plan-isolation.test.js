@@ -222,6 +222,26 @@ test('log initializer does not call divergent root and mesocycle records ready',
   }
 });
 
+test('ambiguous or malformed mirrors never become READY by JSON coercion or missing metadata', async () => {
+  const blank = () => ({ planId: NEW_PLAN, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+  for (const mutate of [
+    (r, m) => { r.entries = null; delete m.entries; },
+    (r, m) => { r.entries = { log_1: { reps: NaN } }; m.entries = { log_1: { reps: null } }; },
+    (r, m) => { r.currentWeek = 4; },
+  ]) {
+    const root = blank(), meso = blank(); mutate(root, meso);
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', root], ['logs/fictional-client/mesos/' + NEW_PLAN, meso]]);
+    let writes = 0;
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
 test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {
   for (const existing of [false, true]) {
     const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }]]);

@@ -10075,8 +10075,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
         if (root.exists() || meso.exists()) {
-          return root.exists() && meso.exists() && root.data().planId === planId && meso.data().planId === planId &&
-            JSON.stringify(root.data().entries || {}) === JSON.stringify(meso.data().entries || {}) ? 'READY' : 'PENDING';
+          const rd = root.exists() ? root.data() : null, md = meso.exists() ? meso.data() : null;
+          return rd && md && rd.planId === planId && md.planId === planId &&
+            rd.currentWeek === 1 && md.currentWeek === 1 &&
+            ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
+              typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) &&
+              Object.keys(rd[k]).length === 0 && Object.keys(md[k]).length === 0) ? 'READY' : 'PENDING';
         }
         const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
         tx.set(mesoRef, payload);
@@ -10107,12 +10111,16 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const mesoSnap = await tx.get(mesoRef);
         const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
+        const matchingEntries = !!(existingRoot && existingMeso && existingRoot.currentWeek === 1 && existingMeso.currentWeek === 1 &&
+          ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => existingRoot[k] && existingMeso[k] &&
+            typeof existingRoot[k] === 'object' && typeof existingMeso[k] === 'object' && !Array.isArray(existingRoot[k]) &&
+            !Array.isArray(existingMeso[k]) && Object.keys(existingRoot[k]).length === 0 && Object.keys(existingMeso[k]).length === 0));
         if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
           return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
-            JSON.stringify(existingMeso.entries || {}) === JSON.stringify(existingRoot.entries || {}) ? 'READY' : 'PENDING';
+            matchingEntries ? 'READY' : 'PENDING';
         }
         if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
-          return JSON.stringify(existingMeso.entries || {}) === JSON.stringify(existingRoot.entries || {}) ? 'READY' : 'PENDING';
+          return matchingEntries ? 'READY' : 'PENDING';
         }
         const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
