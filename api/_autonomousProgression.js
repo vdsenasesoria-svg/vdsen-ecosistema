@@ -138,7 +138,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       if (!freshWindow || JSON.stringify(freshWindow) !== JSON.stringify(numericWindow) || !numericFence || numericFence.enabled !== true ||
           !fenceForClient || fenceForClient.enabled !== true ||
           !releaseAllowed || releaseFence.expiresAt !== freshWindow.expiresAt ||
-          !numericPilot.windowFieldsMatch(fenceForClient, freshWindow) ||
+          !numericPilot.windowFieldsMatch(fenceForClient, freshWindow) || !numericPilot.livePlanPidsMatch(freshWindow, plan) ||
           !numericPilot.pidAuthorized(freshWindow, fenceForClient, scopeCheckPid) ||
           !numericPilot.scopeValid(coachData && coachData.autoApplyCanary, clientId, scopeCheckPid, plan, { cohort: isCohort, cohortId: cohortId })) return { status: 'OUT_OF_NUMERIC_PILOT' };
     }

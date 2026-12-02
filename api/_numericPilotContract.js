@@ -34,6 +34,26 @@ function hasMultiPidBinding(w) {
   return !!(w && typeof w.pidsHash === 'string' && SHA256_RE.test(w.pidsHash) && Number.isInteger(w.pidCount) && w.pidCount >= 1);
 }
 
+// A stored authorization is not current merely because it contains the PID
+// being applied. Require the entire live non-cardio prescription to match the
+// authorized set; malformed, missing and duplicate IDs fail closed.
+function livePlanPidsMatch(windowSpec, plan) {
+  if (!hasMultiPidBinding(windowSpec)) return true; // legacy single-PID contract
+  if (!plan || !Array.isArray(plan.days) || plan.days.length === 0) return false;
+  var pids = [];
+  for (var i = 0; i < plan.days.length; i++) {
+    var day = plan.days[i];
+    if (!day || !Array.isArray(day.exercises)) return false;
+    for (var j = 0; j < day.exercises.length; j++) {
+      var exercise = day.exercises[j];
+      if (!exercise || typeof exercise !== 'object') return false;
+      if (exercise.exerciseType === 'cardio') continue;
+      pids.push(exercise.prescriptionExerciseId);
+    }
+  }
+  return pids.length === windowSpec.pidCount && computePidsHash(pids) === windowSpec.pidsHash;
+}
+
 function windowValid(w, now) {
   if (!w || (w.schema !== PILOT_SCHEMA && w.schema !== COHORT_SCHEMA) || w.mode !== 'NUMERIC_APPLY' ||
       !w.uid || !w.planId ||
@@ -187,7 +207,7 @@ function transactionAllowed(original, current, fence, release, scope, uid, recor
   var base = !!(JSON.stringify(current) === JSON.stringify(original) && fence && fence.enabled === true &&
     releaseOk && release.expiresAt === current.expiresAt &&
     windowFieldsMatch(fence, current) &&
-    record && record.state === 'PENDING' && pidAuthorized(current, fence, recPid) &&
+    record && record.state === 'PENDING' && pidAuthorized(current, fence, recPid) && livePlanPidsMatch(current, plan) &&
     scopeValid(scope, uid, recPid, plan, { cohort: isCohort, cohortId: current.cohortId }));
   if (!base) return false;
   if (ledgerDoc !== undefined) {
@@ -203,6 +223,7 @@ module.exports = {
   transactionAllowed: transactionAllowed,
   ledgerValid: ledgerValid,
   computePidsHash: computePidsHash,
+  livePlanPidsMatch: livePlanPidsMatch,
   pidAuthorized: pidAuthorized,
   windowFieldsMatch: windowFieldsMatch,
   UID: UID,
