@@ -22,7 +22,7 @@ test('log initialization preserves previous evidence in a real emulator transact
         get: async ref => { const snap = await tx.get(ref); return { exists: () => snap.exists, data: () => snap.data() }; },
         set: (ref, value, options) => tx.set(ref, structuredClone(value), options),
       })) };
-    vm.createContext(ctx); vm.runInContext(fnSrc('_initNewPlanWeekOne'), ctx);
+    vm.createContext(ctx); vm.runInContext(fnSrc('_matchingInitializedLogs') + '\n' + fnSrc('_initNewPlanWeekOne'), ctx);
     assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'PENDING');
     assert.deepEqual((await rootRef.get()).data(), old); assert.equal((await newRef.get()).exists, false);
     await oldRef.set(old);

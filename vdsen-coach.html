@@ -10068,6 +10068,22 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // preserving exerciseHistory and NEVER touching logs/{clientId}/mesos/{prevPlanId}.
   // Uses runTransaction so concurrent activations or a concurrent athlete first-save
   // can never overwrite logged entries.
+  function _matchingInitializedLogs(rd, md, planId) {
+    const equal = (a, b) => {
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
+        return (typeof a !== 'number' || (Number.isFinite(a) && !Object.is(a, -0))) && a === b && a !== undefined;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
+      if (Array.isArray(a) && a.length !== b.length) return false;
+      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
+    };
+    return !!(rd && md && rd.planId === planId && md.planId === planId &&
+      Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
+      ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
+        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k])) && equal(rd, md));
+  }
+
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
     try {
@@ -10078,21 +10094,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
         if (root.exists() || meso.exists()) {
           const rd = root.exists() ? root.data() : null, md = meso.exists() ? meso.data() : null;
-          // Only matching, fully bound mirrors are evidence of initialization.
-          // Compare recursively without coercion; unfamiliar Firestore values fail closed.
-          const equal = (a, b) => {
-            if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
-              return (typeof a !== 'number' || (Number.isFinite(a) && !Object.is(a, -0))) && a === b && a !== undefined;
-            if (Array.isArray(a) !== Array.isArray(b)) return false;
-            if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
-            if (Array.isArray(a) && a.length !== b.length) return false;
-            const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
-            return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
-          };
-          return rd && md && rd.planId === planId && md.planId === planId &&
-            Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
-            ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
-              typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k])) && equal(rd, md) ? 'READY' : 'PENDING';
+          return _matchingInitializedLogs(rd, md, planId) ? 'READY' : 'PENDING';
         }
         const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
         tx.set(mesoRef, payload);
@@ -10107,7 +10109,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
   async function _initNewPlanWeekOne(clientId, newPlanId, prevPlanId) {
     if (!clientId || !newPlanId) return 'PENDING';
-    if (newPlanId === prevPlanId) return 'READY';
+    if (newPlanId === prevPlanId) return _recoverAmbiguousLogInitialization(clientId, newPlanId);
     try {
       const logsRef = doc(db, 'logs', clientId);
       const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
@@ -10142,10 +10144,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           if (!old || old.planId !== oldId || !_safeComparable(existingRoot) || !_safeComparable(old) ||
               JSON.stringify(existingRoot) !== JSON.stringify(old)) return 'PENDING';
         }
-        const matchingEntries = !!(existingRoot && existingMeso && existingRoot.currentWeek === 1 && existingMeso.currentWeek === 1 &&
-          ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => existingRoot[k] && existingMeso[k] &&
-            typeof existingRoot[k] === 'object' && typeof existingMeso[k] === 'object' && !Array.isArray(existingRoot[k]) &&
-            !Array.isArray(existingMeso[k]) && Object.keys(existingRoot[k]).length === 0 && Object.keys(existingMeso[k]).length === 0));
+        const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
         if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
           return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
             matchingEntries ? 'READY' : 'PENDING';

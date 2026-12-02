@@ -28,6 +28,13 @@ const NEW_D1_PIDS = [
 ];
 
 function extractFn(src, name) {
+  if (name === '_initNewPlanWeekOne' || name === '_recoverAmbiguousLogInitialization') {
+    return extractFn(src, '_matchingInitializedLogs') + '\n' + extractFunctionBody(src, name);
+  }
+  return extractFunctionBody(src, name);
+}
+
+function extractFunctionBody(src, name) {
   let idx = src.indexOf('async function ' + name + '(');
   if (idx < 0) idx = src.indexOf('function ' + name + '(');
   assert.ok(idx >= 0, 'Missing function: ' + name);
@@ -367,8 +374,9 @@ test('ambiguous recovery recognizes matching populated later-week logs without w
     const before = structuredClone([...store]); let writes = 0;
     const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
       runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
-    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
     assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), incompatible ? 'PENDING' : 'READY');
+    assert.equal(await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN), incompatible ? 'PENDING' : 'READY');
     assert.equal(writes, 0); assert.deepEqual([...store], before);
   }
 });
