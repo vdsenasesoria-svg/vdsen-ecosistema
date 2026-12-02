@@ -633,12 +633,25 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
       operation.clientId !== clientId || operation.planId !== client.activePlanId)
     return { ok: false, reason: 'IDENTITY_MISMATCH' };
   const check = validateNewPlanForEngine(plan);
-  if (!check.ok || !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
+  const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
+    (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && ex.exerciseType !== 'cardio' && ex.tipo !== 'cardio')
+      .map(ex => ex.prescriptionExerciseId));
+  const rawHash = C.computePidsHash(rawPids);
+  if (!check.ok || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
+      !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
       operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
       !_sameSorted(operation.pids, check.pids)) return { ok: false, reason: 'PLAN_EVIDENCE_MISMATCH' };
   const validLog = log => log && log.planId === client.activePlanId && Number.isSafeInteger(log.currentWeek) && log.currentWeek > 0 &&
     ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => log[k] && typeof log[k] === 'object' && !Array.isArray(log[k]));
-  if (!validLog(rootLog) || !validLog(mesoLog) || !require('node:util').isDeepStrictEqual(rootLog, mesoLog))
+  const comparable = value => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+    if (Array.isArray(value)) return Array.from({ length: value.length }, (_, i) => Object.hasOwn(value, i) && comparable(value[i])).every(Boolean);
+    if (!value || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) return false;
+    return Object.keys(value).every(key => comparable(value[key]));
+  };
+  if (!validLog(rootLog) || !validLog(mesoLog) || !comparable(rootLog) || !comparable(mesoLog) ||
+      !require('node:util').isDeepStrictEqual(rootLog, mesoLog))
     return { ok: false, reason: 'LOG_EVIDENCE_MISMATCH' };
   return { ok: true, planId: client.activePlanId, pidsHash: check.pidsHash };
 }

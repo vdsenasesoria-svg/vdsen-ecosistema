@@ -25,3 +25,21 @@ test('recovery evidence binds current owner, plan, version, PIDs and existing lo
     x => { x.mesoLog.entries.a.reps = 6; }, x => { x.rootLog = null; },
   ]) { const candidate = fixture(); mutate(candidate); assert.equal(sync.validateRecoveryEvidence(candidate).ok, false); }
 });
+
+test('invalid raw PIDs and null hashes cannot prove recovery evidence', () => {
+  for (const pid of ['bad pid', ' pid-1 ', '', '*']) {
+    const f = fixture(); f.plan.days[0].exercises[0].prescriptionExerciseId = pid;
+    f.operation.pids = [pid]; f.operation.pidsHash = null;
+    assert.equal(sync.validateRecoveryEvidence(f).ok, false, pid);
+  }
+  const duplicate = fixture(); duplicate.plan.days[0].exercises.push({ prescriptionExerciseId: 'pid-1' });
+  duplicate.operation.pidsHash = null;
+  assert.equal(sync.validateRecoveryEvidence(duplicate).ok, false);
+});
+
+test('matching invalid log values are not accepted as recovery evidence', () => {
+  for (const value of [NaN, Infinity, -0, undefined]) {
+    const f = fixture(); f.rootLog.entries.a.reps = value; f.mesoLog.entries.a.reps = value;
+    assert.equal(sync.validateRecoveryEvidence(f).ok, false);
+  }
+});
