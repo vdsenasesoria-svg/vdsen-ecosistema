@@ -192,6 +192,33 @@ test('log initializer reports PENDING when the transaction fails', async () => {
   assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
 });
 
+test('previous-plan root evidence remains untouched even if its archive is absent', async () => {
+  const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', { planId: OLD_PLAN, entries: { log_1: { reps: 8 } } }]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('previous-plan root evidence is not replaced for mismatched or non-finite archived entries', async () => {
+  for (const kind of ['different', 'non-finite']) {
+    const entries = { log_1: { reps: kind === 'non-finite' ? NaN : 8 } };
+    const archive = { log_1: { reps: kind === 'non-finite' ? null : 9 } };
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', { planId: OLD_PLAN, entries }],
+      ['logs/fictional-client/mesos/' + OLD_PLAN, { planId: OLD_PLAN, entries: archive }]]);
+    let writes = 0;
+    const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
 test('log initializer keeps an incomplete root and mesocycle binding pending without writes', async () => {
   const store = new Map([
     ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
