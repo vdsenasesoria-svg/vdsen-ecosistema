@@ -5,6 +5,7 @@
 // helper performs only the Firestore part of the proposed V2 protocol.
 const assert = require('node:assert/strict');
 const C = require('../../api/_numericPilotContract.js');
+const eligibility = require('../../api/_clientEligibility.js');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
@@ -50,6 +51,7 @@ async function rearmV2Transaction(db, input) {
         tx.get(ref('clients/' + window.uid)), tx.get(ref('plans/' + window.planId)),
         tx.get(ref('logs/' + window.uid)), tx.get(ref('logs/' + window.uid + '/mesos/' + window.planId)),
       ]);
+      assert.ok(eligibility.isClientStatusValid(data(c)) && eligibility.isPlanStatusValid(data(p), data(c)), 'V2_INACTIVE_CLIENT_OR_PLAN');
       const result = C.validateFencedBindingV2({ now, window, fence: { ...window, enabled: true }, release: proposed,
         operation: op, expectedOperationStatus: 'REARMING', client: data(c), plan: data(p), planVersion: versionOf(p), root: data(root), meso: data(meso) });
       assert.ok(result.ok, 'V2_BINDING_REJECTED:' + (result.reason || 'UNKNOWN'));

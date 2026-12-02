@@ -64,3 +64,12 @@ test('versioned renewal cannot fall through to the legacy workflow', async () =>
   } }), /VERSIONED_RENEWAL_WORKFLOW_NOT_READY/);
   assert.equal(writes, 0);
 });
+
+test('V2 rearm rejects suspended clients or plans without opening fences', async () => {
+  for (const path of ['clients/client', 'plans/plan']) {
+    const f = fixture(); f.docs[path].suspended = true;
+    const db = fakeDb(f.docs);
+    await assert.rejects(rearmV2Transaction(db, f.input), /V2_INACTIVE_CLIENT_OR_PLAN/);
+    assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false);
+  }
+});

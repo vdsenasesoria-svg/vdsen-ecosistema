@@ -132,7 +132,8 @@ function livePlanPidsMatch(windowSpec, plan) {
 function buildV2Window(input) {
   input = input || {};
   var snapshot = input.planSnapshot;
-  if (!snapshot || snapshot.exists !== true || typeof snapshot.data !== 'function') return null;
+  if (!snapshot || snapshot.exists !== true || typeof snapshot.data !== 'function' ||
+      !snapshot.ref || snapshot.ref.path !== 'plans/' + input.planId) return null;
   var plan = snapshot.data(), hash = computeTrainingPrescriptionHash(plan);
   var pids = Array.isArray(input.pids) ? input.pids.slice() : null;
   var pidHash = computePidsHash(pids);

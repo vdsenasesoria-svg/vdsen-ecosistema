@@ -82,7 +82,7 @@ test('draft training digest ignores unrelated administrative metadata but detect
 
 test('V2 draft producer binds the snapshot prescription without creating authorization', () => {
   const p = { ...plan(), coachId: 'coach', clientId: 'client' };
-  const snap = { exists: true, data: () => p, updateTime: { seconds: 100, nanoseconds: 1 } };
+  const snap = { exists: true, ref: { path: 'plans/plan' }, data: () => p, updateTime: { seconds: 100, nanoseconds: 1 } };
   const input = { planSnapshot: snap, coachId: 'coach', uid: 'client', planId: 'plan', cohortId: 'cohort-01',
     pids, fenceGeneration: 1, operationId: 'operation-1', runtimeSha: 'a'.repeat(40),
     startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z', now: Date.parse('2026-01-01T12:00:00Z') };
@@ -94,6 +94,7 @@ test('V2 draft producer binds the snapshot prescription without creating authori
   assert.equal(contract.buildV2Window({ ...input, pids: ['pid_a'] }), null);
   assert.equal(contract.buildV2Window({ ...input, coachId: 'other' }), null);
   assert.equal(contract.buildV2Window({ ...input, planSnapshot: { ...snap, updateTime: null } }), null);
+  assert.equal(contract.buildV2Window({ ...input, planSnapshot: { ...snap, ref: { path: 'plans/other' } } }), null);
 });
 
 test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', () => {
