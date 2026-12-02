@@ -78,3 +78,14 @@ test('malformed PIDs and same-day cardio duplicates fail closed across admission
     assert.equal(manifest.classifications[0].numericStatus, 'EXCLUDED');
   }
 });
+
+test('same strength PID across different days retains one authorized identity', () => {
+  const client = { status: 'active', coachId: 'coach', activePlanId: 'plan' };
+  const plan = { clientId: 'client', coachId: 'coach', status: 'active', updatedAt: '2026-01-01T00:00:00.000Z',
+    days: [{ exercises: [{ prescriptionExerciseId: 'p', sets: [{}] }] }, { exercises: [{ prescriptionExerciseId: 'p', sets: [{}] }] }] };
+  const s = sync.validateNewPlanForEngine(plan), f = cohort.extractPlanPids(plan);
+  assert.equal(eligibility.validateActivePlan(client, plan, 'plan', 'client').valid, true);
+  assert.equal(s.ok, true); assert.equal(f.duplicatePidExercises, 0);
+  assert.deepEqual(s.pids, ['p']); assert.deepEqual(f.pids, s.pids);
+  assert.equal(cohort.buildCohortsFromRoster([{ ...client, _id: 'client' }], { plan }).cohorts.length, 1);
+});
