@@ -73,5 +73,8 @@ test('malformed PIDs and same-day cardio duplicates fail closed across admission
     const result = cohort.extractPlanPids(plan);
     assert.ok(result.missingPidExercises > 0 || result.duplicatePidExercises > 0);
     assert.equal(eligibility.validateActivePlan(client, plan, 'plan', 'client').valid, false);
+    const manifest = cohort.buildCohortsFromRoster([{ ...client, _id: 'client' }], { plan });
+    assert.equal(manifest.cohorts.length, 0);
+    assert.equal(manifest.classifications[0].numericStatus, 'EXCLUDED');
   }
 });

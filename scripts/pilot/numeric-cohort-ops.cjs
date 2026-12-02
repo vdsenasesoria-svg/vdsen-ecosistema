@@ -168,7 +168,7 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       c.activePlanId && plan &&
       eligibility.isPlanStatusValid(plan, c) &&
       (!plan.clientId || plan.clientId === uid) &&
-      extracted.pids.length > 0 && !extracted.duplicatePidExercises
+      extracted.pids.length > 0 && !extracted.missingPidExercises && !extracted.duplicatePidExercises
     );
     const planStatus = !planValidStructure ? 'INVALID' : (hasValidUpdatedAt ? 'VALID' : 'PENDING_FINALIZATION');
 
@@ -208,8 +208,9 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       continue;
     }
     const { pids, totalExercises, missingPidExercises } = extracted;
-    if (pids.length === 0) {
-      excluded.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, totalExercises, missingPidExercises, commercialStatus, planStatus, reason: 'NO_PRESCRIPTION_EXERCISE_IDS' });
+    if (pids.length === 0 || missingPidExercises > 0 || extracted.duplicatePidExercises > 0) {
+      const reason = pids.length === 0 ? 'NO_PRESCRIPTION_EXERCISE_IDS' : 'INVALID_PRESCRIPTION_EXERCISE_IDS';
+      excluded.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, totalExercises, missingPidExercises, commercialStatus, planStatus, reason });
       classifications.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, commercialStatus, planStatus, numericStatus: 'EXCLUDED', cohortId: null, pidCount: 0 });
       continue;
     }
