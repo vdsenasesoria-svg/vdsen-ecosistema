@@ -49,21 +49,25 @@ test('selected historical or closed session is labeled as history', () => {
 test('real week and day navigation preserve logs and real week while rendered target stays contextual', () => {
   const nav = { CURRENT_WEEK: 2, REAL_WEEK: 2, DIA_ACTIVO: 1, EJ_ACTIVO: 0,
     LOGS: { done_1_0: true, log_1_0_0_s0: { done: true, reps: 8 } }, window: {},
-    localStorage: { setItem() {} }, stopRestTimer() {}, renderResumen() {}, getSesiones: () => [{}, {}],
+    localStorage: { setItem() {} }, stopRestTimer() {}, renderResumen() { nav.CURRENT_WEEK = nav.REAL_WEEK; }, getSesiones: () => [{}, {}],
+    _goTabSkipWeekReset: false, goTab() { nav.openedWeek = nav.CURRENT_WEEK; },
     _escHTml: s => String(s), rendered: [] };
   vm.createContext(nav);
   vm.runInContext(['_getSessionCompletionState', '_sessionHasRealLoggedSets', '_getSessionLifecycleState',
-    '_sessionTargetTitle', '_expressTargetLabel', '_expressTargetHtml', '_autoAdvanceDia', 'setWeek', 'selDia'].map(extract).join('\n') + `
+    '_sessionTargetTitle', '_expressTargetLabel', '_expressTargetHtml', '_autoAdvanceDia', 'setWeek', 'goToWeek', 'selDia'].map(extract).join('\n') + `
     function renderEntrenamiento() {
       rendered.push(_expressTargetHtml(null, 8, 2, _sessionTargetTitle(CURRENT_WEEK, REAL_WEEK,
         _getSessionLifecycleState(LOGS, CURRENT_WEEK, DIA_ACTIVO))));
     }`, nav);
   const before = JSON.stringify(nav.LOGS);
   nav.setWeek(1); nav.selDia(0);
+  assert.equal(nav.CURRENT_WEEK, 1);
   assert.match(nav.rendered.at(-1), /REFERENCIA · SESIÓN ANTERIOR/);
   assert.doesNotMatch(nav.rendered.at(-1), /ENTRENAMIENTO A EJECUTAR/);
   assert.equal(nav.REAL_WEEK, 2);
   assert.equal(JSON.stringify(nav.LOGS), before);
+  nav.goToWeek(1);
+  assert.equal(nav.openedWeek, 1, 'Home navigation must open the selected historical week');
   nav.setWeek(2);
   assert.match(nav.rendered.at(-1), /OBJETIVO · SESIÓN SELECCIONADA/);
   assert.equal(nav.REAL_WEEK, 2);

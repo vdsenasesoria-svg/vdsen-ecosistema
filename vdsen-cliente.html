@@ -13253,6 +13253,9 @@ function setWeek(w) {
   _autoAdvanceDia();
   renderEntrenamiento();
   renderResumen();
+  // Home renders its active week, but goToWeek may be selecting a different
+  // training week before the training tab is shown.
+  CURRENT_WEEK = w;
 }
 
 function goToWeek(w) {
