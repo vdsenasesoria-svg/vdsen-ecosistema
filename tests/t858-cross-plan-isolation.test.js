@@ -206,6 +206,22 @@ test('log initializer keeps an incomplete root and mesocycle binding pending wit
   assert.equal(writes, 0); assert.deepEqual([...store], before);
 });
 
+test('log initializer does not call divergent root and mesocycle records ready', async () => {
+  for (const reverse of [false, true]) {
+    const withRecord = { planId: NEW_PLAN, entries: { log_1: { reps: 8 } } };
+    const empty = { planId: NEW_PLAN, entries: {} };
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', reverse ? empty : withRecord], ['logs/fictional-client/mesos/' + NEW_PLAN, reverse ? withRecord : empty]]);
+    let writes = 0;
+    const ctx = { Date, Object, JSON, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
 test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {
   for (const existing of [false, true]) {
     const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }]]);

@@ -10075,7 +10075,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
         if (root.exists() || meso.exists()) {
-          return root.exists() && meso.exists() && root.data().planId === planId && meso.data().planId === planId ? 'READY' : 'PENDING';
+          return root.exists() && meso.exists() && root.data().planId === planId && meso.data().planId === planId &&
+            JSON.stringify(root.data().entries || {}) === JSON.stringify(meso.data().entries || {}) ? 'READY' : 'PENDING';
         }
         const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
         tx.set(mesoRef, payload);
@@ -10107,9 +10108,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
         if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
-          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId ? 'READY' : 'PENDING';
+          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
+            JSON.stringify(existingMeso.entries || {}) === JSON.stringify(existingRoot.entries || {}) ? 'READY' : 'PENDING';
         }
-        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) return 'READY';
+        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
+          return JSON.stringify(existingMeso.entries || {}) === JSON.stringify(existingRoot.entries || {}) ? 'READY' : 'PENDING';
+        }
         const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
         const fields = Object.keys(payload);
