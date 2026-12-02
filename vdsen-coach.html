@@ -9189,12 +9189,14 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
     // A lost transaction acknowledgement can skip post-commit initialization.
     // Retry only the narrowly safe empty-log case; preserve all existing logs.
-    if (outcome === 'ALREADY_ASSIGNED' && reused && typeof _recoverAmbiguousLogInitialization === 'function') {
+    if (outcome === 'ALREADY_ASSIGNED' && typeof _recoverAmbiguousLogInitialization === 'function') {
       logInitialization = await _recoverAmbiguousLogInitialization(o.clientId, planId);
     }
-    if (logInitialization === 'PENDING') _assignJournalMarkPending(opKey);
-    else _assignJournalClear(opKey);
-    if (logInitialization === 'PENDING') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+    if (logInitialization !== 'READY') {
+      _assignJournalMarkPending(opKey);
+      throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+    }
+    _assignJournalClear(opKey);
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
     if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
@@ -10076,11 +10078,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
         if (root.exists() || meso.exists()) {
           const rd = root.exists() ? root.data() : null, md = meso.exists() ? meso.data() : null;
+          // Only matching, fully bound mirrors are evidence of initialization.
+          // Compare recursively without coercion; unfamiliar Firestore values fail closed.
+          const equal = (a, b) => {
+            if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
+              return (typeof a !== 'number' || (Number.isFinite(a) && !Object.is(a, -0))) && a === b && a !== undefined;
+            if (Array.isArray(a) !== Array.isArray(b)) return false;
+            if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
+            if (Array.isArray(a) && a.length !== b.length) return false;
+            const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+            return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
+          };
           return rd && md && rd.planId === planId && md.planId === planId &&
-            rd.currentWeek === 1 && md.currentWeek === 1 &&
+            Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
             ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
-              typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) &&
-              Object.keys(rd[k]).length === 0 && Object.keys(md[k]).length === 0) ? 'READY' : 'PENDING';
+              typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k])) && equal(rd, md) ? 'READY' : 'PENDING';
         }
         const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
         tx.set(mesoRef, payload);
@@ -14429,14 +14441,15 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       _prevActivePlanId = (clientData && clientData.activePlanId) || null;
       t.update(clientRef, clientUpdate);
     });
-    if (typeof _initNewPlanWeekOne === 'function') {
+    {
       // An already-active plan may be a retry after initialization failed.
       // Verify its log rather than accepting the same-plan shortcut as proof.
       const logInitialization = _prevActivePlanId === planId
         ? (typeof _recoverAmbiguousLogInitialization === 'function'
           ? await _recoverAmbiguousLogInitialization(clientId, planId) : 'PENDING')
-        : await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
-      if (logInitialization === 'PENDING') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+        : (typeof _initNewPlanWeekOne === 'function'
+          ? await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId) : 'PENDING');
+      if (logInitialization !== 'READY') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     }
     if (typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(clientId, planId);

@@ -113,6 +113,7 @@ function makeRoundTripHarness() {
     resolveSrc + ';\n' + genIdSrc + ';\n' + stampSrc + ';\n' + rirSrc + ';\n' +
     normalizeTrainSrc + ';\n' + normalizeNutrSrc + ';\n' + normalizeSupplSrc + ';\n' + normalizePlanSrc + ';\n' +
     'var _vdsenCurrentPreview = null; var _vdsenReviewState = {};\n' +
+    'async function _initNewPlanWeekOne() { return "READY"; } function _assignErr(code, message) { return Object.assign(new Error(message), {assignCode: code}); }\n' +
     saveDraftSrc + ';\n' + activateSrc + ';\n' +
     'return { saveDraft: _vdsenSaveDraftToFirestore, activate: _vdsenActivatePlanInFirestore, ' +
     'setPreview: function(p) { _vdsenCurrentPreview = p; } };'

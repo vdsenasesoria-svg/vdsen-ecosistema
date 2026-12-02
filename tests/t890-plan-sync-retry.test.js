@@ -26,6 +26,7 @@ test('reconciles an already assigned plan after an ambiguous activation without 
   const before = structuredClone(h.st.data), calls = [];
   h.ctx._syncPlanEngineAfterActivation = async (uid, pid) => { calls.push([uid, pid]); return { engineState: 'AUTHORIZATION_PENDING' }; };
   h.ctx._initNewPlanWeekOne = async () => { throw new Error('must not initialize on retry'); };
+  h.ctx._recoverAmbiguousLogInitialization = async () => 'READY';
   const result = await h.ctx._assignPlanTxn({ kind: 'import', sourceKey: 'same', clientId: 'cl1', explicitPlanId: planId,
     buildPlanDoc() { throw new Error('must not rewrite plan'); } });
   assert.equal(result.outcome, 'ALREADY_ASSIGNED');
@@ -38,7 +39,7 @@ test('lost activation acknowledgement can leave log initialization pending; retr
   const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
     'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' }, 'logs/cl1': oldLog });
   const sync = [], init = [];
-  h.ctx._initNewPlanWeekOne = async (...args) => { init.push(args); };
+  h.ctx._initNewPlanWeekOne = async (...args) => { init.push(args); return 'READY'; };
   h.ctx._recoverAmbiguousLogInitialization = async () => 'PENDING';
   h.ctx._syncPlanEngineAfterActivation = async (...args) => { sync.push(args); };
   const req = { kind: 'import', sourceKey: 'same', clientId: 'cl1', expectedPrevPlanId: 'old-plan',

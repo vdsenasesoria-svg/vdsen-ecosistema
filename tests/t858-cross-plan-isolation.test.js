@@ -118,7 +118,7 @@ test('T858.3 App Cliente & App Coach wire cross-plan isolation into loadPlan, Da
   assert.ok(COACH_HTML.includes('window._selectCoachLogForActivePlan(_rawLogsData, activePlanId, activeMesoData)'));
   // Plan activation invokes _initNewPlanWeekOne
   assert.match(COACH_HTML, /if \(outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function'\)\s*\{\s*logInitialization = await _initNewPlanWeekOne\(o\.clientId, planId, prevId\);/);
-  assert.ok(COACH_HTML.includes('await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);'));
+  assert.ok(COACH_HTML.includes('await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId)'));
 });
 
 test('T858.4 _initNewPlanWeekOne initializes Week 1 on new plan while preserving previous meso & exerciseHistory, and never overwrites existing sets', async () => {
@@ -353,6 +353,23 @@ test('ambiguous recovery refuses stale, foreign, denied or partially initialized
     assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'PENDING', scenario);
     assert.equal(writes, 0, scenario);
     assert.deepEqual([...store], before, scenario);
+  }
+});
+
+test('ambiguous recovery recognizes matching populated later-week logs without writes', async () => {
+  for (const incompatible of [false, true]) {
+    const log = { planId: NEW_PLAN, currentWeek: 3, entries: { set: { reps: 8, note: 'synthetic' } },
+      exerciseHistory: { exercise: [{ load: 20 }] }, exerciseUnits: { exercise: 'kg' } };
+    const mirror = structuredClone(log);
+    if (incompatible) mirror.entries.set.reps = 9;
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/ayrton', log], ['logs/ayrton/mesos/' + NEW_PLAN, mirror]]);
+    const before = structuredClone([...store]); let writes = 0;
+    const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), incompatible ? 'PENDING' : 'READY');
+    assert.equal(writes, 0); assert.deepEqual([...store], before);
   }
 });
 
