@@ -15,11 +15,13 @@ test('approved plan with pending log initialization does not dispatch engine syn
     _resolveOptionalPlanSection: () => ({ action: 'PRESERVE' }),
     _isAuthoritativeActivationEnabled: () => false,
     _initNewPlanWeekOne: async () => 'PENDING',
+    _recoverAmbiguousLogInitialization: async () => 'PENDING',
     _syncPlanEngineAfterActivation: async () => { syncCalls++; },
     _assignErr: (code, message) => Object.assign(new Error(message), { assignCode: code }),
   };
   vm.createContext(ctx); vm.runInContext(fnSrc('_vdsenActivatePlanInFirestore'), ctx);
   await assert.rejects(ctx._vdsenActivatePlanInFirestore('approved', 'client'), e => e.assignCode === 'LOG_INIT_PENDING');
   assert.equal(docs['clients/client'].activePlanId, 'approved');
+  await assert.rejects(ctx._vdsenActivatePlanInFirestore('approved', 'client'), e => e.assignCode === 'LOG_INIT_PENDING');
   assert.equal(syncCalls, 0);
 });

@@ -14428,7 +14428,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       t.update(clientRef, clientUpdate);
     });
     if (typeof _initNewPlanWeekOne === 'function') {
-      const logInitialization = await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
+      // An already-active plan may be a retry after initialization failed.
+      // Verify its log rather than accepting the same-plan shortcut as proof.
+      const logInitialization = _prevActivePlanId === planId
+        ? (typeof _recoverAmbiguousLogInitialization === 'function'
+          ? await _recoverAmbiguousLogInitialization(clientId, planId) : 'PENDING')
+        : await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
       if (logInitialization === 'PENDING') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     }
     if (typeof _syncPlanEngineAfterActivation === 'function') {
