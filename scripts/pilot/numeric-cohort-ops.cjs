@@ -66,20 +66,26 @@ function toFsFields(obj) {
 
 function extractPlanPids(plan) {
   const pidSet = new Set();
+  const cardioPids = new Set();
   let totalExercises = 0;
   let missingPidExercises = 0;
+  let duplicatePidExercises = 0;
   for (const d of Array.isArray(plan && plan.days) ? plan.days : []) {
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || exerciseTypeOf(ex) === 'cardio') continue;
+      if (!ex) continue;
+      const rawPid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
+      if (exerciseTypeOf(ex) === 'cardio') { if (rawPid) cardioPids.add(rawPid); continue; }
       totalExercises++;
       if (typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
+        if (pidSet.has(ex.prescriptionExerciseId.trim())) duplicatePidExercises++;
         pidSet.add(ex.prescriptionExerciseId.trim());
       } else {
         missingPidExercises++;
       }
     }
   }
-  return { pids: [...pidSet].sort(), totalExercises, missingPidExercises };
+  for (const pid of cardioPids) if (pidSet.has(pid)) duplicatePidExercises++;
+  return { pids: [...pidSet].sort(), totalExercises, missingPidExercises, duplicatePidExercises };
 }
 
 const COMMERCIAL_ROSTER_PATH = path.resolve(__dirname, '../../.release/commercial-roster-t876.json');
@@ -157,7 +163,7 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       c.activePlanId && plan &&
       eligibility.isPlanStatusValid(plan, c) &&
       (!plan.clientId || plan.clientId === uid) &&
-      extracted.pids.length > 0
+      extracted.pids.length > 0 && !extracted.duplicatePidExercises
     );
     const planStatus = !planValidStructure ? 'INVALID' : (hasValidUpdatedAt ? 'VALID' : 'PENDING_FINALIZATION');
 
@@ -1773,7 +1779,7 @@ async function detectScopedPlanDrift(opts) {
       day && Array.isArray(day.exercises) && day.exercises.length > 0 && day.exercises.every(ex => ex && typeof ex === 'object'));
     const extracted = extractPlanPids(plan);
     const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => exerciseTypeOf(ex) !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
-    if (!structurallyValid || !C.computePidsHash(rawPids) || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
+    if (!structurallyValid || !C.computePidsHash(rawPids) || extracted.missingPidExercises > 0 || extracted.duplicatePidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
       coverage.invalidExtraction++;
       entries.push({ uid, classification: 'UNKNOWN', reason: 'CURRENT_PID_EXTRACTION_INCOMPLETE', previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });

@@ -287,7 +287,7 @@
   function _isCardioRec(plan, rec) {
     var pid = rec && rec.prescriptionExerciseId; if (!pid || !plan || !Array.isArray(plan.days)) return false;
     for (var i = 0; i < plan.days.length; i++) { var exs = (plan.days[i] && plan.days[i].exercises) || [];
-      for (var j = 0; j < exs.length; j++) { if (exs[j] && exs[j].prescriptionExerciseId === pid) return String(exs[j].exerciseType || exs[j].tipo || '').toLowerCase().trim() === 'cardio'; } }
+      for (var j = 0; j < exs.length; j++) { if (exs[j] && exs[j].prescriptionExerciseId === pid && String(exs[j].exerciseType || exs[j].tipo || '').toLowerCase().trim() === 'cardio') return true; } }
     return false;
   }
   function materializeRecords(input) {

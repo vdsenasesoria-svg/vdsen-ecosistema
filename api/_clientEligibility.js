@@ -147,12 +147,17 @@ function validateActivePlan(client, plan, requestedPlanId, clientId) {
 
   var exs = (plan.days || []).reduce(function(acc, d) { return acc.concat((d && d.exercises) || []); }, []);
   var pids = exs.map(function(e) { return e && e.prescriptionExerciseId; }).filter(function(x) { return typeof x === 'string' && x.length > 0; });
+  var strengthExercises = exs.filter(function(e) { return e && !isCardioExercise(e); });
+  var strengthPids = strengthExercises.map(function(e) { return e.prescriptionExerciseId; }).filter(function(x) { return typeof x === 'string' && x.length > 0; });
+  var strengthPidSet = new Set(strengthPids);
+  var cardioCollision = exs.some(function(e) { return isCardioExercise(e) && typeof e.prescriptionExerciseId === 'string' && strengthPidSet.has(e.prescriptionExerciseId); });
   var sameDayDup = (plan.days || []).some(function(d) {
     var dPids = ((d && d.exercises) || []).map(function(e) { return e && e.prescriptionExerciseId; }).filter(function(x) { return typeof x === 'string' && x.length > 0; });
     return new Set(dPids).size !== dPids.length;
   });
   var updatedMs = typeof plan.updatedAt === 'string' ? Date.parse(plan.updatedAt) : NaN;
-  var planReady = exs.length > 0 && pids.length === exs.length && !sameDayDup && Number.isFinite(updatedMs);
+  var planReady = exs.every(function(e) { return e && typeof e === 'object' && !Array.isArray(e); }) && strengthExercises.length > 0 &&
+    strengthPids.length === strengthExercises.length && !cardioCollision && !sameDayDup && Number.isFinite(updatedMs);
   var priorities = !!(plan.musclePriorities && ((plan.musclePriorities.PRIORITARIO || []).length || (plan.musclePriorities.NO_PRIORITARIO || []).length));
   var ranges = exs.filter(function(e) { return e && e.repsRange; }).length;
   var createdMs = parseWallClockMs(plan.activatedAt) || parseWallClockMs(plan.createdAt) || (Number.isFinite(updatedMs) ? updatedMs : null);
