@@ -28,6 +28,13 @@ test('cardio PID collisions and malformed cardio IDs fail closed', () => {
     assert.equal(contract.livePlanPidsMatch(w, p), false);
   }
 });
+
+test('one prescription identity may recur on another day but not twice in one day', () => {
+  const repeated = plan(); repeated.days.push({ exercises: [{ prescriptionExerciseId: 'pid_a' }] });
+  assert.equal(contract.livePlanPidsMatch(w, repeated), true);
+  repeated.days[0].exercises.push({ prescriptionExerciseId: 'pid_a' });
+  assert.equal(contract.livePlanPidsMatch(w, repeated), false);
+});
 test('changed, added, removed, invalid or duplicate PID fails closed', () => {
   for (const change of [
     p => { p.days[0].exercises[1].prescriptionExerciseId = 'other'; },

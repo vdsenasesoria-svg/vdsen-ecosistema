@@ -95,8 +95,8 @@ function livePlanPidsMatch(windowSpec, plan) {
       if (raw && dayIds.has(raw)) return false;
       if (raw) dayIds.add(raw);
       if (exerciseTypeOf(exercise) === 'cardio') { if (raw) cardioIds.add(raw); continue; }
-      if (!raw || strengthIds.has(raw)) return false;
-      strengthIds.add(raw); pids.push(raw);
+      if (!raw) return false;
+      if (!strengthIds.has(raw)) { strengthIds.add(raw); pids.push(raw); }
     }
   }
   if (Array.from(cardioIds).some(function(pid) { return strengthIds.has(pid); })) return false;
