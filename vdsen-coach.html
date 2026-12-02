@@ -10106,7 +10106,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const mesoSnap = await tx.get(mesoRef);
         const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
-        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) return 'READY';
+        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
+          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId ? 'READY' : 'PENDING';
+        }
         if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) return 'READY';
         const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
