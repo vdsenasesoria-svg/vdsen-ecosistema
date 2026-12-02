@@ -117,7 +117,7 @@ test('T858.3 App Cliente & App Coach wire cross-plan isolation into loadPlan, Da
   assert.ok(COACH_HTML.includes('window._selectCoachLogForActivePlan(logsSnap.data(), _monitorActivePlanId, null)'));
   assert.ok(COACH_HTML.includes('window._selectCoachLogForActivePlan(_rawLogsData, activePlanId, activeMesoData)'));
   // Plan activation invokes _initNewPlanWeekOne
-  assert.ok(COACH_HTML.includes("if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);"));
+  assert.match(COACH_HTML, /if \(outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function'\)\s*\{\s*logInitialization = await _initNewPlanWeekOne\(o\.clientId, planId, prevId\);/);
   assert.ok(COACH_HTML.includes('await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);'));
 });
 
@@ -182,6 +182,14 @@ test('T858: delayed initialization never overwrites a newer active plan or a dif
     assert.equal(writeCount, 0, 'stale initialization must not write');
     assert.deepEqual([...store], before);
   }
+});
+
+test('log initializer reports PENDING when the transaction fails', async () => {
+  const ctx = { Date, Object, Promise, console: { warn() {} }, currentCoach: { uid: 'coach-1' }, db: {},
+    doc: (_db, ...p) => p.join('/'), runTransaction: async () => { throw new Error('permission-denied'); } };
+  vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
 });
 
 test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {

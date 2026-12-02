@@ -3,6 +3,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { harness } = require('./helpers/coach-assign-harness.js');
 
+test('confirmed plan with failed log initialization remains pending and cannot duplicate on retry', async () => {
+  const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
+    'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' } });
+  h.ctx._initNewPlanWeekOne = async () => 'PENDING';
+  h.ctx._recoverAmbiguousLogInitialization = async () => 'PENDING';
+  let syncCalls = 0;
+  h.ctx._syncPlanEngineAfterActivation = async () => { syncCalls++; return { engineState: 'AUTHORIZATION_PENDING' }; };
+  const req = { kind: 'import', sourceKey: 'same', clientId: 'cl1', expectedPrevPlanId: 'old-plan',
+    explicitPlanId: 't883-abcdefgh', buildPlanDoc: () => ({ clientId: 'cl1', coachId: 'c1', status: 'active' }) };
+  await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
+  const snapshot = structuredClone(h.st.data);
+  await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
+  assert.deepEqual(h.st.data, snapshot);
+  assert.equal(syncCalls, 0, 'pending log initialization must not dispatch motor synchronization');
+});
+
 test('reconciles an already assigned plan after an ambiguous activation without rewriting it', async () => {
   const planId = 't883-abcdefgh';
   const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: planId },
@@ -36,7 +52,7 @@ test('lost activation acknowledgement can leave log initialization pending; retr
   const afterRetry = structuredClone(h.st.data);
   await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
   assert.deepEqual(h.st.data, afterRetry, 'third attempt does not create another plan or rewrite the log');
-  assert.deepEqual(sync, [['cl1', 't883-abcdefgh'], ['cl1', 't883-abcdefgh']]);
+  assert.deepEqual(sync, [], 'pending initialization does not dispatch synchronization');
   assert.deepEqual(h.st.data['logs/cl1'], oldLog, 'retry must not alter historical evidence');
   const saved = JSON.parse(h.ls.vdsen_assign_journal_v1);
   assert.ok(Object.values(saved).some(x => x.planId === 't883-abcdefgh' && x.logInitializationPending === true));
