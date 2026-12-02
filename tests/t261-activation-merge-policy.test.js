@@ -66,7 +66,7 @@ function makeActivateHarness(planDataFixture, clientDataFixture) {
     return cb(t);
   };
   const fn = new Function('doc', 'runTransaction', 'deleteField', 'auth', 'db',
-    resolveSrc + ';\n' + activateSrc + ';\nreturn _vdsenActivatePlanInFirestore;'
+    'async function _initNewPlanWeekOne() { return "READY"; } async function _recoverAmbiguousLogInitialization() { return "READY"; }\n' + resolveSrc + ';\n' + activateSrc + ';\nreturn _vdsenActivatePlanInFirestore;'
   )(fakeDoc, fakeRunTransaction, fakeDeleteField, fakeAuth, {});
   return { run: fn, updates: updates };
 }

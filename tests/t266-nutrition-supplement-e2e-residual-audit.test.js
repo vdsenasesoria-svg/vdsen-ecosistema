@@ -111,7 +111,7 @@ function makeHarness() {
     resolveSrc + ';\n' + genIdSrc + ';\n' + stampSrc + ';\n' + rirSrc + ';\n' +
     normalizeTrainSrc + ';\n' + normalizeNutrSrc + ';\n' + normalizeSupplSrc + ';\n' + normalizePlanSrc + ';\n' +
     'var _vdsenCurrentPreview = null; var _vdsenReviewState = {};\n' +
-    saveDraftSrc + ';\n' + activateSrc + ';\n' + backupSrc + ';\n' +
+    'async function _initNewPlanWeekOne() { return "READY"; } async function _recoverAmbiguousLogInitialization() { return "READY"; }\n' + saveDraftSrc + ';\n' + activateSrc + ';\n' + backupSrc + ';\n' +
     'return { saveDraft: _vdsenSaveDraftToFirestore, activate: _vdsenActivatePlanInFirestore, backup: backupPlanIfExists, ' +
     'setPreview: function(p) { _vdsenCurrentPreview = p; } };'
   )(fakeDoc, fakeGetDoc, fakeSetDoc, fakeAddDoc, fakeCollection, fakeRunTransaction, fakeDeleteField, fakeServerTimestamp, fakeAuth, {}, {}, { uid: 'coach-1' });

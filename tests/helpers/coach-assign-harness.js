@@ -58,7 +58,7 @@ function harness(init, opts) {
   const storage = { getItem: (k) => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: (k) => { delete ls[k]; } };
   const nav = [];
   const ctx = coachSandbox(opts.idPrefix || 'as', { currentCoach: { uid: 'c1' }, db: {}, doc: st.doc, collection: st.collection, getDoc: st.getDoc, getDocs: st.getDocs, query: (x) => x, where: () => null, setDoc: st.setDoc, updateDoc: st.updateDoc, runTransaction: st.runTransaction,
-    localStorage: storage,
+    localStorage: storage, _initNewPlanWeekOne: async () => 'READY', _recoverAmbiguousLogInitialization: async () => 'READY',
     showToast: (m, e) => toasts.push({ m: String(m), e: !!e }), _askConfirm: async (m) => { confirms.push(String(m)); if (st.hooks.beforeConfirm) await st.hooks.beforeConfirm(); return opts.confirm !== false; },
     _selectModal: async () => (opts.pick ? { id: opts.pick, name: 'Destino' } : null), BUILTIN_TEMPLATES: [],
     _autoAddExercisesToCatalog() {}, markEditorClean() {}, showClientDetail: (id) => nav.push(id), loadClientList() {}, loadDashboard() {},
