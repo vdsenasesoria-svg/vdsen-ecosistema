@@ -69,6 +69,15 @@ function computePlanContentHash(plan) {
 // Draft versioned training-only projection. It is not a deployed contract:
 // adding/removing fields requires independent compatibility review.
 function computeTrainingPrescriptionHash(plan) {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan) || !Array.isArray(plan.days)) return null;
+  // Unknown root fields may contain prescription inputs: do not omit them.
+  // Nested training data is retained in full in the versioned projection.
+  var allowed = new Set(['schema', 'days', 'weeks', 'daysPerWeek', 'rirByWeek', 'carb_cycling_y3t',
+    'distribucion_zonas_carga', 'coachId', 'clientId', 'createdAt', 'updatedAt', 'status', 'generatedBy',
+    'rirByWeekSource', 'supersededAt', 'supersededBy', 'displayName']);
+  if (Object.keys(plan).some(function(key) { return !allowed.has(key); })) return null;
+  if (plan.weeks !== undefined && (!Number.isSafeInteger(plan.weeks) || plan.weeks < 1)) return null;
+  if (plan.daysPerWeek !== undefined && (!Number.isSafeInteger(plan.daysPerWeek) || plan.daysPerWeek < 1)) return null;
   var result = planNormalizer.normalizeVdsenPlan(plan);
   if (!result.ok) return null;
   var normalized = result.plan;
@@ -118,6 +127,27 @@ function livePlanPidsMatch(windowSpec, plan) {
   return pids.length === windowSpec.pidCount && computePidsHash(pids) === windowSpec.pidsHash;
 }
 
+// Draft producer for an immutable runtime binding. It creates no authorization
+// and must be paired with independently attested runtime bytes and a V2 commit.
+function buildV2Window(input) {
+  input = input || {};
+  var snapshot = input.planSnapshot;
+  if (!snapshot || snapshot.exists !== true || typeof snapshot.data !== 'function') return null;
+  var plan = snapshot.data(), hash = computeTrainingPrescriptionHash(plan);
+  var pids = Array.isArray(input.pids) ? input.pids.slice() : null;
+  var pidHash = computePidsHash(pids);
+  if (!hash || !pidHash || !Number.isSafeInteger(input.fenceGeneration) || input.fenceGeneration < 1 ||
+      !ID_RE.test(input.coachId || '') || !ID_RE.test(input.uid || '') || !ID_RE.test(input.planId || '') ||
+      !COHORT_ID_RE.test(input.cohortId || '') || !snapshotVersion(input.planSnapshot) ||
+      !plan || plan.coachId !== input.coachId || plan.clientId !== input.uid) return null;
+  var window = { schema: COHORT_SCHEMA, mode: 'NUMERIC_APPLY', bindingVersion: 2,
+    uid: input.uid, coachId: input.coachId, planId: input.planId, cohortId: input.cohortId,
+    planVersion: 'training-sha256-v1:' + hash, planContentHash: hash,
+    pids: pids, pidsHash: pidHash, pidCount: pids.length, fenceGeneration: input.fenceGeneration,
+    operationId: input.operationId, runtimeSha: input.runtimeSha, startsAt: input.startsAt, expiresAt: input.expiresAt };
+  return windowValid(window, input.now) && livePlanPidsMatch(window, plan) ? window : null;
+}
+
 // Proposed V2 validation primitive. This does not grant authority: callers
 // must supply documents and planVersion read in their *write transaction*.
 // It intentionally cannot accept legacy windows without the new binding.
@@ -129,10 +159,11 @@ function validateFencedBindingV2(input) {
   if (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA || !windowValid(w, input.now) ||
       !COHORT_ID_RE.test(String(w.cohortId || '')) || !Number.isSafeInteger(w.fenceGeneration) || w.fenceGeneration < 1 ||
       typeof w.coachId !== 'string' || !ID_RE.test(w.coachId) || !ID_RE.test(w.uid || '') || !ID_RE.test(w.planId || '') ||
-      typeof w.planVersion !== 'string' || !/^\d+:\d{9}$/.test(w.planVersion) || !SHA256_RE.test(w.planContentHash || '') ||
+      !SHA256_RE.test(w.planContentHash || '') || w.planVersion !== 'training-sha256-v1:' + w.planContentHash ||
       !hasMultiPidBinding(w)) return { ok: false, reason: 'BINDING_INVALID' };
   if (client.coachId !== w.coachId || client.activePlanId !== w.planId || plan.clientId !== w.uid || plan.coachId !== w.coachId ||
-      input.planVersion !== w.planVersion || computePlanContentHash(plan) !== w.planContentHash || !livePlanPidsMatch(w, plan))
+      typeof input.planVersion !== 'string' || !/^\d+:\d{9}$/.test(input.planVersion) ||
+      computeTrainingPrescriptionHash(plan) !== w.planContentHash || !livePlanPidsMatch(w, plan))
     return { ok: false, reason: 'PLAN_BINDING_MISMATCH' };
   if (root.planId !== w.planId || meso.planId !== w.planId || !Number.isSafeInteger(root.currentWeek) || root.currentWeek < 1 ||
       root.currentWeek !== meso.currentWeek || !['entries', 'exerciseHistory', 'exerciseUnits'].every(function(k) {
@@ -329,6 +360,7 @@ module.exports = {
   snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
   validateFencedBindingV2: validateFencedBindingV2,
+  buildV2Window: buildV2Window,
   pidAuthorized: pidAuthorized,
   windowFieldsMatch: windowFieldsMatch,
   UID: UID,

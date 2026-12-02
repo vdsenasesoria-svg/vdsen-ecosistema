@@ -41,14 +41,15 @@ training days, weeks, days-per-week and the existing training metadata fields
 `rirByWeek`, `carb_cycling_y3t` and `distribucion_zonas_carga`. It excludes
 root administrative fields and all log documents. The completeness of this
 field set and normalization of legacy values require independent review.
-The current V2 prototype still uses `computePlanContentHash` and Firestore
-`updateTime`; consequently even an administrative document update can block
-the binding. It must not be connected as the final prescription contract until
-the digest and version semantics are reconciled.
+Unknown root fields fail closed rather than being omitted. The V2 prototype
+binds this digest as its prescription version and retains Firestore updateTime
+only as evidence of a document read inside the committing transaction. Thus a
+prior administrative edit can preserve the digest, while an edit concurrent
+with the transaction must still cause Firestore to retry or abort.
 
 `validateFencedBindingV2` is a prototype. It requires a
-full matching PID digest, a version encoded as Firestore seconds and nanoseconds,
-plan content digest, matching log maps, operation identity and one generation
+full matching PID digest, a versioned prescription digest, evidence of a
+Firestore document version, matching log maps, operation identity and one generation
 across the window, fence, release and ledger. Its inputs are ordinary objects;
 only a real caller that reads them inside a Firestore write transaction could
 provide the required concurrency guarantee. The proposed conservative mirror
@@ -57,6 +58,11 @@ used by the numeric materialization and application transactions only for
 explicit `bindingVersion: 2` windows. The producer does not yet emit those
 windows, legacy windows do not obtain these guarantees, and this check cannot
 establish cohort exhaustiveness.
+
+`buildV2Window` is an unwired producer prototype: it derives the digest and
+version from a plan snapshot, binds a verified PID set and identity, and
+returns a window without enabling any fence. It does not attest the bytes
+actually deployed to Vercel or persist an authorization.
 
 `rearmV2Transaction` is a separate, unwired Firestore transaction prototype.
 A synthetic transaction double and a localhost Firestore emulator test cover

@@ -21,7 +21,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
     await planRef.set(plan);
     const version = C.snapshotVersion(await planRef.get());
     const w = { schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'v2-client', coachId: 'v2-coach', cohortId: 'cohort-01',
-      planId: 'v2-plan', planVersion: version, planContentHash: C.computePlanContentHash(plan), pids: ['pid1'],
+      planId: 'v2-plan', planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(plan), planContentHash: C.computeTrainingPrescriptionHash(plan), pids: ['pid1'],
       pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
       operationId: 'v2-operation', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
     await Promise.all([
@@ -47,12 +47,12 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
       generation: 1, windows: [w], now: Date.parse('2026-01-01T12:00:00Z') };
     const operation = rearmV2Transaction(wrapped, input);
     await sawRead;
-    const update = planRef.update({ marker: 'changed-after-read' });
+    const update = planRef.update({ days: [{ exercises: [{ prescriptionExerciseId: 'pid2' }] }] });
     release();
     const settled = await Promise.allSettled([operation, update]);
     assert.equal(settled[1].status, 'fulfilled');
     const currentPlan = await planRef.get();
-    assert.notEqual(C.snapshotVersion(currentPlan), w.planVersion);
+    assert.notEqual(C.snapshotVersion(currentPlan), version);
     const fence = (await db.doc('releaseControl/numericPilot_cohort_cohort-01').get()).data();
     if (settled[0].status === 'fulfilled') {
       // When the update serializes after the rearm, a V2 consumer must still
