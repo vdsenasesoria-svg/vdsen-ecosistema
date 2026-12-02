@@ -10100,7 +10100,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const logsRef = doc(db, 'logs', clientId);
       const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
       const _hasLoggedSets = (d) => !!(d && d.planId === newPlanId &&
-        Object.keys(d.entries || {}).some(k => k.indexOf('log_') === 0 || k.indexOf('done_') === 0));
+        Object.keys(d.entries || {}).length > 0);
       const _safeComparable = (v) => {
         if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
         if (typeof v === 'number') return Number.isFinite(v);
@@ -10120,17 +10120,15 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
         if (existingRoot && existingRoot.planId !== newPlanId &&
             (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
-        // A previous root with execution evidence may be replaced only if a
-        // matching archived mesocycle is independently read in this transaction.
-        if (existingRoot && existingRoot.planId !== newPlanId &&
-            Object.keys(existingRoot.entries || {}).some(k => k.indexOf('log_') === 0 || k.indexOf('done_') === 0)) {
+        // Any previous root may contain history beyond entries. Replace it only
+        // when a full matching archive is independently read in this transaction.
+        if (existingRoot && existingRoot.planId !== newPlanId) {
           const oldId = existingRoot.planId;
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
           const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
           const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (!old || old.planId !== oldId || !existingRoot.entries || !old.entries ||
-              !_safeComparable(existingRoot.entries) || !_safeComparable(old.entries) ||
-              JSON.stringify(existingRoot.entries) !== JSON.stringify(old.entries)) return 'PENDING';
+          if (!old || old.planId !== oldId || !_safeComparable(existingRoot) || !_safeComparable(old) ||
+              JSON.stringify(existingRoot) !== JSON.stringify(old)) return 'PENDING';
         }
         const matchingEntries = !!(existingRoot && existingMeso && existingRoot.currentWeek === 1 && existingMeso.currentWeek === 1 &&
           ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => existingRoot[k] && existingMeso[k] &&
