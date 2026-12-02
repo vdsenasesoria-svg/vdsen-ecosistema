@@ -9061,7 +9061,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     let e = j[opKey];
     if (!e) {
       const safeExplicit = (typeof explicitPlanId === 'string' && /^t883-[a-z0-9-]{8,32}$/.test(explicitPlanId)) ? explicitPlanId : null;
-      e = { planId: safeExplicit || doc(collection(db, 'plans')).id, at: Date.now(), coach: currentCoach.uid };
+      // Persist the blocking marker before any Firestore write. A later storage
+      // failure must not turn a lost acknowledgement into an expiring attempt.
+      e = { planId: safeExplicit || doc(collection(db, 'plans')).id, at: Date.now(), coach: currentCoach.uid, logInitializationPending: true };
       j[opKey] = e;
     }
     _journalWrite(j);
@@ -9071,6 +9073,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   function _assignJournalMarkPending(opKey) {
     const j = _journalFresh(_journalRead());
     if (!j[opKey]) return false;
+    if (j[opKey].logInitializationPending === true) return true;
     j[opKey].logInitializationPending = true;
     _journalWrite(j);
     return !!_journalRead()[opKey]?.logInitializationPending;
@@ -9117,19 +9120,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   async function _assignPlanTxn(o) {
     if (!currentCoach) throw _assignErr('NOT_OWNER', 'Sin sesión de coach');
     const opKey = _assignOpKey(o.kind, o.sourceKey, o.clientId), reused = !!_assignPeekPlanId(opKey);
+    const priorPending = _journalRead()[opKey]?.logInitializationPending === true;
     let planId = _assignPlanId(opKey, o.explicitPlanId);
     // A transaction without a recoverable journal could be duplicated after a lost ACK.
-    if (_assignPeekPlanId(opKey) !== planId) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
+    if (_assignPeekPlanId(opKey) !== planId || !_assignJournalMarkPending(opKey)) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     if (reused) {
       // A reused id may belong to an attempt that DID commit and was replaced afterwards: never overwrite that historical plan, mint a fresh id.
       // (A plan that does not exist reads as denied by the rules, so absence is the .catch.)
       const _exists = await getDoc(doc(db, 'plans', planId)).then((x) => x.exists()).catch(() => false);
       if (_exists && (await _readActivePlanIdStrict(o.clientId)) !== planId) {
-        if (_journalRead()[opKey]?.logInitializationPending) throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+        if (priorPending) throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
         _assignJournalClear(opKey); planId = _assignPlanId(opKey);
       }
     }
-    if (_assignPeekPlanId(opKey) !== planId) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
+    if (_assignPeekPlanId(opKey) !== planId || !_assignJournalMarkPending(opKey)) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     const planRef = doc(db, 'plans', planId), cRef = doc(db, 'clients', o.clientId), nowIso = new Date().toISOString();
     let outcome = null, prevId = null;
     try {

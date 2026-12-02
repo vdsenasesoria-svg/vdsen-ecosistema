@@ -61,3 +61,36 @@ test('unavailable journal rejects activation before writing any plan or client',
   assert.deepEqual(h.st.data, before);
   assert.equal(h.st.log.commits, 0);
 });
+
+test('intermittent journal write failure after lost ACK retains precommitted block', async () => {
+  const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: 'old-plan' },
+    'plans/old-plan': { coachId: 'c1', clientId: 'cl1', status: 'active' },
+    'logs/cl1': { planId: 'old-plan', entries: { log_1: { reps: 8 } } } });
+  h.ctx._recoverAmbiguousLogInitialization = async () => 'PENDING';
+  h.ctx._syncPlanEngineAfterActivation = async () => {};
+  const req = { kind: 'import', sourceKey: 'same', clientId: 'cl1', expectedPrevPlanId: 'old-plan',
+    explicitPlanId: 't883-abcdefgh', buildPlanDoc: () => ({ clientId: 'cl1', coachId: 'c1', status: 'active' }) };
+  h.st.hooks.failCommit = new Error('ack lost'); h.st.hooks.applyThenFail = true;
+  await assert.rejects(h.ctx._assignPlanTxn(req), /ack lost/);
+  h.st.hooks.failCommit = null;
+  h.ctx.localStorage.setItem = () => { throw new Error('intermittent storage denial'); };
+  const afterAck = structuredClone(h.st.data);
+  for (let i = 0; i < 2; i++) await assert.rejects(h.ctx._assignPlanTxn(req), e => e.assignCode === 'LOG_INIT_PENDING');
+  assert.deepEqual(h.st.data, afterAck, 'no extra plan or overwritten history');
+  const saved = JSON.parse(h.ls.vdsen_assign_journal_v1);
+  assert.ok(Object.values(saved).some(x => x.logInitializationPending === true && x.planId === 't883-abcdefgh'));
+});
+
+test('legacy unmarked journal cannot proceed if safety marker cannot be persisted', async () => {
+  const planId = 't883-abcdefgh';
+  const h = harness({ 'clients/cl1': { coachId: 'c1', activePlanId: planId },
+    ['plans/' + planId]: { coachId: 'c1', clientId: 'cl1', status: 'active' } });
+  const key = h.ctx._assignOpKey('import', 'same', 'cl1');
+  h.ls.vdsen_assign_journal_v1 = JSON.stringify({ [key]: { coach: 'c1', planId, at: Date.now() } });
+  h.ctx.localStorage.setItem = () => { throw new Error('intermittent storage denial'); };
+  const before = structuredClone(h.st.data);
+  await assert.rejects(h.ctx._assignPlanTxn({ kind: 'import', sourceKey: 'same', clientId: 'cl1',
+    explicitPlanId: planId, buildPlanDoc: () => ({ status: 'active' }) }), e => e.assignCode === 'JOURNAL_UNAVAILABLE');
+  assert.deepEqual(h.st.data, before);
+  assert.equal(h.st.log.commits, 0);
+});
