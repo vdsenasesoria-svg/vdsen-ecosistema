@@ -15,9 +15,22 @@ function fixture() {
 
 test('compares suspended input without authorizing ARM or leaking identifiers', () => {
   const input = fixture(), before = structuredClone(input), result = comparePrearmEvidence(input);
-  assert.deepEqual(result, { status: 'INPUTS_MATCH', evidenceStatus: 'PROVIDED_SETS_VALID', membershipStatus: 'INPUTS_MATCH', authorizationStatus: 'INPUTS_MATCH', reasons: [], eligibleCount: 1, assignedCount: 1, currentPidCount: 1, armAuthorized: false });
+  assert.deepEqual(result, { status: 'INPUTS_MATCH', coverageStatus: 'PARTIAL', exactCoverageVerified: false, evidenceStatus: 'PROVIDED_SETS_VALID', membershipStatus: 'INPUTS_MATCH', authorizationStatus: 'INPUTS_MATCH', reasons: [], eligibleCount: 1, assignedCount: 1, currentPidCount: 1, armAuthorized: false });
   assert.deepEqual(input, before);
   assert.doesNotMatch(JSON.stringify(result), /client|coach|pid-a|snapshot/);
+});
+
+test('even self-declared complete matching inputs cannot prove absence of unknown windows', () => {
+  const supplied = fixture();
+  const result = comparePrearmEvidence(supplied);
+  assert.equal(result.membershipStatus, 'INPUTS_MATCH');
+  assert.equal(result.coverageStatus, 'PARTIAL');
+  assert.equal(result.exactCoverageVerified, false);
+  assert.equal(result.armAuthorized, false);
+  supplied.sources = null;
+  const incomplete = comparePrearmEvidence(supplied);
+  assert.equal(incomplete.coverageStatus, 'PARTIAL');
+  assert.equal(incomplete.exactCoverageVerified, false);
 });
 
 test('incomplete or inconsistent snapshot fails closed', () => {
