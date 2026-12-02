@@ -768,14 +768,45 @@ function makeHandler(deps) {
     const prevWin = numDoc && numDoc.windows && numDoc.windows[clientId] ? numDoc.windows[clientId] : null;
     const previousPlanId = prevWin ? (prevWin.planId || null) : null;
 
+    // Reject malformed persisted flags before deciding whether to dispatch a
+    // renewal. In particular, the string "true" is never an enabled fence.
+    const flagDocs = [relDoc, numDoc, coachDoc.autoApplyCanary, ccDoc, prevWin];
+    if (flagDocs.some(doc => doc && typeof doc.enabled !== 'boolean')) {
+      return res.status(409).json({ status: 'AUTHORIZATION_BINDING_MISMATCH', engineState: 'BLOCKED_INCOMPATIBLE',
+        commercialAuthorized: true, numericApplyAuthorized: false, renewed: false, errorCode: 'AUTHORIZATION_FLAG_INVALID' });
+    }
+
     // 5. Idempotency check: if already exact-match & unexpired, no writes needed
     const expiresAt = (relDoc && relDoc.expiresAt) || (numDoc && numDoc.expiresAt) || deps.defaultExpiresAt || null;
     const startsAt = (relDoc && relDoc.startsAt) || (numDoc && numDoc.startsAt) || nowIso.replace(/\.\d{3}Z$/, 'Z');
     const runtimeSha = (numDoc && numDoc.runtimeSha) || deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || null;
     const unexpired = typeof expiresAt === 'string' && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) > nowMs;
 
+    // A fully enabled but structurally inconsistent fence is not a normal
+    // plan renewal. Stop before dispatching or mutating any operation.
+    const fullyEnabled = relDoc?.enabled === true && numDoc?.enabled === true && ccDoc?.enabled === true && prevWin?.enabled === true;
+    const bindingConsistent = !!(
+      coachDoc.autoApplyCanary?.enabled === true &&
+      relDoc?.cohortId === cohortId && numDoc?.cohortId === cohortId && ccDoc?.cohortId === cohortId && prevWin?.cohortId === cohortId &&
+      typeof numDoc?.operationId === 'string' && numDoc.operationId.length > 0 &&
+      relDoc.operationId === numDoc.operationId && ccDoc.operationId === numDoc.operationId && prevWin.operationId === numDoc.operationId &&
+      prevWin.uid === clientId && Array.isArray(relDoc.clientIds) && Array.isArray(ccDoc.clientIds) &&
+      relDoc.clientIds.includes(clientId) && ccDoc.clientIds.includes(clientId) &&
+      _sameSorted(relDoc.clientIds, ccDoc.clientIds) && new Set(relDoc.clientIds).size === relDoc.clientIds.length &&
+      numDoc.expiresAt === expiresAt && ccDoc.expiresAt === expiresAt && prevWin.expiresAt === expiresAt &&
+      typeof numDoc.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) && prevWin.runtimeSha === numDoc.runtimeSha &&
+      prevWin.schema === C.COHORT_SCHEMA && C.windowValid(prevWin, nowMs) &&
+      planCheck.pids.every(pid => C.scopeValid(coachDoc.autoApplyCanary, clientId, pid, planDoc, { cohort: true, cohortId }))
+    );
+    const claimsCurrentPlan = prevWin?.planId === planId && prevWin?.pidsHash === planCheck.pidsHash &&
+      prevWin?.pidCount === planCheck.pidCount && _sameSorted(prevWin?.pids, planCheck.pids);
+    if (fullyEnabled && claimsCurrentPlan && !bindingConsistent) {
+      return res.status(409).json({ status: 'AUTHORIZATION_BINDING_MISMATCH', engineState: 'BLOCKED_INCOMPATIBLE',
+        commercialAuthorized: true, numericApplyAuthorized: false, renewed: false, errorCode: 'AUTHORIZATION_BINDING_MISMATCH' });
+    }
+
     const alreadyExact = !!(
-      relDoc && relDoc.enabled === true &&
+      bindingConsistent && relDoc && relDoc.enabled === true &&
       numDoc && numDoc.enabled === true &&
       ccDoc && ccDoc.enabled === true &&
       prevWin && prevWin.enabled === true &&
