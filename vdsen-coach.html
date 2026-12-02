@@ -14428,7 +14428,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       t.update(clientRef, clientUpdate);
     });
     if (typeof _initNewPlanWeekOne === 'function') {
-      await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
+      const logInitialization = await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
+      if (logInitialization === 'PENDING') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     }
     if (typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(clientId, planId);
@@ -14609,6 +14610,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     } catch (err) {
       if (!currentCoach || currentCoach.uid !== _coachUidSnap) return;
+      if (err && err.assignCode === 'LOG_INIT_PENDING') {
+        if (btn) { btn.disabled = false; btn.textContent = '⚡ Activar plan'; }
+        if (d2Status) d2Status.innerHTML = '<span style="color:#f59e0b">' + _escH(_assignFailMessage(err)) + '</span>';
+        return;
+      }
       const _errCode = err && err.code;
       const _definitive = _errCode === 'permission-denied' || _errCode === 'unauthenticated' || /Plan en estado inválido|Plan no encontrado|Cliente no encontrado|FOREIGN_OWNER|Sin sesión/i.test((err && err.message) || '');
       if (!_definitive) {
