@@ -27,6 +27,10 @@ async function boot(browser, label, port = 5199, blockLocalExecutor = false) {
   await page.goto('http://localhost:' + port + '/cliente'); await page.addScriptTag({ url: '/__driver.js' });
   await page.evaluate(who => window.__boot(who), label);
   await page.waitForFunction(() => typeof window.selDia === 'function');
+  // selDia can exist before the asynchronous plan is available. Wait for the
+  // actual session under test; a missing plan still fails closed on timeout.
+  await page.waitForFunction(() => typeof getSesiones === 'function' && Array.isArray(getSesiones()) &&
+    getSesiones().length > 0 && Array.isArray(getSesiones()[0]?.exercises), null, { timeout: 15000 });
   await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => /Ahora no/i.test(x.textContent) && x.offsetParent); if (b) b.click(); window.goTab(1); window.setEjActivo(0); });
   await sleep(1000); return { ctx, page };
 }

@@ -3922,6 +3922,7 @@ function goTab(i) {
   if (i === 1) { _acquireWakeLock(); } else { _releaseWakeLock(); }
   // Al entrar al tab de entrenamiento, volver a la semana activa
   // EXCEPTO cuando viene de goToWeek() que ya fijó la semana deseada.
+  if (i !== 1) CURRENT_WEEK = REAL_WEEK;
   if (i === 1) {
     if (!_goTabSkipWeekReset) CURRENT_WEEK = REAL_WEEK;
     _goTabSkipWeekReset = false; _pendingSetReveal = true; renderEntrenamiento();
@@ -5014,6 +5015,10 @@ function buildAdvancedClientOverview() {
 
 function renderResumen() {
   if (!PLAN) return;
+  const _selectedWeekBeforeSummary = CURRENT_WEEK;
+  const _trainingTab = document.getElementById('tabEntr');
+  const _restoreTrainingWeek = !!(_trainingTab && _trainingTab.style.display !== 'none');
+  try {
   // T318/T320 (real week-consistency fix): Home is "today," never a past-week
   // view -- if the client left CURRENT_WEEK pointed at an older week (e.g.
   // navigated there from Entrenamiento's week grid, then tapped the bottom
@@ -5100,6 +5105,9 @@ function renderResumen() {
     ${buildRezagadosWidget()}`;
   // T573: the informational recovery summary sits after the session, stats and progress bar (the trace itself is unchanged)
   (function(){ var h = document.getElementById('tabResumen'), sr = h && h.querySelector('.sra-summary'), pb = h && h.querySelector('.progress-bar'); if (sr && pb && pb.parentNode === h) h.insertBefore(sr, pb.nextSibling); })();
+  } finally {
+    if (_restoreTrainingWeek) CURRENT_WEEK = _selectedWeekBeforeSummary;
+  }
 }
 
 function buildStreakWidget() {
@@ -6261,6 +6269,28 @@ function _setsRepsLabel(sets) {
 // writes a plan, changes an input, or turns a PENDING recommendation into an
 // applied prescription.  A zero/absent load means precisely "not prescribed",
 // never an invented machine increment.
+function _expressTargetLabel(overlay, field, shown) {
+  if (!overlay) return 'Coach';
+  if (overlay.provenance !== 'CANONICAL_OVERLAY' && overlay.provenance !== 'CARRIED_OVERLAY') return 'No determinado';
+  var pair = Array.isArray(overlay.sets) && overlay.sets[0];
+  if (!pair || !pair.base || !pair.effective) return 'No determinado';
+  var before = pair.base[field], after = pair.effective[field];
+  if (before == null || after == null || shown == null || String(after) !== String(shown)) return 'No determinado';
+  return String(before) !== String(after) ? 'VDSEN aplicado' : 'Coach';
+}
+function _sessionTargetTitle(week, realWeek, lifecycle) {
+  if (week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0) return 'REFERENCIA · SESIÓN ANTERIOR';
+  if (week > realWeek) return 'REFERENCIA · SESIÓN FUTURA';
+  return 'OBJETIVO · SESIÓN SELECCIONADA';
+}
+function _expressTargetHtml(overlay, reps, rir, title) {
+  var repsSource = _expressTargetLabel(overlay, 'repsTarget', reps);
+  var rirSource = _expressTargetLabel(overlay, 'rirTarget', rir);
+  return '<div class="sp-target" data-effective-target="1">'+
+    '<span class="sp-t-l">'+_escHTml(title || 'OBJETIVO · SESIÓN SELECCIONADA')+'</span>'+
+    '<span class="sp-t-v"><b>'+_escHTml(String(reps))+'</b> reps · '+repsSource+'</span>'+
+    '<span class="sp-t-r">RIR '+_escHTml(String(rir))+' · '+rirSource+'</span></div>';
+}
 function _effectiveSetTargetHtml(setSpec, provenance, unit, isIsometric, detail) {
   if (!setSpec || typeof setSpec !== 'object') return '';
   var load = Number(setSpec.load);
@@ -7580,11 +7610,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         if (_isY3T || !repsTarget || repsTarget === 'SST' || repsTarget === 'SST-RIV' || repsTarget === 'AMRAP') return '';
         // T486: OBJETIVO = the Coach-authored prescription (reps/RIR) only; a legacy recommended load is
         // shown separately as a non-applied recommendation, never as the target.
-        return '<div class="sp-target">'+
-          '<span class="sp-t-l">OBJETIVO COACH</span>'+
-          '<span class="sp-t-v"><b>'+repsTarget+'</b> reps</span>'+
-          '<span class="sp-t-r">RIR '+baseRIR+'</span>'+
-        '</div>';
+        return _expressTargetHtml(_ovEff, repsTarget, baseRIR,
+          _sessionTargetTitle(CURRENT_WEEK, REAL_WEEK, _getSessionLifecycleState(LOGS, CURRENT_WEEK, di)));
       })()+
       (_isY3T ? '' : _exSetNotesHtml(ej))+
       '<div class="sp-fields">'+
@@ -9796,6 +9823,10 @@ function _renderSavedTrainingHistory(container) {
   panel.addEventListener('toggle', function () { if (panel.open) return load(); });
 }
 
+function _sessionViewLabel(week, realWeek, lifecycle) {
+  if (week < realWeek || ['COMPLETE', 'PARTIAL', 'SKIPPED'].indexOf(lifecycle) >= 0) return 'HISTORIAL · ';
+  return week > realWeek ? 'SEMANA FUTURA · ' : 'SESIÓN SELECCIONADA · ';
+}
 function renderEntrenamiento() {
   if (!PLAN || !PLAN.entrenamiento) return;
   // Clear session timer before re-render
@@ -10112,7 +10143,7 @@ function renderEntrenamiento() {
     // Session header
     '<div class="tab-appear session-head tr-head">'+
       '<div class="tr-id">'+
-        '<div class="kick'+(CURRENT_WEEK!==REAL_WEEK?' stale':'')+'">SEM '+CURRENT_WEEK+' · '+getSemProgresion(CURRENT_WEEK)+(CURRENT_WEEK!==REAL_WEEK?' (VISTA)':'')+'</div>'+
+        '<div class="kick'+(CURRENT_WEEK!==REAL_WEEK?' stale':'')+'">'+_sessionViewLabel(CURRENT_WEEK, REAL_WEEK, _lifecycleState)+'SEM '+CURRENT_WEEK+' · '+getSemProgresion(CURRENT_WEEK)+(CURRENT_WEEK!==REAL_WEEK?' (VISTA)':'')+'</div>'+
         '<h2 class="tr-title">'+_escHTml(_stripDayNo((ses.dia||'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[:\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[—–:\s]*/i,'').trim()))+'</h2>'+
         '<div class="tr-sub">'+
           (function(){var _ejAct=ejercicios.filter(function(ej){return isTechniqueActive(ej,CURRENT_WEEK);});var _tot=_ejAct.length;var _dn=ejercicios.filter(function(ej,_ei){return isTechniqueActive(ej,CURRENT_WEEK)&&_isExerciseFullyDone(DIA_ACTIVO,_ei,ej);}).length;return _dn===_tot&&_tot>0?'<span class="ok">'+_tot+'/'+_tot+' ejercicios ✓</span>':'<span>'+_dn+'/'+_tot+' ejercicios</span>';})()+'</div>'+
@@ -13222,6 +13253,9 @@ function setWeek(w) {
   _autoAdvanceDia();
   renderEntrenamiento();
   renderResumen();
+  // Home renders its active week, but goToWeek may be selecting a different
+  // training week before the training tab is shown.
+  CURRENT_WEEK = w;
 }
 
 function goToWeek(w) {

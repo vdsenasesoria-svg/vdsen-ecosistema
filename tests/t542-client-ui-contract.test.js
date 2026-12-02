@@ -42,7 +42,9 @@ test('T542.5 NUMERIC_APPLY_ENABLED is still false and the client lifecycle gate 
 });
 test('T542.6 prescription and execution are labelled distinctly (prescribed RIR is not observed RIR)', () => {
   assert.ok(html.includes('<span>PRESCRIPCIÓN</span><span>COACH</span>'));
-  assert.ok(html.includes('OBJETIVO COACH'));
+  assert.ok(html.includes('OBJETIVO · SESIÓN SELECCIONADA'));
+  assert.match(html, /repsSource = _expressTargetLabel\(overlay, 'repsTarget', reps\)/);
+  assert.match(html, /rirSource = _expressTargetLabel\(overlay, 'rirTarget', rir\)/);
   assert.ok(html.includes('REGISTRO · SERIE'));
   assert.ok(html.includes('RIR REAL · ÚLTIMA SERIE'));
   assert.ok(html.includes('id="xrir_val_'), 'observed RIR keeps its own field');
