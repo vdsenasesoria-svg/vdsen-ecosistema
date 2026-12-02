@@ -43,3 +43,32 @@ test('proposed plan content digest rejects non-JSON values rather than coercing 
     assert.equal(contract.computePlanContentHash({ value }), null);
   }
 });
+
+test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', () => {
+  const p = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00Z', ...plan() };
+  const win = { schema: contract.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach',
+    planId: 'plan', planVersion: '100:123456789', planContentHash: contract.computePlanContentHash(p),
+    pidsHash: w.pidsHash, pidCount: 2, pids, bindingVersion: 2, fenceGeneration: 7, cohortId: 'cohort-01',
+    operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
+  const logs = { planId: 'plan', currentWeek: 2, entries: { s: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {} };
+  const input = { now: Date.parse('2026-01-01T12:00:00Z'), window: win, fence: { ...win, enabled: true },
+    client: { coachId: 'coach', activePlanId: 'plan' }, plan: p, planVersion: win.planVersion,
+    root: structuredClone(logs), meso: structuredClone(logs),
+    release: { enabled: true, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
+    operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', coachUid: 'coach', operationId: win.operationId,
+      fenceGeneration: 7, windows: { client: { ...win } } } };
+  assert.deepEqual(contract.validateFencedBindingV2(input), { ok: true });
+  for (const change of [
+    x => { x.client.activePlanId = 'replacement'; },
+    x => { x.planVersion = '100:123456790'; },
+    x => { x.plan.days[0].exercises[0].prescriptionExerciseId = 'new_pid'; },
+    x => { x.plan.updatedAt = '2026-02-01T00:00:00Z'; },
+    x => { x.root.entries.s.reps = 9; },
+    x => { x.operation.status = 'SUPERSEDED'; },
+    x => { x.fence.fenceGeneration++; },
+    x => { x.release.fenceGeneration++; },
+  ]) {
+    const changed = structuredClone(input); change(changed);
+    assert.equal(contract.validateFencedBindingV2(changed).ok, false);
+  }
+});

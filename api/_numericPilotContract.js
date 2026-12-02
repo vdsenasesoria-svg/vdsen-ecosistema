@@ -2,6 +2,7 @@
 
 // Independent numeric pilot and multi-cohort contract. This validator grants no authority by itself.
 var crypto = require('node:crypto');
+var isDeepStrictEqual = require('node:util').isDeepStrictEqual;
 var UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 var PLAN = 'yoQVsI7drVJbcHOg4sZQ';
 var PID = '506fb437-f151-499a-bbdb-512cd4d0b7c6';
@@ -85,6 +86,38 @@ function livePlanPidsMatch(windowSpec, plan) {
     }
   }
   return pids.length === windowSpec.pidCount && computePidsHash(pids) === windowSpec.pidsHash;
+}
+
+// Proposed V2 validation primitive. This does not grant authority: callers
+// must supply documents and planVersion read in their *write transaction*.
+// It intentionally cannot accept legacy windows without the new binding.
+function validateFencedBindingV2(input) {
+  input = input || {};
+  var w = input.window, f = input.fence, r = input.release, op = input.operation;
+  var client = input.client, plan = input.plan, root = input.root, meso = input.meso;
+  if (!w || !f || !r || !op || !client || !plan || !root || !meso) return { ok: false, reason: 'EVIDENCE_MISSING' };
+  if (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA || !windowValid(w, input.now) ||
+      !COHORT_ID_RE.test(String(w.cohortId || '')) || !Number.isSafeInteger(w.fenceGeneration) || w.fenceGeneration < 1 ||
+      typeof w.coachId !== 'string' || !ID_RE.test(w.coachId) || !ID_RE.test(w.uid || '') || !ID_RE.test(w.planId || '') ||
+      typeof w.planVersion !== 'string' || !/^\d+:\d{9}$/.test(w.planVersion) || !SHA256_RE.test(w.planContentHash || '') ||
+      !hasMultiPidBinding(w)) return { ok: false, reason: 'BINDING_INVALID' };
+  if (client.coachId !== w.coachId || client.activePlanId !== w.planId || plan.clientId !== w.uid || plan.coachId !== w.coachId ||
+      input.planVersion !== w.planVersion || computePlanContentHash(plan) !== w.planContentHash || !livePlanPidsMatch(w, plan))
+    return { ok: false, reason: 'PLAN_BINDING_MISMATCH' };
+  if (root.planId !== w.planId || meso.planId !== w.planId || !Number.isSafeInteger(root.currentWeek) || root.currentWeek < 1 ||
+      root.currentWeek !== meso.currentWeek || !['entries', 'exerciseHistory', 'exerciseUnits'].every(function(k) {
+        return root[k] && meso[k] && typeof root[k] === 'object' && typeof meso[k] === 'object' &&
+          !Array.isArray(root[k]) && !Array.isArray(meso[k]) && isDeepStrictEqual(root[k], meso[k]);
+      })) return { ok: false, reason: 'LOG_BINDING_MISMATCH' };
+  var fields = ['bindingVersion', 'fenceGeneration', 'coachId', 'uid', 'planId', 'planVersion', 'planContentHash', 'pidsHash', 'pidCount', 'operationId'];
+  if (f.enabled !== true || !windowFieldsMatch(f, w) || fields.some(function(k) { return f[k] !== w[k]; }) ||
+      r.enabled !== true || r.operationId !== w.operationId || r.fenceGeneration !== w.fenceGeneration ||
+      r.cohortId !== w.cohortId || r.expiresAt !== w.expiresAt || !Array.isArray(r.clientIds) || r.clientIds.indexOf(w.uid) < 0 ||
+      op.schema !== 'vdsen-numeric-operations-ledger-v1' || op.status !== 'RESERVED' || op.operationId !== w.operationId || op.fenceGeneration !== w.fenceGeneration ||
+      op.coachUid !== w.coachId || !op.windows || !Object.prototype.hasOwnProperty.call(op.windows, w.uid) || !op.windows[w.uid] ||
+      !windowFieldsMatch(op.windows[w.uid], w) ||
+      fields.some(function(k) { return op.windows[w.uid][k] !== w[k]; })) return { ok: false, reason: 'FENCE_BINDING_MISMATCH' };
+  return { ok: true };
 }
 
 function windowValid(w, now) {
@@ -258,6 +291,7 @@ module.exports = {
   computePidsHash: computePidsHash,
   computePlanContentHash: computePlanContentHash,
   livePlanPidsMatch: livePlanPidsMatch,
+  validateFencedBindingV2: validateFencedBindingV2,
   pidAuthorized: pidAuthorized,
   windowFieldsMatch: windowFieldsMatch,
   UID: UID,
