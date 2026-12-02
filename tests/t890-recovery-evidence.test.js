@@ -24,6 +24,7 @@ test('recovery evidence binds current owner, plan, version, PIDs and existing lo
     x => { x.operation.pidsHash = 'invalid'; }, x => { delete x.operation.planUpdatedAt; },
     x => { x.plan.days[0].exercises.push(null); }, x => { x.plan.days.push({ exercises: [] }); },
     x => { delete x.plan.days[0].exercises[0].sets; }, x => { x.plan.days[0].exercises[0].sets = []; },
+    x => { x.plan.days[0].exercises[0].sets = [null]; }, x => { x.plan.days[0].exercises[0].sets = [9]; },
     x => { x.mesoLog.entries.a.reps = 6; }, x => { x.rootLog = null; },
   ]) { const candidate = fixture(); mutate(candidate); assert.equal(sync.validateRecoveryEvidence(candidate).ok, false); }
 });

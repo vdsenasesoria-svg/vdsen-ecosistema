@@ -636,7 +636,8 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
   const validDays = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
     day && typeof day === 'object' && !Array.isArray(day) && Array.isArray(day.exercises) && day.exercises.length > 0 &&
     day.exercises.every(ex => ex && typeof ex === 'object' && !Array.isArray(ex) &&
-      ((ex.exerciseType === 'cardio' || ex.tipo === 'cardio') || (Array.isArray(ex.sets) && ex.sets.length > 0))));
+      ((ex.exerciseType === 'cardio' || ex.tipo === 'cardio') || (Array.isArray(ex.sets) && ex.sets.length > 0 &&
+        ex.sets.every(set => set && typeof set === 'object' && !Array.isArray(set))))));
   const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
     (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && ex.exerciseType !== 'cardio' && ex.tipo !== 'cardio')
       .map(ex => ex.prescriptionExerciseId));
