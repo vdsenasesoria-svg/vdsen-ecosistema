@@ -89,7 +89,8 @@ function evaluateIndependentWindowInventory(input) {
 
 function validateCustodyReceipt(receipt, expected) {
   assert.ok(receipt && typeof receipt === 'object' && !Array.isArray(receipt), 'T890_CUSTODY_RECEIPT_REQUIRED');
-  const allowSimulated = Boolean(expected && expected.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
+  const isProdContext = process.env.GCP_PROJECT_ID === 'vdsen-ecosistema' || Boolean(process.env.GOOGLE_ACCESS_TOKEN);
+  const allowSimulated = Boolean(expected && expected.allowSimulated === true && !isProdContext);
   if (!allowSimulated) {
     assert.ok(
       receipt.simulated !== true &&

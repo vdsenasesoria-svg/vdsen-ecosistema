@@ -26,7 +26,8 @@ function computeWindowInventoryDigest(scope, windowIds) {
 }
 
 function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, opts = {}) {
-  const allowSimulated = Boolean(opts && opts.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
+  const isProdContext = process.env.GCP_PROJECT_ID === 'vdsen-ecosistema' || Boolean(process.env.GOOGLE_ACCESS_TOKEN);
+  const allowSimulated = Boolean(opts && opts.allowSimulated === true && !isProdContext);
   assert.ok(coverageEvidence && typeof coverageEvidence === 'object' && !Array.isArray(coverageEvidence), 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
   assert.equal(coverageEvidence.schema, 'vdsen-exact-coverage-evidence-v1', 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
   assert.equal(coverageEvidence.writerParityVerified, true, 'V2_COVERAGE_WRITER_PARITY_UNVERIFIED');
@@ -354,7 +355,8 @@ async function promoteQueuedV2Request(db, input) {
 
 async function verifyAndUpgradeV2CoverageTransaction(db, input) {
   const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, clock = Date.now, allowSimulated = false } = input || {};
-  const allowSim = Boolean(allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
+  const isProdContext = process.env.GCP_PROJECT_ID === 'vdsen-ecosistema' || Boolean(process.env.GOOGLE_ACCESS_TOKEN);
+  const allowSim = Boolean(allowSimulated === true && !isProdContext);
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_COVERAGE_SCOPE_INVALID');
   assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'INVENTORY_VERSION_REQUIRED');
   validateCustodyReceipt(custodyReceipt, { coachId, cohortId, operationId, expectedDocVersion, allowSimulated: allowSim });
@@ -686,7 +688,7 @@ async function executeV2RenewCohortOperation(opts) {
   assert.equal(op.exactCoverageVerified, true, 'V2_EXACT_COVERAGE_REQUIRED');
   assert.equal(op.coverageStatus, 'EXACT', 'V2_EXACT_COVERAGE_REQUIRED');
   validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, {
-    allowSimulated: Boolean(opts && opts.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true'),
+    allowSimulated: Boolean(opts && opts.allowSimulated === true && process.env.GCP_PROJECT_ID !== 'vdsen-ecosistema' && !process.env.GOOGLE_ACCESS_TOKEN),
   });
   assert.ok(['REQUESTED', 'VALIDATING'].includes(op.status), 'V2_EXEC_STATE_NOT_ELIGIBLE:' + op.status);
 
