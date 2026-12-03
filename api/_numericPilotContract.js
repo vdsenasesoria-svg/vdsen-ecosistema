@@ -179,6 +179,9 @@ function validateFencedBindingV2(input) {
       op.coachUid !== w.coachId || !op.windows || !Object.prototype.hasOwnProperty.call(op.windows, w.uid) || !op.windows[w.uid] ||
       !windowFieldsMatch(op.windows[w.uid], w) ||
       fields.some(function(k) { return op.windows[w.uid][k] !== w[k]; })) return { ok: false, reason: 'FENCE_BINDING_MISMATCH' };
+  // RESERVED is an application state; it is insufficient until the separate
+  // renewal/deployment verification has completed.
+  if (!input.expectedOperationStatus && op.renewalStatus !== 'RENEWED_VERIFIED') return { ok: false, reason: 'RENEWAL_NOT_VERIFIED' };
   return { ok: true };
 }
 

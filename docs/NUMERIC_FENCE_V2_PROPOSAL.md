@@ -74,9 +74,11 @@ validation and a reviewed lease/commit protocol remain necessary.
 A synthetic transaction double and a localhost Firestore emulator test cover
 selected plan-change interleavings; they do not establish production IAM,
 deployment provenance, lifecycle reconciliation or protected workflow integration.
-The prototype leaves the operation in `REARMING`, while the consumer requires
-`RESERVED`; it does not create a usable authorization without a reviewed
-lifecycle transition and independent runtime binding.
+The prototype writes the application ledger as `RESERVED` in the same
+transaction as the fences, with `renewalStatus: REARMED_UNVERIFIED`. V2
+consumers reject that state until a separately reviewed finalization binds a
+`RENEWED_VERIFIED` status to independent runtime/deployment evidence. The
+prototype does not itself create a usable authorization.
 The legacy renewal path rejects explicitly versioned operations until a reviewed
 V2 producer, runtime attestation and ledger-finalization path are connected.
 The prototype cannot authorize a production recovery.

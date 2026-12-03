@@ -32,7 +32,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
       db.doc('releaseControl/numericPilot_cohort_cohort-01').set({ enabled: false, cohortId: 'cohort-01' }),
       db.doc('releaseControl/numericPilotGlobalLock').set({ activeOperationId: w.operationId, version: 1, leaseExpiresAt: '2026-01-01T18:00:00Z' }),
       db.doc('releaseControl/numericPilot/operations/v2-operation').set({ schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING',
-        operationId: w.operationId, coachUid: w.coachId, cohortId: w.cohortId, fenceGeneration: 1, windows: { [w.uid]: w } }),
+        operationId: w.operationId, coachUid: w.coachId, cohortId: w.cohortId, runtimeSha: w.runtimeSha, fenceGeneration: 1, windows: { [w.uid]: w } }),
     ]);
     let observed, release, attempts = 0;
     const sawRead = new Promise(resolve => { observed = resolve; });
@@ -60,7 +60,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
       const rel = (await db.doc('releaseControl/autonomousProgression_cohort_cohort-01').get()).data();
       const op = (await db.doc('releaseControl/numericPilot/operations/v2-operation').get()).data();
       const checked = C.validateFencedBindingV2({ now: input.clock(), window: w, fence: fence.windows[w.uid], release: rel,
-        operation: op, expectedOperationStatus: 'REARMING', client: { coachId: w.coachId, activePlanId: w.planId },
+        operation: op, client: { coachId: w.coachId, activePlanId: w.planId },
         plan: currentPlan.data(), planVersion: C.snapshotVersion(currentPlan), root: log, meso: log });
       assert.equal(checked.ok, false);
     } else assert.equal(fence.enabled, false);

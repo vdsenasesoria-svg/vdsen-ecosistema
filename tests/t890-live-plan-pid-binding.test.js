@@ -108,7 +108,7 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     client: { coachId: 'coach', activePlanId: 'plan' }, plan: p, planVersion: '100:123456789',
     root: structuredClone(logs), meso: structuredClone(logs),
     release: { enabled: true, bindingVersion: 2, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
-    operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', coachUid: 'coach', operationId: win.operationId,
+    operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', coachUid: 'coach', operationId: win.operationId,
       fenceGeneration: 7, windows: { client: { ...win } } } };
   assert.deepEqual(contract.validateFencedBindingV2(input), { ok: true });
   assert.equal(contract.windowFieldsMatch(win, { ...win }), true);
@@ -125,6 +125,7 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     x => { x.plan.days[0].exercises[0].sets = [{ reps: 9 }]; },
     x => { x.root.entries.s.reps = 9; },
     x => { x.operation.status = 'SUPERSEDED'; },
+    x => { x.operation.renewalStatus = 'REARMED_UNVERIFIED'; },
     x => { x.fence.fenceGeneration++; },
     x => { x.release.fenceGeneration++; },
   ]) {

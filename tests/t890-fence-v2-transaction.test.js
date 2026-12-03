@@ -35,7 +35,7 @@ function fixture() {
     'releaseControl/numericPilot_cohort_cohort-01': { enabled: false, cohortId: w.cohortId },
     'releaseControl/numericPilotGlobalLock': { activeOperationId: w.operationId, version: 1, leaseExpiresAt: '2026-01-01T18:00:00Z' },
     'releaseControl/numericPilot/operations/operation-1': { schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING',
-      operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, fenceGeneration: 1, windows: { client: w } } };
+      operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, runtimeSha: w.runtimeSha, fenceGeneration: 1, windows: { client: w } } };
   return { docs, input: { coachId: 'coach', cohortId: w.cohortId, operationId: w.operationId,
     generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') } };
 }
@@ -46,17 +46,39 @@ test('V2 prototype commits only fence documents from consistent synthetic eviden
   const result = await rearmV2Transaction(db, f.input);
   assert.equal(result.memberCount, 1);
   assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, true);
+  assert.equal(db.docs['releaseControl/numericPilot/operations/operation-1'].status, 'RESERVED');
+  assert.equal(db.docs['releaseControl/numericPilot/operations/operation-1'].renewalStatus, 'REARMED_UNVERIFIED');
+  const currentFence = db.docs['releaseControl/numericPilot_cohort_cohort-01'];
+  const checked = C.validateFencedBindingV2({ now: f.input.clock(), window: f.input.windows[0],
+    fence: currentFence.windows.client, release: db.docs['releaseControl/autonomousProgression_cohort_cohort-01'],
+    operation: db.docs['releaseControl/numericPilot/operations/operation-1'], client: db.docs['clients/client'],
+    plan: db.docs['plans/plan'], planVersion: '100:000000000', root: db.docs['logs/client'], meso: db.docs['logs/client/mesos/plan'] });
+  assert.equal(checked.ok, false);
+  assert.equal(checked.reason, 'RENEWAL_NOT_VERIFIED');
   assert.deepEqual(db.docs['releaseControl/numericPilot_cohort_cohort-01'].auditMarker, { existing: true });
   assert.deepEqual(db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].auditMarker, { existing: true });
   assert.deepEqual(db.docs['logs/client'], beforeLogs);
   assert.deepEqual(db.docs['plans/plan'], f.docs['plans/plan']);
 });
 test('V2 prototype aborts if plan, client, log or lock changes between validation and commit', async () => {
-  for (const changed of ['clients/client', 'plans/plan', 'logs/client', 'logs/client/mesos/plan', 'releaseControl/numericPilotGlobalLock']) {
+  for (const changed of ['clients/client', 'plans/plan', 'logs/client', 'logs/client/mesos/plan',
+    'releaseControl/numericPilotGlobalLock', 'releaseControl/numericPilot/operations/operation-1']) {
     const f = fixture(), db = fakeDb(f.docs, async ({ versions }) => { versions[changed]++; });
     await assert.rejects(rearmV2Transaction(db, f.input), /ABORTED/, changed);
     assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false, changed);
     assert.equal(db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].enabled, false, changed);
+    assert.equal(db.docs['releaseControl/numericPilot/operations/operation-1'].status, 'REARMING', changed);
+  }
+});
+
+test('V2 never clears prior application records or changes ledger on rejection', async () => {
+  for (const invalid of [['prior-record'], null, false]) {
+    const f = fixture(), opPath = 'releaseControl/numericPilot/operations/operation-1';
+    f.docs[opPath].appliedRecordKeys = invalid;
+    const db = fakeDb(f.docs), before = structuredClone(db.docs[opPath]);
+    await assert.rejects(rearmV2Transaction(db, f.input), /V2_OPERATION_ALREADY_APPLIED/);
+    assert.deepEqual(db.docs[opPath], before);
+    assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false);
   }
 });
 

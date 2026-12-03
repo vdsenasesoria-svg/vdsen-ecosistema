@@ -25,8 +25,9 @@ async function rearmV2Transaction(db, input) {
     const relRef = ref('releaseControl/autonomousProgression_cohort_' + cohortId);
     const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
     const coachRef = ref('coaches/' + coachId);
+    const opRef = ref('releaseControl/numericPilot/operations/' + operationId);
     const [opSnap, lockSnap, stopSnap, relSnap, numSnap, coachSnap] = await Promise.all([
-      tx.get(ref('releaseControl/numericPilot/operations/' + operationId)),
+      tx.get(opRef),
       tx.get(ref('releaseControl/numericPilotGlobalLock')),
       tx.get(ref('releaseControl/autoCohortRenewalControl')),
       tx.get(relRef), tx.get(numRef), tx.get(coachRef),
@@ -37,6 +38,7 @@ async function rearmV2Transaction(db, input) {
     assert.ok(op.windows && typeof op.windows === 'object' && !Array.isArray(op.windows) &&
       Object.keys(op.windows).length === ids.length && ids.every(id => Object.prototype.hasOwnProperty.call(op.windows, id)),
     'V2_OPERATION_MEMBERS_MISMATCH');
+    assert.ok(op.appliedRecordKeys === undefined || (Array.isArray(op.appliedRecordKeys) && op.appliedRecordKeys.length === 0), 'V2_OPERATION_ALREADY_APPLIED');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now, 'V2_LOCK_INVALID');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
@@ -73,7 +75,8 @@ async function rearmV2Transaction(db, input) {
     }
     const windowsMap = Object.fromEntries(results.map(w => [w.uid, { ...w, enabled: true }]));
     const allPids = [...new Set(results.flatMap(w => w.pids || []))];
-    assert.ok(results.every(w => Array.isArray(w.pids) && C.computePidsHash(w.pids) === w.pidsHash), 'V2_PID_LIST_INVALID');
+    assert.ok(results.every(w => Array.isArray(w.pids) && C.computePidsHash(w.pids) === w.pidsHash &&
+      w.runtimeSha === op.runtimeSha), 'V2_PID_OR_RUNTIME_INVALID');
     const beforeWriteNow = clock();
     assert.ok(Number.isFinite(beforeWriteNow) && Date.parse(lock.leaseExpiresAt) > beforeWriteNow &&
       results.every(w => C.windowValid(w, beforeWriteNow)), 'V2_TIME_EXPIRED');
@@ -81,6 +84,9 @@ async function rearmV2Transaction(db, input) {
     // blocked above until their transition has an approved custody contract.
     tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });
     tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', windows: windowsMap });
+    tx.set(opRef, { ...op, status: 'RESERVED', renewalStatus: 'REARMED_UNVERIFIED',
+      scope: { ...(op.scope || {}), enabled: true, cohort: true, cohortId, clientIds: ids, prescriptionExerciseIds: allPids },
+      appliedRecordKeys: op.appliedRecordKeys || [] });
     const auto = coach.autoApplyCanary || {};
     tx.set(coachRef, { autoApplyCanary: { ...auto, enabled: true, cohorts: { ...(auto.cohorts || {}),
       [cohortId]: { ...proposed, prescriptionExerciseIds: allPids } } } }, { merge: true });
