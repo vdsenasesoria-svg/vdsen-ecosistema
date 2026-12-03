@@ -59,7 +59,8 @@ const SUITES = [
   { name: 'T864 controlled numeric apply E2E', file: path.join('tests', 't864-numeric-apply-emulator.cjs') },
   { name: 'T878 new plan engine integration', file: path.join('tests', 't878-new-plan-engine-emulator.cjs') },
   { name: 'T256 protected cohort recovery', file: path.join('tests', 't256-recovery-emulator.cjs') },
-  { name: 'T890 scoped drift snapshot', file: path.join('tests', 't890-scoped-drift-emulator.cjs') }
+  { name: 'T890 scoped drift snapshot', file: path.join('tests', 't890-scoped-drift-emulator.cjs') },
+  { name: 'T890 log initialization', file: path.join('tests', 't890-log-init-emulator.cjs') }
 ].filter(x => fs.existsSync(path.join(__dirname, '..', x.file)));
 const ONLY = process.env.VDSEN_EMU_ONLY;   // e.g. "rules" to run a single suite (used for RED demonstrations)
 const isWin = process.platform === 'win32';

@@ -9045,7 +9045,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // ── T591-C ── ONE assignment engine for EVERY route that replaces a client's active plan (import, manual, template ×2, duplicate ×2) ────────────────
   // One Firestore transaction writes, all or nothing: the new plan + clients/{id}.activePlanId + the backup of the outgoing plan + its historical retirement.
   //  · Ownership (coachId) and the active plan the Coach saw (expectedPrevPlanId) are RE-CHECKED inside the transaction: a change made elsewhere aborts it, nothing is written.
-  //  · Idempotent, also across a reload: the plan id of an unresolved attempt lives in a small journal (localStorage, same coach, 24 h). A retry — after a lost acknowledgement, a double click or a
+  //  · Idempotent, also across a reload: the plan id of an unresolved attempt lives in a small journal (localStorage, same coach, 24 h; log-initialization blocks remain until resolved). A retry — after a lost acknowledgement, a double click or a
   //    reload — reuses that id: if the client already points to it the operation is reported as already done and nothing is written again. The journal entry is cleared on success and on a
   //    definitive failure (nothing was written); it is kept on an ambiguous failure (network / timeout) precisely so that the retry can recognise a commit that did happen.
   //  · The backup id is <outgoingPlanId>__replaced_by__<newPlanId>: one backup per replacement, never duplicated, never colliding with another replacement.
@@ -9053,7 +9053,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   const _ASSIGN_JOURNAL = 'vdsen_assign_journal_v1';
   function _journalRead() { try { const j = JSON.parse(localStorage.getItem(_ASSIGN_JOURNAL) || '{}'); return (j && typeof j === 'object' && !Array.isArray(j)) ? j : {}; } catch (e) { return {}; } }
   function _journalWrite(j) { try { localStorage.setItem(_ASSIGN_JOURNAL, JSON.stringify(j)); } catch (e) { /* storage unavailable: the in-flight guards still apply */ } }
-  function _journalFresh(j) { const now = Date.now(); Object.keys(j).forEach((k) => { if (!j[k] || now - j[k].at > 86400000 || j[k].coach !== (currentCoach && currentCoach.uid)) delete j[k]; }); return j; }
+  function _journalFresh(j) { const now = Date.now(); Object.keys(j).forEach((k) => { if (!j[k] || (!j[k].logInitializationPending && now - j[k].at > 86400000) || j[k].coach !== (currentCoach && currentCoach.uid)) delete j[k]; }); return j; }
   function _assignOpKey(kind, sourceKey, clientId) { return kind + ':' + clientId + ':' + _fnv(String(sourceKey)); }
   function _assignPeekPlanId(opKey) { const e = _journalFresh(_journalRead())[opKey]; return e ? e.planId : null; }
   function _assignPlanId(opKey, explicitPlanId) {
@@ -9061,13 +9061,37 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     let e = j[opKey];
     if (!e) {
       const safeExplicit = (typeof explicitPlanId === 'string' && /^t883-[a-z0-9-]{8,32}$/.test(explicitPlanId)) ? explicitPlanId : null;
-      e = { planId: safeExplicit || doc(collection(db, 'plans')).id, at: Date.now(), coach: currentCoach.uid };
+      // Persist the blocking marker before any Firestore write. A later storage
+      // failure must not turn a lost acknowledgement into an expiring attempt.
+      e = { planId: safeExplicit || doc(collection(db, 'plans')).id, at: Date.now(), coach: currentCoach.uid, logInitializationPending: true };
       j[opKey] = e;
     }
     _journalWrite(j);
     return e.planId;
   }
   function _assignJournalClear(opKey) { const j = _journalRead(); if (opKey in j) { delete j[opKey]; _journalWrite(j); } }
+  function _assignJournalClearByPlan(coachId, clientId, planId) {
+    if (!coachId || !clientId || !planId) return;
+    const j = _journalRead();
+    let changed = false;
+    const needle = ':' + clientId + ':';
+    Object.keys(j).forEach((k) => {
+      const e = j[k];
+      if (e && e.coach === coachId && e.planId === planId && k.includes(needle)) {
+        delete j[k];
+        changed = true;
+      }
+    });
+    if (changed) _journalWrite(j);
+  }
+  function _assignJournalMarkPending(opKey) {
+    const j = _journalFresh(_journalRead());
+    if (!j[opKey]) return false;
+    if (j[opKey].logInitializationPending === true) return true;
+    j[opKey].logInitializationPending = true;
+    _journalWrite(j);
+    return !!_journalRead()[opKey]?.logInitializationPending;
+  }
   function _importSourceKey(planObj) { return JSON.stringify([planObj.weeks || null, planObj.rirByWeek || null, planObj.days]); }
   // Strict read of the client's active plan (an error propagates: it is the "expected previous plan" of the operation).
   async function _readActivePlanIdStrict(clientId) { const s = await getDoc(doc(db, 'clients', clientId)); if (!s.exists()) throw _assignErr('CLIENT_NOT_FOUND', 'Cliente no encontrado'); return s.data().activePlanId || null; }
@@ -9088,6 +9112,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   function _assignFailMessage(e) {
     const code = e && e.assignCode;
+    if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
+    if (code === 'JOURNAL_UNAVAILABLE') return '⚠️ No se puede conservar el intento de activación en este dispositivo. No se guardó nada; revisa el almacenamiento antes de reintentar.';
     if (code === 'CONFLICT') return '⚠️ El plan activo de este cliente cambió mientras confirmabas (otra pestaña o dispositivo). NO se guardó nada: vuelve a abrir al cliente y repite la operación.';
     if (code === 'NOT_OWNER') return '❌ No tenés permiso sobre este cliente. No se guardó nada.';
     if (code === 'CLIENT_NOT_FOUND') return 'Cliente no encontrado en Firestore. No se guardó nada.';
@@ -9108,13 +9134,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   async function _assignPlanTxn(o) {
     if (!currentCoach) throw _assignErr('NOT_OWNER', 'Sin sesión de coach');
     const opKey = _assignOpKey(o.kind, o.sourceKey, o.clientId), reused = !!_assignPeekPlanId(opKey);
+    const priorPending = _journalRead()[opKey]?.logInitializationPending === true;
     let planId = _assignPlanId(opKey, o.explicitPlanId);
+    // A transaction without a recoverable journal could be duplicated after a lost ACK.
+    if (_assignPeekPlanId(opKey) !== planId || !_assignJournalMarkPending(opKey)) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     if (reused) {
       // A reused id may belong to an attempt that DID commit and was replaced afterwards: never overwrite that historical plan, mint a fresh id.
       // (A plan that does not exist reads as denied by the rules, so absence is the .catch.)
       const _exists = await getDoc(doc(db, 'plans', planId)).then((x) => x.exists()).catch(() => false);
-      if (_exists && (await _readActivePlanIdStrict(o.clientId)) !== planId) { _assignJournalClear(opKey); planId = _assignPlanId(opKey); }
+      if (_exists && (await _readActivePlanIdStrict(o.clientId)) !== planId) {
+        if (priorPending) throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+        _assignJournalClear(opKey); planId = _assignPlanId(opKey);
+      }
     }
+    if (_assignPeekPlanId(opKey) !== planId || !_assignJournalMarkPending(opKey)) throw _assignErr('JOURNAL_UNAVAILABLE', 'No se pudo conservar el intento');
     const planRef = doc(db, 'plans', planId), cRef = doc(db, 'clients', o.clientId), nowIso = new Date().toISOString();
     let outcome = null, prevId = null;
     try {
@@ -9164,14 +9197,30 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       else if (e && typeof e === 'object') e.assignAmbiguous = true;   // network / timeout: the journal keeps the id so that a retry can recognise a commit that did happen
       throw e;
     }
-    _assignJournalClear(opKey);
-    if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);
+    let logInitialization = null;
+    if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') {
+      logInitialization = await _initNewPlanWeekOne(o.clientId, planId, prevId);
+    }
+    // A lost transaction acknowledgement can skip post-commit initialization.
+    // Retry only the narrowly safe empty-log case; preserve all existing logs.
+    if (outcome === 'ALREADY_ASSIGNED' && typeof _recoverAmbiguousLogInitialization === 'function') {
+      logInitialization = await _recoverAmbiguousLogInitialization(o.clientId, planId);
+    }
+    if (logInitialization !== 'READY') {
+      _assignJournalMarkPending(opKey);
+      throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+    }
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
+    let engineSync = null;
     if ((outcome === 'COMMITTED' || outcome === 'ALREADY_ASSIGNED') && typeof _syncPlanEngineAfterActivation === 'function') {
-      await _syncPlanEngineAfterActivation(o.clientId, planId);
+      engineSync = await _syncPlanEngineAfterActivation(o.clientId, planId);
     }
-    return { planId, outcome, prevPlanId: prevId };
+    const integrationVerified = !!(engineSync && engineSync.numericApplyAuthorized === true &&
+      (engineSync.status === 'AUTHORIZED_VERIFIED' || engineSync.status === 'RENEWED_VERIFIED'));
+    // Keep the same plan id for failed, ambiguous, queued or unavailable syncs.
+    if (integrationVerified) _assignJournalClear(opKey);
+    return { planId, outcome, prevPlanId: prevId, logInitialization, engineSync, integrationVerified };
   }
   // T858: strict cross-plan log isolation for Coach Dashboard & Monitor.
   // Never attribute a previous plan's root log (or legacy-unbound root log) to a new activePlanId.
@@ -10037,28 +10086,134 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // preserving exerciseHistory and NEVER touching logs/{clientId}/mesos/{prevPlanId}.
   // Uses runTransaction so concurrent activations or a concurrent athlete first-save
   // can never overwrite logged entries.
+  function _matchingInitializedLogs(rd, md, planId) {
+    const equal = (a, b) => {
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
+        return (typeof a !== 'number' || (Number.isFinite(a) && !Object.is(a, -0) && (!Number.isInteger(a) || Number.isSafeInteger(a)))) && a === b && a !== undefined;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
+      if (Array.isArray(a) && a.length !== b.length) return false;
+      if (Array.isArray(a) && Array.from({ length: a.length }, (_, i) => Object.prototype.hasOwnProperty.call(a, i) && Object.prototype.hasOwnProperty.call(b, i)).some(ok => !ok)) return false;
+      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
+    };
+    return !!(rd && md && rd.planId === planId && md.planId === planId &&
+      Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
+      ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
+        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) && equal(rd[k], md[k])));
+  }
+
+  async function _recoverAmbiguousLogInitialization(clientId, planId) {
+    if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
+    const _safeComparable = (v) => {
+      if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+      if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
+      if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
+      if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
+      return Object.keys(v).every(k => _safeComparable(v[k]));
+    };
+    const _sameDoc = (a, b) => {
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i]));
+      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k]));
+    };
+    try {
+      return await runTransaction(db, async function(tx) {
+        const client = await tx.get(doc(db, 'clients', clientId));
+        if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return 'PENDING';
+        const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
+        const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
+        if (root.exists() && meso.exists()) {
+          return _matchingInitializedLogs(root.data(), meso.data(), planId) ? 'READY' : 'PENDING';
+        }
+        if (root.exists() && !meso.exists()) {
+          const rd = root.data();
+          if (!rd || rd.planId === planId) return 'PENDING';
+          const oldId = rd.planId;
+          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
+          const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
+          const old = oldSnap.exists() ? oldSnap.data() : null;
+          if (!old || old.planId !== oldId || !_safeComparable(rd) || !_safeComparable(old) || !_sameDoc(rd, old)) return 'PENDING';
+          const prevHist = (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {};
+          const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
+          const fields = Object.keys(payload);
+          tx.set(mesoRef, payload, { mergeFields: fields });
+          tx.set(rootRef, payload, { mergeFields: fields });
+          return 'READY';
+        }
+        if (meso.exists()) return 'PENDING';
+        const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
+        tx.set(mesoRef, payload);
+        tx.set(rootRef, payload);
+        return 'READY';
+      });
+    } catch (e) {
+      console.warn('[T858] ambiguous log initialization pending:', e && e.message);
+      return 'PENDING';
+    }
+  }
+
   async function _initNewPlanWeekOne(clientId, newPlanId, prevPlanId) {
-    if (!clientId || !newPlanId || newPlanId === prevPlanId) return;
+    if (!clientId || !newPlanId) return 'PENDING';
+    if (newPlanId === prevPlanId) return _recoverAmbiguousLogInitialization(clientId, newPlanId);
     try {
       const logsRef = doc(db, 'logs', clientId);
       const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
       const _hasLoggedSets = (d) => !!(d && d.planId === newPlanId &&
-        Object.keys(d.entries || {}).some(k => k.indexOf('log_') === 0 || k.indexOf('done_') === 0));
-      await runTransaction(db, async function(tx) {
+        Object.keys(d.entries || {}).length > 0);
+      const _safeComparable = (v) => {
+        if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+        if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
+        if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
+        if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
+        return Object.keys(v).every(k => _safeComparable(v[k]));
+      };
+      return await runTransaction(db, async function(tx) {
+        // Activation and initialization are separate transactions. A newer
+        // activation may have won before this transaction starts or retries.
+        const clientSnap = await tx.get(doc(db, 'clients', clientId));
+        if (!clientSnap.exists() || clientSnap.data().activePlanId !== newPlanId ||
+            !currentCoach || clientSnap.data().coachId !== currentCoach.uid) return 'PENDING';
         const logsSnap = await tx.get(logsRef);
         const mesoSnap = await tx.get(mesoRef);
         const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
-        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) return;
-        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) return;
+        if (existingRoot && existingRoot.planId !== newPlanId &&
+            (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
+        // Any previous root may contain history beyond entries. Replace it only
+        // when a full matching archive is independently read in this transaction.
+        if (existingRoot && existingRoot.planId !== newPlanId) {
+          const oldId = existingRoot.planId;
+          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
+          const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
+          const old = oldSnap.exists() ? oldSnap.data() : null;
+          if (!old || old.planId !== oldId || !_safeComparable(existingRoot) || !_safeComparable(old) ||
+              JSON.stringify(existingRoot) !== JSON.stringify(old)) return 'PENDING';
+        }
+        const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
+        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
+          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
+            matchingEntries ? 'READY' : 'PENDING';
+        }
+        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
+          return matchingEntries ? 'READY' : 'PENDING';
+        }
+        // Existing mesocycle data may contain history or units even when its
+        // entries are empty; never replace it during initialization.
+        if (existingMeso) return 'PENDING';
+        if (existingRoot && existingRoot.planId === newPlanId) return 'PENDING';
         const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
         const fields = Object.keys(payload);
         tx.set(mesoRef, payload, { mergeFields: fields });
         tx.set(logsRef, payload, { mergeFields: fields });
+        return 'READY';
       });
     } catch (e) {
       console.warn('[T858] initNewPlanWeekOne non-fatal:', e && e.message);
+      return 'PENDING';
     }
   }
 
@@ -14333,8 +14488,15 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       _prevActivePlanId = (clientData && clientData.activePlanId) || null;
       t.update(clientRef, clientUpdate);
     });
-    if (typeof _initNewPlanWeekOne === 'function') {
-      await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);
+    {
+      // An already-active plan may be a retry after initialization failed.
+      // Verify its log rather than accepting the same-plan shortcut as proof.
+      const logInitialization = _prevActivePlanId === planId
+        ? (typeof _recoverAmbiguousLogInitialization === 'function'
+          ? await _recoverAmbiguousLogInitialization(clientId, planId) : 'PENDING')
+        : (typeof _initNewPlanWeekOne === 'function'
+          ? await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId) : 'PENDING');
+      if (logInitialization !== 'READY') throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
     }
     if (typeof _syncPlanEngineAfterActivation === 'function') {
       await _syncPlanEngineAfterActivation(clientId, planId);
@@ -14515,6 +14677,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     } catch (err) {
       if (!currentCoach || currentCoach.uid !== _coachUidSnap) return;
+      if (err && err.assignCode === 'LOG_INIT_PENDING') {
+        if (btn) { btn.disabled = false; btn.textContent = '⚡ Activar plan'; }
+        if (d2Status) d2Status.innerHTML = '<span style="color:#f59e0b">' + _escH(_assignFailMessage(err)) + '</span>';
+        return;
+      }
       const _errCode = err && err.code;
       const _definitive = _errCode === 'permission-denied' || _errCode === 'unauthenticated' || /Plan en estado inválido|Plan no encontrado|Cliente no encontrado|FOREIGN_OWNER|Sin sesión/i.test((err && err.message) || '');
       if (!_definitive) {
@@ -15312,6 +15479,226 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  let _recoveringIntegrationKey = null;
+
+  async function _showActivePlanIntegrationState(clientId, planId, coachId) {
+    const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
+      _detailClientData && _detailClientData.activePlanId === planId;
+    const target = document.getElementById('clientIntegrationState');
+    if (!target || !isCurrent()) return;
+    const rawBtn = document.getElementById('clientIntegrationRecoverBtn');
+    const btn = (rawBtn && rawBtn !== target) ? rawBtn : null;
+    const setRecoverVisible = (show) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('hidden', !show);
+      btn.hidden = !show;
+      btn.disabled = !show;
+    };
+    setRecoverVisible(false);
+    target.textContent = 'Consultando integración…';
+    try {
+      const user = auth && auth.currentUser;
+      if (!user || user.uid !== coachId || typeof user.getIdToken !== 'function') throw new Error('SESSION');
+      const token = await user.getIdToken();
+      const response = await fetch('/api/autonomous-progression-trigger?check=plan-activation-status&clientId=' + encodeURIComponent(clientId),
+        { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      const data = await response.json().catch(() => null);
+      if (!isCurrent() || document.getElementById('clientIntegrationState') !== target) return;
+      if (!response.ok || !data || data.clientId !== clientId || data.planId !== planId) {
+        if (response.status === 404) {
+          target.textContent = 'Integración sin estado verificable.';
+          setRecoverVisible(true);
+        } else if (response.status === 409 && data && data.error === 'LOG_EVIDENCE_MISMATCH') {
+          target.textContent = 'Bitácora pendiente de inicialización o revisión.';
+          setRecoverVisible(true);
+        } else {
+          target.textContent = 'Integración bloqueada o no disponible.';
+          setRecoverVisible(false);
+        }
+        return;
+      }
+      if (data.status === 'SUPERSEDED') {
+        target.textContent = 'Operación sustituida; revisa el plan activo.';
+        setRecoverVisible(false);
+      } else if (data.bindingVersion === 2 && data.discoveryState === 'DISCOVERED_UNVERIFIED') {
+        if (data.engineState === 'COACH_INTERVENTION_REQUIRED') {
+          target.textContent = 'Plan activo · integración requiere revisión.';
+          setRecoverVisible(data.retryable === true);
+        } else {
+          target.textContent = 'Plan activo · integración pendiente.';
+          setRecoverVisible(false);
+        }
+      } else if (data.numericApplyAuthorized === true && data.bindingVersion !== 2 &&
+          (data.status === 'RENEWED_VERIFIED' || data.status === 'AUTHORIZED_VERIFIED')) {
+        target.textContent = 'Plan activo · motor integrado.';
+        setRecoverVisible(false);
+      } else if (data.engineState === 'AUTHORIZATION_PREPARING' || data.engineState === 'AUTHORIZATION_PENDING') {
+        target.textContent = 'Plan activo · integración pendiente.';
+        setRecoverVisible(false);
+      } else if (data.engineState === 'COACH_INTERVENTION_REQUIRED') {
+        target.textContent = 'Plan activo · integración requiere revisión.';
+        setRecoverVisible(data.retryable === true);
+      } else {
+        target.textContent = 'Plan activo · integración requiere revisión.';
+        setRecoverVisible(false);
+      }
+    } catch (_) {
+      if (isCurrent() && document.getElementById('clientIntegrationState') === target) {
+        target.textContent = 'Estado de integración no disponible.';
+        setRecoverVisible(false);
+      }
+    }
+  }
+
+  async function _recoverActivePlanIntegration(clientId, planId, coachId) {
+    if (!clientId || !planId || !coachId || !currentCoach || currentCoach.uid !== coachId) {
+      return { ok: false, stage: 'AUTH_INVALID', dispatched: false };
+    }
+    const flightKey = coachId + ':' + clientId + ':' + planId;
+    if (_recoveringIntegrationKey === flightKey) {
+      return { ok: false, stage: 'IN_FLIGHT', dispatched: false };
+    }
+    _recoveringIntegrationKey = flightKey;
+    const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
+      _detailClientData && _detailClientData.activePlanId === planId;
+    const getUi = () => {
+      const target = document.getElementById('clientIntegrationState');
+      const rawBtn = document.getElementById('clientIntegrationRecoverBtn');
+      const btn = (rawBtn && rawBtn !== target) ? rawBtn : null;
+      return { target, btn };
+    };
+    const setRecoverVisible = (btn, show, disabled) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('hidden', !show);
+      btn.hidden = !show;
+      btn.disabled = disabled !== undefined ? !!disabled : !show;
+    };
+    const ui0 = getUi();
+    if (isCurrent() && ui0.target) {
+      ui0.target.textContent = 'Recuperando integración…';
+      if (ui0.btn) ui0.btn.disabled = true;
+    }
+    try {
+      const logInitialization = typeof _recoverAmbiguousLogInitialization === 'function'
+        ? await _recoverAmbiguousLogInitialization(clientId, planId)
+        : 'PENDING';
+      if (logInitialization !== 'READY') {
+        const uiA = getUi();
+        if (isCurrent() && uiA.target) {
+          uiA.target.textContent = '⚠️ Bitácora pendiente de revisión; no se modificaron registros ni se despachó sincronización.';
+          setRecoverVisible(uiA.btn, true, false);
+        }
+        return { ok: false, stage: 'LOG_INIT_PENDING', logInitialization, dispatched: false };
+      }
+
+      const user = auth && auth.currentUser;
+      if (!user || user.uid !== coachId || typeof user.getIdToken !== 'function' || typeof fetch !== 'function') {
+        const uiAuth = getUi();
+        if (isCurrent() && uiAuth.target) uiAuth.target.textContent = 'Estado de integración no disponible.';
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      let response, data;
+      try {
+        const token = await user.getIdToken();
+        response = await fetch('/api/autonomous-progression-trigger?check=plan-activation-status&clientId=' + encodeURIComponent(clientId),
+          { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+        data = await response.json().catch(() => null);
+      } catch (_) {
+        const uiNet = getUi();
+        if (isCurrent() && uiNet.target) {
+          uiNet.target.textContent = 'Estado de integración no disponible.';
+          setRecoverVisible(uiNet.btn, false);
+        }
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      const uiB = getUi();
+      if (response.status === 200 && data && data.clientId === clientId && data.planId === planId) {
+        if (data.status === 'SUPERSEDED') {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Operación sustituida; revisa el plan activo.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: false, stage: 'SUPERSEDED', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.numericApplyAuthorized === true && data.bindingVersion !== 2 &&
+            (data.status === 'RENEWED_VERIFIED' || data.status === 'AUTHORIZED_VERIFIED')) {
+          if (typeof _assignJournalClearByPlan === 'function') _assignJournalClearByPlan(coachId, clientId, planId);
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Plan activo · motor integrado.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: true, stage: 'ALREADY_VERIFIED', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.engineState === 'AUTHORIZATION_PREPARING' ||
+            (data.bindingVersion === 2 && data.discoveryState === 'DISCOVERED_UNVERIFIED' && data.retryable !== true)) {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Plan activo · integración pendiente.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: true, stage: 'ALREADY_IN_FLIGHT', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.retryable !== true) {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Integración bloqueada o no disponible.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: false, stage: 'BLOCKED_NOT_RETRYABLE', logInitialization: 'READY', status: data, dispatched: false };
+        }
+      } else if (response.status === 404) {
+        // Safe to dispatch idempotent synchronization.
+      } else if (response.status === 409) {
+        if (isCurrent() && uiB.target) {
+          uiB.target.textContent = 'Integración bloqueada o no disponible.';
+          setRecoverVisible(uiB.btn, false);
+        }
+        return { ok: false, stage: 'BLOCKED_DISCOVERY', error: (data && data.error) || 'CONFLICT', logInitialization: 'READY', dispatched: false };
+      } else {
+        if (isCurrent() && uiB.target) {
+          uiB.target.textContent = 'Estado de integración no disponible.';
+          setRecoverVisible(uiB.btn, false);
+        }
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      if (!currentCoach || currentCoach.uid !== coachId) {
+        return { ok: false, stage: 'AUTH_CHANGED', logInitialization: 'READY', dispatched: false };
+      }
+      const engineSync = typeof _syncPlanEngineAfterActivation === 'function'
+        ? await _syncPlanEngineAfterActivation(clientId, planId)
+        : null;
+      const verified = !!(engineSync && engineSync.numericApplyAuthorized === true &&
+        (engineSync.status === 'AUTHORIZED_VERIFIED' || engineSync.status === 'RENEWED_VERIFIED'));
+      if (verified && typeof _assignJournalClearByPlan === 'function') {
+        _assignJournalClearByPlan(coachId, clientId, planId);
+      }
+      const uiC = getUi();
+      const pending = !!(engineSync && (engineSync.engineState === 'AUTHORIZATION_PREPARING' || engineSync.engineState === 'AUTHORIZATION_PENDING'));
+      if (isCurrent() && uiC.target) {
+        if (verified) {
+          uiC.target.textContent = 'Plan activo · motor integrado.';
+          setRecoverVisible(uiC.btn, false);
+        } else if (pending) {
+          uiC.target.textContent = 'Plan activo · integración pendiente.';
+          setRecoverVisible(uiC.btn, false);
+        } else {
+          uiC.target.textContent = 'Plan activo · integración requiere revisión.';
+          setRecoverVisible(uiC.btn, true, false);
+        }
+      }
+      return {
+        ok: verified || pending,
+        stage: verified ? 'RECOVERED_VERIFIED' : ((engineSync && engineSync.engineState) || 'RECOVERY_PENDING'),
+        logInitialization: 'READY',
+        engineSync,
+        dispatched: true,
+      };
+    } finally {
+      if (_recoveringIntegrationKey === flightKey) _recoveringIntegrationKey = null;
+    }
+  }
+
   async function showClientDetail(clientId, opts) {
     var _initialTab = (opts && opts.tab) || 'ficha';
     _detailClientId   = clientId;
@@ -15442,6 +15829,10 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     body.innerHTML = `
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
+          <button id="clientIntegrationRecoverBtn" type="button" class="btn-secondary hidden" hidden style="min-height:32px;padding:4px 10px;font-size:11px">Recuperar integración</button>
+        </div>
         <p class="text-sm text-[#888]">${_escH(c.email || '')}${c.phone ? ' · ' + _escH(c.phone) : ''}</p>
         <div class="flex gap-2 flex-wrap">
           <button type="button" onclick="editClientInfo('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Editar info</button>
@@ -15460,6 +15851,17 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       </div>
       <div id="clientDetailTabContent"></div>`;
     if (typeof _refreshClientSeguimientoBadge === 'function') _refreshClientSeguimientoBadge(clientId);
+    if (c.activePlanId && currentCoach && c.coachId === currentCoach.uid) {
+      const _recoverBtn = document.getElementById('clientIntegrationRecoverBtn');
+      if (_recoverBtn) {
+        const _planIdSnap = c.activePlanId;
+        const _coachUidSnap = currentCoach.uid;
+        _recoverBtn.addEventListener('click', () => {
+          void _recoverActivePlanIntegration(clientId, _planIdSnap, _coachUidSnap);
+        });
+      }
+      void _showActivePlanIntegrationState(clientId, c.activePlanId, currentCoach.uid);
+    }
     window._detailPendingPlanOpts = (opts && (opts.openRenewal || opts.openImport)) ? { openRenewal: !!opts.openRenewal, openImport: opts.openImport || null } : null;
     await _switchClientTab(_initialTab);
   }

@@ -16,6 +16,7 @@
 
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
+const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 const LEDGER_SCHEMA = 'vdsen-numeric-operations-ledger-v1';
@@ -575,23 +576,29 @@ function validateNewPlanForEngine(plan) {
     reasons.push('PLAN_UPDATED_AT_MISSING_OR_INVALID');
   }
   const seen = new Set();
+  const cardioPids = new Set();
   let duplicatePids = 0;
   let missingPidExercises = 0;
   const days = Array.isArray(plan.days) ? plan.days : [];
   if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
   for (const d of days) {
+    const dayPids = new Set();
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || ex.exerciseType === 'cardio' || ex.tipo === 'cardio') continue;
-      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId.trim() : '';
+      if (!ex) continue;
+      const pid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId : '';
+      if (ex.prescriptionExerciseId != null && typeof ex.prescriptionExerciseId !== 'string') { missingPidExercises++; continue; }
+      if (pid && !/^[A-Za-z0-9_-]{1,128}$/.test(pid)) { missingPidExercises++; continue; }
+      if (pid && dayPids.has(pid)) duplicatePids++;
+      if (pid) dayPids.add(pid);
+      if (exerciseTypeOf(ex) === 'cardio') { if (pid) cardioPids.add(pid); continue; }
       if (!pid) {
         missingPidExercises++;
-      } else if (seen.has(pid)) {
-        duplicatePids++;
       } else {
         seen.add(pid);
       }
     }
   }
+  for (const pid of cardioPids) if (seen.has(pid)) duplicatePids++;
   if (missingPidExercises > 0) reasons.push('MISSING_PRESCRIPTION_EXERCISE_ID');
   if (duplicatePids > 0) reasons.push('DUPLICATE_PRESCRIPTION_EXERCISE_ID');
   const pids = [...seen].sort();
@@ -622,6 +629,71 @@ function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
     .digest('hex')
     .slice(0, 12);
   return ('t878-renew-' + cohortId + '-' + digest).slice(0, 80);
+}
+
+function validateLogMirrors(activePlanId, rootLog, mesoLog) {
+  if (!activePlanId) return false;
+  const validLog = log => log && log.planId === activePlanId && Number.isSafeInteger(log.currentWeek) && log.currentWeek > 0 &&
+    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => log[k] && typeof log[k] === 'object' && !Array.isArray(log[k]));
+  const comparable = value => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+    if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+    if (Array.isArray(value)) return Array.from({ length: value.length }, (_, i) => Object.hasOwn(value, i) && comparable(value[i])).every(Boolean);
+    if (!value || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) return false;
+    return Object.keys(value).every(key => comparable(value[key]));
+  };
+  const relevantFields = ['currentWeek', 'entries', 'exerciseHistory', 'exerciseUnits'];
+  return !!(validLog(rootLog) && validLog(mesoLog) && relevantFields.every(key =>
+    comparable(rootLog[key]) && comparable(mesoLog[key]) && require('node:util').isDeepStrictEqual(rootLog[key], mesoLog[key])));
+}
+
+function projectScopedV2Candidate(docId, opDoc, clientId) {
+  const win = opDoc && opDoc.windows && Object.prototype.hasOwnProperty.call(opDoc.windows, clientId)
+    ? { [clientId]: opDoc.windows[clientId] }
+    : {};
+  return { id: docId, data: Object.assign({}, opDoc, { windows: win }) };
+}
+
+function mapV2DiscoveryEngineState(status, renewalStatus) {
+  if (status === RENEWAL_STATES.FAILED || status === RENEWAL_STATES.ROLLBACK_REQUIRED || status === RENEWAL_STATES.ROLLED_BACK_VERIFIED) {
+    return 'COACH_INTERVENTION_REQUIRED';
+  }
+  if (status === 'RESERVED') {
+    if (renewalStatus === RENEWAL_STATES.RENEWED_VERIFIED) return 'DISCOVERED_UNVERIFIED';
+    if (renewalStatus === 'REARMED_UNVERIFIED') return 'AUTHORIZATION_PREPARING';
+    return 'BLOCKED_INCOMPATIBLE';
+  }
+  if (status === 'REQUESTED' || IN_FLIGHT_RENEWAL_STATES.has(status)) {
+    return 'AUTHORIZATION_PREPARING';
+  }
+  return 'BLOCKED_INCOMPATIBLE';
+}
+
+// Read-only recovery evidence. Missing legacy fields remain blocked; this
+// check is not a substitute for the final transactional fence.
+function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationId, operation, rootLog, mesoLog }) {
+  if (!coachUid || !clientId || !client || client.coachId !== coachUid || !client.activePlanId ||
+      !plan || plan.coachId !== coachUid || plan.clientId !== clientId || !operation ||
+      operation.operationId !== operationId || operation.coachUid !== coachUid ||
+      operation.clientId !== clientId || operation.planId !== client.activePlanId)
+    return { ok: false, reason: 'IDENTITY_MISMATCH' };
+  const check = validateNewPlanForEngine(plan);
+  const validDays = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
+    day && typeof day === 'object' && !Array.isArray(day) && Array.isArray(day.exercises) && day.exercises.length > 0 &&
+    day.exercises.every(ex => ex && typeof ex === 'object' && !Array.isArray(ex) &&
+      (exerciseTypeOf(ex) === 'cardio' || (Array.isArray(ex.sets) && ex.sets.length > 0 &&
+        ex.sets.every(set => set && typeof set === 'object' && !Array.isArray(set))))));
+  const rawPids = (Array.isArray(plan.days) ? plan.days : []).flatMap(day =>
+    (Array.isArray(day && day.exercises) ? day.exercises : []).filter(ex => ex && exerciseTypeOf(ex) !== 'cardio')
+      .map(ex => ex.prescriptionExerciseId));
+  const rawHash = C.computePidsHash([...new Set(rawPids)]);
+  if (!check.ok || !validDays || typeof rawHash !== 'string' || !/^[a-f0-9]{64}$/.test(rawHash) || rawHash !== check.pidsHash ||
+      !operation.planUpdatedAt || operation.planUpdatedAt !== plan.updatedAt ||
+      operation.pidsHash !== check.pidsHash || operation.pidCount !== check.pidCount ||
+      !_sameSorted(operation.pids, check.pids)) return { ok: false, reason: 'PLAN_EVIDENCE_MISMATCH' };
+  if (!validateLogMirrors(client.activePlanId, rootLog, mesoLog))
+    return { ok: false, reason: 'LOG_EVIDENCE_MISMATCH' };
+  return { ok: true, planId: client.activePlanId, pidsHash: check.pidsHash };
 }
 
 function makeHandler(deps) {
@@ -1010,6 +1082,7 @@ function makeHandler(deps) {
           pids: planCheck.pids,
           pidCount: planCheck.pidCount,
           pidsHash: planCheck.pidsHash,
+          planUpdatedAt: planDoc.updatedAt,
           runtimeSha,
           startsAt,
           expiresAt,
@@ -1635,26 +1708,196 @@ function makeStatusHandler(deps) {
     if (!coachUid) return res.status(401).json({ error: 'AUTH_INVALID' });
 
     const q = (req.query && typeof req.query === 'object') ? req.query : {};
-    const operationId = typeof q.operationId === 'string' ? q.operationId.trim() : '';
+    let operationId = typeof q.operationId === 'string' ? q.operationId.trim() : '';
     const clientId = typeof q.clientId === 'string' ? q.clientId.trim() : '';
-    if (!operationId || !/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || !clientId) {
+    if (!clientId || clientId.includes('/') || (operationId && !/^[a-zA-Z0-9_-]{8,80}$/.test(operationId))) {
       return res.status(400).json({ error: 'OPERATION_AND_CLIENT_REQUIRED' });
     }
     const db = deps.db;
     if (!db) return res.status(503).json({ error: 'ADMIN_DB_UNAVAILABLE' });
 
-    const [clientSnap, opSnap] = await Promise.all([
-      db.collection('clients').doc(clientId).get(),
-      db.collection('releaseControl').doc('numericPilot').collection('operations').doc(operationId).get(),
-    ]);
+    const clientSnap = await db.collection('clients').doc(clientId).get();
     const clientDoc = _data(clientSnap);
     if (!clientDoc || clientDoc.coachId !== coachUid) {
       return res.status(403).json({ error: 'CLIENT_NOT_OWNED' });
     }
-    const opDoc = _data(opSnap);
+    const operations = db.collection('releaseControl').doc('numericPilot').collection('operations');
+    const rawNow = typeof deps.clock === 'function' ? deps.clock() : Date.now();
+    const nowMs = typeof rawNow === 'number' ? rawNow : Date.parse(rawNow);
+    const resolveV2 = typeof deps.resolveScopedV2Discovery === 'function'
+      ? deps.resolveScopedV2Discovery
+      : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null);
+    let opDoc;
+    if (!operationId) {
+      if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return res.status(409).json({ error: 'ACTIVE_PLAN_REQUIRED' });
+      // Bound the search to this already-authorized client across both V1 and V2
+      // single-field indexes. Ambiguity or truncation never resolves by guessing.
+      const [v1Snap, v2Snap] = await Promise.all([
+        operations.where('clientId', '==', clientId).limit(101).get(),
+        operations.where('scope.clientIds', 'array-contains', clientId).limit(101).get(),
+      ]);
+      if (v1Snap.size > 100 || v2Snap.size > 100) return res.status(409).json({ error: 'OPERATION_SEARCH_INCOMPLETE' });
+      const v2ById = new Map();
+      for (const s of [...v2Snap.docs, ...v1Snap.docs]) {
+        const d = _data(s);
+        if (d && d.coachUid === coachUid && d.bindingVersion === 2 && !v2ById.has(s.id)) {
+          v2ById.set(s.id, { id: s.id, data: d });
+        }
+      }
+      const v2RawDocs = Array.from(v2ById.values());
+      const v1Candidates = v1Snap.docs.filter(s => {
+        const d = _data(s);
+        return d && d.bindingVersion === undefined && d.clientId === clientId && d.coachUid === coachUid &&
+          d.planId === clientDoc.activePlanId &&
+          (IN_FLIGHT_RENEWAL_STATES.has(d.status) || d.status === RENEWAL_STATES.FAILED);
+      });
+      if (!v1Candidates.length && !v2RawDocs.length) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
+
+      const logRef = db.collection('logs').doc(clientId);
+      const [planSnap, rootSnap, mesoSnap] = await Promise.all([
+        db.collection('plans').doc(clientDoc.activePlanId).get(), logRef.get(),
+        logRef.collection('mesos').doc(clientDoc.activePlanId).get(),
+      ]);
+
+      if (v2RawDocs.length) {
+        const projectedV2 = v2RawDocs.map(row => projectScopedV2Candidate(row.id, row.data, clientId));
+        if (!resolveV2) {
+          const targetsCurrentOrMalformed = v2RawDocs.some(row => {
+            const d = row.data;
+            return !d.windows || !Object.prototype.hasOwnProperty.call(d.windows, clientId) || !d.windows[clientId] ||
+              d.windows[clientId].planId === clientDoc.activePlanId;
+          });
+          if (targetsCurrentOrMalformed) return res.status(409).json({ error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
+        } else {
+          const v2Res = resolveV2({
+            uid: clientId,
+            coachId: coachUid,
+            client: clientDoc,
+            planSnapshot: planSnap,
+            now: nowMs,
+            candidates: projectedV2,
+          });
+          if (v2Res && v2Res.ok === true) {
+            if (v1Candidates.length > 0) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
+            if (!validateLogMirrors(clientDoc.activePlanId, _data(rootSnap), _data(mesoSnap))) {
+              return res.status(409).json({ error: 'LOG_EVIDENCE_MISMATCH' });
+            }
+            const matched = projectedV2.find(p => p.id === v2Res.operationId);
+            const matchedOp = matched ? matched.data : {};
+            const matchedWin = (matchedOp.windows && matchedOp.windows[clientId]) || {};
+            const v2Status = v2Res.operationStatus || matchedOp.status || RENEWAL_STATES.AUTHORIZATION_PENDING;
+            return res.status(200).json({
+              schema: 'vdsen-plan-activation-status-v1',
+              bindingVersion: 2,
+              discoveryState: 'DISCOVERED_UNVERIFIED',
+              operationId: v2Res.operationId,
+              status: v2Status,
+              renewalStatus: v2Res.renewalStatus || null,
+              engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
+              numericApplyAuthorized: false,
+              retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+              cohortId: matchedOp.cohortId || null,
+              clientId,
+              planId: clientDoc.activePlanId,
+              pidCount: matchedWin.pidCount || null,
+              deploymentId: matchedOp.deploymentId || null,
+              workflowRunId: matchedOp.workflowRunId || null,
+              errorCode: matchedOp.errorCode || null,
+              updatedAt: matchedOp.updatedAt || null,
+            });
+          }
+          if (!v2Res || v2Res.reason !== 'DISCOVERY_NOT_FOUND') {
+            return res.status(409).json({ error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
+          }
+        }
+      }
+
+      if (!v1Candidates.length) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
+      if (v1Candidates.length !== 1) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
+      opDoc = _data(v1Candidates[0]);
+      operationId = v1Candidates[0].id;
+      if (!/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || opDoc.operationId !== operationId)
+        return res.status(409).json({ error: 'OPERATION_IDENTITY_INVALID' });
+      const evidence = validateRecoveryEvidence({ coachUid, clientId, client: clientDoc, plan: _data(planSnap),
+        operationId, operation: opDoc, rootLog: _data(rootSnap), mesoLog: _data(mesoSnap) });
+      if (!evidence.ok) return res.status(409).json({ error: evidence.reason });
+    } else {
+      opDoc = _data(await operations.doc(operationId).get());
+      if (opDoc && opDoc.bindingVersion === 2) {
+        if (opDoc.coachUid !== coachUid || !opDoc.scope || !Array.isArray(opDoc.scope.clientIds) || opDoc.scope.clientIds.indexOf(clientId) < 0) {
+          return res.status(403).json({ error: 'OPERATION_NOT_OWNED' });
+        }
+        if (!opDoc.windows || !Object.prototype.hasOwnProperty.call(opDoc.windows, clientId) || !opDoc.windows[clientId]) {
+          return res.status(409).json({ error: 'DISCOVERY_INCOMPATIBLE' });
+        }
+        const w = opDoc.windows[clientId];
+        if (!w.planId || clientDoc.activePlanId !== w.planId) {
+          return res.status(200).json({
+            schema: 'vdsen-plan-activation-status-v1',
+            bindingVersion: 2,
+            operationId,
+            status: 'SUPERSEDED',
+            engineState: 'BLOCKED_INCOMPATIBLE',
+            numericApplyAuthorized: false,
+            retryable: false,
+            clientId,
+            planId: w.planId || null,
+            errorCode: 'ACTIVE_PLAN_MISMATCH',
+          });
+        }
+        if (!resolveV2) return res.status(409).json({ error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
+        const logRef = db.collection('logs').doc(clientId);
+        const [planSnap, rootSnap, mesoSnap] = await Promise.all([
+          db.collection('plans').doc(clientDoc.activePlanId).get(), logRef.get(),
+          logRef.collection('mesos').doc(clientDoc.activePlanId).get(),
+        ]);
+        const projected = projectScopedV2Candidate(opDoc.operationId || operationId, opDoc, clientId);
+        const v2Res = resolveV2({
+          uid: clientId,
+          coachId: coachUid,
+          client: clientDoc,
+          planSnapshot: planSnap,
+          now: nowMs,
+          candidates: [projected],
+        });
+        if (!v2Res || v2Res.ok !== true) {
+          return res.status(409).json({ error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
+        }
+        if (!validateLogMirrors(clientDoc.activePlanId, _data(rootSnap), _data(mesoSnap))) {
+          return res.status(409).json({ error: 'LOG_EVIDENCE_MISMATCH' });
+        }
+        const v2Status = v2Res.operationStatus || opDoc.status || RENEWAL_STATES.AUTHORIZATION_PENDING;
+        return res.status(200).json({
+          schema: 'vdsen-plan-activation-status-v1',
+          bindingVersion: 2,
+          discoveryState: 'DISCOVERED_UNVERIFIED',
+          operationId: v2Res.operationId,
+          status: v2Status,
+          renewalStatus: v2Res.renewalStatus || null,
+          engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
+          numericApplyAuthorized: false,
+          retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+          cohortId: opDoc.cohortId || null,
+          clientId,
+          planId: clientDoc.activePlanId,
+          pidCount: w.pidCount || null,
+          deploymentId: opDoc.deploymentId || null,
+          workflowRunId: opDoc.workflowRunId || null,
+          errorCode: opDoc.errorCode || null,
+          updatedAt: opDoc.updatedAt || null,
+        });
+      }
+    }
     if (!opDoc) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
     if (opDoc.clientId !== clientId || (opDoc.coachUid && opDoc.coachUid !== coachUid)) {
       return res.status(403).json({ error: 'OPERATION_NOT_OWNED' });
+    }
+
+    // An old verified operation is not evidence for the client's current plan.
+    if (!opDoc.planId || clientDoc.activePlanId !== opDoc.planId) {
+      return res.status(200).json({ schema: 'vdsen-plan-activation-status-v1', operationId,
+        status: 'SUPERSEDED', engineState: 'BLOCKED_INCOMPATIBLE', numericApplyAuthorized: false,
+        retryable: false, clientId, planId: opDoc.planId || null, errorCode: 'ACTIVE_PLAN_MISMATCH' });
     }
 
     const st = opDoc.status || RENEWAL_STATES.AUTHORIZATION_PENDING;
@@ -1710,6 +1953,7 @@ function defaultHandler(req, res) {
 
 defaultHandler.makeHandler = makeHandler;
 defaultHandler.makeStatusHandler = makeStatusHandler;
+defaultHandler.validateRecoveryEvidence = validateRecoveryEvidence;
 defaultHandler.RENEWAL_STATES = RENEWAL_STATES;
 defaultHandler.resolveAutoRenewalMode = resolveAutoRenewalMode;
 defaultHandler.parseAndEvaluatePilotScope = parseAndEvaluatePilotScope;

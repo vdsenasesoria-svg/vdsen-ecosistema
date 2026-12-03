@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
 
@@ -65,11 +66,20 @@ function toFsFields(obj) {
 
 function extractPlanPids(plan) {
   const pidSet = new Set();
+  const cardioPids = new Set();
   let totalExercises = 0;
   let missingPidExercises = 0;
+  let duplicatePidExercises = 0;
   for (const d of Array.isArray(plan && plan.days) ? plan.days : []) {
+    const dayPids = new Set();
     for (const ex of Array.isArray(d && d.exercises) ? d.exercises : []) {
-      if (!ex || ex.exerciseType === 'cardio') continue;
+      if (!ex) continue;
+      const rawPid = typeof ex.prescriptionExerciseId === 'string' ? ex.prescriptionExerciseId : '';
+      if (ex.prescriptionExerciseId != null && typeof ex.prescriptionExerciseId !== 'string') { missingPidExercises++; continue; }
+      if (rawPid && !/^[A-Za-z0-9_-]{1,128}$/.test(rawPid)) { missingPidExercises++; continue; }
+      if (rawPid && dayPids.has(rawPid)) duplicatePidExercises++;
+      if (rawPid) dayPids.add(rawPid);
+      if (exerciseTypeOf(ex) === 'cardio') { if (rawPid) cardioPids.add(rawPid); continue; }
       totalExercises++;
       if (typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
         pidSet.add(ex.prescriptionExerciseId.trim());
@@ -78,7 +88,8 @@ function extractPlanPids(plan) {
       }
     }
   }
-  return { pids: [...pidSet].sort(), totalExercises, missingPidExercises };
+  for (const pid of cardioPids) if (pidSet.has(pid)) duplicatePidExercises++;
+  return { pids: [...pidSet].sort(), totalExercises, missingPidExercises, duplicatePidExercises };
 }
 
 const COMMERCIAL_ROSTER_PATH = path.resolve(__dirname, '../../.release/commercial-roster-t876.json');
@@ -156,7 +167,7 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       c.activePlanId && plan &&
       eligibility.isPlanStatusValid(plan, c) &&
       (!plan.clientId || plan.clientId === uid) &&
-      extracted.pids.length > 0
+      extracted.pids.length > 0 && !extracted.missingPidExercises && !extracted.duplicatePidExercises
     );
     const planStatus = !planValidStructure ? 'INVALID' : (hasValidUpdatedAt ? 'VALID' : 'PENDING_FINALIZATION');
 
@@ -196,8 +207,9 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       continue;
     }
     const { pids, totalExercises, missingPidExercises } = extracted;
-    if (pids.length === 0) {
-      excluded.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, totalExercises, missingPidExercises, commercialStatus, planStatus, reason: 'NO_PRESCRIPTION_EXERCISE_IDS' });
+    if (pids.length === 0 || missingPidExercises > 0 || extracted.duplicatePidExercises > 0) {
+      const reason = pids.length === 0 ? 'NO_PRESCRIPTION_EXERCISE_IDS' : 'INVALID_PRESCRIPTION_EXERCISE_IDS';
+      excluded.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, totalExercises, missingPidExercises, commercialStatus, planStatus, reason });
       classifications.push({ uid, coachId: c.coachId || null, activePlanId: c.activePlanId, commercialStatus, planStatus, numericStatus: 'EXCLUDED', cohortId: null, pidCount: 0 });
       continue;
     }
@@ -1771,8 +1783,8 @@ async function detectScopedPlanDrift(opts) {
     const structurallyValid = Array.isArray(plan.days) && plan.days.length > 0 && plan.days.every(day =>
       day && Array.isArray(day.exercises) && day.exercises.length > 0 && day.exercises.every(ex => ex && typeof ex === 'object'));
     const extracted = extractPlanPids(plan);
-    const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => ex.exerciseType !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
-    if (!structurallyValid || !C.computePidsHash(rawPids) || extracted.missingPidExercises > 0 || extracted.totalExercises === 0 || extracted.pids.length !== extracted.totalExercises) {
+    const rawPids = structurallyValid ? plan.days.flatMap(day => day.exercises.filter(ex => exerciseTypeOf(ex) !== 'cardio').map(ex => ex.prescriptionExerciseId)) : [];
+    if (!structurallyValid || !C.computePidsHash([...new Set(rawPids)]) || extracted.missingPidExercises > 0 || extracted.duplicatePidExercises > 0 || extracted.totalExercises === 0) {
       coverage.invalidExtraction++;
       entries.push({ uid, classification: 'UNKNOWN', reason: 'CURRENT_PID_EXTRACTION_INCOMPLETE', previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId, previousPidsHash: previous.pidsHash || null, currentPidsHash: null });
@@ -2354,8 +2366,8 @@ async function executeRenewCohortOperation(opts) {
     const liveAliasPrePromote = await getCurrentAlias();
     assert.equal(liveAliasPrePromote, previousDeploymentId, 'OPTIMISTIC_CONCURRENCY_ALIAS_CHANGED');
     const freshClientDoc = await readDoc('clients/' + clientId);
-    if (freshClientDoc && freshClientDoc.activePlanId && freshClientDoc.activePlanId !== expectedPlanId) {
-      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT:' + freshClientDoc.activePlanId);
+    if (!freshClientDoc || freshClientDoc.coachId !== coachId || freshClientDoc.activePlanId !== expectedPlanId) {
+      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT');
       err.code = 'PLAN_CHANGED_DURING_DEPLOYMENT';
       throw err;
     }
@@ -2396,6 +2408,12 @@ async function executeRenewCohortOperation(opts) {
     await transition('REARMING', { deploymentId: candidateDeploymentId, effectiveDeploymentProvenance });
     await checkStopFence();
     await verifyFencingLock('PRE_REARM');
+    const rearmClient = await readDoc('clients/' + clientId);
+    if (!rearmClient || rearmClient.coachId !== coachId || rearmClient.activePlanId !== expectedPlanId) {
+      const err = new Error('PLAN_CHANGED_DURING_DEPLOYMENT');
+      err.code = 'PLAN_CHANGED_DURING_DEPLOYMENT';
+      throw err;
+    }
     fencesMutated = true;
     await rearmCohortFences({
       cohort: targetCohort,

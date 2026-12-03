@@ -129,11 +129,14 @@ test('T591C-9 duplicates keep the plan intact: explicit Generator rirByWeek + so
   }
 });
 
-test('T591C-10 the attempt journal: kept on ambiguous failures, cleared on definitive ones and on success, expires, and never reuses an id that already became history', async () => {
+test('T591C-10 journal retains unresolved attempts, expires legacy entries, and never overwrites historical plans', async () => {
   const h = harness(base(), {}); h.opts = {}; const key = h.ctx._assignOpKey('k', 'src', 'cl1');
   const id1 = h.ctx._assignPlanId(key); assert.equal(h.ctx._assignPlanId(key), id1, 'stable within the attempt');
   const j = JSON.parse(h.ls.vdsen_assign_journal_v1); j[key].at -= 25 * 3600 * 1000; h.ls.vdsen_assign_journal_v1 = JSON.stringify(j);
-  const id2 = h.ctx._assignPlanId(key); assert.notEqual(id2, id1, 'a journal entry older than 24 h expires');
+  assert.equal(h.ctx._assignPlanId(key), id1, 'unresolved attempt does not expire into a duplicate');
+  const legacy = JSON.parse(h.ls.vdsen_assign_journal_v1); delete legacy[key].logInitializationPending;
+  h.ls.vdsen_assign_journal_v1 = JSON.stringify(legacy);
+  const id2 = h.ctx._assignPlanId(key); assert.notEqual(id2, id1, 'legacy unmarked entry older than 24 h expires');
   h.ls.vdsen_assign_journal_v1 = '{not json'; const id3 = h.ctx._assignPlanId(key); assert.ok(id3, 'a corrupt journal never blocks an assignment');
   const other = harness(base(), {}); other.ls.vdsen_assign_journal_v1 = JSON.stringify({ [key]: { planId: 'foreignAttempt', at: Date.now(), coach: 'c2' } }); assert.notEqual(other.ctx._assignPlanId(key), 'foreignAttempt', 'another coach\'s attempt is ignored');
   // an id of an attempt that DID commit and was later replaced is never overwritten
@@ -143,7 +146,9 @@ test('T591C-10 the attempt journal: kept on ambiguous failures, cleared on defin
   s.st.data['clients/cl1'].activePlanId = 'pLater'; s.st.data['plans/pLater'] = { coachId: 'c1', clientId: 'cl1', status: 'active' };   // another replacement happened meanwhile
   const before = JSON.stringify(s.st.data['plans/' + first]);
   await s.ctx._applyTemplateToClient(TEMPLATE, 'cl1', null);
-  assert.equal(JSON.stringify(s.st.data['plans/' + first]), before, 'the earlier committed plan is never overwritten'); assert.equal(newPlans(s).length, 2, 'the new attempt got a fresh id');
+  assert.equal(JSON.stringify(s.st.data['plans/' + first]), before, 'the earlier committed plan is never overwritten');
+  assert.equal(newPlans(s).length, 1, 'unresolved attempt stays blocked when another plan becomes active');
+  assert.ok(s.toasts.some(t => t.e && /bitácora requiere revisión/.test(t.m)));
 });
 
 test('T591C-11 the routes are the engine: no loose plan creation / pointer update / delete remains in any of the six functions', () => {
