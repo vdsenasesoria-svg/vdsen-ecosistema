@@ -1615,6 +1615,10 @@ function makeHandler(deps) {
         },
       });
       await db.runTransaction(async (tx) => {
+        const curNum = _data(await tx.get(numRef));
+        if (curNum && (curNum.windowInventory || curNum.bindingVersion === 2)) {
+          throw new Error('LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT:' + cohortId);
+        }
         tx.set(relRef, {
           schema: RELEASE_SCHEMA,
           enabled: true,

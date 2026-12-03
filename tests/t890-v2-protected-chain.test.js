@@ -10,6 +10,8 @@ const {
   rearmV2Transaction,
   finalizeV2RenewalTransaction,
   executeV2RenewCohortOperation,
+  runProtectedV2RenewWorkflow,
+  computeWindowInventoryDigest,
 } = require('../scripts/pilot/renewal-fence-v2.cjs');
 const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture.js');
 
@@ -143,30 +145,58 @@ test('finalizeV2RenewalTransaction enforces runtime attestation, prescription st
   await assert.rejects(finalizeV2RenewalTransaction(db, { ...f.input, attestation: validAtt }), /V2_FINALIZE_OPERATION_NOT_REARMED/);
 });
 
-test('executeV2RenewCohortOperation blocks PARTIAL coverage and rolls back on post-promotion failure', async () => {
+test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflow, and rolls back on post-promotion failure', async () => {
   const f = fixture();
+  await assert.rejects(runProtectedV2RenewWorkflow({
+    env: {}, db: fakeDb(f.docs), coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
+  }), /V2_PROTECTED_WORKFLOW_DISABLED/);
+
   f.docs[opPath].status = 'REQUESTED';
   f.docs[opPath].coverageStatus = 'PARTIAL';
   f.docs[opPath].exactCoverageVerified = false;
   const dbPartial = fakeDb(f.docs);
   await assert.rejects(executeV2RenewCohortOperation({
-    db: dbPartial, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1, clock: f.input.clock,
+    db: dbPartial, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
+    clock: f.input.clock, v2ProtectedWorkflowEnabled: true,
   }), /V2_EXACT_COVERAGE_REQUIRED/);
 
-  // EXACT coverage with post-promotion prescription change triggers rollback
   f.docs[opPath].coverageStatus = 'EXACT';
   f.docs[opPath].exactCoverageVerified = true;
+  await assert.rejects(executeV2RenewCohortOperation({
+    db: fakeDb(f.docs), coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
+    clock: f.input.clock, v2ProtectedWorkflowEnabled: true,
+  }), /V2_COVERAGE_EVIDENCE_UNVERIFIED/);
+
+  const invDigest = computeWindowInventoryDigest({ coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', fenceGeneration: 1 }, ['client']);
+  f.docs['releaseControl/numericPilot_cohort_cohort-01'].windows = { client: f.input.windows[0] };
+  f.docs['releaseControl/numericPilot_cohort_cohort-01'].windowInventory = {
+    schema: 'vdsen-window-inventory-v1', bindingVersion: 2, coachId: 'coach', cohortId: 'cohort-01',
+    operationId: 'operation-1', fenceGeneration: 1, windowIds: ['client'], digest: invDigest,
+  };
+  f.docs['releaseControl/autonomousProgression_cohort_cohort-01'].clientIds = ['client'];
+  f.docs['coaches/coach'].autoApplyCanary.cohorts = { 'cohort-01': { enabled: false, clientIds: ['client'] } };
+  const coverageEvidence = {
+    schema: 'vdsen-exact-coverage-evidence-v1',
+    writerParityVerified: true,
+    independentSource: { acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false, snapshotVersion: '100:000000000' },
+    custodyReceipt: {
+      schema: 't890-encrypted-custody-receipt-v1', ciphertextSha256: 'c'.repeat(64),
+      recipientFingerprint: 'FINGERPRINT_T890', artifactPath: 'custody/op1.age',
+      coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1',
+    },
+  };
   const dbRollback = fakeDb(f.docs);
   let reverted = false, closed = false;
   await assert.rejects(executeV2RenewCohortOperation({
-    db: dbRollback, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1, clock: f.input.clock,
+    db: dbRollback, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
+    clock: f.input.clock, v2ProtectedWorkflowEnabled: true, coverageEvidence,
     buildCandidate: async () => ({ deploymentId: 'dpl_cand1', previousDeploymentId: 'dpl_prev0' }),
     probeCandidate: async ({ deploymentId, windows }) => ({
       deploymentId, runtimeSha: f.input.windows[0].runtimeSha, bindingVersion: 2,
       v2ContractConsistent: true, fenceGeneration: 1, v2WindowsDigest: computeServedCohortDigestV2(windows),
     }),
     promoteDeployment: async ({ deploymentId }) => {
-      // Simulate plan prescription change during promotion while keeping same planId
+      dbRollback.docs['releaseControl/numericPilot_cohort_cohort-01'].windows = {};
       dbRollback.docs['plans/plan'] = {
         coachId: 'coach', clientId: 'client',
         days: [{ exercises: [{ prescriptionExerciseId: 'pid1', sets: [{ repsTarget: 15 }] }] }],

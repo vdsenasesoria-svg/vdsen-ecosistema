@@ -3,14 +3,68 @@
 // Protected V2 renewal protocol helpers. Authoritative caller must supply
 // independent runtime attestation and deployment provenance.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
+
+function computeWindowInventoryDigest(scope, windowIds) {
+  const sorted = Array.isArray(windowIds) ? windowIds.slice().sort() : [];
+  const payload = {
+    bindingVersion: 2,
+    coachId: scope.coachId,
+    cohortId: scope.cohortId,
+    operationId: scope.operationId,
+    fenceGeneration: scope.fenceGeneration,
+    windowIds: sorted,
+  };
+  return createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex');
+}
+
+function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc) {
+  assert.ok(coverageEvidence && typeof coverageEvidence === 'object' && !Array.isArray(coverageEvidence), 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
+  assert.equal(coverageEvidence.schema, 'vdsen-exact-coverage-evidence-v1', 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
+  assert.equal(coverageEvidence.writerParityVerified, true, 'V2_COVERAGE_WRITER_PARITY_UNVERIFIED');
+  const src = coverageEvidence.independentSource;
+  assert.ok(src && src.acquiredUnderTransaction === true && src.derivedFromKnownMembersOnly === false &&
+    typeof src.snapshotVersion === 'string' && src.snapshotVersion.length > 0, 'V2_COVERAGE_INDEPENDENT_SOURCE_REQUIRED');
+  const rec = coverageEvidence.custodyReceipt;
+  assert.ok(rec && rec.schema === 't890-encrypted-custody-receipt-v1' &&
+    SHA256_RE.test(rec.ciphertextSha256 || '') &&
+    typeof rec.recipientFingerprint === 'string' && rec.recipientFingerprint.length >= 8 &&
+    typeof rec.artifactPath === 'string' && rec.artifactPath.length > 0 &&
+    rec.coachId === op.coachUid && rec.cohortId === op.cohortId && rec.operationId === op.operationId,
+  'V2_COVERAGE_CUSTODY_RECEIPT_INVALID');
+
+  assert.ok(numDoc && numDoc.windowInventory && numDoc.windowInventory.schema === 'vdsen-window-inventory-v1' &&
+    numDoc.windowInventory.bindingVersion === 2 && numDoc.windowInventory.coachId === op.coachUid &&
+    numDoc.windowInventory.cohortId === op.cohortId && Array.isArray(numDoc.windowInventory.windowIds),
+  'V2_WINDOW_INVENTORY_MISSING');
+
+  const invIds = numDoc.windowInventory.windowIds.slice().sort();
+  const mapIds = Object.keys((numDoc.windows && typeof numDoc.windows === 'object') ? numDoc.windows : {}).sort();
+  const relIds = (relDoc && Array.isArray(relDoc.clientIds)) ? relDoc.clientIds.slice().sort() : [];
+  const cc = coachDoc && coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[op.cohortId];
+  const coachIds = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice().sort() : [];
+  const opIds = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds.slice().sort() : [];
+
+  assert.ok(isDeepStrictEqual(invIds, mapIds) && isDeepStrictEqual(invIds, relIds) &&
+    isDeepStrictEqual(invIds, coachIds) && isDeepStrictEqual(invIds, opIds),
+  'V2_COVERAGE_MEMBERSHIP_MISMATCH');
+  const expectedDigest = computeWindowInventoryDigest({
+    coachId: numDoc.windowInventory.coachId,
+    cohortId: numDoc.windowInventory.cohortId,
+    operationId: numDoc.windowInventory.operationId,
+    fenceGeneration: numDoc.windowInventory.fenceGeneration,
+  }, invIds);
+  assert.equal(numDoc.windowInventory.digest, expectedDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+}
 
 function extractAuthoritativeStrengthPids(plan) {
   if (!plan || !Array.isArray(plan.days) || plan.days.length === 0) return null;
@@ -319,8 +373,19 @@ async function rearmV2Transaction(db, input) {
       results.every(w => C.windowValid(w, beforeWriteNow)), 'V2_TIME_EXPIRED');
     // Preserve unrelated existing fields; historical windows are already
     // blocked above until their transition has an approved custody contract.
+    const sortedIds = ids.slice().sort();
+    const windowInventory = {
+      schema: 'vdsen-window-inventory-v1',
+      bindingVersion: 2,
+      coachId,
+      cohortId,
+      operationId,
+      fenceGeneration: generation,
+      windowIds: sortedIds,
+      digest: computeWindowInventoryDigest({ coachId, cohortId, operationId, fenceGeneration: generation }, sortedIds),
+    };
     tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });
-    tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', windows: windowsMap });
+    tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', windows: windowsMap, windowInventory });
     tx.set(opRef, { ...op, status: 'RESERVED', renewalStatus: 'REARMED_UNVERIFIED',
       scope: { ...(op.scope || {}), enabled: true, cohort: true, cohortId, clientIds: ids, prescriptionExerciseIds: allPids },
       appliedRecordKeys: op.appliedRecordKeys || [] });
@@ -419,15 +484,24 @@ async function finalizeV2RenewalTransaction(db, input) {
 async function executeV2RenewCohortOperation(opts) {
   const {
     db, coachId, cohortId, operationId, generation, clock = Date.now,
+    v2ProtectedWorkflowEnabled = process.env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true',
+    coverageEvidence = null,
     buildCandidate, probeCandidate, promoteDeployment, revertAlias, closeFences,
   } = opts || {};
+  assert.equal(v2ProtectedWorkflowEnabled, true, 'V2_PROTECTED_WORKFLOW_DISABLED');
   assert.ok(db && SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_EXEC_SCOPE_INVALID');
   const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
-  const opSnap = await db.runTransaction(async tx => tx.get(opRef));
-  const op = data(opSnap);
+  const numRef = db.doc('releaseControl/numericPilot_cohort_' + cohortId);
+  const relRef = db.doc('releaseControl/autonomousProgression_cohort_' + cohortId);
+  const coachRef = db.doc('coaches/' + coachId);
+  const [op, numDoc, relDoc, coachDoc] = await db.runTransaction(async tx => {
+    const snaps = await Promise.all([tx.get(opRef), tx.get(numRef), tx.get(relRef), tx.get(coachRef)]);
+    return snaps.map(data);
+  });
   assert.ok(op && op.bindingVersion === 2 && op.operationId === operationId && op.coachUid === coachId && op.cohortId === cohortId, 'V2_EXEC_OP_INVALID');
   assert.equal(op.exactCoverageVerified, true, 'V2_EXACT_COVERAGE_REQUIRED');
   assert.equal(op.coverageStatus, 'EXACT', 'V2_EXACT_COVERAGE_REQUIRED');
+  validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc);
   assert.ok(['REQUESTED', 'VALIDATING'].includes(op.status), 'V2_EXEC_STATE_NOT_ELIGIBLE:' + op.status);
 
   const ids = op.scope.clientIds;
@@ -500,12 +574,24 @@ async function executeV2RenewCohortOperation(opts) {
   }
 }
 
+async function runProtectedV2RenewWorkflow(opts) {
+  const env = (opts && opts.env) || process.env;
+  assert.equal(env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true', true, 'V2_PROTECTED_WORKFLOW_DISABLED');
+  return executeV2RenewCohortOperation({
+    ...(opts || {}),
+    v2ProtectedWorkflowEnabled: true,
+  });
+}
+
 module.exports = {
   createV2Request,
   promoteQueuedV2Request,
   rearmV2Transaction,
   validateV2RuntimeAttestation,
+  validateAuthoritativeCoverageEvidence,
+  computeWindowInventoryDigest,
   finalizeV2RenewalTransaction,
   executeV2RenewCohortOperation,
+  runProtectedV2RenewWorkflow,
   versionOf,
 };
