@@ -77,8 +77,10 @@ async function rearmV2Transaction(db, input) {
     const beforeWriteNow = clock();
     assert.ok(Number.isFinite(beforeWriteNow) && Date.parse(lock.leaseExpiresAt) > beforeWriteNow &&
       results.every(w => C.windowValid(w, beforeWriteNow)), 'V2_TIME_EXPIRED');
-    tx.set(relRef, { ...proposed, schema: 'vdsen-autonomous-release-v1' });
-    tx.set(numRef, { ...proposed, schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', windows: windowsMap });
+    // Preserve unrelated existing fields; historical windows are already
+    // blocked above until their transition has an approved custody contract.
+    tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });
+    tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', windows: windowsMap });
     const auto = coach.autoApplyCanary || {};
     tx.set(coachRef, { autoApplyCanary: { ...auto, enabled: true, cohorts: { ...(auto.cohorts || {}),
       [cohortId]: { ...proposed, prescriptionExerciseIds: allPids } } } }, { merge: true });

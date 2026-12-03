@@ -41,9 +41,13 @@ function fixture() {
 }
 test('V2 prototype commits only fence documents from consistent synthetic evidence', async () => {
   const f = fixture(), db = fakeDb(f.docs), beforeLogs = structuredClone(db.docs['logs/client']);
+  db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].auditMarker = { existing: true };
+  db.docs['releaseControl/numericPilot_cohort_cohort-01'].auditMarker = { existing: true };
   const result = await rearmV2Transaction(db, f.input);
   assert.equal(result.memberCount, 1);
   assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, true);
+  assert.deepEqual(db.docs['releaseControl/numericPilot_cohort_cohort-01'].auditMarker, { existing: true });
+  assert.deepEqual(db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].auditMarker, { existing: true });
   assert.deepEqual(db.docs['logs/client'], beforeLogs);
   assert.deepEqual(db.docs['plans/plan'], f.docs['plans/plan']);
 });
