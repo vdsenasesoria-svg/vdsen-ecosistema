@@ -16,6 +16,7 @@
 
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
+const eligibility = require('./_clientEligibility');
 const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
@@ -122,6 +123,29 @@ function computeServedCohortDigest(windows) {
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
+function computeServedCohortDigestV2(windows) {
+  const canonical = (Array.isArray(windows) ? windows : [])
+    .map(w => ({
+      schema: String(w.schema || ''),
+      bindingVersion: Number(w.bindingVersion || 0),
+      fenceGeneration: Number(w.fenceGeneration || 0),
+      coachIdHash: crypto.createHash('sha256').update(String(w.coachId || '')).digest('hex'),
+      uidHash: crypto.createHash('sha256').update(String(w.uid || '')).digest('hex'),
+      cohortId: String(w.cohortId || ''),
+      planId: String(w.planId || ''),
+      planVersion: String(w.planVersion || ''),
+      planContentHash: String(w.planContentHash || ''),
+      pidsHash: String(w.pidsHash || ''),
+      pidCount: Number(w.pidCount || 0),
+      operationId: String(w.operationId || ''),
+      runtimeSha: String(w.runtimeSha || ''),
+      startsAt: String(w.startsAt || ''),
+      expiresAt: String(w.expiresAt || ''),
+    }))
+    .sort((a, b) => a.uidHash.localeCompare(b.uidHash));
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
 function buildServedCohortProbePayload(env, cohortId) {
   env = env || process.env;
   const matched = [];
@@ -136,7 +160,8 @@ function buildServedCohortProbePayload(env, cohortId) {
       }
     } catch (_) { /* ignore malformed shard */ }
   }
-  return {
+  const hasV2 = matched.some(w => w && (w.bindingVersion !== undefined || w.schema === C.COHORT_SCHEMA_V2));
+  const payload = {
     schema: 'vdsen-served-cohort-probe-v1',
     cohortId,
     deploymentId: env.VERCEL_DEPLOYMENT_ID || null,
@@ -144,6 +169,20 @@ function buildServedCohortProbePayload(env, cohortId) {
     windowCount: matched.length,
     windowsDigest: computeServedCohortDigest(matched),
   };
+  if (hasV2) {
+    const gens = [...new Set(matched.map(w => w && w.fenceGeneration))];
+    const ops = [...new Set(matched.map(w => w && w.operationId))];
+    const v2Consistent = matched.length > 0 &&
+      matched.every(w => w && w.bindingVersion === 2 && w.schema === C.COHORT_SCHEMA_V2 &&
+        Number.isSafeInteger(w.fenceGeneration) && w.fenceGeneration >= 1 &&
+        typeof w.operationId === 'string' && w.operationId.length > 0) &&
+      gens.length === 1 && ops.length === 1;
+    payload.bindingVersion = 2;
+    payload.v2ContractConsistent = v2Consistent;
+    payload.fenceGeneration = v2Consistent ? gens[0] : null;
+    payload.v2WindowsDigest = v2Consistent ? computeServedCohortDigestV2(matched) : null;
+  }
+  return payload;
 }
 
 function createVercelCohortShardSyncer(env, fetcher) {
@@ -612,15 +651,46 @@ function validateNewPlanForEngine(plan) {
   };
 }
 
-function resolveCohortIdForClient(clientId, roster, liveCohortDocs) {
+async function discoverLiveCohortDocs(db, maxCohorts = 10) {
+  const liveCohortDocs = {};
+  const count = Number.isInteger(maxCohorts) && maxCohorts >= 1 ? maxCohorts : 10;
+  for (let i = 1; i <= count; i++) {
+    const cid = 'cohort-' + String(i).padStart(2, '0');
+    const snap = await db.collection('releaseControl').doc('numericPilot_cohort_' + cid).get();
+    const d = _data(snap);
+    if (d) liveCohortDocs[cid] = d;
+  }
+  return liveCohortDocs;
+}
+
+function findClientCohortMemberships(clientId, liveCohortDocs) {
+  const matched = [];
   for (const [cid, docData] of Object.entries(liveCohortDocs || {})) {
     const winMap = docData && docData.windows && typeof docData.windows === 'object' ? docData.windows : null;
-    if (winMap && Object.prototype.hasOwnProperty.call(winMap, clientId)) return cid;
+    if (winMap && Object.prototype.hasOwnProperty.call(winMap, clientId)) matched.push(cid);
   }
-  const idx = roster.activeUids.indexOf(clientId);
-  if (idx < 0) return null;
-  const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
-  return 'cohort-' + String(num).padStart(2, '0');
+  return matched;
+}
+
+function resolveCohortIdForClient(clientId, roster, liveCohortDocs, opts) {
+  const memberships = findClientCohortMemberships(clientId, liveCohortDocs);
+  if (memberships.length > 0) return memberships[0];
+  const idx = roster && Array.isArray(roster.activeUids) ? roster.activeUids.indexOf(clientId) : -1;
+  if (idx >= 0) {
+    const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
+    return 'cohort-' + String(num).padStart(2, '0');
+  }
+  if (opts && opts.dynamicOnboarding === true) {
+    const maxCohorts = Number.isInteger(opts.maxCohorts) && opts.maxCohorts >= 1 ? opts.maxCohorts : 10;
+    for (let i = 1; i <= maxCohorts; i++) {
+      const cid = 'cohort-' + String(i).padStart(2, '0');
+      const docData = liveCohortDocs && liveCohortDocs[cid];
+      if (!docData) return cid;
+      const winCount = docData.windows && typeof docData.windows === 'object' ? Object.keys(docData.windows).length : 0;
+      if (winCount < MAX_COHORT_CLIENTS) return cid;
+    }
+  }
+  return null;
 }
 
 function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
@@ -769,8 +839,17 @@ function makeHandler(deps) {
       });
     }
 
-    // 2. Commercial boundary (T876): strictly the 25 confirmed active clients
-    if (!roster.activeSet.has(clientId)) {
+    // 2. Commercial / eligibility boundary:
+    // - Explicitly inactive clients are always blocked.
+    // - When singleCoachDynamicOnboarding is false (default), strictly the 25 confirmed active clients.
+    // - When singleCoachDynamicOnboarding is true, any valid active client owned by the Coach is eligible.
+    const dynamicOnboarding = deps.singleCoachDynamicOnboarding === true ||
+      (deps.singleCoachDynamicOnboarding === undefined && process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true');
+    const isCommerciallyAllowed = !roster.inactiveSet.has(clientId) && (
+      roster.activeSet.has(clientId) ||
+      (dynamicOnboarding && eligibility.isClientStatusValid(clientDoc))
+    );
+    if (!isCommerciallyAllowed) {
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'NOT_COMMERCIALLY_AUTHORIZED',
@@ -806,15 +885,43 @@ function makeHandler(deps) {
     }
 
     // 4. Discover cohort & inspect live fences
-    const liveCohortDocs = {};
-    const candidateCohortIds = ['cohort-01', 'cohort-02', 'cohort-03'];
-    for (const cid of candidateCohortIds) {
-      const snap = await db.collection('releaseControl').doc('numericPilot_cohort_' + cid).get();
-      const d = _data(snap);
-      if (d) liveCohortDocs[cid] = d;
+    const liveCohortDocs = await discoverLiveCohortDocs(db);
+    const existingMemberships = findClientCohortMemberships(clientId, liveCohortDocs);
+    if (existingMemberships.length > 1) {
+      return res.status(409).json({
+        schema: 'vdsen-plan-activation-sync-v1',
+        status: 'DUPLICATE_COHORT_MEMBERSHIP',
+        engineState: 'COACH_INTERVENTION_REQUIRED',
+        commercialAuthorized: true,
+        numericApplyAuthorized: false,
+        renewed: false,
+        errorCode: 'DUPLICATE_COHORT_MEMBERSHIP',
+        cohortCount: existingMemberships.length,
+        clientId,
+        planId,
+      });
     }
-    const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs);
+    const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs, { dynamicOnboarding });
     if (!cohortId) {
+      if (dynamicOnboarding) {
+        return res.status(200).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          status: 'COHORT_CAPACITY_EXHAUSTED',
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          errorCode: 'COHORT_CAPACITY_EXHAUSTED',
+          capacityLimit: 10 * MAX_COHORT_CLIENTS,
+          maxCohorts: 10,
+          maxClientsPerCohort: MAX_COHORT_CLIENTS,
+          cohortId: null,
+          clientId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+        });
+      }
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'AUTHORIZATION_PENDING',
@@ -1015,6 +1122,89 @@ function makeHandler(deps) {
       ? pilotCheck.scope.operationId
       : buildRenewalOperationId(cohortId, clientId, planId, planCheck.pidsHash);
     const opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(renewalOpId);
+
+    // Dynamic V2 producer path for SINGLE_COACH_MULTI_CLIENT onboarding/renewal
+    if (dynamicOnboarding === true && typeof deps.createV2Request === 'function') {
+      const existingWinUids = (numDoc && numDoc.windows && typeof numDoc.windows === 'object')
+        ? Object.keys(numDoc.windows).filter(u => u && u !== clientId && !roster.inactiveSet.has(u))
+        : [];
+      const memberIds = existingWinUids.concat([clientId]);
+      if (memberIds.length > MAX_COHORT_CLIENTS) {
+        return res.status(409).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: 'COHORT_CAPACITY_EXHAUSTED',
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          retryable: false,
+          cohortId,
+          clientId,
+          planId,
+          errorCode: 'COHORT_CAP_VIOLATED',
+        });
+      }
+      try {
+        const v2Req = await deps.createV2Request(db, {
+          coachId: coachUid,
+          cohortId,
+          operationId: renewalOpId,
+          runtimeSha,
+          startsAt,
+          expiresAt,
+          acquireLock: true,
+          allowQueue: true,
+          members: memberIds.map(uid => ({ uid })),
+          previousFenceGeneration: (numDoc && numDoc.bindingVersion === 2 && Number.isSafeInteger(numDoc.fenceGeneration))
+            ? numDoc.fenceGeneration
+            : undefined,
+          clock: () => nowMs,
+        });
+        const v2Status = v2Req.status === 'ALREADY_EXISTS' ? RENEWAL_STATES.QUEUED : v2Req.status;
+        return res.status(202).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: v2Status,
+          engineState: 'AUTHORIZATION_PREPARING',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          alreadyInProgress: v2Req.status === 'ALREADY_EXISTS',
+          dynamicOnboarded: !roster.activeSet.has(clientId),
+          operationId: v2Req.operationId,
+          fenceGeneration: v2Req.fenceGeneration,
+          coverageStatus: v2Req.coverageStatus || 'PARTIAL',
+          cohortId,
+          clientId,
+          previousPlanId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+          planUpdatedAt: planDoc.updatedAt,
+          expiresAt,
+        });
+      } catch (v2Err) {
+        return res.status(409).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: RENEWAL_STATES.FAILED,
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          retryable: true,
+          operationId: renewalOpId,
+          cohortId,
+          clientId,
+          previousPlanId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+          errorCode: (v2Err && v2Err.message) || 'V2_REQUEST_FAILED',
+        });
+      }
+    }
 
     // T882 Option 1: Asynchronous GitHub Actions orchestration (preferred production path).
     // Never waits for a Vercel build inside a serverless request and never holds VERCEL_TOKEN.
@@ -1577,6 +1767,10 @@ function makeHandler(deps) {
         },
       });
       await db.runTransaction(async (tx) => {
+        const curNum = _data(await tx.get(numRef));
+        if (curNum && (curNum.windowInventory || curNum.bindingVersion === 2)) {
+          throw new Error('LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT:' + cohortId);
+        }
         tx.set(relRef, {
           schema: RELEASE_SCHEMA,
           enabled: true,
@@ -1724,9 +1918,11 @@ function makeStatusHandler(deps) {
     const operations = db.collection('releaseControl').doc('numericPilot').collection('operations');
     const rawNow = typeof deps.clock === 'function' ? deps.clock() : Date.now();
     const nowMs = typeof rawNow === 'number' ? rawNow : Date.parse(rawNow);
-    const resolveV2 = typeof deps.resolveScopedV2Discovery === 'function'
-      ? deps.resolveScopedV2Discovery
-      : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null);
+    const resolveV2 = deps.resolveScopedV2Discovery === null
+      ? null
+      : (typeof deps.resolveScopedV2Discovery === 'function'
+        ? deps.resolveScopedV2Discovery
+        : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null));
     let opDoc;
     if (!operationId) {
       if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return res.status(409).json({ error: 'ACTIVE_PLAN_REQUIRED' });
@@ -1953,6 +2149,7 @@ function defaultHandler(req, res) {
 
 defaultHandler.makeHandler = makeHandler;
 defaultHandler.makeStatusHandler = makeStatusHandler;
+defaultHandler.discoverLiveCohortDocs = discoverLiveCohortDocs;
 defaultHandler.validateRecoveryEvidence = validateRecoveryEvidence;
 defaultHandler.RENEWAL_STATES = RENEWAL_STATES;
 defaultHandler.resolveAutoRenewalMode = resolveAutoRenewalMode;
@@ -1967,5 +2164,6 @@ defaultHandler.loadCommercialRosterSafe = loadCommercialRosterSafe;
 defaultHandler.createVercelCohortShardSyncer = createVercelCohortShardSyncer;
 defaultHandler.shardKeysForCohort = shardKeysForCohort;
 defaultHandler.computeServedCohortDigest = computeServedCohortDigest;
+defaultHandler.computeServedCohortDigestV2 = computeServedCohortDigestV2;
 defaultHandler.buildServedCohortProbePayload = buildServedCohortProbePayload;
 module.exports = defaultHandler;
