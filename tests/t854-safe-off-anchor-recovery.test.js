@@ -13,13 +13,13 @@ const B = require('../scripts/pilot/off-baseline.cjs');
 const STATE = json('.release/vdsen-client.json');
 const SCHEMA = json('.release/schema/release-state.schema.json');
 
-const NEW_RUN = '44662166798';
-const NEW_DEPLOYMENT = 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT';
-const NEW_SHA = 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f';
-const OFFICIAL_ZIP_DIGEST = 'sha256:05e67f626c98e128963d55485dff86d11279072a8215ca2cdb3702b87c404b82';
+const NEW_RUN = '46331280748';
+const NEW_DEPLOYMENT = 'dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP';
+const NEW_SHA = 'ba751d1c55cd983a8a94ec1f0750418b38e59959';
+const OFFICIAL_ZIP_DIGEST = 'sha256:c14b0970d1850c01761f11f87471ba9878138b0cd2d4f5e34e8d80fa572c083f';
 const WRONG_DOC_DIGEST = 'sha256:83606e4bec06a849f2ba8163ec1f333b06251e94e6c8bf8ce00c76d762b04917';
-const PREV_DEPLOYMENT = 'dpl_8CQkSnR5hn6WsWPhnscdLQbq3DHS';
-const PREV_SHA = 'd424482f6170a264f90a1c421442e9fa56df975d';
+const PREV_DEPLOYMENT = 'dpl_6MGQMrVHCm9WtQ5AbZ9pEM6zm8Z3';
+const PREV_SHA = '220b63f0fd04e492a0fee6e672816fc8108ba488';
 const ANCHOR_STATE = Object.assign({}, STATE, {
   runtime_sha: NEW_SHA,
   production_deployment: NEW_DEPLOYMENT,
@@ -36,10 +36,10 @@ function makeValidBundle(over = {}) {
       { id: 'urptQzR1JvlvhDAj', key: 'AUTONOMOUS_PROGRESSION_ENABLED', type: 'plain', target: ['production'], value: 'false', updatedAt: 1793494508147 },
       { id: 'cMTcWVYzKp4IvrS5', key: 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED', type: 'plain', target: ['production'], value: 'false', updatedAt: 1793494240690 },
     ],
-    { project: STATE.production_project, team: STATE.vercel_team, runtimeSha: NEW_SHA, now: Date.parse('2026-11-20T02:46:57.000Z') }
+    { project: STATE.production_project, team: STATE.vercel_team, runtimeSha: NEW_SHA, now: Date.parse('2026-11-30T00:58:00.000Z') }
   );
   const after = Object.assign({}, before, {
-    captured_at: '2026-11-20T02:47:45.000Z',
+    captured_at: '2026-11-30T00:59:50.000Z',
     deployment_env: {
       names_reported: true,
       progression_names: ['AUTONOMOUS_PROGRESSION_ENABLED', 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED'],
@@ -65,7 +65,7 @@ function makeValidBundle(over = {}) {
     },
     preflight: {
       runtime_sha: NEW_SHA,
-      candidate: 'dpl_cand_44662166798',
+      candidate: 'dpl_cand_' + NEW_RUN,
       production_deployment: PREV_DEPLOYMENT,
       rollback_artifact: 'app-rollback-' + NEW_RUN + '.json',
       numeric_guard: before,
@@ -79,7 +79,7 @@ function makeValidBundle(over = {}) {
       staged_ready_state: 'READY',
       production_alias_before: PREV_DEPLOYMENT,
       production_alias_after: PREV_DEPLOYMENT,
-      staged_at: '2026-11-20T02:47:46.000Z',
+      staged_at: '2026-11-30T00:59:55.000Z',
       numeric_guard: after,
     },
     result: {
@@ -98,7 +98,7 @@ function makeValidBundle(over = {}) {
     rollback: {
       release_id: NEW_RUN,
       candidate_sha: NEW_SHA,
-      candidate_deployment: 'dpl_cand_44662166798',
+      candidate_deployment: 'dpl_cand_' + NEW_RUN,
       production_deployment: PREV_DEPLOYMENT,
       production_project: STATE.production_project,
       vercel_team: STATE.vercel_team,
@@ -120,7 +120,7 @@ function makeDeployment(over = {}) {
   };
 }
 
-test('T854.1 Nueva ancla autenticada (run 44662166798, ZIP digest 05e67f62...) -> PASS', () => {
+test('T854.1 Nueva ancla autenticada (run 46331280748, ZIP digest c14b0970...) -> PASS', () => {
   assert.equal(app.SAFE_OFF_BASELINE.deployment, NEW_DEPLOYMENT);
   assert.equal(app.SAFE_OFF_BASELINE.runtimeSha, NEW_SHA);
   assert.equal(app.SAFE_OFF_BASELINE.officialReleaseRun, NEW_RUN);
@@ -214,13 +214,17 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assertAppReleaseCoherence(STATE);
   assertPublishedRulesCoherence(STATE);
 
-  // Fase B2 keeps recovery roles pinned; every accredited release event retains its exact provenance.
-  assert.equal(STATE.rollback_deployment, NEW_DEPLOYMENT);
-  assert.equal(STATE.rollback_runtime_sha, NEW_SHA);
-  assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
-  assert.equal(STATE.app_release.safe_recovery_runtime_sha, NEW_SHA);
+  // Keep distinct production vs rollback roles in .release/vdsen-client.json until next APP-ONLY promotion.
+  assert.equal(STATE.rollback_deployment, 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT');
+  assert.equal(STATE.rollback_runtime_sha, 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f');
+  assert.equal(STATE.app_release.safe_recovery_deployment, 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT');
+  assert.equal(STATE.app_release.safe_recovery_runtime_sha, 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f');
+  assert.notEqual(STATE.production_deployment, STATE.rollback_deployment);
+  assert.notEqual(STATE.runtime_sha, STATE.rollback_runtime_sha);
   assert.ok(STATE.observation_source.includes('Historical rollback provenance remains dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8'));
   assert.ok(STATE.observation_source.includes('3fc264e23d67a8ecb1611a6c8af04ad739f422da, run 43132135716'));
+  assert.ok(STATE.observation_source.includes('dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT'));
+  assert.ok(STATE.observation_source.includes('sha256:05e67f626c98e128963d55485dff86d11279072a8215ca2cdb3702b87c404b82'));
   assert.equal(STATE.numeric_apply_enabled, false);
   assert.ok(
     (STATE.production_deployment === NEW_DEPLOYMENT && STATE.app_release.previous_deployment === PREV_DEPLOYMENT) ||
