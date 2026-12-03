@@ -9070,6 +9070,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     return e.planId;
   }
   function _assignJournalClear(opKey) { const j = _journalRead(); if (opKey in j) { delete j[opKey]; _journalWrite(j); } }
+  function _assignJournalClearByPlan(coachId, clientId, planId) {
+    if (!coachId || !clientId || !planId) return;
+    const j = _journalRead();
+    let changed = false;
+    const needle = ':' + clientId + ':';
+    Object.keys(j).forEach((k) => {
+      const e = j[k];
+      if (e && e.coach === coachId && e.planId === planId && k.includes(needle)) {
+        delete j[k];
+        changed = true;
+      }
+    });
+    if (changed) _journalWrite(j);
+  }
   function _assignJournalMarkPending(opKey) {
     const j = _journalFresh(_journalRead());
     if (!j[opKey]) return false;
@@ -10091,16 +10105,45 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
+    const _safeComparable = (v) => {
+      if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+      if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
+      if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
+      if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
+      return Object.keys(v).every(k => _safeComparable(v[k]));
+    };
+    const _sameDoc = (a, b) => {
+      if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i]));
+      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k]));
+    };
     try {
       return await runTransaction(db, async function(tx) {
         const client = await tx.get(doc(db, 'clients', clientId));
         if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return 'PENDING';
         const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
-        if (root.exists() || meso.exists()) {
-          const rd = root.exists() ? root.data() : null, md = meso.exists() ? meso.data() : null;
-          return _matchingInitializedLogs(rd, md, planId) ? 'READY' : 'PENDING';
+        if (root.exists() && meso.exists()) {
+          return _matchingInitializedLogs(root.data(), meso.data(), planId) ? 'READY' : 'PENDING';
         }
+        if (root.exists() && !meso.exists()) {
+          const rd = root.data();
+          if (!rd || rd.planId === planId) return 'PENDING';
+          const oldId = rd.planId;
+          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
+          const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
+          const old = oldSnap.exists() ? oldSnap.data() : null;
+          if (!old || old.planId !== oldId || !_safeComparable(rd) || !_safeComparable(old) || !_sameDoc(rd, old)) return 'PENDING';
+          const prevHist = (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {};
+          const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
+          const fields = Object.keys(payload);
+          tx.set(mesoRef, payload, { mergeFields: fields });
+          tx.set(rootRef, payload, { mergeFields: fields });
+          return 'READY';
+        }
+        if (meso.exists()) return 'PENDING';
         const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
         tx.set(mesoRef, payload);
         tx.set(rootRef, payload);
@@ -15436,11 +15479,22 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  let _recoveringIntegrationKey = null;
+
   async function _showActivePlanIntegrationState(clientId, planId, coachId) {
     const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
       _detailClientData && _detailClientData.activePlanId === planId;
     const target = document.getElementById('clientIntegrationState');
     if (!target || !isCurrent()) return;
+    const rawBtn = document.getElementById('clientIntegrationRecoverBtn');
+    const btn = (rawBtn && rawBtn !== target) ? rawBtn : null;
+    const setRecoverVisible = (show) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('hidden', !show);
+      btn.hidden = !show;
+      btn.disabled = !show;
+    };
+    setRecoverVisible(false);
     target.textContent = 'Consultando integración…';
     try {
       const user = auth && auth.currentUser;
@@ -15451,14 +15505,197 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const data = await response.json().catch(() => null);
       if (!isCurrent() || document.getElementById('clientIntegrationState') !== target) return;
       if (!response.ok || !data || data.clientId !== clientId || data.planId !== planId) {
-        target.textContent = response.status === 404 ? 'Integración sin estado verificable.' : 'Integración bloqueada o no disponible.';
+        if (response.status === 404) {
+          target.textContent = 'Integración sin estado verificable.';
+          setRecoverVisible(true);
+        } else if (response.status === 409 && data && data.error === 'LOG_EVIDENCE_MISMATCH') {
+          target.textContent = 'Bitácora pendiente de inicialización o revisión.';
+          setRecoverVisible(true);
+        } else {
+          target.textContent = 'Integración bloqueada o no disponible.';
+          setRecoverVisible(false);
+        }
         return;
       }
-      if (data.status === 'SUPERSEDED') target.textContent = 'Operación sustituida; revisa el plan activo.';
-      else if (data.engineState === 'AUTHORIZATION_PREPARING' || data.engineState === 'AUTHORIZATION_PENDING') target.textContent = 'Plan activo · integración pendiente.';
-      else target.textContent = 'Plan activo · integración requiere revisión.';
+      if (data.status === 'SUPERSEDED') {
+        target.textContent = 'Operación sustituida; revisa el plan activo.';
+        setRecoverVisible(false);
+      } else if (data.bindingVersion === 2 && data.discoveryState === 'DISCOVERED_UNVERIFIED') {
+        if (data.engineState === 'COACH_INTERVENTION_REQUIRED') {
+          target.textContent = 'Plan activo · integración requiere revisión.';
+          setRecoverVisible(data.retryable === true);
+        } else {
+          target.textContent = 'Plan activo · integración pendiente.';
+          setRecoverVisible(false);
+        }
+      } else if (data.numericApplyAuthorized === true && data.bindingVersion !== 2 &&
+          (data.status === 'RENEWED_VERIFIED' || data.status === 'AUTHORIZED_VERIFIED')) {
+        target.textContent = 'Plan activo · motor integrado.';
+        setRecoverVisible(false);
+      } else if (data.engineState === 'AUTHORIZATION_PREPARING' || data.engineState === 'AUTHORIZATION_PENDING') {
+        target.textContent = 'Plan activo · integración pendiente.';
+        setRecoverVisible(false);
+      } else if (data.engineState === 'COACH_INTERVENTION_REQUIRED') {
+        target.textContent = 'Plan activo · integración requiere revisión.';
+        setRecoverVisible(data.retryable === true);
+      } else {
+        target.textContent = 'Plan activo · integración requiere revisión.';
+        setRecoverVisible(false);
+      }
     } catch (_) {
-      if (isCurrent() && document.getElementById('clientIntegrationState') === target) target.textContent = 'Estado de integración no disponible.';
+      if (isCurrent() && document.getElementById('clientIntegrationState') === target) {
+        target.textContent = 'Estado de integración no disponible.';
+        setRecoverVisible(false);
+      }
+    }
+  }
+
+  async function _recoverActivePlanIntegration(clientId, planId, coachId) {
+    if (!clientId || !planId || !coachId || !currentCoach || currentCoach.uid !== coachId) {
+      return { ok: false, stage: 'AUTH_INVALID', dispatched: false };
+    }
+    const flightKey = coachId + ':' + clientId + ':' + planId;
+    if (_recoveringIntegrationKey === flightKey) {
+      return { ok: false, stage: 'IN_FLIGHT', dispatched: false };
+    }
+    _recoveringIntegrationKey = flightKey;
+    const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
+      _detailClientData && _detailClientData.activePlanId === planId;
+    const getUi = () => {
+      const target = document.getElementById('clientIntegrationState');
+      const rawBtn = document.getElementById('clientIntegrationRecoverBtn');
+      const btn = (rawBtn && rawBtn !== target) ? rawBtn : null;
+      return { target, btn };
+    };
+    const setRecoverVisible = (btn, show, disabled) => {
+      if (!btn) return;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('hidden', !show);
+      btn.hidden = !show;
+      btn.disabled = disabled !== undefined ? !!disabled : !show;
+    };
+    const ui0 = getUi();
+    if (isCurrent() && ui0.target) {
+      ui0.target.textContent = 'Recuperando integración…';
+      if (ui0.btn) ui0.btn.disabled = true;
+    }
+    try {
+      const logInitialization = typeof _recoverAmbiguousLogInitialization === 'function'
+        ? await _recoverAmbiguousLogInitialization(clientId, planId)
+        : 'PENDING';
+      if (logInitialization !== 'READY') {
+        const uiA = getUi();
+        if (isCurrent() && uiA.target) {
+          uiA.target.textContent = '⚠️ Bitácora pendiente de revisión; no se modificaron registros ni se despachó sincronización.';
+          setRecoverVisible(uiA.btn, true, false);
+        }
+        return { ok: false, stage: 'LOG_INIT_PENDING', logInitialization, dispatched: false };
+      }
+
+      const user = auth && auth.currentUser;
+      if (!user || user.uid !== coachId || typeof user.getIdToken !== 'function' || typeof fetch !== 'function') {
+        const uiAuth = getUi();
+        if (isCurrent() && uiAuth.target) uiAuth.target.textContent = 'Estado de integración no disponible.';
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      let response, data;
+      try {
+        const token = await user.getIdToken();
+        response = await fetch('/api/autonomous-progression-trigger?check=plan-activation-status&clientId=' + encodeURIComponent(clientId),
+          { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+        data = await response.json().catch(() => null);
+      } catch (_) {
+        const uiNet = getUi();
+        if (isCurrent() && uiNet.target) {
+          uiNet.target.textContent = 'Estado de integración no disponible.';
+          setRecoverVisible(uiNet.btn, false);
+        }
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      const uiB = getUi();
+      if (response.status === 200 && data && data.clientId === clientId && data.planId === planId) {
+        if (data.status === 'SUPERSEDED') {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Operación sustituida; revisa el plan activo.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: false, stage: 'SUPERSEDED', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.numericApplyAuthorized === true && data.bindingVersion !== 2 &&
+            (data.status === 'RENEWED_VERIFIED' || data.status === 'AUTHORIZED_VERIFIED')) {
+          if (typeof _assignJournalClearByPlan === 'function') _assignJournalClearByPlan(coachId, clientId, planId);
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Plan activo · motor integrado.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: true, stage: 'ALREADY_VERIFIED', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.engineState === 'AUTHORIZATION_PREPARING' ||
+            (data.bindingVersion === 2 && data.discoveryState === 'DISCOVERED_UNVERIFIED' && data.retryable !== true)) {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Plan activo · integración pendiente.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: true, stage: 'ALREADY_IN_FLIGHT', logInitialization: 'READY', status: data, dispatched: false };
+        }
+        if (data.retryable !== true) {
+          if (isCurrent() && uiB.target) {
+            uiB.target.textContent = 'Integración bloqueada o no disponible.';
+            setRecoverVisible(uiB.btn, false);
+          }
+          return { ok: false, stage: 'BLOCKED_NOT_RETRYABLE', logInitialization: 'READY', status: data, dispatched: false };
+        }
+      } else if (response.status === 404) {
+        // Safe to dispatch idempotent synchronization.
+      } else if (response.status === 409) {
+        if (isCurrent() && uiB.target) {
+          uiB.target.textContent = 'Integración bloqueada o no disponible.';
+          setRecoverVisible(uiB.btn, false);
+        }
+        return { ok: false, stage: 'BLOCKED_DISCOVERY', error: (data && data.error) || 'CONFLICT', logInitialization: 'READY', dispatched: false };
+      } else {
+        if (isCurrent() && uiB.target) {
+          uiB.target.textContent = 'Estado de integración no disponible.';
+          setRecoverVisible(uiB.btn, false);
+        }
+        return { ok: false, stage: 'DISCOVERY_UNAVAILABLE', logInitialization: 'READY', dispatched: false };
+      }
+
+      if (!currentCoach || currentCoach.uid !== coachId) {
+        return { ok: false, stage: 'AUTH_CHANGED', logInitialization: 'READY', dispatched: false };
+      }
+      const engineSync = typeof _syncPlanEngineAfterActivation === 'function'
+        ? await _syncPlanEngineAfterActivation(clientId, planId)
+        : null;
+      const verified = !!(engineSync && engineSync.numericApplyAuthorized === true &&
+        (engineSync.status === 'AUTHORIZED_VERIFIED' || engineSync.status === 'RENEWED_VERIFIED'));
+      if (verified && typeof _assignJournalClearByPlan === 'function') {
+        _assignJournalClearByPlan(coachId, clientId, planId);
+      }
+      const uiC = getUi();
+      const pending = !!(engineSync && (engineSync.engineState === 'AUTHORIZATION_PREPARING' || engineSync.engineState === 'AUTHORIZATION_PENDING'));
+      if (isCurrent() && uiC.target) {
+        if (verified) {
+          uiC.target.textContent = 'Plan activo · motor integrado.';
+          setRecoverVisible(uiC.btn, false);
+        } else if (pending) {
+          uiC.target.textContent = 'Plan activo · integración pendiente.';
+          setRecoverVisible(uiC.btn, false);
+        } else {
+          uiC.target.textContent = 'Plan activo · integración requiere revisión.';
+          setRecoverVisible(uiC.btn, true, false);
+        }
+      }
+      return {
+        ok: verified || pending,
+        stage: verified ? 'RECOVERED_VERIFIED' : ((engineSync && engineSync.engineState) || 'RECOVERY_PENDING'),
+        logInitialization: 'READY',
+        engineSync,
+        dispatched: true,
+      };
+    } finally {
+      if (_recoveringIntegrationKey === flightKey) _recoveringIntegrationKey = null;
     }
   }
 
@@ -15592,7 +15829,10 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     body.innerHTML = `
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
-        <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
+          <button id="clientIntegrationRecoverBtn" type="button" class="btn-secondary hidden" hidden style="min-height:32px;padding:4px 10px;font-size:11px">Recuperar integración</button>
+        </div>
         <p class="text-sm text-[#888]">${_escH(c.email || '')}${c.phone ? ' · ' + _escH(c.phone) : ''}</p>
         <div class="flex gap-2 flex-wrap">
           <button type="button" onclick="editClientInfo('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Editar info</button>
@@ -15612,6 +15852,14 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       <div id="clientDetailTabContent"></div>`;
     if (typeof _refreshClientSeguimientoBadge === 'function') _refreshClientSeguimientoBadge(clientId);
     if (c.activePlanId && currentCoach && c.coachId === currentCoach.uid) {
+      const _recoverBtn = document.getElementById('clientIntegrationRecoverBtn');
+      if (_recoverBtn) {
+        const _planIdSnap = c.activePlanId;
+        const _coachUidSnap = currentCoach.uid;
+        _recoverBtn.addEventListener('click', () => {
+          void _recoverActivePlanIntegration(clientId, _planIdSnap, _coachUidSnap);
+        });
+      }
       void _showActivePlanIntegrationState(clientId, c.activePlanId, currentCoach.uid);
     }
     window._detailPendingPlanOpts = (opts && (opts.openRenewal || opts.openImport)) ? { openRenewal: !!opts.openRenewal, openImport: opts.openImport || null } : null;

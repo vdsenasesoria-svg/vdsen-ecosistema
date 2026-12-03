@@ -22,16 +22,24 @@ test('log initialization preserves previous evidence in a real emulator transact
         get: async ref => { const snap = await tx.get(ref); return { exists: () => snap.exists, data: () => snap.data() }; },
         set: (ref, value, options) => tx.set(ref, structuredClone(value), options),
       })) };
-    vm.createContext(ctx); vm.runInContext(fnSrc('_matchingInitializedLogs') + '\n' + fnSrc('_initNewPlanWeekOne'), ctx);
+    vm.createContext(ctx); vm.runInContext(fnSrc('_matchingInitializedLogs') + '\n' + fnSrc('_initNewPlanWeekOne') + '\n' + fnSrc('_recoverAmbiguousLogInitialization'), ctx);
     assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'PENDING');
     assert.deepEqual((await rootRef.get()).data(), old); assert.equal((await newRef.get()).exists, false);
     await oldRef.set(old);
-    assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'READY');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'READY');
     assert.deepEqual((await oldRef.get()).data(), old);
     assert.equal((await rootRef.get()).data().planId, newId); assert.equal((await newRef.get()).data().planId, newId);
+    // Repeated recovery on populated logs preserves data without writes
+    const populated = { planId: newId, currentWeek: 2, entries: { log_1: { reps: 10 } }, exerciseHistory: { ex1: [{ load: 40 }] }, exerciseUnits: { ex1: 'kg' } };
+    await rootRef.set(populated); await newRef.set(populated);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'READY');
+    assert.deepEqual((await rootRef.get()).data(), populated);
+    assert.deepEqual((await newRef.get()).data(), populated);
     await db.doc('clients/' + uid).update({ activePlanId: 'fictional-newer' });
     const before = (await rootRef.get()).data();
     assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'PENDING');
     assert.deepEqual((await rootRef.get()).data(), before);
   } finally { await deleteApp(app); }
 });
