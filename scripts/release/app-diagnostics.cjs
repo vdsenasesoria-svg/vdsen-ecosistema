@@ -252,6 +252,35 @@ async function collectDriftAndProjectEvidence(s, token, opts = {}) {
   const baseRes = await fetchDeployment(s.production_deployment, s, token, customFetch);
   out.baseline_deployment = baseRes.ok ? summarizeDeploymentMeta(baseRes.data) : { status: baseRes.status };
 
+  const prevId = s.app_release && s.app_release.previous_deployment;
+  if (prevId) {
+    const prevRes = await fetchDeployment(prevId, s, token, customFetch);
+    out.previous_deployment = prevRes.ok ? summarizeDeploymentMeta(prevRes.data) : { status: prevRes.status };
+  }
+
+  try {
+    const lr = await customFetch(base + '/v7/deployments?projectId=' + encodeURIComponent(s.production_project) + '&target=production&limit=5' + teamQ, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(30000),
+      redirect: 'error',
+    });
+    if (lr.status === 200) {
+      const ld = await lr.json();
+      out.live_production_deployments = (ld.deployments || []).map(d => ({
+        id: d.id || d.uid || null,
+        readyState: d.readyState || null,
+        target: d.target || null,
+        githubCommitSha: (d.meta && d.meta.githubCommitSha) || null,
+        createdAt: d.createdAt || d.created || null,
+      }));
+    } else {
+      out.live_production_deployments = { status: lr.status };
+    }
+  } catch (e) {
+    out.live_production_deployments = { status: 'NETWORK' };
+  }
+
   const legRes = await fetchDeployment(LEGACY_ARMED_DEPLOYMENT, s, token, customFetch);
   out.legacy_deployment = legRes.ok ? summarizeDeploymentMeta(legRes.data) : { status: legRes.status };
 

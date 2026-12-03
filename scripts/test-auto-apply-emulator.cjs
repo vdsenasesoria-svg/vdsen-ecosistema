@@ -62,7 +62,8 @@ const SUITES = [
   { name: 'T890 scoped drift snapshot', file: path.join('tests', 't890-scoped-drift-emulator.cjs') },
   { name: 'T890 log initialization', file: path.join('tests', 't890-log-init-emulator.cjs') },
   { name: 'T890 window inventory', file: path.join('tests', 't890-window-inventory-emulator.cjs') },
-  { name: 'T890 V2 fencing', file: path.join('tests', 't890-fence-v2-emulator.cjs') }
+  { name: 'T890 V2 fencing', file: path.join('tests', 't890-fence-v2-emulator.cjs') },
+  { name: 'T890 V1->V2 transition', file: path.join('tests', 't890-v1-to-v2-transition-emulator.cjs') }
 ].filter(x => fs.existsSync(path.join(__dirname, '..', x.file)));
 const ONLY = process.env.VDSEN_EMU_ONLY;   // e.g. "rules" to run a single suite (used for RED demonstrations)
 const isWin = process.platform === 'win32';

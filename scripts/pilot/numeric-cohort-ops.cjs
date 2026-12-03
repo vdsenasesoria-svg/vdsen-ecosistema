@@ -1267,6 +1267,7 @@ async function auditFleet(opts) {
     const f = await fetchCohortFences(projectId, googleToken, co.cohortId, coachId, fetcher);
     const v = _verifyCohortAuthorizationExact(co, f, reg.activeSet, expectedRuntimeSha);
     for (const u of v.outOfRosterClients) allOutOfRoster.add(u);
+    const numF = f.numericFence || null;
     cohortStates.push({
       cohortId: co.cohortId,
       clientCount: co.clientCount,
@@ -1274,6 +1275,10 @@ async function auditFleet(opts) {
       releaseFenceEnabled: v.releaseFenceEnabled,
       numericFenceEnabled: v.numericFenceEnabled,
       coachCohortEnabled: v.coachCohortEnabled,
+      bindingVersion: numF && Number.isSafeInteger(numF.bindingVersion) ? numF.bindingVersion : 1,
+      fenceGeneration: numF && Number.isSafeInteger(numF.fenceGeneration) ? numF.fenceGeneration : null,
+      hasWindowInventory: Boolean(numF && numF.windowInventory && numF.windowInventory.schema === 'vdsen-window-inventory-v1'),
+      windowKeyCount: numF && numF.windows && typeof numF.windows === 'object' ? Object.keys(numF.windows).length : 0,
       runtimeSha: v.runtimeSha,
       expiresAt: v.expiresAt,
       operationId: v.operationId,
@@ -1314,6 +1319,77 @@ async function auditFleet(opts) {
     outOfRosterClients.length === 0 &&
     discovery.complete === true;
 
+  const unconfirmedExcluded = (manifest.excluded || []).filter(x => x.reason === 'COMMERCIAL_UNCONFIRMED');
+  const unconfirmedBreakdown = {
+    total: unconfirmedExcluded.length,
+    withCoach: unconfirmedExcluded.filter(x => !!x.coachId).length,
+    withActivePlanId: unconfirmedExcluded.filter(x => !!x.activePlanId).length,
+    planValid: unconfirmedExcluded.filter(x => x.planStatus === 'VALID').length,
+    planPendingFinalization: unconfirmedExcluded.filter(x => x.planStatus === 'PENDING_FINALIZATION').length,
+    planInvalidOrMissing: unconfirmedExcluded.filter(x => x.planStatus === 'INVALID').length,
+  };
+
+  let numericApplyGlobalContract = null;
+  try {
+    const relState = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../.release/vdsen-client.json'), 'utf8'));
+    numericApplyGlobalContract = relState.numeric_apply_enabled === true;
+  } catch (_) {}
+
+  const safeRead = async (docPath) => {
+    try { return await fsGet(projectId, googleToken, docPath, fetcher); } catch (_) { return undefined; }
+  };
+  const safeList = async (colPath) => {
+    try { return await fsList(projectId, googleToken, colPath, fetcher); } catch (_) { return null; }
+  };
+
+  const [legacyPilotDoc, globalLockDoc, renewalControlDoc, opsDocs] = await Promise.all([
+    safeRead('releaseControl/numericPilot'),
+    safeRead('releaseControl/numericPilotGlobalLock'),
+    safeRead('releaseControl/autoCohortRenewalControl'),
+    safeList('releaseControl/numericPilot/operations'),
+  ]);
+
+  const opsByStatus = {};
+  let opsV2Count = 0;
+  let opsPendingOrActiveCount = 0;
+  let opsRollbackRequiredCount = 0;
+  if (Array.isArray(opsDocs)) {
+    for (const op of opsDocs) {
+      const st = String(op && op.status || 'UNKNOWN');
+      opsByStatus[st] = (opsByStatus[st] || 0) + 1;
+      if (op && op.bindingVersion === 2) opsV2Count++;
+      if (['REQUESTED', 'QUEUED', 'VALIDATING', 'PROMOTING', 'REARMING', 'RESERVED'].includes(st)) opsPendingOrActiveCount++;
+      if (st === 'ROLLBACK_REQUIRED') opsRollbackRequiredCount++;
+    }
+  }
+
+  const numericGuard = {
+    globalNumericApplyEnabled: numericApplyGlobalContract,
+    legacySingleClientFenceEnabled: legacyPilotDoc === undefined ? null : Boolean(legacyPilotDoc && legacyPilotDoc.enabled === true),
+    globalLock: globalLockDoc === undefined ? { status: 'UNAVAILABLE' } : (!globalLockDoc ? { exists: false } : {
+      exists: true,
+      status: globalLockDoc.status || null,
+      cohortId: globalLockDoc.cohortId || null,
+      hasActiveOperation: Boolean(globalLockDoc.activeOperationId),
+      bindingVersion: globalLockDoc.bindingVersion || 1,
+      version: Number.isSafeInteger(globalLockDoc.version) ? globalLockDoc.version : null,
+      pendingQueueLength: Array.isArray(globalLockDoc.pendingQueue) ? globalLockDoc.pendingQueue.length : 0,
+      leaseExpiresAt: globalLockDoc.leaseExpiresAt || null,
+    }),
+    renewalControl: renewalControlDoc === undefined ? { status: 'UNAVAILABLE' } : (!renewalControlDoc ? { exists: false } : {
+      exists: true,
+      enabled: renewalControlDoc.enabled !== false,
+      stopped: renewalControlDoc.stopped === true,
+    }),
+    operationsSummary: Array.isArray(opsDocs) ? {
+      total: opsDocs.length,
+      v2Count: opsV2Count,
+      pendingOrActiveCount: opsPendingOrActiveCount,
+      rollbackRequiredCount: opsRollbackRequiredCount,
+      byStatus: opsByStatus,
+    } : { status: 'UNAVAILABLE' },
+  };
+
   const report = {
     schema: 'vdsen-fleet-audit-v1',
     status: discovery.complete ? 'FLEET_AUDIT_SUCCESS' : 'FLEET_AUDIT_INCOMPLETE',
@@ -1323,6 +1399,7 @@ async function auditFleet(opts) {
     eligibleMissingUpdatedAt: manifest.eligibleMissingUpdatedAt,
     excludedCount: manifest.excludedCount,
     excludedByReason: manifest.excludedByReason,
+    unconfirmedBreakdown,
     totalEligiblePids: manifest.totalEligiblePids,
     cohortCount: manifest.cohortCount,
     allCohortsArmed,
@@ -1330,6 +1407,7 @@ async function auditFleet(opts) {
     staleOpenCohorts,
     outOfRosterClients,
     discoveryErrors: discovery.discoveryErrors,
+    numericGuard,
     cohorts: cohortStates,
     auditedAt: new Date().toISOString(),
   };
@@ -1538,10 +1616,23 @@ async function main() {
     return;
   }
   if (cmd === 'diagnose-scoped-drift') {
-    assert.ok(env.INPUT_COACH === 'z82EDPvsCaabfMN3eGAP3rpxeMt1' && cohortId === 'cohort-01' &&
-      env.INPUT_OPERATION === 'COACH3B-RECOVER-20261129-02-cohort-01', 'DIAGNOSTIC_SCOPE_NOT_APPROVED');
-    const rep = await detectPlanChangeDrift({ projectId, googleToken, coachId: env.INPUT_COACH,
-      diagnosticScope: { cohortId, operationId: env.INPUT_OPERATION } });
+    const allowedCohortOps = {
+      'cohort-01': 'COACH3B-RECOVER-20261129-02-cohort-01',
+      'cohort-02': 'COACH3B-RECOVER-20261129-02-cohort-02',
+      'cohort-03': 'COACH3B-RECOVER-20261129-02-cohort-03',
+    };
+    assert.ok(
+      env.INPUT_COACH === 'z82EDPvsCaabfMN3eGAP3rpxeMt1' &&
+      Object.prototype.hasOwnProperty.call(allowedCohortOps, cohortId) &&
+      env.INPUT_OPERATION === allowedCohortOps[cohortId],
+      'DIAGNOSTIC_SCOPE_NOT_APPROVED'
+    );
+    const rep = await detectPlanChangeDrift({
+      projectId,
+      googleToken,
+      coachId: env.INPUT_COACH,
+      diagnosticScope: { cohortId, operationId: env.INPUT_OPERATION, includeExtendedBaseline: true },
+    });
     const evidence = require('./drift-custody.cjs').encryptReport(rep, {
       recipient: env.DRIFT_RECIPIENT, ageBinary: env.DRIFT_AGE_BINARY,
       directory: path.join(reportDir, 'encrypted'), runId: env.GITHUB_RUN_ID, codeSha: env.GITHUB_SHA,
@@ -1701,8 +1792,103 @@ async function detectPlanChangeDrift(opts) {
 // It never feeds the renewal path or confers operational authority.
 async function detectScopedPlanDrift(opts) {
   const { projectId, googleToken, coachId, diagnosticScope, fetcher = globalThis.fetch } = opts;
-  const { cohortId, operationId } = diagnosticScope || {};
+  const { cohortId, operationId, includeExtendedBaseline = false } = diagnosticScope || {};
   const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+  const toSnapshotVersion = iso => {
+    const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(String(iso || ''));
+    if (!m) return null;
+    const sec = Math.floor(Date.parse(m[1] + 'Z') / 1000);
+    const nano = String(m[2] || '').padEnd(9, '0');
+    return String(sec) + ':' + nano;
+  };
+  const canonicalStringify = val => {
+    if (val === null || typeof val !== 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) return '[' + val.map(canonicalStringify).join(',') + ']';
+    const keys = Object.keys(val).sort();
+    return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalStringify(val[k])).join(',') + '}';
+  };
+  const canonicalSha256 = val => require('node:crypto').createHash('sha256').update(canonicalStringify(val), 'utf8').digest('hex');
+  const countNestedRecords = mapVal => {
+    if (!mapVal || typeof mapVal !== 'object' || Array.isArray(mapVal)) return 0;
+    let total = 0;
+    for (const v of Object.values(mapVal)) {
+      total += Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 1);
+    }
+    return total;
+  };
+  const summarizeLogDoc = (doc, meta = {}) => {
+    if (!doc) {
+      return {
+        exists: false,
+        snapshotVersion: meta.snapshotVersion || null,
+        planId: null,
+        currentWeek: null,
+        updatedAt: null,
+        entryCount: 0,
+        entryDigests: {},
+        entriesSha256: null,
+        weekCount: 0,
+        weeksSha256: null,
+        cardioCount: 0,
+        cardioSha256: null,
+        exerciseHistoryKeyCount: 0,
+        exerciseHistoryRecordCount: 0,
+        exerciseHistorySha256: null,
+        exerciseUnitsCount: 0,
+        exerciseUnitsSha256: null,
+        progressionApplicationsCount: 0,
+        progressionApplicationsSha256: null,
+        nextExposureOverlaysCount: 0,
+        nextExposureOverlaysSha256: null,
+        consumptionReceiptsCount: 0,
+        consumptionReceiptsSha256: null,
+        hasProgressionApplicationSummary: false,
+        progressionApplicationSummarySha256: null,
+        canonicalSha256: null,
+      };
+    }
+    const entriesObj = (doc.entries && typeof doc.entries === 'object' && !Array.isArray(doc.entries)) ? doc.entries : {};
+    const entryKeys = Object.keys(entriesObj).sort();
+    const entryDigests = {};
+    for (const k of entryKeys) entryDigests[k] = canonicalSha256(entriesObj[k]);
+    const weeksObj = (doc.weeks && typeof doc.weeks === 'object' && !Array.isArray(doc.weeks)) ? doc.weeks : {};
+    const cardioVal = Array.isArray(doc.cardioLogs) ? doc.cardioLogs : (Array.isArray(doc.cardio) ? doc.cardio : (doc.cardio && typeof doc.cardio === 'object' ? doc.cardio : []));
+    const cardioCount = Array.isArray(cardioVal) ? cardioVal.length : Object.keys(cardioVal).length;
+    const exHistObj = (doc.exerciseHistory && typeof doc.exerciseHistory === 'object' && !Array.isArray(doc.exerciseHistory)) ? doc.exerciseHistory : {};
+    const exUnitsObj = (doc.exerciseUnits && typeof doc.exerciseUnits === 'object' && !Array.isArray(doc.exerciseUnits)) ? doc.exerciseUnits : {};
+    const progAppsObj = (doc.progressionApplications && typeof doc.progressionApplications === 'object' && !Array.isArray(doc.progressionApplications)) ? doc.progressionApplications : {};
+    const overlaysObj = (doc.nextExposureOverlays && typeof doc.nextExposureOverlays === 'object' && !Array.isArray(doc.nextExposureOverlays)) ? doc.nextExposureOverlays : {};
+    const receiptsObj = (doc.consumptionReceipts && typeof doc.consumptionReceipts === 'object' && !Array.isArray(doc.consumptionReceipts)) ? doc.consumptionReceipts : {};
+    const hasSummary = Boolean(doc.progressionApplicationSummary && typeof doc.progressionApplicationSummary === 'object');
+    return {
+      exists: true,
+      snapshotVersion: meta.snapshotVersion || null,
+      planId: doc.planId || null,
+      currentWeek: Number.isSafeInteger(doc.currentWeek) ? doc.currentWeek : null,
+      updatedAt: doc.updatedAt || null,
+      entryCount: entryKeys.length,
+      entryDigests,
+      entriesSha256: canonicalSha256(entriesObj),
+      weekCount: Object.keys(weeksObj).length,
+      weeksSha256: canonicalSha256(weeksObj),
+      cardioCount,
+      cardioSha256: canonicalSha256(cardioVal),
+      exerciseHistoryKeyCount: Object.keys(exHistObj).length,
+      exerciseHistoryRecordCount: countNestedRecords(exHistObj),
+      exerciseHistorySha256: canonicalSha256(exHistObj),
+      exerciseUnitsCount: Object.keys(exUnitsObj).length,
+      exerciseUnitsSha256: canonicalSha256(exUnitsObj),
+      progressionApplicationsCount: Object.keys(progAppsObj).length,
+      progressionApplicationsSha256: canonicalSha256(progAppsObj),
+      nextExposureOverlaysCount: Object.keys(overlaysObj).length,
+      nextExposureOverlaysSha256: canonicalSha256(overlaysObj),
+      consumptionReceiptsCount: Object.keys(receiptsObj).length,
+      consumptionReceiptsSha256: canonicalSha256(receiptsObj),
+      hasProgressionApplicationSummary: hasSummary,
+      progressionApplicationSummarySha256: hasSummary ? canonicalSha256(doc.progressionApplicationSummary) : null,
+      canonicalSha256: canonicalSha256(doc),
+    };
+  };
   assert.equal(projectId, 'vdsen-ecosistema', 'DIAGNOSTIC_PROJECT_INVALID');
   assert.ok(safeId(coachId) && /^cohort-\d{2}$/.test(cohortId || '') && safeId(operationId), 'DIAGNOSTIC_SCOPE_INVALID');
   const base = fsBase(projectId);
@@ -1756,6 +1942,38 @@ async function detectScopedPlanDrift(opts) {
   const reverseMembershipStatus = !releaseListValid ? 'UNKNOWN' :
     ids.length === releaseIds.length && ids.every(uid => releaseIds.includes(uid)) ? 'MATCH' : 'MISMATCH';
   const entries = [];
+  const memberBaselines = [];
+  let windowInventoryEvidence = null;
+  if (includeExtendedBaseline) {
+    const numFullRes = await fetcher(base + ':batchGet', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        documents: [docName(projectId, 'releaseControl/numericPilot_cohort_' + cohortId)],
+        mask: { fieldPaths: ['cohortId', 'operationId', 'enabled', 'bindingVersion', 'fenceGeneration', 'runtimeSha', 'expiresAt', 'windowInventory', 'windows'] },
+        transaction: tx,
+      }),
+    });
+    assert.equal(numFullRes.status, 200, 'DIAGNOSTIC_READ_FAILED');
+    const numRows = await numFullRes.json();
+    const numFound = Array.isArray(numRows) && numRows[0] && numRows[0].found ? numRows[0].found : null;
+    if (numFound) {
+      remember('releaseControl/numericPilot_cohort_' + cohortId, numFound.updateTime);
+      const nf = fromFsDoc(numFound) || {};
+      const winKeys = (nf.windows && typeof nf.windows === 'object' && !Array.isArray(nf.windows)) ? Object.keys(nf.windows).sort() : [];
+      windowInventoryEvidence = {
+        snapshotVersion: toSnapshotVersion(numFound.updateTime),
+        enabled: nf.enabled === true,
+        bindingVersion: Number.isSafeInteger(nf.bindingVersion) ? nf.bindingVersion : 1,
+        fenceGeneration: Number.isSafeInteger(nf.fenceGeneration) ? nf.fenceGeneration : null,
+        hasWindowInventory: Boolean(nf.windowInventory && nf.windowInventory.schema === 'vdsen-window-inventory-v1'),
+        windowsKeyCount: winKeys.length,
+        windowsKeys: winKeys,
+        matchesReleaseList: releaseListValid && winKeys.length === releaseIds.length && winKeys.every(u => releaseIds.includes(u)),
+        matchesCoachList: winKeys.length === ids.length && winKeys.every(u => ids.includes(u)),
+      };
+    }
+  }
   const coverage = { expected: ids.length, compared: 0, clientUnavailable: 0, planMissing: 0, invalidExtraction: 0, historicalInsufficient: 0 };
   const compare = require('./drift-evidence.cjs').compareAuthorization;
   for (const uid of ids) {
@@ -1828,6 +2046,73 @@ async function detectScopedPlanDrift(opts) {
     const unchanged = comparison.reason === 'CHANGE_CAUSE_NOT_ATTESTED' &&
       comparison.previousPlanId === comparison.currentPlanId && comparison.previousPidsHash === comparison.currentPidsHash &&
       comparison.addedPids.length === 0 && comparison.removedPids.length === 0;
+    if (includeExtendedBaseline) {
+      const logFields = [
+        'planId', 'currentWeek', 'entries', 'weeks', 'cardioLogs', 'cardio',
+        'exerciseHistory', 'exerciseUnits', 'progressionApplications',
+        'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt',
+      ];
+      const readWithMeta = async (docPath, fields) => {
+        const res = await fetcher(base + ':batchGet', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+          body: JSON.stringify({ documents: [docName(projectId, docPath)], mask: { fieldPaths: fields }, transaction: tx }),
+        });
+        assert.equal(res.status, 200, 'DIAGNOSTIC_READ_FAILED');
+        const rows = await res.json();
+        const found = Array.isArray(rows) && rows[0] && rows[0].found ? rows[0].found : null;
+        if (found) remember(docPath, found.updateTime);
+        return { data: fromFsDoc(found), snapshotVersion: found ? toSnapshotVersion(found.updateTime) : null };
+      };
+      const [cMetaRes, pMetaRes, rootLogRes, mesosQueryRes] = await Promise.all([
+        readWithMeta('clients/' + uid, ['name', 'displayName', 'status', 'activePlanId']),
+        readWithMeta('plans/' + client.activePlanId, ['name', 'title', 'updatedAt', 'status']),
+        readWithMeta('logs/' + uid, logFields),
+        fetcher(base + '/logs/' + encodeURIComponent(uid) + ':runQuery', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+          body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'mesos' }] }, transaction: tx }),
+        }),
+      ]);
+      assert.equal(mesosQueryRes.status, 200, 'DIAGNOSTIC_MESOS_QUERY_FAILED');
+      const mesosRows = await mesosQueryRes.json();
+      assert.ok(Array.isArray(mesosRows), 'DIAGNOSTIC_MESOS_QUERY_INVALID');
+      let activeMeso = summarizeLogDoc(null);
+      const historicalMesos = [];
+      for (const row of mesosRows) {
+        if (!row || !row.document) continue;
+        const doc = row.document;
+        const relDocPath = doc.name.split('/documents/')[1];
+        const mesoId = relDocPath.split('/').pop();
+        remember(relDocPath, doc.updateTime);
+        const summarized = summarizeLogDoc(fromFsDoc(doc), { snapshotVersion: toSnapshotVersion(doc.updateTime) });
+        if (mesoId === client.activePlanId) {
+          activeMeso = { mesoId, ...summarized };
+        } else {
+          historicalMesos.push({ mesoId, ...summarized });
+        }
+      }
+      historicalMesos.sort((a, b) => String(a.mesoId).localeCompare(String(b.mesoId)));
+      const cMeta = cMetaRes.data;
+      const pMeta = pMetaRes.data;
+      memberBaselines.push({
+        uid,
+        displayName: (cMeta && (cMeta.displayName || cMeta.name)) || null,
+        clientStatus: (cMeta && cMeta.status) || null,
+        clientSnapshotVersion: cMetaRes.snapshotVersion,
+        previousPlanId: previous.planId || null,
+        currentPlanId: client.activePlanId,
+        planChanged: previous.planId !== client.activePlanId,
+        planUpdatedAt: (pMeta && pMeta.updatedAt) || null,
+        planSnapshotVersion: pMetaRes.snapshotVersion,
+        pidCount: pids.length,
+        currentPidsHash: comparison.currentPidsHash || null,
+        rootLog: summarizeLogDoc(rootLogRes.data, { snapshotVersion: rootLogRes.snapshotVersion }),
+        activeMeso,
+        historicalMesoCount: historicalMesos.length,
+        historicalMesos,
+      });
+    }
     if (unchanged) continue;
     const expires = Date.parse(previous.expiresAt || '');
     const suspended = rel.enabled !== true || num.enabled !== true || coach.enabled !== true || previous.enabled !== true;
@@ -1835,9 +2120,17 @@ async function detectScopedPlanDrift(opts) {
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
   for (const check of checks) await check();
+  const snapshotVersions = includeExtendedBaseline ? {
+    coach: versions.get(coachPath) ? toSnapshotVersion(versions.get(coachPath)) : null,
+    release: versions.get(relPath) ? toSnapshotVersion(versions.get(relPath)) : null,
+    numeric: versions.get('releaseControl/numericPilot_cohort_' + cohortId)
+      ? toSnapshotVersion(versions.get('releaseControl/numericPilot_cohort_' + cohortId))
+      : null,
+  } : undefined;
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus,
     coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
     classification: 'UNKNOWN', limitation: 'Release/coach membership is compared, but orphan windows and roster completeness are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
+    ...(includeExtendedBaseline ? { snapshotVersions, windowInventoryEvidence, memberBaselines } : {}),
     checkedAt: new Date().toISOString() };
   } finally {
     const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
@@ -2604,6 +2897,53 @@ async function executeRenewCohortOperation(opts) {
   }
 }
 
+function compareLogbookBaseline(before, after) {
+  assert.ok(before && typeof before === 'object' && after && typeof after === 'object', 'LOGBOOK_BASELINE_REQUIRED');
+  const beforeEntries = (before.rootLog && before.rootLog.entryDigests) || {};
+  const afterEntries = (after.rootLog && after.rootLog.entryDigests) || {};
+  const missingOrMutatedKeys = [];
+  for (const [key, digest] of Object.entries(beforeEntries)) {
+    if (afterEntries[key] !== digest) missingOrMutatedKeys.push(key);
+  }
+  const addedEntryCount = Object.keys(afterEntries).filter(k => !Object.prototype.hasOwnProperty.call(beforeEntries, k)).length;
+
+  const beforeHist = new Map((before.historicalMesos || []).map(m => [m.mesoId, m]));
+  const afterHist = new Map((after.historicalMesos || []).map(m => [m.mesoId, m]));
+  const mutatedHistoricalMesos = [];
+  for (const [mesoId, prevMeso] of beforeHist.entries()) {
+    const nextMeso = afterHist.get(mesoId);
+    if (!nextMeso || nextMeso.canonicalSha256 !== prevMeso.canonicalSha256) {
+      mutatedHistoricalMesos.push(mesoId);
+    }
+  }
+
+  const rootBefore = before.rootLog || {};
+  const rootAfter = after.rootLog || {};
+  const countDrop =
+    (rootAfter.exerciseHistoryRecordCount || 0) < (rootBefore.exerciseHistoryRecordCount || 0) ||
+    (rootAfter.consumptionReceiptsCount || 0) < (rootBefore.consumptionReceiptsCount || 0) ||
+    (rootAfter.cardioCount || 0) < (rootBefore.cardioCount || 0);
+
+  if (missingOrMutatedKeys.length > 0 || mutatedHistoricalMesos.length > 0 || countDrop) {
+    return {
+      status: 'LOSS_OR_MUTATION_DETECTED',
+      addedEntryCount,
+      missingOrMutatedKeys,
+      mutatedHistoricalMesos,
+      countDrop,
+    };
+  }
+  return {
+    status: addedEntryCount > 0 || rootAfter.canonicalSha256 !== rootBefore.canonicalSha256
+      ? 'LEGITIMATE_APPEND'
+      : 'INTACT_UNCHANGED',
+    addedEntryCount,
+    missingOrMutatedKeys: [],
+    mutatedHistoricalMesos: [],
+    countDrop: false,
+  };
+}
+
 if (require.main === module) {
   main().catch((err) => {
     console.error('COHORT_OPS_ERROR:', err && err.message ? err.message : String(err));
@@ -2632,6 +2972,7 @@ module.exports = {
   renewDriftedCohort,
   executeRenewCohortOperation,
   extractPlanPids,
+  compareLogbookBaseline,
   toFsFields,
   MAX_COHORT_CLIENTS,
 };
