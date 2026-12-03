@@ -20,7 +20,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
     await Promise.all(paths.map(path => db.doc(path).delete()));
     await planRef.set(plan);
     const version = C.snapshotVersion(await planRef.get());
-    const w = { schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'v2-client', coachId: 'v2-coach', cohortId: 'cohort-01',
+    const w = { schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'v2-client', coachId: 'v2-coach', cohortId: 'cohort-01',
       planId: 'v2-plan', planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(plan), planContentHash: C.computeTrainingPrescriptionHash(plan), pids: ['pid1'],
       pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
       operationId: 'v2-operation', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };

@@ -83,7 +83,7 @@ async function rearmV2Transaction(db, input) {
     // Preserve unrelated existing fields; historical windows are already
     // blocked above until their transition has an approved custody contract.
     tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });
-    tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', windows: windowsMap });
+    tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', windows: windowsMap });
     tx.set(opRef, { ...op, status: 'RESERVED', renewalStatus: 'REARMED_UNVERIFIED',
       scope: { ...(op.scope || {}), enabled: true, cohort: true, cohortId, clientIds: ids, prescriptionExerciseIds: allPids },
       appliedRecordKeys: op.appliedRecordKeys || [] });

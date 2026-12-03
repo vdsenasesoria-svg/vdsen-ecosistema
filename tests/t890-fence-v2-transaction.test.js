@@ -24,7 +24,7 @@ function fakeDb(initial, beforeCommit) {
 }
 function fixture() {
   const plan = { coachId: 'coach', clientId: 'client', days: [{ exercises: [{ prescriptionExerciseId: 'pid1' }] }] };
-  const w = { schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach', cohortId: 'cohort-01',
+  const w = { schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach', cohortId: 'cohort-01',
     planId: 'plan', planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(plan), planContentHash: C.computeTrainingPrescriptionHash(plan), pids: ['pid1'],
     pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
     operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };

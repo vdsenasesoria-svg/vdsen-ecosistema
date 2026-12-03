@@ -87,3 +87,8 @@ Legacy windows do not contain these fields. A reviewed rollout must define
 fail-closed handling, initial binding, compatibility and rollback before any
 production data migration or activation. No migration, permission change,
 switch activation or numeric application is authorized by this proposal.
+
+V2 windows use `vdsen-numeric-cohort-v2`, not a V1 schema with optional fields.
+The pinned legacy contract fixture rejects this schema and rejects a V1/V2
+window comparison. This is an anti-downgrade check, not proof that every
+historical deployed runtime or indirect consumer has been enumerated.

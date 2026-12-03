@@ -133,7 +133,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
             numericFence.fenceGeneration !== freshWindow.fenceGeneration) return { status: 'OUT_OF_NUMERIC_PILOT' };
       }
       activeFenceForClient = fenceForClient;
-      var isCohort = freshWindow && freshWindow.schema === numericPilot.COHORT_SCHEMA;
+      var isCohort = freshWindow && (freshWindow.schema === numericPilot.COHORT_SCHEMA || freshWindow.schema === numericPilot.COHORT_SCHEMA_V2);
       var releaseAllowed = releaseFence && Array.isArray(releaseFence.clientIds) &&
         (isCohort
           ? (releaseFence.clientIds.length >= 1 && releaseFence.clientIds.length <= 10 && releaseFence.clientIds.indexOf(clientId) >= 0)

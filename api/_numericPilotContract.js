@@ -10,6 +10,7 @@ var PLAN = 'yoQVsI7drVJbcHOg4sZQ';
 var PID = '506fb437-f151-499a-bbdb-512cd4d0b7c6';
 var PILOT_SCHEMA = 'vdsen-numeric-pilot-v1';
 var COHORT_SCHEMA = 'vdsen-numeric-cohort-v1';
+var COHORT_SCHEMA_V2 = 'vdsen-numeric-cohort-v2';
 var COHORT_MAX_CLIENTS = 10;
 var PILOT_MAX_TTL_MS = 24 * 3600000;
 var COHORT_MAX_TTL_MS = 31 * 24 * 3600000;
@@ -141,7 +142,7 @@ function buildV2Window(input) {
       !ID_RE.test(input.coachId || '') || !ID_RE.test(input.uid || '') || !ID_RE.test(input.planId || '') ||
       !COHORT_ID_RE.test(input.cohortId || '') || !snapshotVersion(input.planSnapshot) ||
       !plan || plan.coachId !== input.coachId || plan.clientId !== input.uid) return null;
-  var window = { schema: COHORT_SCHEMA, mode: 'NUMERIC_APPLY', bindingVersion: 2,
+  var window = { schema: COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2,
     uid: input.uid, coachId: input.coachId, planId: input.planId, cohortId: input.cohortId,
     planVersion: 'training-sha256-v1:' + hash, planContentHash: hash,
     pids: pids, pidsHash: pidHash, pidCount: pids.length, fenceGeneration: input.fenceGeneration,
@@ -157,7 +158,7 @@ function validateFencedBindingV2(input) {
   var w = input.window, f = input.fence, r = input.release, op = input.operation;
   var client = input.client, plan = input.plan, root = input.root, meso = input.meso;
   if (!w || !f || !r || !op || !client || !plan || !root || !meso) return { ok: false, reason: 'EVIDENCE_MISSING' };
-  if (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA || !windowValid(w, input.now) ||
+  if (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA_V2 || !windowValid(w, input.now) ||
       !COHORT_ID_RE.test(String(w.cohortId || '')) || !Number.isSafeInteger(w.fenceGeneration) || w.fenceGeneration < 1 ||
       typeof w.coachId !== 'string' || !ID_RE.test(w.coachId) || !ID_RE.test(w.uid || '') || !ID_RE.test(w.planId || '') ||
       !SHA256_RE.test(w.planContentHash || '') || w.planVersion !== 'training-sha256-v1:' + w.planContentHash ||
@@ -186,8 +187,8 @@ function validateFencedBindingV2(input) {
 }
 
 function windowValid(w, now) {
-  if (!w || (w.schema !== PILOT_SCHEMA && w.schema !== COHORT_SCHEMA) || w.mode !== 'NUMERIC_APPLY' ||
-      (w.bindingVersion !== undefined && (w.bindingVersion !== 2 || w.schema !== COHORT_SCHEMA)) ||
+  if (!w || (w.schema !== PILOT_SCHEMA && w.schema !== COHORT_SCHEMA && w.schema !== COHORT_SCHEMA_V2) || w.mode !== 'NUMERIC_APPLY' ||
+      (w.schema === COHORT_SCHEMA_V2 ? w.bindingVersion !== 2 : w.bindingVersion !== undefined) ||
       !w.uid || !w.planId ||
       !/^[a-f0-9]{40}$/.test(w.runtimeSha || '') || !/^[A-Za-z0-9-]{8,80}$/.test(w.operationId || '')) return false;
   if (w.schema === PILOT_SCHEMA) {
@@ -203,7 +204,7 @@ function windowValid(w, now) {
     }
   }
   var start = timestamp(w.startsAt), end = timestamp(w.expiresAt), t = typeof now === 'number' ? now : Date.parse(now);
-  var maxTtl = w.schema === COHORT_SCHEMA ? COHORT_MAX_TTL_MS : PILOT_MAX_TTL_MS;
+  var maxTtl = w.schema === COHORT_SCHEMA || w.schema === COHORT_SCHEMA_V2 ? COHORT_MAX_TTL_MS : PILOT_MAX_TTL_MS;
   return Number.isFinite(start) && Number.isFinite(end) && Number.isFinite(t) && start <= t && t < end && end > start && end - start <= maxTtl;
 }
 
@@ -334,7 +335,7 @@ function ledgerValid(ledgerDoc, current, recordKey, targetPid) {
 
 function transactionAllowed(original, current, fence, release, scope, uid, record, plan, ledgerDoc, recordKey) {
   if (!current || typeof current !== 'object') return false;
-  var isCohort = current.schema === COHORT_SCHEMA;
+  var isCohort = current.schema === COHORT_SCHEMA || current.schema === COHORT_SCHEMA_V2;
   var releaseOk = release && Array.isArray(release.clientIds) &&
     (isCohort
       ? (release.clientIds.length >= 1 && release.clientIds.length <= COHORT_MAX_CLIENTS && release.clientIds.indexOf(current.uid) >= 0)
@@ -372,5 +373,6 @@ module.exports = {
   PID: PID,
   PILOT_SCHEMA: PILOT_SCHEMA,
   COHORT_SCHEMA: COHORT_SCHEMA,
+  COHORT_SCHEMA_V2: COHORT_SCHEMA_V2,
   COHORT_MAX_CLIENTS: COHORT_MAX_CLIENTS
 };

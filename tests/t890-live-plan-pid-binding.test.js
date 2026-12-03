@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const contract = require('../api/_numericPilotContract.js');
+// Historical v1 implementation from canonical commit 6a0c7cab9168092014d05506f99900ba3991aef2.
+const legacyContract = require('./fixtures/t890-numeric-contract-legacy.cjs');
 
 const pids = ['pid_a', 'pid_b'];
 const w = { schema: contract.COHORT_SCHEMA, pidsHash: contract.computePidsHash(pids), pidCount: 2 };
@@ -91,6 +93,12 @@ test('V2 draft producer binds the snapshot prescription without creating authori
   assert.equal(result.planContentHash, contract.computeTrainingPrescriptionHash(p));
   assert.equal(result.planVersion, 'training-sha256-v1:' + result.planContentHash);
   assert.equal(result.enabled, undefined);
+  assert.equal(legacyContract.windowValid(result, input.now), false);
+  assert.equal(legacyContract.windowFieldsMatch({ ...result, schema: legacyContract.COHORT_SCHEMA }, result), false);
+  const legacyEnv = { AUTONOMOUS_PROGRESSION_ENABLED: 'true', AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED: 'true',
+    VDSEN_NUMERIC_PILOT_ENABLED: 'true', VDSEN_NUMERIC_PILOT_RUNTIME_SHA: input.runtimeSha,
+    VDSEN_NUMERIC_COHORT_1: JSON.stringify([result]) };
+  assert.equal(legacyContract.runtimeAuthorization(legacyEnv, input.now, input.uid), null);
   assert.equal(contract.buildV2Window({ ...input, pids: ['pid_a'] }), null);
   assert.equal(contract.buildV2Window({ ...input, coachId: 'other' }), null);
   assert.equal(contract.buildV2Window({ ...input, planSnapshot: { ...snap, updateTime: null } }), null);
@@ -99,7 +107,7 @@ test('V2 draft producer binds the snapshot prescription without creating authori
 
 test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', () => {
   const p = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00Z', ...plan() };
-  const win = { schema: contract.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach',
+  const win = { schema: contract.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach',
     planId: 'plan', planVersion: 'training-sha256-v1:' + contract.computeTrainingPrescriptionHash(p), planContentHash: contract.computeTrainingPrescriptionHash(p),
     pidsHash: w.pidsHash, pidCount: 2, pids, bindingVersion: 2, fenceGeneration: 7, cohortId: 'cohort-01',
     operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
