@@ -180,9 +180,11 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
     writerParityVerified: true,
     independentSource: { acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false, snapshotVersion: '100:000000000' },
     custodyReceipt: {
-      schema: 't890-encrypted-custody-receipt-v1', ciphertextSha256: 'c'.repeat(64),
-      recipientFingerprint: 'FINGERPRINT_T890', artifactPath: 'custody/op1.age',
-      coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1',
+      schema: 't890-encrypted-custody-receipt-v1', acquiredUnderTransaction: true, source: 'T890_PROTECTED_DIAGNOSTIC',
+      snapshotVersion: '100:000000000',
+      windowsDigest: require('../scripts/pilot/renewal-fence-v2.cjs').computeWindowInventoryDigest({ coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', fenceGeneration: 1 }, ['client']),
+      ciphertextSha256: 'c'.repeat(64), recipientFingerprint: 'FINGERPRINT_T890', artifactPath: 'custody/op1.age',
+      coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', createdAt: '2026-12-03T00:00:00Z',
     },
   };
   const dbRollback = fakeDb(f.docs);

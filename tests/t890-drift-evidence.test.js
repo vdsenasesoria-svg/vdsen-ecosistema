@@ -29,6 +29,8 @@ function fixture(options = {}) {
   if (options.invalidPid) docs['plans/new-plan'].days = [{ exercises: [{ prescriptionExerciseId: 'bad pid' }] }];
   if (options.rawPids) docs['plans/new-plan'].days = [{ exercises: options.rawPids.map(p => ({ prescriptionExerciseId: p })) }];
   if (options.foreignPlan) docs['plans/new-plan'].coachId = 'other-coach';
+  if (options.extraReleaseMember) docs['releaseControl/autonomousProgression_cohort_' + cohort].clientIds.push('foreign-extra');
+  if (options.invalidReleaseList) docs['releaseControl/autonomousProgression_cohort_' + cohort].clientIds = null;
   if (options.mixedCoach) {
     docs['coaches/' + coach].autoApplyCanary.cohorts[cohort].clientIds.push('foreign-client');
     docs['clients/foreign-client'] = { coachId: 'other-coach', activePlanId: 'foreign-plan' };
@@ -109,6 +111,17 @@ test('scoped diagnostic reads selected cohort and members only, including suspen
   assert.notEqual(report.entries[0].previousPidsHash, report.entries[0].currentPidsHash);
   assert.ok(f.reads.every(p => !p.includes('cohort-02') && p !== 'clients'));
   assert.doesNotMatch(JSON.stringify(report), /secret-token|private@example/);
+  assert.equal(report.reverseMembershipStatus, 'MATCH');
+});
+
+test('reverse membership detects extra release identity without reading its data', async () => {
+  const f = fixture({ extraReleaseMember: true });
+  const report = await ops.detectPlanChangeDrift(f.args);
+  assert.equal(report.reverseMembershipStatus, 'MISMATCH');
+  assert.equal(report.coverageStatus, 'PARTIAL');
+  assert.ok(f.reads.every(path => !path.includes('foreign-extra')));
+  assert.doesNotMatch(JSON.stringify(report), /foreign-extra/);
+  assert.equal((await ops.detectPlanChangeDrift(fixture({ invalidReleaseList: true }).args)).reverseMembershipStatus, 'UNKNOWN');
 });
 
 test('invalid scope fails before any read', async () => {

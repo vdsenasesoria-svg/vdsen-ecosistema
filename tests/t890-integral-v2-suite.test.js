@@ -43,9 +43,10 @@ test('validateAuthoritativeCoverageEvidence rejects orphan windows, omitted clie
     writerParityVerified: true,
     independentSource: { acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false, snapshotVersion: '100:000000000' },
     custodyReceipt: {
-      schema: 't890-encrypted-custody-receipt-v1', ciphertextSha256: 'c'.repeat(64),
+      schema: 't890-encrypted-custody-receipt-v1', acquiredUnderTransaction: true, source: 'T890_PROTECTED_DIAGNOSTIC',
+      snapshotVersion: '100:000000000', windowsDigest: invDigest, ciphertextSha256: 'c'.repeat(64),
       recipientFingerprint: 'FINGERPRINT_T890', artifactPath: 'custody/op1.age',
-      coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1',
+      coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', createdAt: '2026-12-03T00:00:00Z',
     },
   };
 
