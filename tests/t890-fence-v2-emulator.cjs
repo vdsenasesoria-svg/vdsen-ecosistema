@@ -44,7 +44,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
         return snap; }, set: (ref, value, opts) => tx.set(ref, value, opts) });
     }) };
     const input = { coachId: w.coachId, cohortId: w.cohortId, operationId: w.operationId,
-      generation: 1, windows: [w], now: Date.parse('2026-01-01T12:00:00Z') };
+      generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') };
     const operation = rearmV2Transaction(wrapped, input);
     await sawRead;
     const update = planRef.update({ days: [{ exercises: [{ prescriptionExerciseId: 'pid2' }] }] });
@@ -59,7 +59,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
       // reject its now-stale plan version before it writes.
       const rel = (await db.doc('releaseControl/autonomousProgression_cohort_cohort-01').get()).data();
       const op = (await db.doc('releaseControl/numericPilot/operations/v2-operation').get()).data();
-      const checked = C.validateFencedBindingV2({ now: input.now, window: w, fence: fence.windows[w.uid], release: rel,
+      const checked = C.validateFencedBindingV2({ now: input.clock(), window: w, fence: fence.windows[w.uid], release: rel,
         operation: op, expectedOperationStatus: 'REARMING', client: { coachId: w.coachId, activePlanId: w.planId },
         plan: currentPlan.data(), planVersion: C.snapshotVersion(currentPlan), root: log, meso: log });
       assert.equal(checked.ok, false);

@@ -37,7 +37,7 @@ function fixture() {
     'releaseControl/numericPilot/operations/operation-1': { schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING',
       operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, fenceGeneration: 1, windows: { client: w } } };
   return { docs, input: { coachId: 'coach', cohortId: w.cohortId, operationId: w.operationId,
-    generation: 1, windows: [w], now: Date.parse('2026-01-01T12:00:00Z') } };
+    generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') } };
 }
 test('V2 prototype commits only fence documents from consistent synthetic evidence', async () => {
   const f = fixture(), db = fakeDb(f.docs), beforeLogs = structuredClone(db.docs['logs/client']);
@@ -72,4 +72,35 @@ test('V2 rearm rejects suspended clients or plans without opening fences', async
     await assert.rejects(rearmV2Transaction(db, f.input), /V2_INACTIVE_CLIENT_OR_PLAN/);
     assert.equal(db.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false);
   }
+});
+
+test('V2 preserves existing windows until a reviewed transition exists', async () => {
+  for (const key of ['client', 'unexpected']) {
+    const f = fixture(); const path = 'releaseControl/numericPilot_cohort_cohort-01';
+    f.docs[path].windows = { [key]: { enabled: false, historical: true } };
+    const db = fakeDb(f.docs), before = structuredClone(db.docs);
+    await assert.rejects(rearmV2Transaction(db, f.input), /V2_EXISTING_WINDOWS_REQUIRE_TRANSITION/);
+    assert.deepEqual(db.docs, before);
+  }
+});
+
+test('V2 rechecks expiry after reads and before its writes', async () => {
+  const f = fixture(), db = fakeDb(f.docs), before = structuredClone(db.docs);
+  const moments = [Date.parse('2026-01-01T12:00:00Z'), Date.parse('2026-01-01T19:00:00Z')];
+  f.input.clock = () => moments.shift();
+  await assert.rejects(rearmV2Transaction(db, f.input), /V2_TIME_EXPIRED/);
+  assert.deepEqual(db.docs, before);
+});
+
+test('V2 does not reuse a stale timestamp when Firestore retries', async () => {
+  const f = fixture(), original = structuredClone(f.docs); let attempts = 0;
+  const db = { doc: path => path, async runTransaction(fn) {
+    const tx = { async get(path) { const d = f.docs[path]; return { exists: d !== undefined,
+      updateTime: d && { seconds: 100, nanoseconds: 0 }, data: () => structuredClone(d) }; }, set() {} };
+    await fn(tx); attempts++; return fn(tx);
+  } };
+  const times = [Date.parse('2026-01-01T12:00:00Z'), Date.parse('2026-01-01T12:00:00Z'), Date.parse('2026-01-01T19:00:00Z')];
+  f.input.clock = () => times.shift();
+  await assert.rejects(rearmV2Transaction(db, f.input), /V2_LOCK_INVALID/);
+  assert.equal(attempts, 1); assert.deepEqual(f.docs, original);
 });

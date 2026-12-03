@@ -65,6 +65,12 @@ returns a window without enabling any fence. It does not attest the bytes
 actually deployed to Vercel or persist an authorization.
 
 `rearmV2Transaction` is a separate, unwired Firestore transaction prototype.
+A nonempty existing numeric window map blocks the prototype until a reviewed
+transition can preserve the prior authorizations; matching member IDs alone
+are not evidence that overwriting their history is safe. The prototype reads
+a fresh clock on each transaction attempt and before staging writes. Neither
+check proves that a lease remains valid at the instant of commit: consumer
+validation and a reviewed lease/commit protocol remain necessary.
 A synthetic transaction double and a localhost Firestore emulator test cover
 selected plan-change interleavings; they do not establish production IAM,
 deployment provenance, lifecycle reconciliation or protected workflow integration.
