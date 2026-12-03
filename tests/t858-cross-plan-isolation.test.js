@@ -403,6 +403,13 @@ test('matching initialized log mirrors reject sparse arrays', () => {
   assert.equal(ctx._matchingInitializedLogs(log, structuredClone(log), NEW_PLAN), false);
 });
 
+test('matching initialized log mirrors reject unsafe integers', () => {
+  const log = { planId: NEW_PLAN, currentWeek: 1, entries: { set: { value: Number.MAX_SAFE_INTEGER + 1 } }, exerciseHistory: {}, exerciseUnits: {} };
+  const ctx = { Object, Array, Number }; vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs'), ctx);
+  assert.equal(ctx._matchingInitializedLogs(log, structuredClone(log), NEW_PLAN), false);
+});
+
 test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 real sets Week 1 Day 1 (NEEDS_EVIDENCE, returning athlete)', () => {
   const nowIso = '2026-11-21T21:00:00.000Z';
   const planActivated = '2026-11-21T06:00:00.000Z';
