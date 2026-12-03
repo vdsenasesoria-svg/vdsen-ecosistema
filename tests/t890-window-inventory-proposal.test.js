@@ -1,0 +1,30 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { proposeInventory, compareInventoryProposal } = require('../scripts/pilot/window-inventory-proposal.cjs');
+const scope = { bindingVersion: 2, coachId: 'coach-test', cohortId: 'cohort-01', operationId: 'operation-test', fenceGeneration: 3 };
+
+test('inventory proposal is canonical and cannot authorize a cohort', () => {
+  const ids = ['client-b', 'client-a']; const before = structuredClone(ids);
+  const proposal = proposeInventory(scope, ids);
+  assert.deepEqual(ids, before);
+  assert.deepEqual(proposal.windowIds, ['client-a', 'client-b']);
+  assert.equal(proposal.digest, proposeInventory(scope, [...ids].reverse()).digest);
+  assert.deepEqual(compareInventoryProposal(proposal, scope, ids), { status: 'INPUTS_MATCH', coverageStatus: 'PARTIAL', exactCoverageVerified: false, armAuthorized: false });
+});
+
+test('an independently supplied extra key or changed generation never matches', () => {
+  const proposal = proposeInventory(scope, ['client-a']);
+  assert.equal(compareInventoryProposal(proposal, scope, ['client-a', 'orphan-test']).status, 'MISMATCH');
+  for (const change of [{ coachId: 'other' }, { cohortId: 'cohort-02' }, { operationId: 'another-op' }, { fenceGeneration: 4 }]) {
+    assert.equal(compareInventoryProposal(proposal, { ...scope, ...change }, ['client-a']).status, 'MISMATCH');
+  }
+});
+
+test('invalid identifiers, duplicates, missing generations and altered proposals fail closed', () => {
+  assert.throws(() => proposeInventory(scope, ['client-a', 'client-a']), /INVENTORY_IDS_INVALID/);
+  assert.throws(() => proposeInventory(scope, ['bad/id']), /INVENTORY_IDS_INVALID/);
+  assert.throws(() => proposeInventory({ ...scope, fenceGeneration: 0 }, []), /INVENTORY_SCOPE_INVALID/);
+  const proposal = proposeInventory(scope, ['client-a']); proposal.windowIds.push('client-b');
+  assert.throws(() => compareInventoryProposal(proposal, scope, ['client-a']), /INVENTORY_DIGEST_INVALID/);
+});
