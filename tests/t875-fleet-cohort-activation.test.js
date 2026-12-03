@@ -251,6 +251,13 @@ test('T875.2 Sharded env runtimeAuthorization + cryptographic pidsHash verificat
   const recValid = { state: 'PENDING', prescriptionExerciseId: u1.pids[2] };
   assert.equal(C.transactionAllowed(w1, w1, fence1, release1, coachCanary, 'u_01', recValid, plans.p_01, ledger1, 'v1_aaa'), true);
 
+  // The target is still in scope, but another prescription changed after
+  // authorization: the transaction must not use the stale cohort window.
+  const driftedPlan = structuredClone(plans.p_01);
+  const other = driftedPlan.days[0].exercises.find(e => e.prescriptionExerciseId !== recValid.prescriptionExerciseId);
+  other.prescriptionExerciseId = 'replacement_pid';
+  assert.equal(C.transactionAllowed(w1, w1, fence1, release1, coachCanary, 'u_01', recValid, driftedPlan, ledger1, 'v1_aaa'), false);
+
   // Tampered PID list fails pidsHash check
   const tamperedFence = Object.assign({}, fence1, { pids: u1.pids.slice(0, 3).concat(['forged-pid']) });
   assert.equal(C.transactionAllowed(w1, w1, tamperedFence, release1, coachCanary, 'u_01', { state: 'PENDING', prescriptionExerciseId: 'forged-pid' }, plans.p_01, ledger1, 'v1_bbb'), false);

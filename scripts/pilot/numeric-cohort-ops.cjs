@@ -1564,6 +1564,20 @@ async function main() {
     return;
   }
   if (cmd === 'renew-cohort-op') {
+    const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
+    if (existingOp && existingOp.bindingVersion === 2) {
+      const { runProtectedV2RenewWorkflow } = require('./renewal-fence-v2.cjs');
+      const repV2 = await runProtectedV2RenewWorkflow({
+        env,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        generation: Number(existingOp.fenceGeneration || 0),
+      });
+      console.log(JSON.stringify(repV2, null, 2));
+      if (repV2.status !== 'RENEWED_VERIFIED') process.exitCode = 1;
+      return;
+    }
     const rep = await executeRenewCohortOperation({
       projectId,
       googleToken,
@@ -2203,6 +2217,9 @@ async function executeRenewCohortOperation(opts) {
     if (!injectedDocs) await commitVersion(bootWrites);
   }
   assert.ok(opDoc, 'PERSISTED_OPERATION_NOT_FOUND:' + operationId);
+  // V2 producer, protected workflow attestation and ledger finalization are
+  // not connected yet. Never let a versioned request take the legacy path.
+  assert.equal(opDoc.bindingVersion, undefined, 'VERSIONED_RENEWAL_WORKFLOW_NOT_READY');
   assert.ok(['REQUESTED', 'QUEUED', 'VALIDATING'].includes(opDoc.status), 'OPERATION_STATE_NOT_ELIGIBLE:' + opDoc.status);
   const cohortId = inputCohortId || opDoc.cohortId;
   const clientId = opDoc.clientId;

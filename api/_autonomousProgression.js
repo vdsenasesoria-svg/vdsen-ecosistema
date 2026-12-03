@@ -128,8 +128,12 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       var numericFence = _data(await tx.get(_numericFenceRef(db, cohortId)));
       var releaseFence = _data(await tx.get(_releaseFenceRef(db, cohortId)));
       var fenceForClient = (numericFence && numericFence.windows && numericFence.windows[clientId]) || numericFence;
+      if ((numericFence && numericFence.bindingVersion !== undefined) || (freshWindow && freshWindow.bindingVersion !== undefined)) {
+        if (!numericFence || !freshWindow || numericFence.bindingVersion !== 2 || freshWindow.bindingVersion !== 2 ||
+            numericFence.fenceGeneration !== freshWindow.fenceGeneration) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      }
       activeFenceForClient = fenceForClient;
-      var isCohort = freshWindow && freshWindow.schema === numericPilot.COHORT_SCHEMA;
+      var isCohort = freshWindow && (freshWindow.schema === numericPilot.COHORT_SCHEMA || freshWindow.schema === numericPilot.COHORT_SCHEMA_V2);
       var releaseAllowed = releaseFence && Array.isArray(releaseFence.clientIds) &&
         (isCohort
           ? (releaseFence.clientIds.length >= 1 && releaseFence.clientIds.length <= 10 && releaseFence.clientIds.indexOf(clientId) >= 0)
@@ -138,9 +142,15 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       if (!freshWindow || JSON.stringify(freshWindow) !== JSON.stringify(numericWindow) || !numericFence || numericFence.enabled !== true ||
           !fenceForClient || fenceForClient.enabled !== true ||
           !releaseAllowed || releaseFence.expiresAt !== freshWindow.expiresAt ||
-          !numericPilot.windowFieldsMatch(fenceForClient, freshWindow) ||
+          !numericPilot.windowFieldsMatch(fenceForClient, freshWindow) || !numericPilot.livePlanPidsMatch(freshWindow, plan) ||
           !numericPilot.pidAuthorized(freshWindow, fenceForClient, scopeCheckPid) ||
           !numericPilot.scopeValid(coachData && coachData.autoApplyCanary, clientId, scopeCheckPid, plan, { cohort: isCohort, cohortId: cohortId })) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      if (freshWindow.bindingVersion === 2) {
+        var v2Op = _data(await tx.get(db.collection('releaseControl').doc('numericPilot').collection('operations').doc(freshWindow.operationId)));
+        var v2 = numericPilot.validateFencedBindingV2({ now: Date.now(), window: freshWindow, fence: fenceForClient,
+          release: releaseFence, operation: v2Op, client: client, plan: plan, planVersion: numericPilot.snapshotVersion(snaps[0]), root: root, meso: meso });
+        if (!v2.ok) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      }
     }
     var authority = shadow.selectLogAuthority(meso, root, requestedPlanId);
     if (!authority) return { status: 'SOURCE_INVALID' };
@@ -270,7 +280,7 @@ async function applyPending(db, clientId, planId, clock) {
       if (!client || client.activePlanId !== planId || !eligibility.isClientStatusValid(client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var refs = _refs(db, clientId, planId, client.coachId);
       if (!(await _releaseGate(db, tx, clientId, clock, cohortId))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
-      var planDoc = _data(await tx.get(refs.plan));
+      var planSnap = await tx.get(refs.plan), planDoc = _data(planSnap);
       if (!planDoc || (planDoc.clientId && planDoc.clientId !== clientId) || (planDoc.coachId && planDoc.coachId !== client.coachId)) {
         return { written: false, reason: 'PLAN_MISMATCH' };
       }
@@ -284,6 +294,10 @@ async function applyPending(db, clientId, planId, clock) {
       var nw = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
       var releaseFence = _data(await tx.get(_releaseFenceRef(db, cohortId)));
       var fenceForClient = (numericFence && numericFence.windows && numericFence.windows[clientId]) || numericFence;
+      if ((numericFence && numericFence.bindingVersion !== undefined) || (nw && nw.bindingVersion !== undefined)) {
+        if (!numericFence || !nw || numericFence.bindingVersion !== 2 || nw.bindingVersion !== 2 ||
+            numericFence.fenceGeneration !== nw.fenceGeneration) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      }
       var opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(authorizedWindow.operationId);
       var opDoc = _data(await tx.get(opRef));
       if (!opDoc) {
@@ -304,6 +318,13 @@ async function applyPending(db, clientId, planId, clock) {
       if (!numericPilot.transactionAllowed(authorizedWindow, nw, fenceForClient, releaseFence,
           coachDoc && coachDoc.autoApplyCanary, clientId, precord, planDoc, opDoc, key)) {
         return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      }
+      if (nw.bindingVersion === 2) {
+        var v2Root = _data(await tx.get(refs.root));
+        var v2Binding = numericPilot.validateFencedBindingV2({ now: Date.now(), window: nw, fence: fenceForClient,
+          release: releaseFence, operation: opDoc, client: client, plan: planDoc,
+          planVersion: numericPilot.snapshotVersion(planSnap), root: v2Root, meso: pre });
+        if (!v2Binding.ok) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       }
       var vi = require('../assets/progression-variant-identity.js');
       if (precord && precord.executionExerciseId && precord.executionExerciseId !== precord.prescriptionExerciseId) {
