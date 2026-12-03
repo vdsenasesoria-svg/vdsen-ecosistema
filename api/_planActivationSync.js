@@ -1705,7 +1705,8 @@ function makeStatusHandler(deps) {
       const candidates = matches.docs.filter(s => {
         const d = _data(s);
         return d && d.clientId === clientId && d.coachUid === coachUid && d.planId === clientDoc.activePlanId &&
-          (IN_FLIGHT_RENEWAL_STATES.has(d.status) || d.status === RENEWAL_STATES.FAILED);
+          (IN_FLIGHT_RENEWAL_STATES.has(d.status) || d.status === RENEWAL_STATES.FAILED ||
+            (d.bindingVersion === 2 && d.status === 'RESERVED' && d.renewalStatus === 'REARMED_UNVERIFIED'));
       });
       if (!candidates.length) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
       if (candidates.length !== 1) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
@@ -1743,7 +1744,8 @@ function makeStatusHandler(deps) {
     if (st === RENEWAL_STATES.RENEWED_VERIFIED) {
       engineState = 'MOTOR_INTEGRATED_AUTHORIZED';
       numericApplyAuthorized = true;
-    } else if (IN_FLIGHT_RENEWAL_STATES.has(st)) {
+    } else if (IN_FLIGHT_RENEWAL_STATES.has(st) ||
+        (opDoc.bindingVersion === 2 && st === 'RESERVED' && opDoc.renewalStatus === 'REARMED_UNVERIFIED')) {
       engineState = 'AUTHORIZATION_PREPARING';
     } else if (st === RENEWAL_STATES.FAILED || st === RENEWAL_STATES.ROLLED_BACK_VERIFIED || st === RENEWAL_STATES.ROLLBACK_REQUIRED) {
       engineState = 'COACH_INTERVENTION_REQUIRED';
