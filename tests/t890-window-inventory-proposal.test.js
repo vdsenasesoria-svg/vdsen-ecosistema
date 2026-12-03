@@ -110,3 +110,34 @@ test('validateCustodyReceipt binds transaction source, scope, snapshotVersion, a
     assert.throws(() => validateCustodyReceipt(bad, expected));
   }
 });
+
+test('cross-contract parity: PR #267 proposeInventory and PR #272 computeWindowInventoryDigest share one canonical digest and custody gate', () => {
+  const { computeWindowInventoryDigest, validateAuthoritativeCoverageEvidence } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const scope = { bindingVersion: 2, coachId: 'coach', cohortId: 'cohort-01', operationId: 'op-parity-1', fenceGeneration: 2 };
+  const proposal = proposeInventory(scope, ['u2', 'u1']);
+  assert.equal(computeWindowInventoryDigest(scope, ['u1', 'u2']), proposal.digest);
+
+  const op = { coachUid: 'coach', cohortId: 'cohort-01', operationId: 'op-parity-1', scope: { clientIds: ['u1', 'u2'] } };
+  const numDoc = {
+    windows: { u1: {}, u2: {} },
+    windowInventory: { schema: 'vdsen-window-inventory-v1', bindingVersion: 2, coachId: 'coach', cohortId: 'cohort-01', operationId: 'op-parity-1', fenceGeneration: 2, windowIds: ['u1', 'u2'], digest: proposal.digest },
+  };
+  const relDoc = { clientIds: ['u1', 'u2'] };
+  const coachDoc = { autoApplyCanary: { cohorts: { 'cohort-01': { clientIds: ['u1', 'u2'] } } } };
+  const validReceipt = {
+    schema: 't890-encrypted-custody-receipt-v1', acquiredUnderTransaction: true, source: 'T890_PROTECTED_DIAGNOSTIC',
+    snapshotVersion: '100:000000000', windowsDigest: proposal.digest, ciphertextSha256: 'c'.repeat(64),
+    recipientFingerprint: 'FINGERPRINT_T890', artifactPath: 'custody/op.age',
+    coachId: 'coach', cohortId: 'cohort-01', operationId: 'op-parity-1', createdAt: '2026-12-03T00:00:00Z',
+  };
+  const evidence = {
+    schema: 'vdsen-exact-coverage-evidence-v1', writerParityVerified: true,
+    independentSource: { acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false, snapshotVersion: '100:000000000' },
+    custodyReceipt: validReceipt,
+  };
+  validateAuthoritativeCoverageEvidence(evidence, op, numDoc, relDoc, coachDoc);
+
+  const noTx = structuredClone(evidence);
+  noTx.custodyReceipt.acquiredUnderTransaction = false;
+  assert.throws(() => validateAuthoritativeCoverageEvidence(noTx, op, numDoc, relDoc, coachDoc), /T890_CUSTODY_TRANSACTION_REQUIRED/);
+});

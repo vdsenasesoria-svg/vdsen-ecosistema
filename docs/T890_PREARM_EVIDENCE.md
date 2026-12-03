@@ -72,3 +72,26 @@ La implementación existente de `armCohort` construye `ledgerWindows` y `windows
    - Ejecutar `rollbackWindowInventoryTransaction` con el `snapshotVersion` actualizado para retirar únicamente `windowInventory` preservando `windows` intacto.
 7. **Criterios de interrupción**:
    - Abortar inmediatamente ante `INVENTORY_VERSION_CONFLICT`, `MISMATCH` (cualquier huérfano, omitido o drift), error de custodia T890, lock activo o cambio concurrente de membresía.
+
+## Secuencia Segura y Reversible de Transición V1→V2 y PARTIAL→EXACT (NO EJECUTADO — PENDIENTE DE AUTORIZACIÓN ESPECÍFICA DE ESCRITURA PRODUCTIVA)
+
+> **Regla crítica de no-bloqueo**: **NO inicializar `windowInventory` sobre una cohorte V1 activa mientras `VDSEN_V2_PROTECTED_RENEWAL_ENABLED` siga apagado (`false`) o el flujo V2 de esa cohorte no pueda procesar renovaciones legítimas**, ya que `LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT` bloquea intencionalmente a los escritores legacy en cuanto `windowInventory` existe.
+
+1. **Estado previo**:
+   - `NUMERIC_APPLY_ENABLED=false` (GLOBAL OFF); `Numeric Guard` en `DISARMED`; PR #272 y PR #267 integrados en `codex/client-app-next` con contrato canónico unificado (`proposeInventory` === `computeWindowInventoryDigest` y `validateCustodyReceipt` compartido).
+2. **Documentos y campos afectados**:
+   - Únicamente `releaseControl/numericPilot_cohort_{cohortId}` (campo `windowInventory` y, en transición V2→V2, `fenceGeneration`, `bindingVersion: 2`, `windows`) y `releaseControl/numericPilot/operations/{operationId}` (estado V2). Cero cambios a `plans`, `clients`, `logs`, `firestore.rules` o IAM.
+3. **Evidencia cifrada T890 (solo lectura)**:
+   - Ejecutar `vdsen-numeric-pilot.yml` (`action=audit-status`, `pilot_uid=FLEET:ALL`) y `action=diagnose-scoped-drift` (`cohort-01`, custodia cifrada `age`) bajo WIF en `Environment: Production` para capturar `snapshotVersion`, claves reales de `windows` y recibo `t890-encrypted-custody-receipt-v1`.
+4. **Dry-run sin mutación**:
+   - Ejecutar `evaluateIndependentWindowInventory(...)` offline sobre la evidencia capturada para acreditar `EXACT_MATCH_UNATTESTED` (0 huérfanos, 0 omitidos, 0 drift).
+5. **Compatibilidad de escritores y renovaciones pendientes**:
+   - Verificar que no queden renovaciones pendientes de clientes prioritarios (incluidas Barbara Orihuela y Augusto Zelaya Castro, ya confirmadas por el propietario, y Ayrton Vázquez) atrapadas en un estado intermedio: habilitar V2 protegido en la cohorte destino **antes o en la misma ventana autorizada** en que se persista `windowInventory`.
+6. **Inicialización propuesta y transición V1→V2**:
+   - Con autorización explícita de escritura productiva del propietario, ejecutar `initializeWindowInventoryTransaction` con `expectedDocVersion` y `custodyReceipt`, seguido de `runProtectedV2RenewWorkflow` con `v2ProtectedWorkflowEnabled: true` y `coverageEvidence` (`vdsen-exact-coverage-evidence-v1`).
+7. **Postcondiciones**:
+   - `windows` intacto, `windowInventory.digest` verificado, `fenceGeneration` monotónico, `RENEWED_VERIFIED` y atestación de runtime servido antes de abrir cualquier ventana.
+8. **Rollback inmediato**:
+   - Ante cualquier anomalía post-inicialización (sin rearmado V2), ejecutar `rollbackWindowInventoryTransaction` con `expectedDocVersion` para retirar únicamente `windowInventory` y restaurar compatibilidad legacy; ante fallo en promoción V2, `executeV2RenewCohortOperation` revierte alias y cierra fences (`ROLLED_BACK_VERIFIED`).
+9. **Validación posterior de bitácoras**:
+   - Confirmar que `logs/{uid}`, `logs/{uid}/mesos/{planId}` y `exerciseHistory` de todos los clientes afectados permanecen 100% intactos sin pérdidas ni duplicaciones.

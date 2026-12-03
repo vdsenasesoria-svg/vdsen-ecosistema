@@ -9,22 +9,20 @@ const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
+const { proposeInventory, validateCustodyReceipt } = require('./window-inventory-proposal.cjs');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
 
 function computeWindowInventoryDigest(scope, windowIds) {
-  const sorted = Array.isArray(windowIds) ? windowIds.slice().sort() : [];
-  const payload = {
+  return proposeInventory({
     bindingVersion: 2,
     coachId: scope.coachId,
     cohortId: scope.cohortId,
     operationId: scope.operationId,
     fenceGeneration: scope.fenceGeneration,
-    windowIds: sorted,
-  };
-  return createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex');
+  }, Array.isArray(windowIds) ? windowIds : []).digest;
 }
 
 function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc) {
@@ -34,13 +32,6 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
   const src = coverageEvidence.independentSource;
   assert.ok(src && src.acquiredUnderTransaction === true && src.derivedFromKnownMembersOnly === false &&
     typeof src.snapshotVersion === 'string' && src.snapshotVersion.length > 0, 'V2_COVERAGE_INDEPENDENT_SOURCE_REQUIRED');
-  const rec = coverageEvidence.custodyReceipt;
-  assert.ok(rec && rec.schema === 't890-encrypted-custody-receipt-v1' &&
-    SHA256_RE.test(rec.ciphertextSha256 || '') &&
-    typeof rec.recipientFingerprint === 'string' && rec.recipientFingerprint.length >= 8 &&
-    typeof rec.artifactPath === 'string' && rec.artifactPath.length > 0 &&
-    rec.coachId === op.coachUid && rec.cohortId === op.cohortId && rec.operationId === op.operationId,
-  'V2_COVERAGE_CUSTODY_RECEIPT_INVALID');
 
   assert.ok(numDoc && numDoc.windowInventory && numDoc.windowInventory.schema === 'vdsen-window-inventory-v1' &&
     numDoc.windowInventory.bindingVersion === 2 && numDoc.windowInventory.coachId === op.coachUid &&
@@ -64,6 +55,13 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
     fenceGeneration: numDoc.windowInventory.fenceGeneration,
   }, invIds);
   assert.equal(numDoc.windowInventory.digest, expectedDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+  validateCustodyReceipt(coverageEvidence.custodyReceipt, {
+    coachId: op.coachUid,
+    cohortId: op.cohortId,
+    operationId: op.operationId,
+    expectedDocVersion: src.snapshotVersion,
+    windowsDigest: expectedDigest,
+  });
 }
 
 function extractAuthoritativeStrengthPids(plan) {
