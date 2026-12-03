@@ -16,6 +16,7 @@
 
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
+const eligibility = require('./_clientEligibility');
 const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
@@ -650,15 +651,39 @@ function validateNewPlanForEngine(plan) {
   };
 }
 
-function resolveCohortIdForClient(clientId, roster, liveCohortDocs) {
+async function discoverLiveCohortDocs(db, maxCohorts = 10) {
+  const liveCohortDocs = {};
+  const count = Number.isInteger(maxCohorts) && maxCohorts >= 1 ? maxCohorts : 10;
+  for (let i = 1; i <= count; i++) {
+    const cid = 'cohort-' + String(i).padStart(2, '0');
+    const snap = await db.collection('releaseControl').doc('numericPilot_cohort_' + cid).get();
+    const d = _data(snap);
+    if (d) liveCohortDocs[cid] = d;
+  }
+  return liveCohortDocs;
+}
+
+function resolveCohortIdForClient(clientId, roster, liveCohortDocs, opts) {
   for (const [cid, docData] of Object.entries(liveCohortDocs || {})) {
     const winMap = docData && docData.windows && typeof docData.windows === 'object' ? docData.windows : null;
     if (winMap && Object.prototype.hasOwnProperty.call(winMap, clientId)) return cid;
   }
-  const idx = roster.activeUids.indexOf(clientId);
-  if (idx < 0) return null;
-  const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
-  return 'cohort-' + String(num).padStart(2, '0');
+  const idx = roster && Array.isArray(roster.activeUids) ? roster.activeUids.indexOf(clientId) : -1;
+  if (idx >= 0) {
+    const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
+    return 'cohort-' + String(num).padStart(2, '0');
+  }
+  if (opts && opts.dynamicOnboarding === true) {
+    const maxCohorts = Number.isInteger(opts.maxCohorts) && opts.maxCohorts >= 1 ? opts.maxCohorts : 10;
+    for (let i = 1; i <= maxCohorts; i++) {
+      const cid = 'cohort-' + String(i).padStart(2, '0');
+      const docData = liveCohortDocs && liveCohortDocs[cid];
+      if (!docData) return cid;
+      const winCount = docData.windows && typeof docData.windows === 'object' ? Object.keys(docData.windows).length : 0;
+      if (winCount < MAX_COHORT_CLIENTS) return cid;
+    }
+  }
+  return null;
 }
 
 function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
@@ -807,8 +832,17 @@ function makeHandler(deps) {
       });
     }
 
-    // 2. Commercial boundary (T876): strictly the 25 confirmed active clients
-    if (!roster.activeSet.has(clientId)) {
+    // 2. Commercial / eligibility boundary:
+    // - Explicitly inactive clients are always blocked.
+    // - When singleCoachDynamicOnboarding is false (default), strictly the 25 confirmed active clients.
+    // - When singleCoachDynamicOnboarding is true, any valid active client owned by the Coach is eligible.
+    const dynamicOnboarding = deps.singleCoachDynamicOnboarding === true ||
+      (deps.singleCoachDynamicOnboarding === undefined && process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true');
+    const isCommerciallyAllowed = !roster.inactiveSet.has(clientId) && (
+      roster.activeSet.has(clientId) ||
+      (dynamicOnboarding && eligibility.isClientStatusValid(clientDoc))
+    );
+    if (!isCommerciallyAllowed) {
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'NOT_COMMERCIALLY_AUTHORIZED',
@@ -844,14 +878,8 @@ function makeHandler(deps) {
     }
 
     // 4. Discover cohort & inspect live fences
-    const liveCohortDocs = {};
-    const candidateCohortIds = ['cohort-01', 'cohort-02', 'cohort-03'];
-    for (const cid of candidateCohortIds) {
-      const snap = await db.collection('releaseControl').doc('numericPilot_cohort_' + cid).get();
-      const d = _data(snap);
-      if (d) liveCohortDocs[cid] = d;
-    }
-    const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs);
+    const liveCohortDocs = await discoverLiveCohortDocs(db);
+    const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs, { dynamicOnboarding });
     if (!cohortId) {
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
@@ -1053,6 +1081,89 @@ function makeHandler(deps) {
       ? pilotCheck.scope.operationId
       : buildRenewalOperationId(cohortId, clientId, planId, planCheck.pidsHash);
     const opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(renewalOpId);
+
+    // Dynamic V2 producer path for SINGLE_COACH_MULTI_CLIENT onboarding/renewal
+    if (dynamicOnboarding === true && typeof deps.createV2Request === 'function') {
+      const existingWinUids = (numDoc && numDoc.windows && typeof numDoc.windows === 'object')
+        ? Object.keys(numDoc.windows).filter(u => u && u !== clientId && !roster.inactiveSet.has(u))
+        : [];
+      const memberIds = existingWinUids.concat([clientId]);
+      if (memberIds.length > MAX_COHORT_CLIENTS) {
+        return res.status(409).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: 'COHORT_CAPACITY_EXHAUSTED',
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          retryable: false,
+          cohortId,
+          clientId,
+          planId,
+          errorCode: 'COHORT_CAP_VIOLATED',
+        });
+      }
+      try {
+        const v2Req = await deps.createV2Request(db, {
+          coachId: coachUid,
+          cohortId,
+          operationId: renewalOpId,
+          runtimeSha,
+          startsAt,
+          expiresAt,
+          acquireLock: true,
+          allowQueue: true,
+          members: memberIds.map(uid => ({ uid })),
+          previousFenceGeneration: (numDoc && numDoc.bindingVersion === 2 && Number.isSafeInteger(numDoc.fenceGeneration))
+            ? numDoc.fenceGeneration
+            : undefined,
+          clock: () => nowMs,
+        });
+        const v2Status = v2Req.status === 'ALREADY_EXISTS' ? RENEWAL_STATES.QUEUED : v2Req.status;
+        return res.status(202).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: v2Status,
+          engineState: 'AUTHORIZATION_PREPARING',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          alreadyInProgress: v2Req.status === 'ALREADY_EXISTS',
+          dynamicOnboarded: !roster.activeSet.has(clientId),
+          operationId: v2Req.operationId,
+          fenceGeneration: v2Req.fenceGeneration,
+          coverageStatus: v2Req.coverageStatus || 'PARTIAL',
+          cohortId,
+          clientId,
+          previousPlanId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+          planUpdatedAt: planDoc.updatedAt,
+          expiresAt,
+        });
+      } catch (v2Err) {
+        return res.status(409).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          bindingVersion: 2,
+          status: RENEWAL_STATES.FAILED,
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          retryable: true,
+          operationId: renewalOpId,
+          cohortId,
+          clientId,
+          previousPlanId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+          errorCode: (v2Err && v2Err.message) || 'V2_REQUEST_FAILED',
+        });
+      }
+    }
 
     // T882 Option 1: Asynchronous GitHub Actions orchestration (preferred production path).
     // Never waits for a Vercel build inside a serverless request and never holds VERCEL_TOKEN.
@@ -1997,6 +2108,7 @@ function defaultHandler(req, res) {
 
 defaultHandler.makeHandler = makeHandler;
 defaultHandler.makeStatusHandler = makeStatusHandler;
+defaultHandler.discoverLiveCohortDocs = discoverLiveCohortDocs;
 defaultHandler.validateRecoveryEvidence = validateRecoveryEvidence;
 defaultHandler.RENEWAL_STATES = RENEWAL_STATES;
 defaultHandler.resolveAutoRenewalMode = resolveAutoRenewalMode;

@@ -74,8 +74,8 @@ function computeTrainingPrescriptionHash(plan) {
   // Unknown root fields may contain prescription inputs: do not omit them.
   // Nested training data is retained in full in the versioned projection.
   var allowed = new Set(['schema', 'days', 'weeks', 'daysPerWeek', 'rirByWeek', 'carb_cycling_y3t',
-    'distribucion_zonas_carga', 'coachId', 'clientId', 'createdAt', 'updatedAt', 'status', 'generatedBy',
-    'rirByWeekSource', 'supersededAt', 'supersededBy', 'displayName']);
+    'distribucion_zonas_carga', 'musclePriorities', 'reverse_diet', 'coachId', 'clientId', 'createdAt', 'updatedAt',
+    'activatedAt', 'status', 'generatedBy', 'rirByWeekSource', 'supersededAt', 'supersededBy', 'displayName']);
   if (Object.keys(plan).some(function(key) { return !allowed.has(key); })) return null;
   if (plan.weeks !== undefined && (!Number.isSafeInteger(plan.weeks) || plan.weeks < 1)) return null;
   if (plan.daysPerWeek !== undefined && (!Number.isSafeInteger(plan.daysPerWeek) || plan.daysPerWeek < 1)) return null;
@@ -87,6 +87,7 @@ function computeTrainingPrescriptionHash(plan) {
   ['rirByWeek', 'carb_cycling_y3t', 'distribucion_zonas_carga'].forEach(function(key) {
     if (normalized[key] !== undefined) projection[key] = normalized[key];
   });
+  if (plan.musclePriorities !== undefined) projection.musclePriorities = plan.musclePriorities;
   return computePlanContentHash(projection);
 }
 

@@ -86,3 +86,161 @@ test('legacy executeRenewCohortOperation blocks V2 operations and legacy writers
   assert.match(opsSrc, /LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT/);
   assert.match(syncSrc, /LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT/);
 });
+
+test('dynamic onboarding allocates cohort-04 when cohort-01..03 are full and creates V2 request fail-closed', async () => {
+  const planSync = require('../api/_planActivationSync.js');
+  const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const C = require('../api/_numericPilotContract.js');
+  const nowIso = '2026-12-03T12:00:00.000Z';
+  const futureIso = '2026-12-09T00:00:00Z';
+  const sha = 'b'.repeat(40);
+  const store = new Map();
+  const makeSnap = (refPath, data) => ({
+    exists: data !== undefined,
+    id: refPath.split('/').pop(),
+    ref: { path: refPath },
+    data: () => (data === undefined ? undefined : structuredClone(data)),
+    updateTime: { seconds: 100, nanoseconds: 0 },
+  });
+  const db = {
+    doc: (p) => ({
+      path: p,
+      get: async () => makeSnap(p, store.get(p)),
+    }),
+    collection: (col) => ({
+      doc: (id) => {
+        const p = col + '/' + id;
+        return {
+          path: p,
+          get: async () => makeSnap(p, store.get(p)),
+          collection: (sub) => ({
+            doc: (subId) => {
+              const sp = p + '/' + sub + '/' + subId;
+              return { path: sp, get: async () => makeSnap(sp, store.get(sp)) };
+            },
+          }),
+        };
+      },
+    }),
+    runTransaction: async (fn) => {
+      const staged = [];
+      const tx = {
+        get: async (ref) => makeSnap(ref.path, store.get(ref.path)),
+        set: (ref, val) => staged.push(['set', ref.path, structuredClone(val)]),
+        create: (ref, val) => {
+          if (store.has(ref.path)) throw new Error('ALREADY_EXISTS');
+          staged.push(['set', ref.path, structuredClone(val)]);
+        },
+      };
+      const out = await fn(tx);
+      for (const [, p, v] of staged) store.set(p, v);
+      return out;
+    },
+  };
+
+  for (const cid of ['cohort-01', 'cohort-02', 'cohort-03']) {
+    const fullWindows = {};
+    for (let i = 0; i < 10; i++) fullWindows[cid + '-u' + i] = { uid: cid + '-u' + i };
+    store.set('releaseControl/numericPilot_cohort_' + cid, { cohortId: cid, enabled: true, runtimeSha: sha, expiresAt: futureIso, windows: fullWindows });
+  }
+  store.set('coaches/coach-1', { uid: 'coach-1', autoApplyCanary: { enabled: true } });
+  store.set('clients/future-client-1', { coachId: 'coach-1', status: 'active', activePlanId: 'plan-future-1' });
+  store.set('plans/plan-future-1', {
+    coachId: 'coach-1', clientId: 'future-client-1', status: 'active',
+    createdAt: nowIso, updatedAt: nowIso,
+    days: [{ dayIndex: 0, exercises: [{ exerciseName: 'Press', prescriptionExerciseId: 'pid-f1', sets: [{ repsTarget: 8, rirTarget: 2 }] }] }],
+  });
+  store.set('logs/future-client-1', { planId: 'plan-future-1', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+  store.set('logs/future-client-1/mesos/plan-future-1', { planId: 'plan-future-1', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+
+  const handler = planSync.makeHandler({
+    db,
+    verifyIdToken: async () => ({ uid: 'coach-1' }),
+    commercialRoster: () => ({ schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema', activeUids: ['roster-u1'], inactiveUids: [] }),
+    autoRenewalEnabled: true,
+    autoRenewalMode: 'general',
+    singleCoachDynamicOnboarding: true,
+    runtimeSha: sha,
+    defaultExpiresAt: futureIso,
+    clock: () => nowIso,
+    createV2Request,
+  });
+
+  let statusCode = 0, body = null;
+  await handler(
+    { method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: 'future-client-1', planId: 'plan-future-1' } },
+    { status: (c) => ({ json: (b) => { statusCode = c; body = b; } }) }
+  );
+  assert.equal(statusCode, 202);
+  assert.equal(body.bindingVersion, 2);
+  assert.equal(body.cohortId, 'cohort-04');
+  assert.equal(body.dynamicOnboarded, true);
+  assert.equal(body.numericApplyAuthorized, false);
+  const op = store.get('releaseControl/numericPilot/operations/' + body.operationId);
+  assert.equal(op.bindingVersion, 2);
+  assert.equal(op.cohortId, 'cohort-04');
+  assert.deepEqual(op.scope.clientIds, ['future-client-1']);
+  assert.ok(C.windowValid(op.windows['future-client-1'], Date.parse(nowIso)));
+});
+
+test('rearmV2Transaction allows verified V2->V2 generation transition and rejects legacy V1 windows', async () => {
+  const C = require('../api/_numericPilotContract.js');
+  const f = fixture();
+  const plan2 = {
+    coachId: 'coach', clientId: 'client', status: 'active', updatedAt: '2026-12-03T12:00:00Z',
+    days: [{ dayIndex: 0, exercises: [{ exerciseName: 'Squat', prescriptionExerciseId: 'pid-2', sets: [{ repsTarget: 6 }] }] }],
+  };
+  f.docs['plans/plan-2'] = plan2;
+  const db = fakeDb(f.docs);
+  await rearmV2Transaction(db, f.input);
+
+  // Prepare V2 gen 2 transition for renewed plan-2
+  const gen1Num = db.docs['releaseControl/numericPilot_cohort_cohort-01'];
+  assert.equal(gen1Num.fenceGeneration, 1);
+  gen1Num.enabled = false;
+  db.docs['releaseControl/autonomousProgression_cohort_cohort-01'].enabled = false;
+  db.docs['coaches/coach'].autoApplyCanary.cohorts['cohort-01'].enabled = false;
+
+  db.docs['clients/client'].activePlanId = 'plan-2';
+  db.docs['logs/client'] = { planId: 'plan-2', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  db.docs['logs/client/mesos/plan-2'] = { planId: 'plan-2', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+
+  const now2 = Date.parse('2026-12-03T12:00:00Z');
+  const win2 = C.buildV2Window({
+    planSnapshot: { exists: true, ref: { path: 'plans/plan-2' }, data: () => plan2, updateTime: { seconds: 100, nanoseconds: 0 } },
+    coachId: 'coach', uid: 'client', planId: 'plan-2', cohortId: 'cohort-01',
+    pids: ['pid-2'], fenceGeneration: 2, operationId: 'operation-2',
+    runtimeSha: 'a'.repeat(40), startsAt: '2026-12-03T00:00:00Z', expiresAt: '2026-12-09T00:00:00Z', now: now2,
+  });
+  db.docs['releaseControl/numericPilot/operations/operation-2'] = {
+    schema: 'vdsen-numeric-operations-ledger-v1',
+    bindingVersion: 2, status: 'REARMING', operationId: 'operation-2', coachUid: 'coach', cohortId: 'cohort-01',
+    runtimeSha: 'a'.repeat(40), fenceGeneration: 2, previousFenceGeneration: 1, scope: { clientIds: ['client'] }, windows: { client: win2 },
+  };
+  db.docs['releaseControl/numericPilotGlobalLock'] = {
+    activeOperationId: 'operation-2', version: 2, leaseExpiresAt: '2099-01-01T00:00:00Z',
+  };
+
+  await rearmV2Transaction(db, {
+    coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-2', generation: 2, windows: [win2], clock: () => now2,
+  });
+  const gen2Num = db.docs['releaseControl/numericPilot_cohort_cohort-01'];
+  assert.equal(gen2Num.fenceGeneration, 2);
+  assert.equal(gen2Num.windows.client.planId, 'plan-2');
+  assert.equal(gen2Num.windowInventory.fenceGeneration, 2);
+
+  // Old gen 1 window is now rejected by validateFencedBindingV2
+  const staleCheck = C.validateFencedBindingV2({
+    now: now2, window: f.input.windows[0], fence: gen2Num.windows.client,
+    release: db.docs['releaseControl/autonomousProgression_cohort_cohort-01'],
+    operation: db.docs['releaseControl/numericPilot/operations/operation-2'],
+    expectedOperationStatus: 'REARMING', client: db.docs['clients/client'], plan: plan2, planVersion: '100:000000000',
+    root: db.docs['logs/client'], meso: db.docs['logs/client/mesos/plan-2'],
+  });
+  assert.equal(staleCheck.ok, false);
+
+  // Legacy V1 non-empty windows must STILL fail closed with V2_EXISTING_WINDOWS_REQUIRE_TRANSITION
+  const v1f = fixture();
+  v1f.docs['releaseControl/numericPilot_cohort_cohort-01'].windows = { client: { uid: 'client', schema: C.COHORT_SCHEMA } };
+  await assert.rejects(rearmV2Transaction(fakeDb(v1f.docs), v1f.input), /V2_EXISTING_WINDOWS_REQUIRE_TRANSITION/);
+});

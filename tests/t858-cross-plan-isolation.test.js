@@ -456,3 +456,77 @@ test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 re
   assert.equal(ev1.readyForMotorProgression, false);
   assert.equal(ev1.isNewClient, false);
 });
+
+test('T858.6 Renewal log init succeeds when previous mesocycle has motor-evaluated fields and preserves all exerciseHistory', async () => {
+  const oldRoot = {
+    updatedAt: 1700000005000,
+    seguimientoSummary: { pendingReviewCount: 0 },
+    progressionApplicationSummary: { total: 1, pending: 1 },
+    exerciseUnits: { ex1: 'kg' },
+    exerciseHistory: { 'sentadilla': [{ load: 100, reps: 8 }], 'ejercicio_removido': [{ load: 40, reps: 12 }] },
+    entries: { log_1_0_0_s0: { done: true, carga: '100', reps: '8', rir_real: 2, ics: 8, sts: { seconds: 1700000005, nanoseconds: 300000000 } }, done_1_0: { ts: 1700000005000 } },
+    currentWeek: 1,
+    planId: OLD_PLAN,
+  };
+  const oldMeso = {
+    planId: OLD_PLAN,
+    currentWeek: 1,
+    entries: { done_1_0: { ts: 1700000005000 }, log_1_0_0_s0: { ics: 8, rir_real: 2, reps: '8', carga: '100', done: true, sts: { seconds: 1700000005, nanoseconds: 200000000 } } },
+    exerciseHistory: { 'sentadilla': [{ load: 100, reps: 8 }], 'ejercicio_removido': [{ load: 40, reps: 12 }] },
+    exerciseUnits: { ex1: 'kg' },
+    progressionApplications: { 'rec_1': { state: 'PENDING', prescriptionExerciseId: 'pid-1' } },
+    nextExposureOverlays: {},
+    consumptionReceipts: {},
+    progressionApplicationSummary: { total: 1, pending: 1 },
+    updatedAt: 1700000009999,
+  };
+  const store = new Map([
+    ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', oldRoot],
+    ['logs/fictional-client/mesos/' + OLD_PLAN, oldMeso],
+  ]);
+  const ctx = {
+    Date, Object, Number, Array, Promise, console,
+    currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({
+      get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+      set: (ref, value) => store.set(ref, structuredClone(value)),
+    }),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'READY');
+  // Previous mesocycle archive and all its motor/execution fields remain 100% untouched
+  assert.deepEqual(store.get('logs/fictional-client/mesos/' + OLD_PLAN), oldMeso);
+  // New root & meso preserve full exerciseHistory (including removed exercises) and start at week 1
+  const newRoot = store.get('logs/fictional-client');
+  const newMeso = store.get('logs/fictional-client/mesos/' + NEW_PLAN);
+  assert.equal(newRoot.planId, NEW_PLAN);
+  assert.equal(newMeso.planId, NEW_PLAN);
+  assert.equal(newRoot.currentWeek, 1);
+  assert.deepEqual(newRoot.entries, {});
+  assert.deepEqual(newRoot.exerciseHistory, oldRoot.exerciseHistory);
+  assert.deepEqual(newMeso.exerciseHistory, oldRoot.exerciseHistory);
+
+  // Unarchived custom field on root must still fail closed with PENDING and 0 writes
+  const storeBad = new Map([
+    ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', Object.assign({}, oldRoot, { unarchivedCustomField: 'secret' })],
+    ['logs/fictional-client/mesos/' + OLD_PLAN, oldMeso],
+  ]);
+  let badWrites = 0;
+  const ctxBad = {
+    Date, Object, Number, Array, Promise, console,
+    currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({
+      get: async ref => ({ exists: () => storeBad.has(ref), data: () => structuredClone(storeBad.get(ref)) }),
+      set: () => { badWrites++; },
+    }),
+  };
+  vm.createContext(ctxBad);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctxBad);
+  assert.equal(await ctxBad._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(await ctxBad._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
+  assert.equal(badWrites, 0);
+});

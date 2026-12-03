@@ -10105,19 +10105,37 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
+    const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
+    const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
     const _safeComparable = (v) => {
       if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
       if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
+      if (_isTimestamp(v)) return true;
       if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
       if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
       return Object.keys(v).every(k => _safeComparable(v[k]));
     };
-    const _sameDoc = (a, b) => {
+    const _sameDoc = (a, b, ignoreSts) => {
+      if (_isTimestamp(a) || _isTimestamp(b)) return _isTimestamp(a) && _isTimestamp(b) && _tsMillis(a) === _tsMillis(b);
       if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
       if (Array.isArray(a) !== Array.isArray(b)) return false;
-      if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i]));
-      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
-      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k]));
+      if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i], ignoreSts));
+      const ak = Object.keys(a).filter(k => !(ignoreSts && k === 'sts')).sort();
+      const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
+    };
+    const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
+      if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
+      const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
+      const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
+      for (const k of Object.keys(rootDoc)) {
+        if (_rootMeta.includes(k)) continue;
+        if (!Object.prototype.hasOwnProperty.call(archiveDoc, k) || !_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
+      }
+      for (const k of Object.keys(archiveDoc)) {
+        if (!Object.prototype.hasOwnProperty.call(rootDoc, k) && !_archiveCanonical.includes(k)) return false;
+      }
+      return true;
     };
     try {
       return await runTransaction(db, async function(tx) {
@@ -10135,8 +10153,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
           const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
           const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (!old || old.planId !== oldId || !_safeComparable(rd) || !_safeComparable(old) || !_sameDoc(rd, old)) return 'PENDING';
-          const prevHist = (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {};
+          if (!_archivePreservesRoot(rd, old, oldId)) return 'PENDING';
+          const prevHist = Object.assign(
+            {},
+            (old && old.exerciseHistory && typeof old.exerciseHistory === 'object' && !Array.isArray(old.exerciseHistory)) ? old.exerciseHistory : {},
+            (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {}
+          );
           const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
           const fields = Object.keys(payload);
           tx.set(mesoRef, payload, { mergeFields: fields });
@@ -10163,12 +10185,37 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
       const _hasLoggedSets = (d) => !!(d && d.planId === newPlanId &&
         Object.keys(d.entries || {}).length > 0);
+      const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
+      const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
       const _safeComparable = (v) => {
         if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
         if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
+        if (_isTimestamp(v)) return true;
         if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
         if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
         return Object.keys(v).every(k => _safeComparable(v[k]));
+      };
+      const _sameDoc = (a, b, ignoreSts) => {
+        if (_isTimestamp(a) || _isTimestamp(b)) return _isTimestamp(a) && _isTimestamp(b) && _tsMillis(a) === _tsMillis(b);
+        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
+        if (Array.isArray(a) !== Array.isArray(b)) return false;
+        if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i], ignoreSts));
+        const ak = Object.keys(a).filter(k => !(ignoreSts && k === 'sts')).sort();
+        const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
+        return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
+      };
+      const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
+        if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
+        const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
+        const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
+        for (const k of Object.keys(rootDoc)) {
+          if (_rootMeta.includes(k)) continue;
+          if (!Object.prototype.hasOwnProperty.call(archiveDoc, k) || !_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
+        }
+        for (const k of Object.keys(archiveDoc)) {
+          if (!Object.prototype.hasOwnProperty.call(rootDoc, k) && !_archiveCanonical.includes(k)) return false;
+        }
+        return true;
       };
       return await runTransaction(db, async function(tx) {
         // Activation and initialization are separate transactions. A newer
@@ -10184,13 +10231,14 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
             (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
         // Any previous root may contain history beyond entries. Replace it only
         // when a full matching archive is independently read in this transaction.
+        let prevArchive = null;
         if (existingRoot && existingRoot.planId !== newPlanId) {
           const oldId = existingRoot.planId;
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
           const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
           const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (!old || old.planId !== oldId || !_safeComparable(existingRoot) || !_safeComparable(old) ||
-              JSON.stringify(existingRoot) !== JSON.stringify(old)) return 'PENDING';
+          if (!_archivePreservesRoot(existingRoot, old, oldId)) return 'PENDING';
+          prevArchive = old;
         }
         const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
         if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
@@ -10204,7 +10252,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         // entries are empty; never replace it during initialization.
         if (existingMeso) return 'PENDING';
         if (existingRoot && existingRoot.planId === newPlanId) return 'PENDING';
-        const prevHist = (existingRoot && existingRoot.exerciseHistory) || {};
+        const prevHist = Object.assign(
+          {},
+          (prevArchive && prevArchive.exerciseHistory && typeof prevArchive.exerciseHistory === 'object' && !Array.isArray(prevArchive.exerciseHistory)) ? prevArchive.exerciseHistory : {},
+          (existingRoot && existingRoot.exerciseHistory && typeof existingRoot.exerciseHistory === 'object' && !Array.isArray(existingRoot.exerciseHistory)) ? existingRoot.exerciseHistory : {}
+        );
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
         const fields = Object.keys(payload);
         tx.set(mesoRef, payload, { mergeFields: fields });

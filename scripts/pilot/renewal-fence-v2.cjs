@@ -84,7 +84,7 @@ function extractAuthoritativeStrengthPids(plan) {
 async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
-    acquireLock = false, allowQueue = false, leaseMs = 15 * 60000,
+    acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -94,6 +94,9 @@ async function createV2Request(db, input) {
   } else if (generation !== undefined) {
     assert.ok(Number.isSafeInteger(generation) && generation > 0, 'V2_REQUEST_SCOPE_INVALID');
   }
+  if (previousFenceGeneration !== undefined) {
+    assert.ok(Number.isSafeInteger(previousFenceGeneration) && previousFenceGeneration >= 1, 'V2_PREVIOUS_GENERATION_INVALID');
+  }
   assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= C.COHORT_MAX_CLIENTS, 'V2_REQUEST_MEMBERS_INVALID');
   const ids = members.map(m => m && m.uid);
   assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
@@ -101,11 +104,12 @@ async function createV2Request(db, input) {
   return db.runTransaction(async tx => {
     const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
     const lockRef = ref('releaseControl/numericPilotGlobalLock');
+    const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
     assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
-    const [lockSnap, stopSnap, existingSnap] = await Promise.all([
-      tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef),
+    const [lockSnap, stopSnap, existingSnap, numSnap] = await Promise.all([
+      tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef), tx.get(numRef),
     ]);
-    const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap);
+    const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap), curNum = data(numSnap);
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
 
     const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
@@ -153,6 +157,13 @@ async function createV2Request(db, input) {
       assert.ok(false, 'V2_REQUEST_LOCK_NOT_OWNED');
     }
 
+    if (previousFenceGeneration !== undefined) {
+      assert.ok(effectiveGeneration > previousFenceGeneration, 'V2_PREVIOUS_GENERATION_INVALID');
+      if (curNum && curNum.bindingVersion === 2 && Number.isSafeInteger(curNum.fenceGeneration)) {
+        assert.equal(previousFenceGeneration, curNum.fenceGeneration, 'V2_PREVIOUS_GENERATION_MISMATCH');
+      }
+    }
+
     const windows = {};
     for (const member of members) {
       const clientSnap = await tx.get(ref('clients/' + member.uid)), client = data(clientSnap);
@@ -182,6 +193,7 @@ async function createV2Request(db, input) {
       cohortId,
       runtimeSha,
       fenceGeneration: effectiveGeneration,
+      ...(previousFenceGeneration !== undefined ? { previousFenceGeneration } : {}),
       coverageStatus: 'PARTIAL',
       exactCoverageVerified: false,
       scope: { enabled: false, clientIds: ids },
@@ -334,16 +346,34 @@ async function rearmV2Transaction(db, input) {
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
+    let verifiedV2Transition = false;
     if (oldNum.windows !== undefined) {
-      // An archive/transition contract for older windows does not exist yet.
-      // Do not replace them even when the member IDs happen to match.
-      assert.ok(oldNum.windows && typeof oldNum.windows === 'object' && !Array.isArray(oldNum.windows) &&
-        Object.keys(oldNum.windows).length === 0, 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
+      assert.ok(oldNum.windows && typeof oldNum.windows === 'object' && !Array.isArray(oldNum.windows), 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
+      const oldWindowKeys = Object.keys(oldNum.windows);
+      if (oldWindowKeys.length > 0) {
+        const hasV2TransitionProof = Boolean(
+          oldNum.bindingVersion === 2 &&
+          Number.isSafeInteger(oldNum.fenceGeneration) && oldNum.fenceGeneration >= 1 &&
+          generation > oldNum.fenceGeneration &&
+          op.previousFenceGeneration === oldNum.fenceGeneration &&
+          oldNum.windowInventory && oldNum.windowInventory.schema === 'vdsen-window-inventory-v1' &&
+          computeWindowInventoryDigest(oldNum.windowInventory, oldWindowKeys) === oldNum.windowInventory.digest &&
+          oldWindowKeys.every(uid => ids.includes(uid))
+        );
+        assert.ok(hasV2TransitionProof, 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
+        verifiedV2Transition = true;
+      }
     }
     if (oldRel.clientIds !== undefined) {
-      assert.ok(Array.isArray(oldRel.clientIds) && oldRel.clientIds.length === ids.length &&
-        new Set(oldRel.clientIds).size === ids.length && ids.every(id => oldRel.clientIds.includes(id)),
-      'V2_EXISTING_RELEASE_MEMBERS_MISMATCH');
+      if (verifiedV2Transition) {
+        assert.ok(Array.isArray(oldRel.clientIds) && new Set(oldRel.clientIds).size === oldRel.clientIds.length &&
+          oldRel.clientIds.every(id => ids.includes(id)) && ids.length <= C.COHORT_MAX_CLIENTS,
+        'V2_EXISTING_RELEASE_MEMBERS_MISMATCH');
+      } else {
+        assert.ok(Array.isArray(oldRel.clientIds) && oldRel.clientIds.length === ids.length &&
+          new Set(oldRel.clientIds).size === ids.length && ids.every(id => oldRel.clientIds.includes(id)),
+        'V2_EXISTING_RELEASE_MEMBERS_MISMATCH');
+      }
     }
     const proposed = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: generation,
       expiresAt: windows[0].expiresAt, startsAt: windows[0].startsAt, clientIds: ids };
