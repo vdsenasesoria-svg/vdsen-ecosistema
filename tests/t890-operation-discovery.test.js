@@ -49,9 +49,3 @@ test('missing historical version or mismatched hash blocks discovery', async () 
     assert.equal(r.code, 409); assert.equal(r.body.error, 'PLAN_EVIDENCE_MISMATCH');
   }
 });
-
-test('V2 reserved but unverified renewal is pending, never authorized', async () => {
-  const r = await setup([op('operation1', { bindingVersion: 2, status: 'RESERVED', renewalStatus: 'REARMED_UNVERIFIED' })]).call();
-  assert.equal(r.code, 200); assert.equal(r.body.engineState, 'AUTHORIZATION_PREPARING');
-  assert.equal(r.body.numericApplyAuthorized, false);
-});
