@@ -312,6 +312,7 @@ function windowFieldsMatch(a, b) {
 function ledgerValid(ledgerDoc, current, recordKey, targetPid) {
   if (!ledgerDoc || typeof ledgerDoc !== 'object') return false;
   if (ledgerDoc.schema !== 'vdsen-numeric-operations-ledger-v1' || ledgerDoc.status !== 'RESERVED') return false;
+  if (current && current.schema === COHORT_SCHEMA_V2 && ledgerDoc.renewalStatus !== 'RENEWED_VERIFIED') return false;
   if (ledgerDoc.operationId !== current.operationId || ledgerDoc.runtimeSha !== current.runtimeSha) return false;
   if (current.schema === PILOT_SCHEMA) {
     if (ledgerDoc.uid !== current.uid || ledgerDoc.planId !== current.planId || ledgerDoc.pid !== current.pid) return false;
@@ -335,6 +336,7 @@ function ledgerValid(ledgerDoc, current, recordKey, targetPid) {
 
 function transactionAllowed(original, current, fence, release, scope, uid, record, plan, ledgerDoc, recordKey) {
   if (!current || typeof current !== 'object') return false;
+  if (current.schema === COHORT_SCHEMA_V2 && ledgerDoc === undefined) return false;
   var isCohort = current.schema === COHORT_SCHEMA || current.schema === COHORT_SCHEMA_V2;
   var releaseOk = release && Array.isArray(release.clientIds) &&
     (isCohort
