@@ -1,7 +1,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { proposeInventory, compareInventoryProposal } = require('../scripts/pilot/window-inventory-proposal.cjs');
+const {
+  proposeInventory,
+  compareInventoryProposal,
+  evaluateIndependentWindowInventory,
+} = require('../scripts/pilot/window-inventory-proposal.cjs');
 const scope = { bindingVersion: 2, coachId: 'coach-test', cohortId: 'cohort-01', operationId: 'operation-test', fenceGeneration: 3 };
 
 test('inventory proposal is canonical and cannot authorize a cohort', () => {
@@ -36,4 +40,38 @@ test('sparse arrays are rejected for proposed and observed inventory', () => {
   assert.throws(() => compareInventoryProposal(proposal, scope, hole), /INVENTORY_IDS_INVALID/);
   const tampered = { ...proposal, windowIds: hole };
   assert.throws(() => compareInventoryProposal(tampered, scope, ['client-a']), /INVENTORY_IDS_INVALID/);
+});
+
+test('evaluateIndependentWindowInventory rejects known-members-only sources and detects orphans, omitted clients, and drift', () => {
+  assert.throws(() => evaluateIndependentWindowInventory({
+    scope,
+    independentSource: { kind: 'KNOWN_ONLY', snapshotVersion: '100:000000000', acquiredUnderTransaction: true, derivedFromKnownMembersOnly: true },
+    observedWindowIds: ['client-a'], releaseMembers: ['client-a'], coachMembers: ['client-a'],
+  }), /INDEPENDENT_SOURCE_REQUIRED/);
+
+  const src = { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: '100:000000000', acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false };
+  const exact = evaluateIndependentWindowInventory({
+    scope, independentSource: src,
+    observedWindowIds: ['client-b', 'client-a'],
+    releaseMembers: ['client-a', 'client-b'],
+    coachMembers: ['client-a', 'client-b'],
+    v2ScopeMembers: ['client-b', 'client-a'],
+  });
+  assert.equal(exact.status, 'EXACT_MATCH_UNATTESTED');
+  assert.equal(exact.coverageStatus, 'PARTIAL');
+  assert.equal(exact.exactCoverageVerified, false);
+  assert.equal(exact.armAuthorized, false);
+
+  const mismatch = evaluateIndependentWindowInventory({
+    scope, independentSource: src,
+    observedWindowIds: ['client-a', 'orphan-1'],
+    releaseMembers: ['client-a', 'omitted-1'],
+    coachMembers: ['client-a'],
+    v2ScopeMembers: ['client-a', 'omitted-1'],
+  });
+  assert.equal(mismatch.status, 'MISMATCH');
+  assert.deepEqual(mismatch.orphanWindows, ['orphan-1']);
+  assert.deepEqual(mismatch.omittedClients, ['omitted-1']);
+  assert.deepEqual(mismatch.membershipDrift, ['omitted-1']);
+  assert.equal(mismatch.armAuthorized, false);
 });
