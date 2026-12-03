@@ -530,3 +530,104 @@ test('T858.6 Renewal log init succeeds when previous mesocycle has motor-evaluat
   assert.equal(await ctxBad._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
   assert.equal(badWrites, 0);
 });
+
+test('T858.7 _archivePreservesRoot rejects any mutated or missing execution field between root and old mesocycle', async () => {
+  const baseDoc = () => ({
+    planId: OLD_PLAN,
+    currentWeek: 2,
+    exerciseUnits: { ex1: 'kg' },
+    exerciseHistory: { sentadilla: [{ load: 100, reps: 8 }] },
+    entries: {
+      log_1_0_0_s0: { done: true, carga: '100', reps: '8', rir: 2, rir_real: 2, ics: 8, ts: 1700000001000, sts: { seconds: 1700000001, nanoseconds: 100 } },
+      postsession_1_0: { eimd: 2, sleepHours: 8, rpeAverage: 7, ts: 1700000002000 },
+      cardio_1_0: { done: true, minutes: 20, kcal: 180, ts: 1700000003000 },
+      done_1_0: { ts: 1700000004000 },
+    },
+  });
+  const mutations = [
+    ['carga', r => { r.entries.log_1_0_0_s0.carga = '95'; }],
+    ['reps', r => { r.entries.log_1_0_0_s0.reps = '6'; }],
+    ['deleted_set', (r, m) => { delete m.entries.log_1_0_0_s0; }],
+    ['added_set_unarchived', r => { r.entries.log_1_0_0_s1 = { done: true, carga: '100', reps: '8' }; }],
+    ['rir_real', r => { r.entries.log_1_0_0_s0.rir_real = 4; }],
+    ['ics', r => { r.entries.log_1_0_0_s0.ics = 6; }],
+    ['sensations', r => { r.entries.postsession_1_0.eimd = 4; }],
+    ['cardio', r => { r.entries.cardio_1_0.minutes = 30; }],
+    ['execution_date', r => { r.entries.log_1_0_0_s0.ts = 1700000099999; }],
+    ['exerciseHistory', r => { r.exerciseHistory.sentadilla[0].load = 105; }],
+    ['exerciseUnits', r => { r.exerciseUnits.ex1 = 'lb'; }],
+    ['currentWeek', r => { r.currentWeek = 3; }],
+    ['root_canonical_mismatch', r => { r.progressionApplications = { k1: { state: 'APPLIED' } }; }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const r = baseDoc();
+    const m = baseDoc();
+    m.entries.log_1_0_0_s0.sts = { seconds: 1700000001, nanoseconds: 999 };
+    mutate(r, m);
+    const store = new Map([
+      ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', r],
+      ['logs/fictional-client/mesos/' + OLD_PLAN, m],
+    ]);
+    let writes = 0;
+    const ctx = {
+      Date, Object, Number, Array, Promise, console,
+      currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({
+        get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: () => { writes++; },
+      }),
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING', label + ' init');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING', label + ' recover');
+    assert.equal(writes, 0, label + ' zero writes');
+  }
+});
+
+test('T858.8 concurrent App Cliente save during Coach renewal never loses a committed session', async () => {
+  const rootBeforeMeso = {
+    planId: OLD_PLAN,
+    currentWeek: 1,
+    exerciseUnits: { ex1: 'kg' },
+    exerciseHistory: { press: [{ load: 60, reps: 10 }], removed_ex: [{ load: 30, reps: 12 }] },
+    entries: { log_1_0_0_s0: { done: true, carga: '60', reps: '10', ts: 1700000001000 }, log_1_0_0_s1: { done: true, carga: '60', reps: '10', ts: 1700000002000 } },
+  };
+  const mesoLagging = {
+    planId: OLD_PLAN,
+    currentWeek: 1,
+    exerciseUnits: { ex1: 'kg' },
+    exerciseHistory: { press: [{ load: 60, reps: 10 }], removed_ex: [{ load: 30, reps: 12 }] },
+    entries: { log_1_0_0_s0: { done: true, carga: '60', reps: '10', ts: 1700000001000 } },
+  };
+  const store = new Map([
+    ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', structuredClone(rootBeforeMeso)],
+    ['logs/fictional-client/mesos/' + OLD_PLAN, structuredClone(mesoLagging)],
+  ]);
+  let writes = 0;
+  const ctx = {
+    Date, Object, Number, Array, Promise, console,
+    currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({
+      get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+      set: (ref, val) => { writes++; store.set(ref, structuredClone(val)); },
+    }),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+
+  // While meso mirror is lagging behind concurrent client write, renewal stays PENDING and writes nothing
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0);
+
+  // Once meso mirror commits the concurrent set + motor evaluation, recovery succeeds without losing any data
+  store.set('logs/fictional-client/mesos/' + OLD_PLAN, Object.assign({}, rootBeforeMeso, {
+    progressionApplications: { rec_1: { state: 'PENDING' } },
+    progressionApplicationSummary: { total: 1, pending: 1 },
+  }));
+  assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'READY');
+  assert.equal(store.get('logs/fictional-client/mesos/' + OLD_PLAN).entries.log_1_0_0_s1.carga, '60');
+  assert.ok(store.get('logs/fictional-client/mesos/' + NEW_PLAN).exerciseHistory.removed_ex);
+});

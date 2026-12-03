@@ -244,3 +244,133 @@ test('rearmV2Transaction allows verified V2->V2 generation transition and reject
   v1f.docs['releaseControl/numericPilot_cohort_cohort-01'].windows = { client: { uid: 'client', schema: C.COHORT_SCHEMA } };
   await assert.rejects(rearmV2Transaction(fakeDb(v1f.docs), v1f.input), /V2_EXISTING_WINDOWS_REQUIRE_TRANSITION/);
 });
+
+test('dynamic onboarding enforces 100-client cap, rejects duplicate membership, serializes concurrent clients, and protects inactive', async () => {
+  const planSync = require('../api/_planActivationSync.js');
+  const { createV2Request, promoteQueuedV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const nowIso = '2026-12-03T12:00:00.000Z';
+  const futureIso = '2026-12-09T00:00:00Z';
+  const sha = 'b'.repeat(40);
+  const makeMockDb = () => {
+    const store = new Map();
+    const makeSnap = (refPath, data) => ({
+      exists: data !== undefined,
+      id: refPath.split('/').pop(),
+      ref: { path: refPath },
+      data: () => (data === undefined ? undefined : structuredClone(data)),
+      updateTime: { seconds: 100, nanoseconds: 0 },
+    });
+    const db = {
+      store,
+      doc: (p) => ({ path: p, get: async () => makeSnap(p, store.get(p)) }),
+      collection: (col) => ({
+        doc: (id) => {
+          const p = col + '/' + id;
+          return {
+            path: p,
+            get: async () => makeSnap(p, store.get(p)),
+            collection: (sub) => ({
+              doc: (subId) => {
+                const sp = p + '/' + sub + '/' + subId;
+                return { path: sp, get: async () => makeSnap(sp, store.get(sp)) };
+              },
+            }),
+          };
+        },
+      }),
+      runTransaction: async (fn) => {
+        const staged = [];
+        const tx = {
+          get: async (ref) => makeSnap(ref.path, store.get(ref.path)),
+          set: (ref, val) => staged.push(['set', ref.path, structuredClone(val)]),
+          create: (ref, val) => {
+            if (store.has(ref.path)) throw new Error('ALREADY_EXISTS');
+            staged.push(['set', ref.path, structuredClone(val)]);
+          },
+        };
+        const out = await fn(tx);
+        for (const [, p, v] of staged) store.set(p, v);
+        return out;
+      },
+    };
+    return db;
+  };
+  const seedClient = (db, uid, planId, status = 'active') => {
+    db.store.set('clients/' + uid, { coachId: 'coach-1', status, activePlanId: planId });
+    db.store.set('plans/' + planId, {
+      coachId: 'coach-1', clientId: uid, status: 'active', createdAt: nowIso, updatedAt: nowIso,
+      days: [{ dayIndex: 0, exercises: [{ exerciseName: 'Press', prescriptionExerciseId: 'pid-' + uid, sets: [{ repsTarget: 8, rirTarget: 2 }] }] }],
+    });
+    db.store.set('logs/' + uid, { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+    db.store.set('logs/' + uid + '/mesos/' + planId, { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+  };
+  const invoke = async (db, clientId, planId) => {
+    const h = planSync.makeHandler({
+      db,
+      verifyIdToken: async () => ({ uid: 'coach-1' }),
+      commercialRoster: () => ({ schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema', activeUids: ['roster-u1'], inactiveUids: ['inactive-client'] }),
+      autoRenewalEnabled: true,
+      autoRenewalMode: 'general',
+      singleCoachDynamicOnboarding: true,
+      runtimeSha: sha,
+      defaultExpiresAt: futureIso,
+      clock: () => nowIso,
+      createV2Request,
+    });
+    let code = 0, body = null;
+    await h({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId, planId } }, { status: c => ({ json: b => { code = c; body = b; } }) });
+    return { code, body };
+  };
+
+  // (a) 100-client capacity limit fails closed with COHORT_CAPACITY_EXHAUSTED
+  const dbCap = makeMockDb();
+  dbCap.store.set('coaches/coach-1', { uid: 'coach-1', autoApplyCanary: { enabled: true } });
+  for (let c = 1; c <= 10; c++) {
+    const cid = 'cohort-' + String(c).padStart(2, '0');
+    const fullWin = {};
+    for (let u = 0; u < 10; u++) fullWin[cid + '-u' + u] = { uid: cid + '-u' + u };
+    dbCap.store.set('releaseControl/numericPilot_cohort_' + cid, { cohortId: cid, enabled: true, runtimeSha: sha, expiresAt: futureIso, windows: fullWin });
+  }
+  seedClient(dbCap, 'client-101', 'plan-101');
+  const capRes = await invoke(dbCap, 'client-101', 'plan-101');
+  assert.equal(capRes.code, 200);
+  assert.equal(capRes.body.status, 'COHORT_CAPACITY_EXHAUSTED');
+  assert.equal(capRes.body.capacityLimit, 100);
+  assert.equal(capRes.body.numericApplyAuthorized, false);
+
+  // (b) Duplicate membership across two live cohorts fails closed with 409 DUPLICATE_COHORT_MEMBERSHIP
+  const dbDup = makeMockDb();
+  dbDup.store.set('coaches/coach-1', { uid: 'coach-1', autoApplyCanary: { enabled: true } });
+  dbDup.store.set('releaseControl/numericPilot_cohort_cohort-01', { cohortId: 'cohort-01', enabled: true, runtimeSha: sha, expiresAt: futureIso, windows: { 'dup-u1': { uid: 'dup-u1' } } });
+  dbDup.store.set('releaseControl/numericPilot_cohort_cohort-02', { cohortId: 'cohort-02', enabled: true, runtimeSha: sha, expiresAt: futureIso, windows: { 'dup-u1': { uid: 'dup-u1' } } });
+  seedClient(dbDup, 'dup-u1', 'plan-dup');
+  const dupRes = await invoke(dbDup, 'dup-u1', 'plan-dup');
+  assert.equal(dupRes.code, 409);
+  assert.equal(dupRes.body.errorCode, 'DUPLICATE_COHORT_MEMBERSHIP');
+  assert.equal(dupRes.body.numericApplyAuthorized, false);
+
+  // (c) Concurrent new-client onboarding serializes REQUESTED + QUEUED, inactive stays blocked, and promote checks armed membership drift
+  const dbConc = makeMockDb();
+  dbConc.store.set('coaches/coach-1', { uid: 'coach-1', autoApplyCanary: { enabled: true } });
+  seedClient(dbConc, 'conc-u1', 'plan-c1');
+  seedClient(dbConc, 'conc-u2', 'plan-c2');
+  seedClient(dbConc, 'inactive-client', 'plan-inact');
+  const rInact = await invoke(dbConc, 'inactive-client', 'plan-inact');
+  assert.equal(rInact.body.status, 'NOT_COMMERCIALLY_AUTHORIZED');
+  assert.equal(rInact.body.numericApplyAuthorized, false);
+
+  const r1 = await invoke(dbConc, 'conc-u1', 'plan-c1');
+  const r2 = await invoke(dbConc, 'conc-u2', 'plan-c2');
+  assert.equal(r1.code, 202);
+  assert.equal(r1.body.status, 'REQUESTED');
+  assert.equal(r2.code, 202);
+  assert.equal(r2.body.status, 'QUEUED');
+
+  // If cohort-01 now has an armed V2 window for conc-u1, promoting r2 (which only had conc-u2 in scope) must reject with V2_PROMOTE_MEMBERSHIP_DRIFT
+  dbConc.store.set('releaseControl/numericPilotGlobalLock', { activeOperationId: null, version: 1, leaseExpiresAt: '2026-12-03T11:00:00Z', pendingQueue: [] });
+  dbConc.store.set('releaseControl/numericPilot_cohort_cohort-01', { cohortId: 'cohort-01', bindingVersion: 2, enabled: true, windows: { 'conc-u1': { uid: 'conc-u1' } } });
+  await assert.rejects(
+    promoteQueuedV2Request(dbConc, { coachId: 'coach-1', operationId: r2.body.operationId, clock: () => Date.parse(nowIso) }),
+    /V2_PROMOTE_MEMBERSHIP_DRIFT/
+  );
+});

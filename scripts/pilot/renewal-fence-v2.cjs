@@ -247,6 +247,12 @@ async function promoteQueuedV2Request(db, input) {
       (lock.activeOperationId && lock.activeOperationId !== operationId && Date.parse(lock.leaseExpiresAt) > now)));
     assert.ok(!lockBusy, 'V2_PROMOTE_LOCK_BUSY');
 
+    const curNum = data(await tx.get(ref('releaseControl/numericPilot_cohort_' + op.cohortId)));
+    if (curNum && curNum.bindingVersion === 2 && curNum.windows && typeof curNum.windows === 'object') {
+      const armedIds = Object.keys(curNum.windows);
+      assert.ok(armedIds.every(uid => op.scope.clientIds.includes(uid)), 'V2_PROMOTE_MEMBERSHIP_DRIFT');
+    }
+
     const nextGeneration = (Number(lock && lock.version) || 0) + 1;
     const ids = op.scope.clientIds.slice();
     const windows = {};

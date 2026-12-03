@@ -119,3 +119,30 @@ V2 windows use `vdsen-numeric-cohort-v2`, not a V1 schema with optional fields.
 The pinned legacy contract fixture rejects this schema and rejects a V1/V2
 window comparison. This is an anti-downgrade check, not proof that every
 historical deployed runtime or indirect consumer has been enumerated.
+
+## Capacidad Contractual Explícita y Límite de Cohortes
+
+- El modelo operativo `SINGLE_COACH_MULTI_CLIENT` soporta dinámicamente hasta
+  `10` cohortes aisladas (`cohort-01`..`cohort-10`) de máximo `10` clientes
+  activos por cohorte (**capacidad máxima contractual: 100 clientes**).
+- Cada cohorte ocupa hasta `2` shards de entorno (`VDSEN_NUMERIC_COHORT_1..20`,
+  `5` clientes/shard, `< 3900` bytes/shard).
+- Al alcanzar las 100 posiciones ocupadas, la incorporación dinámica falla
+  cerrada con `COHORT_CAPACITY_EXHAUSTED` (`numericApplyAuthorized: false`,
+  `capacityLimit: 100`) sin mutar cohortes existentes ni ampliar infraestructura
+  automáticamente.
+- Si un cliente aparece en más de una cohorte viva, la resolución falla cerrada
+  con HTTP `409` (`DUPLICATE_COHORT_MEMBERSHIP`).
+
+## Separación de Estados: Integración vs Autoprogresión Numérica Efectiva
+
+| Estado | Significado | `numericApplyAuthorized` |
+| :--- | :--- | :--- |
+| **Plan activo** | `clients/{uid}.activePlanId` apunta al plan vigente y bitácora Semana 1 lista. | `false` |
+| **Integración pendiente** | Operación V2 en `REQUESTED`/`QUEUED` o cobertura `PARTIAL` sin promoción verificada. | `false` |
+| **Motor integrado** | Operación verificada y vigente para la prescripción exacta del plan activo. | Depende de compuertas |
+| **Evaluación disponible** | `calculateProgression` / `processProgression` evaluaron la ejecución (`progrec_*` / `PENDING`). | `false` si `NUMERIC_APPLY_ENABLED=false` |
+| **Recomendación generada** | Registro `PENDING` en `logs/{uid}/mesos/{planId}.progressionApplications`. | `false` |
+| **Autorización efectiva** | `RENEWED_VERIFIED` + atestación de runtime servido + `NUMERIC_APPLY_ENABLED=true` + fences abiertos. | `true` |
+| **Ajuste aplicado** | Overlay `APPLIED` / `CONSUMED` sobre la siguiente exposición del ejercicio. | `true` |
+| **Historial** | `plans_backup`, `logs/{uid}/mesos/{oldPlanId}` y `exerciseHistory` intactos y consultables sin mutar la sesión vigente. | N/A |

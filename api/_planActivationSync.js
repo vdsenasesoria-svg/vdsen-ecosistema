@@ -663,11 +663,18 @@ async function discoverLiveCohortDocs(db, maxCohorts = 10) {
   return liveCohortDocs;
 }
 
-function resolveCohortIdForClient(clientId, roster, liveCohortDocs, opts) {
+function findClientCohortMemberships(clientId, liveCohortDocs) {
+  const matched = [];
   for (const [cid, docData] of Object.entries(liveCohortDocs || {})) {
     const winMap = docData && docData.windows && typeof docData.windows === 'object' ? docData.windows : null;
-    if (winMap && Object.prototype.hasOwnProperty.call(winMap, clientId)) return cid;
+    if (winMap && Object.prototype.hasOwnProperty.call(winMap, clientId)) matched.push(cid);
   }
+  return matched;
+}
+
+function resolveCohortIdForClient(clientId, roster, liveCohortDocs, opts) {
+  const memberships = findClientCohortMemberships(clientId, liveCohortDocs);
+  if (memberships.length > 0) return memberships[0];
   const idx = roster && Array.isArray(roster.activeUids) ? roster.activeUids.indexOf(clientId) : -1;
   if (idx >= 0) {
     const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
@@ -879,8 +886,42 @@ function makeHandler(deps) {
 
     // 4. Discover cohort & inspect live fences
     const liveCohortDocs = await discoverLiveCohortDocs(db);
+    const existingMemberships = findClientCohortMemberships(clientId, liveCohortDocs);
+    if (existingMemberships.length > 1) {
+      return res.status(409).json({
+        schema: 'vdsen-plan-activation-sync-v1',
+        status: 'DUPLICATE_COHORT_MEMBERSHIP',
+        engineState: 'COACH_INTERVENTION_REQUIRED',
+        commercialAuthorized: true,
+        numericApplyAuthorized: false,
+        renewed: false,
+        errorCode: 'DUPLICATE_COHORT_MEMBERSHIP',
+        cohortCount: existingMemberships.length,
+        clientId,
+        planId,
+      });
+    }
     const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs, { dynamicOnboarding });
     if (!cohortId) {
+      if (dynamicOnboarding) {
+        return res.status(200).json({
+          schema: 'vdsen-plan-activation-sync-v1',
+          status: 'COHORT_CAPACITY_EXHAUSTED',
+          engineState: 'COACH_INTERVENTION_REQUIRED',
+          commercialAuthorized: true,
+          numericApplyAuthorized: false,
+          renewed: false,
+          errorCode: 'COHORT_CAPACITY_EXHAUSTED',
+          capacityLimit: 10 * MAX_COHORT_CLIENTS,
+          maxCohorts: 10,
+          maxClientsPerCohort: MAX_COHORT_CLIENTS,
+          cohortId: null,
+          clientId,
+          planId,
+          pidsHash: planCheck.pidsHash,
+          pidCount: planCheck.pidCount,
+        });
+      }
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'AUTHORIZATION_PENDING',
