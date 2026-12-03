@@ -83,6 +83,23 @@ The legacy renewal path rejects explicitly versioned operations until a reviewed
 V2 producer, runtime attestation and ledger-finalization path are connected.
 The prototype cannot authorize a production recovery.
 
+For cross-device discovery, a V2 operation must already contain
+`bindingVersion: 2` and `scope.clientIds` at request creation, before it can
+enter `REARMING`. The transaction requires that this bounded list and the
+operation windows have identical member IDs. `resolveScopedV2Discovery` is an
+unwired selector for candidates whose query has already been restricted by
+authenticated `coachUid` and `scope.clientIds array-contains uid`. It requires
+an active owned client and plan, matching per-client window and current digest;
+ambiguous, invalid, expired or truncated results fail closed. The selector
+returns `DISCOVERED_UNVERIFIED`, never authority to use the numeric window.
+
+Only the selected client's window should be projected from each candidate.
+The availability of the required compound query, indexes and existing IAM has
+not been established. No index, permission, production document or query is
+created by this proposal. The current request producer and Coach endpoint do
+not implement this V2 contract; in particular, a pre-rearm operation without
+the scope field cannot be discovered by it.
+
 Legacy windows do not contain these fields. A reviewed rollout must define
 fail-closed handling, initial binding, compatibility and rollback before any
 production data migration or activation. No migration, permission change,

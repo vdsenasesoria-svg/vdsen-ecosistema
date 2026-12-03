@@ -186,6 +186,55 @@ function validateFencedBindingV2(input) {
   return { ok: true };
 }
 
+// Scoped discovery is not authorization. The caller must first authenticate
+// the Coach and read the owned client and active plan; the candidate query is
+// bounded by `scope.clientIds array-contains uid`. A projected candidate may
+// contain only windows[uid], never windows belonging to other members.
+function resolveScopedV2Discovery(input) {
+  input = input || {};
+  var uid = input.uid, coachId = input.coachId, client = input.client, snap = input.planSnapshot, rows = input.candidates;
+  var plan = snap && snap.exists === true && snap.ref && client && snap.ref.path === 'plans/' + client.activePlanId &&
+    typeof snap.data === 'function' ? snap.data() : null;
+  if (!ID_RE.test(uid || '') || !ID_RE.test(coachId || '') || !client || client.coachId !== coachId ||
+      !ID_RE.test(client.activePlanId || '') || !plan || plan.clientId !== uid || plan.coachId !== coachId || !Array.isArray(rows))
+    return { ok: false, reason: 'DISCOVERY_SCOPE_INVALID' };
+  var eligibility = require('./_clientEligibility.js');
+  if (!eligibility.isClientStatusValid(client) || !eligibility.isPlanStatusValid(plan, client))
+    return { ok: false, reason: 'DISCOVERY_INACTIVE' };
+  if (rows.length > 100) return { ok: false, reason: 'DISCOVERY_INCOMPLETE' };
+  var matches = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i], op = row && row.data;
+    if (!op || op.coachUid !== coachId || !op.scope || !Array.isArray(op.scope.clientIds) || op.scope.clientIds.indexOf(uid) < 0) continue;
+    if (!op.windows || !Object.prototype.hasOwnProperty.call(op.windows, uid) || !op.windows[uid])
+      return { ok: false, reason: 'DISCOVERY_INCOMPATIBLE' };
+    var w = op.windows[uid];
+    if (w.planId !== client.activePlanId) continue;
+    if (!row.id || row.id !== op.operationId || !/^[A-Za-z0-9_-]{8,80}$/.test(row.id) || op.bindingVersion !== 2 ||
+        op.schema !== 'vdsen-numeric-operations-ledger-v1' || !COHORT_ID_RE.test(op.cohortId || '') ||
+        !Number.isSafeInteger(op.fenceGeneration) || op.fenceGeneration < 1 || op.scope.clientIds.length > COHORT_MAX_CLIENTS ||
+        !op.scope.clientIds.every(function(id) { return typeof id === 'string' && ID_RE.test(id); }) ||
+        new Set(op.scope.clientIds).size !== op.scope.clientIds.length || w.schema !== COHORT_SCHEMA_V2 || w.bindingVersion !== 2 ||
+        w.uid !== uid || w.coachId !== coachId || w.cohortId !== op.cohortId || w.operationId !== row.id ||
+        w.fenceGeneration !== op.fenceGeneration || !SHA256_RE.test(w.planContentHash || '') || w.planVersion !== 'training-sha256-v1:' + w.planContentHash ||
+        computeTrainingPrescriptionHash(plan) !== w.planContentHash || !livePlanPidsMatch(w, plan))
+      return { ok: false, reason: 'DISCOVERY_INCOMPATIBLE' };
+    if (!windowValid(w, input.now)) return { ok: false, reason: 'DISCOVERY_WINDOW_INVALID' };
+    var known = ['REQUESTED', 'QUEUED', 'VALIDATING', 'PREPARING_RUNTIME', 'DEPLOYING', 'VERIFYING_RUNTIME',
+      'PROMOTING', 'REARMING', 'RESERVED', 'FAILED', 'ROLLBACK_REQUIRED', 'ROLLED_BACK_VERIFIED'];
+    if (known.indexOf(op.status) < 0 || (op.status === 'RESERVED' &&
+        op.renewalStatus !== 'REARMED_UNVERIFIED' && op.renewalStatus !== 'RENEWED_VERIFIED'))
+      return { ok: false, reason: 'DISCOVERY_STATE_INVALID' };
+    matches.push({ operationId: row.id, status: op.status, renewalStatus: op.renewalStatus || null });
+  }
+  if (matches.length === 0) return { ok: false, reason: 'DISCOVERY_NOT_FOUND' };
+  if (matches.length !== 1) return { ok: false, reason: 'DISCOVERY_AMBIGUOUS' };
+  // Even RENEWED_VERIFIED in a ledger is not sufficient proof of a usable
+  // authorization; a subsequent protected read must verify all live fences.
+  return { ok: true, state: 'DISCOVERED_UNVERIFIED', operationId: matches[0].operationId,
+    operationStatus: matches[0].status || null, renewalStatus: matches[0].renewalStatus };
+}
+
 function windowValid(w, now) {
   if (!w || (w.schema !== PILOT_SCHEMA && w.schema !== COHORT_SCHEMA && w.schema !== COHORT_SCHEMA_V2) || w.mode !== 'NUMERIC_APPLY' ||
       (w.schema === COHORT_SCHEMA_V2 ? w.bindingVersion !== 2 : w.bindingVersion !== undefined) ||
@@ -367,6 +416,7 @@ module.exports = {
   snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
   validateFencedBindingV2: validateFencedBindingV2,
+  resolveScopedV2Discovery: resolveScopedV2Discovery,
   buildV2Window: buildV2Window,
   pidAuthorized: pidAuthorized,
   windowFieldsMatch: windowFieldsMatch,

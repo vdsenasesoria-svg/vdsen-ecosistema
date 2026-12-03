@@ -1,0 +1,36 @@
+'use strict';
+const C = require('../../api/_numericPilotContract.js');
+// Optimistic test double only; no claim about emulator transaction behavior.
+function fakeDb(initial, beforeCommit) {
+  const docs = structuredClone(initial), versions = Object.fromEntries(Object.keys(docs).map(k => [k, 100]));
+  return { docs, doc: path => path, async runTransaction(fn) {
+    const reads = {}, writes = [];
+    const tx = { async get(path) { const v = versions[path]; reads[path] = v;
+      const d = docs[path]; return { exists: d !== undefined, updateTime: d && { seconds: v, nanoseconds: 0 }, data: () => structuredClone(d) }; },
+      set(path, value, opts) { writes.push([path, structuredClone(value), opts]); } };
+    const result = await fn(tx);
+    if (beforeCommit) await beforeCommit({ docs, versions });
+    if (Object.keys(reads).some(path => versions[path] !== reads[path])) throw new Error('ABORTED');
+    for (const [path, value, opts] of writes) docs[path] = opts && opts.merge ? { ...docs[path], ...value } : value;
+    return result;
+  } };
+}
+function fixture() {
+  const plan = { coachId: 'coach', clientId: 'client', days: [{ exercises: [{ prescriptionExerciseId: 'pid1' }] }] };
+  const w = { schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach', cohortId: 'cohort-01',
+    planId: 'plan', planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(plan), planContentHash: C.computeTrainingPrescriptionHash(plan), pids: ['pid1'],
+    pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
+    operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
+  const log = { planId: 'plan', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  const docs = { 'clients/client': { coachId: 'coach', activePlanId: 'plan' }, 'plans/plan': plan,
+    'logs/client': log, 'logs/client/mesos/plan': log, 'coaches/coach': { autoApplyCanary: { enabled: false } },
+    'releaseControl/autonomousProgression_cohort_cohort-01': { enabled: false, cohortId: w.cohortId },
+    'releaseControl/numericPilot_cohort_cohort-01': { enabled: false, cohortId: w.cohortId },
+    'releaseControl/numericPilotGlobalLock': { activeOperationId: w.operationId, version: 1, leaseExpiresAt: '2026-01-01T18:00:00Z' },
+    'releaseControl/numericPilot/operations/operation-1': { schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING', bindingVersion: 2,
+      operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, runtimeSha: w.runtimeSha, fenceGeneration: 1,
+      scope: { clientIds: ['client'] }, windows: { client: w } } };
+  return { docs, input: { coachId: 'coach', cohortId: w.cohortId, operationId: w.operationId,
+    generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') } };
+}
+module.exports = { fixture, fakeDb };

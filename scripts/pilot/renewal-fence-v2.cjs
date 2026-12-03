@@ -33,11 +33,16 @@ async function rearmV2Transaction(db, input) {
       tx.get(relRef), tx.get(numRef), tx.get(coachRef),
     ]);
     const op = data(opSnap), lock = data(lockSnap), stop = data(stopSnap), oldRel = data(relSnap), oldNum = data(numSnap), coach = data(coachSnap);
-    assert.ok(op && op.status === 'REARMING' && op.operationId === operationId && op.coachUid === coachId &&
+    assert.ok(op && op.bindingVersion === 2 && op.status === 'REARMING' && op.operationId === operationId && op.coachUid === coachId &&
       op.cohortId === cohortId && op.fenceGeneration === generation, 'V2_OPERATION_INVALID');
     assert.ok(op.windows && typeof op.windows === 'object' && !Array.isArray(op.windows) &&
       Object.keys(op.windows).length === ids.length && ids.every(id => Object.prototype.hasOwnProperty.call(op.windows, id)),
     'V2_OPERATION_MEMBERS_MISMATCH');
+    // The producer must persist this searchable, bounded membership before
+    // rearm. It is not proof of fleet completeness or reverse membership.
+    assert.ok(op.scope && Array.isArray(op.scope.clientIds) && op.scope.clientIds.length === ids.length &&
+      new Set(op.scope.clientIds).size === ids.length && ids.every(id => op.scope.clientIds.includes(id)),
+    'V2_OPERATION_DISCOVERY_SCOPE_MISMATCH');
     assert.ok(op.appliedRecordKeys === undefined || (Array.isArray(op.appliedRecordKeys) && op.appliedRecordKeys.length === 0), 'V2_OPERATION_ALREADY_APPLIED');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now, 'V2_LOCK_INVALID');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
