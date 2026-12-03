@@ -105,7 +105,9 @@ test('V2 operation without V2 resolver fails closed and V1+V2 overlap is ambiguo
       scope: { clientIds: ['client'] }, windows: { client: { planId: 'plan', pidCount: 1 } },
     },
   };
-  const withoutResolver = await setup([v2]).call();
+  const withoutResolver = await setup([v2], 'coach', {
+    handlerDeps: { resolveScopedV2Discovery: null },
+  }).call();
   assert.equal(withoutResolver.code, 409);
   assert.equal(withoutResolver.body.error, 'V2_DISCOVERY_CONTRACT_UNAVAILABLE');
 

@@ -1724,9 +1724,11 @@ function makeStatusHandler(deps) {
     const operations = db.collection('releaseControl').doc('numericPilot').collection('operations');
     const rawNow = typeof deps.clock === 'function' ? deps.clock() : Date.now();
     const nowMs = typeof rawNow === 'number' ? rawNow : Date.parse(rawNow);
-    const resolveV2 = typeof deps.resolveScopedV2Discovery === 'function'
-      ? deps.resolveScopedV2Discovery
-      : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null);
+    const resolveV2 = deps.resolveScopedV2Discovery === null
+      ? null
+      : (typeof deps.resolveScopedV2Discovery === 'function'
+        ? deps.resolveScopedV2Discovery
+        : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null));
     let opDoc;
     if (!operationId) {
       if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return res.status(409).json({ error: 'ACTIVE_PLAN_REQUIRED' });
