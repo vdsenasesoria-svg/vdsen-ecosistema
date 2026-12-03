@@ -28,3 +28,12 @@ test('invalid identifiers, duplicates, missing generations and altered proposals
   const proposal = proposeInventory(scope, ['client-a']); proposal.windowIds.push('client-b');
   assert.throws(() => compareInventoryProposal(proposal, scope, ['client-a']), /INVENTORY_DIGEST_INVALID/);
 });
+
+test('sparse arrays are rejected for proposed and observed inventory', () => {
+  const hole = Array(1);
+  assert.throws(() => proposeInventory(scope, hole), /INVENTORY_IDS_INVALID/);
+  const proposal = proposeInventory(scope, ['client-a']);
+  assert.throws(() => compareInventoryProposal(proposal, scope, hole), /INVENTORY_IDS_INVALID/);
+  const tampered = { ...proposal, windowIds: hole };
+  assert.throws(() => compareInventoryProposal(tampered, scope, ['client-a']), /INVENTORY_IDS_INVALID/);
+});

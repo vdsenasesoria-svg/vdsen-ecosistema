@@ -6,9 +6,11 @@ const { createHash } = require('node:crypto');
 const safeId = x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(x);
 
 function normalizedIds(ids) {
-  if (!Array.isArray(ids) || !ids.every(safeId) || new Set(ids).size !== ids.length) {
-    throw new Error('INVENTORY_IDS_INVALID');
+  if (!Array.isArray(ids)) throw new Error('INVENTORY_IDS_INVALID');
+  for (let i = 0; i < ids.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(ids, i) || !safeId(ids[i])) throw new Error('INVENTORY_IDS_INVALID');
   }
+  if (new Set(ids).size !== ids.length) throw new Error('INVENTORY_IDS_INVALID');
   return ids.slice().sort();
 }
 
