@@ -182,8 +182,23 @@ function validateFencedBindingV2(input) {
       fields.some(function(k) { return op.windows[w.uid][k] !== w[k]; })) return { ok: false, reason: 'FENCE_BINDING_MISMATCH' };
   // RESERVED is an application state; it is insufficient until the separate
   // renewal/deployment verification has completed.
-  if (!input.expectedOperationStatus && op.renewalStatus !== 'RENEWED_VERIFIED') return { ok: false, reason: 'RENEWAL_NOT_VERIFIED' };
+  if (!input.expectedOperationStatus) {
+    if (op.renewalStatus !== 'RENEWED_VERIFIED') return { ok: false, reason: 'RENEWAL_NOT_VERIFIED' };
+    if (!runtimeAttestationValid(op.runtimeAttestation, w)) return { ok: false, reason: 'RUNTIME_ATTESTATION_INVALID' };
+  }
   return { ok: true };
+}
+
+function runtimeAttestationValid(att, w) {
+  if (!att || typeof att !== 'object' || Array.isArray(att) || !w) return false;
+  if (att.schema !== 'vdsen-v2-runtime-attestation-v1') return false;
+  if (typeof att.deploymentId !== 'string' || !/^dpl_[A-Za-z0-9]+$/.test(att.deploymentId)) return false;
+  if (att.productionAliasDeploymentId !== att.deploymentId || att.promoted !== true) return false;
+  if (!Number.isInteger(att.verifiedPublicPaths) || att.verifiedPublicPaths <= 0) return false;
+  if (att.runtimeSha !== w.runtimeSha || att.cohortId !== w.cohortId || att.operationId !== w.operationId) return false;
+  if (att.bindingVersion !== 2 || att.fenceGeneration !== w.fenceGeneration || att.v2ContractConsistent !== true) return false;
+  if (!SHA256_RE.test(att.v2WindowsDigest || '')) return false;
+  return true;
 }
 
 // Scoped discovery is not authorization. The caller must first authenticate
@@ -362,7 +377,10 @@ function windowFieldsMatch(a, b) {
 function ledgerValid(ledgerDoc, current, recordKey, targetPid) {
   if (!ledgerDoc || typeof ledgerDoc !== 'object') return false;
   if (ledgerDoc.schema !== 'vdsen-numeric-operations-ledger-v1' || ledgerDoc.status !== 'RESERVED') return false;
-  if (current && current.schema === COHORT_SCHEMA_V2 && ledgerDoc.renewalStatus !== 'RENEWED_VERIFIED') return false;
+  if (current && current.schema === COHORT_SCHEMA_V2) {
+    if (ledgerDoc.renewalStatus !== 'RENEWED_VERIFIED') return false;
+    if (!runtimeAttestationValid(ledgerDoc.runtimeAttestation, current)) return false;
+  }
   if (ledgerDoc.operationId !== current.operationId || ledgerDoc.runtimeSha !== current.runtimeSha) return false;
   if (current.schema === PILOT_SCHEMA) {
     if (ledgerDoc.uid !== current.uid || ledgerDoc.planId !== current.planId || ledgerDoc.pid !== current.pid) return false;

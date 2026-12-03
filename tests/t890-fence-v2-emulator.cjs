@@ -124,6 +124,37 @@ test('makeStatusHandler discovers V2 REQUESTED and REARMED operations in real Fi
     assert.equal(r2.body.renewalStatus, 'REARMED_UNVERIFIED');
     assert.equal(r2.body.discoveryState, 'DISCOVERED_UNVERIFIED');
     assert.equal(r2.body.numericApplyAuthorized, false);
+
+    const { finalizeV2RenewalTransaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
+    const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
+    const wRearmed = opSnap.data().windows['v2-emu-client'];
+    const att = {
+      schema: 'vdsen-v2-runtime-attestation-v1',
+      deploymentId: 'dpl_emu123',
+      productionAliasDeploymentId: 'dpl_emu123',
+      promoted: true,
+      verifiedPublicPaths: 46,
+      runtimeSha: wRearmed.runtimeSha,
+      cohortId: 'cohort-01',
+      operationId: 'v2-emu-op',
+      bindingVersion: 2,
+      fenceGeneration: 1,
+      v2ContractConsistent: true,
+      windowCount: 1,
+      v2WindowsDigest: computeServedCohortDigestV2([wRearmed]),
+      attestedAt: '2026-01-01T12:05:00Z',
+    };
+    const fin = await finalizeV2RenewalTransaction(db, {
+      coachId: 'v2-emu-coach', cohortId: 'cohort-01', operationId: 'v2-emu-op', generation: 1, attestation: att, clock,
+    });
+    assert.equal(fin.status, 'RENEWED_VERIFIED');
+    assert.equal((await db.doc('releaseControl/numericPilotGlobalLock').get()).data().activeOperationId, null);
+    assert.deepEqual((await db.doc('logs/v2-emu-client').get()).data(), log);
+    const r3 = await call({ clientId: 'v2-emu-client' });
+    assert.equal(r3.code, 200);
+    assert.equal(r3.body.renewalStatus, 'RENEWED_VERIFIED');
+    assert.equal(r3.body.discoveryState, 'DISCOVERED_UNVERIFIED');
+    assert.equal(r3.body.numericApplyAuthorized, false);
   } finally {
     await Promise.all(paths.map(p => db.doc(p).delete()));
     await deleteApp(app);

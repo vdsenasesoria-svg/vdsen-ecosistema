@@ -122,6 +122,29 @@ function computeServedCohortDigest(windows) {
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
+function computeServedCohortDigestV2(windows) {
+  const canonical = (Array.isArray(windows) ? windows : [])
+    .map(w => ({
+      schema: String(w.schema || ''),
+      bindingVersion: Number(w.bindingVersion || 0),
+      fenceGeneration: Number(w.fenceGeneration || 0),
+      coachIdHash: crypto.createHash('sha256').update(String(w.coachId || '')).digest('hex'),
+      uidHash: crypto.createHash('sha256').update(String(w.uid || '')).digest('hex'),
+      cohortId: String(w.cohortId || ''),
+      planId: String(w.planId || ''),
+      planVersion: String(w.planVersion || ''),
+      planContentHash: String(w.planContentHash || ''),
+      pidsHash: String(w.pidsHash || ''),
+      pidCount: Number(w.pidCount || 0),
+      operationId: String(w.operationId || ''),
+      runtimeSha: String(w.runtimeSha || ''),
+      startsAt: String(w.startsAt || ''),
+      expiresAt: String(w.expiresAt || ''),
+    }))
+    .sort((a, b) => a.uidHash.localeCompare(b.uidHash));
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
 function buildServedCohortProbePayload(env, cohortId) {
   env = env || process.env;
   const matched = [];
@@ -136,7 +159,8 @@ function buildServedCohortProbePayload(env, cohortId) {
       }
     } catch (_) { /* ignore malformed shard */ }
   }
-  return {
+  const hasV2 = matched.some(w => w && (w.bindingVersion !== undefined || w.schema === C.COHORT_SCHEMA_V2));
+  const payload = {
     schema: 'vdsen-served-cohort-probe-v1',
     cohortId,
     deploymentId: env.VERCEL_DEPLOYMENT_ID || null,
@@ -144,6 +168,20 @@ function buildServedCohortProbePayload(env, cohortId) {
     windowCount: matched.length,
     windowsDigest: computeServedCohortDigest(matched),
   };
+  if (hasV2) {
+    const gens = [...new Set(matched.map(w => w && w.fenceGeneration))];
+    const ops = [...new Set(matched.map(w => w && w.operationId))];
+    const v2Consistent = matched.length > 0 &&
+      matched.every(w => w && w.bindingVersion === 2 && w.schema === C.COHORT_SCHEMA_V2 &&
+        Number.isSafeInteger(w.fenceGeneration) && w.fenceGeneration >= 1 &&
+        typeof w.operationId === 'string' && w.operationId.length > 0) &&
+      gens.length === 1 && ops.length === 1;
+    payload.bindingVersion = 2;
+    payload.v2ContractConsistent = v2Consistent;
+    payload.fenceGeneration = v2Consistent ? gens[0] : null;
+    payload.v2WindowsDigest = v2Consistent ? computeServedCohortDigestV2(matched) : null;
+  }
+  return payload;
 }
 
 function createVercelCohortShardSyncer(env, fetcher) {
@@ -1969,5 +2007,6 @@ defaultHandler.loadCommercialRosterSafe = loadCommercialRosterSafe;
 defaultHandler.createVercelCohortShardSyncer = createVercelCohortShardSyncer;
 defaultHandler.shardKeysForCohort = shardKeysForCohort;
 defaultHandler.computeServedCohortDigest = computeServedCohortDigest;
+defaultHandler.computeServedCohortDigestV2 = computeServedCohortDigestV2;
 defaultHandler.buildServedCohortProbePayload = buildServedCohortProbePayload;
 module.exports = defaultHandler;

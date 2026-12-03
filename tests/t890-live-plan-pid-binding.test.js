@@ -117,7 +117,10 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     root: structuredClone(logs), meso: structuredClone(logs),
     release: { enabled: true, bindingVersion: 2, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
     operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', coachUid: 'coach', operationId: win.operationId,
-      fenceGeneration: 7, windows: { client: { ...win } } } };
+      fenceGeneration: 7, windows: { client: { ...win } },
+      runtimeAttestation: { schema: 'vdsen-v2-runtime-attestation-v1', deploymentId: 'dpl_prod1', productionAliasDeploymentId: 'dpl_prod1',
+        promoted: true, verifiedPublicPaths: 46, runtimeSha: win.runtimeSha, cohortId: win.cohortId, operationId: win.operationId,
+        bindingVersion: 2, fenceGeneration: 7, v2ContractConsistent: true, v2WindowsDigest: 'b'.repeat(64) } } };
   assert.deepEqual(contract.validateFencedBindingV2(input), { ok: true });
   assert.equal(contract.windowFieldsMatch(win, { ...win }), true);
   assert.equal(contract.windowFieldsMatch(win, { ...win, fenceGeneration: 8 }), false);
@@ -134,6 +137,10 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     x => { x.root.entries.s.reps = 9; },
     x => { x.operation.status = 'SUPERSEDED'; },
     x => { x.operation.renewalStatus = 'REARMED_UNVERIFIED'; },
+    x => { delete x.operation.runtimeAttestation; },
+    x => { x.operation.runtimeAttestation.promoted = false; },
+    x => { x.operation.runtimeAttestation.productionAliasDeploymentId = 'dpl_other'; },
+    x => { x.operation.runtimeAttestation.fenceGeneration = 6; },
     x => { x.fence.fenceGeneration++; },
     x => { x.release.fenceGeneration++; },
   ]) {

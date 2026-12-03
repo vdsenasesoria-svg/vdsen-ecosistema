@@ -1,37 +1,104 @@
 'use strict';
 
-// Experimental, not connected to any workflow. The caller must independently
-// attest the immutable runtime windows and the deployment provenance. This
-// helper performs only the Firestore part of the proposed V2 protocol.
+// Protected V2 renewal protocol helpers. Authoritative caller must supply
+// independent runtime attestation and deployment provenance.
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
+const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
 
-// Experimental REQUESTED producer: only an already-owned lock is accepted.
-// No dispatch, fence, plan, client or log writes occur here. QUEUED needs a
-// separately reviewed generation/lease contract and is deliberately rejected.
+function extractAuthoritativeStrengthPids(plan) {
+  if (!plan || !Array.isArray(plan.days) || plan.days.length === 0) return null;
+  const pids = new Set();
+  for (const day of plan.days) {
+    if (!day || !Array.isArray(day.exercises)) return null;
+    for (const ex of day.exercises) {
+      if (!ex || typeof ex !== 'object') return null;
+      if (exerciseTypeOf(ex) === 'cardio') continue;
+      if (typeof ex.prescriptionExerciseId !== 'string' || !ex.prescriptionExerciseId) return null;
+      pids.add(ex.prescriptionExerciseId);
+    }
+  }
+  return [...pids].sort();
+}
+
 async function createV2Request(db, input) {
-  const { coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt } = input || {};
+  const {
+    coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
+    acquireLock = false, allowQueue = false, leaseMs = 15 * 60000,
+  } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
-    Number.isSafeInteger(generation) && generation > 0 && /^[a-f0-9]{40}$/.test(runtimeSha || ''), 'V2_REQUEST_SCOPE_INVALID');
+    /^[a-f0-9]{40}$/.test(runtimeSha || ''), 'V2_REQUEST_SCOPE_INVALID');
+  if (!acquireLock && !allowQueue) {
+    assert.ok(Number.isSafeInteger(generation) && generation > 0, 'V2_REQUEST_SCOPE_INVALID');
+  } else if (generation !== undefined) {
+    assert.ok(Number.isSafeInteger(generation) && generation > 0, 'V2_REQUEST_SCOPE_INVALID');
+  }
   assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= C.COHORT_MAX_CLIENTS, 'V2_REQUEST_MEMBERS_INVALID');
   const ids = members.map(m => m && m.uid);
   assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
   const ref = path => db.doc(path);
   return db.runTransaction(async tx => {
     const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const lockRef = ref('releaseControl/numericPilotGlobalLock');
     assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
     const [lockSnap, stopSnap, existingSnap] = await Promise.all([
-      tx.get(ref('releaseControl/numericPilotGlobalLock')), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef),
+      tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef),
     ]);
     const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap);
-    assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now,
-      'V2_REQUEST_LOCK_NOT_OWNED');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+
+    const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
+    const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
+      (generation === undefined || lock.version === generation));
+    const lockTerminalHold = Boolean(lock && ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status));
+
+    let mode = 'REQUESTED';
+    let effectiveGeneration = generation;
+    let shouldWriteLock = false;
+    let lockUpdate = null;
+
+    if (lockOwnedBySelf) {
+      effectiveGeneration = lock.version;
+    } else if (allowQueue && (lockActive || lockTerminalHold) && lock.activeOperationId !== operationId) {
+      mode = 'QUEUED';
+      effectiveGeneration = Number.isSafeInteger(generation) && generation > 0
+        ? generation
+        : ((Number(lock && lock.version) || 0) + 1);
+      const queue = Array.isArray(lock.pendingQueue) ? lock.pendingQueue.slice() : [];
+      if (!queue.some(q => q && q.operationId === operationId)) {
+        queue.push({ operationId, cohortId, coachUid: coachId, bindingVersion: 2, requestedAt: new Date(now).toISOString() });
+      }
+      shouldWriteLock = true;
+      lockUpdate = { ...lock, pendingQueue: queue, updatedAt: new Date(now).toISOString() };
+    } else if (acquireLock && !lockActive && !lockTerminalHold) {
+      effectiveGeneration = (Number(lock && lock.version) || 0) + 1;
+      const nextQueue = (Array.isArray(lock && lock.pendingQueue) ? lock.pendingQueue : [])
+        .filter(q => q && q.operationId !== operationId);
+      shouldWriteLock = true;
+      lockUpdate = {
+        schema: 'vdsen-numeric-global-lock-v1',
+        activeOperationId: operationId,
+        cohortId,
+        coachUid: coachId,
+        bindingVersion: 2,
+        status: 'REQUESTED',
+        acquiredAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString(),
+        leaseExpiresAt: new Date(now + leaseMs).toISOString(),
+        pendingQueue: nextQueue,
+        version: effectiveGeneration,
+      };
+    } else {
+      assert.ok(false, 'V2_REQUEST_LOCK_NOT_OWNED');
+    }
+
     const windows = {};
     for (const member of members) {
       const clientSnap = await tx.get(ref('clients/' + member.uid)), client = data(clientSnap);
@@ -39,36 +106,139 @@ async function createV2Request(db, input) {
       const planSnap = await tx.get(ref('plans/' + client.activePlanId)), plan = data(planSnap);
       const [rootSnap, mesoSnap] = await Promise.all([tx.get(ref('logs/' + member.uid)), tx.get(ref('logs/' + member.uid + '/mesos/' + client.activePlanId))]);
       assert.ok(eligibility.isPlanStatusValid(plan, client), 'V2_REQUEST_PLAN_INVALID');
+      // Derive PIDs from the authoritative live plan; if caller supplied PIDs, require exact match.
+      const authoritativePids = extractAuthoritativeStrengthPids(plan);
+      assert.ok(authoritativePids && authoritativePids.length > 0, 'V2_REQUEST_PIDS_INVALID');
+      if (member.pids !== undefined) {
+        assert.ok(Array.isArray(member.pids) && C.computePidsHash(member.pids) === C.computePidsHash(authoritativePids) &&
+          member.pids.length === authoritativePids.length, 'V2_REQUEST_PIDS_MISMATCH');
+      }
       const window = C.buildV2Window({ planSnapshot: planSnap, coachId, uid: member.uid, planId: client.activePlanId,
-        cohortId, pids: member.pids, fenceGeneration: generation, operationId, runtimeSha, startsAt, expiresAt, now });
+        cohortId, pids: authoritativePids, fenceGeneration: effectiveGeneration, operationId, runtimeSha, startsAt, expiresAt, now });
       assert.ok(window, 'V2_REQUEST_WINDOW_INVALID');
       windows[member.uid] = { window, client, plan, planVersion: versionOf(planSnap), root: data(rootSnap), meso: data(mesoSnap) };
     }
     const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
-    const op = { schema: 'vdsen-numeric-operations-ledger-v1', bindingVersion: 2, status: 'REQUESTED',
-      operationId, coachUid: coachId, cohortId, runtimeSha, fenceGeneration: generation,
-      coverageStatus: 'PARTIAL', exactCoverageVerified: false, scope: { enabled: false, clientIds: ids }, windows: compactWindows };
-    const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: generation, expiresAt, clientIds: ids };
+    const op = {
+      schema: 'vdsen-numeric-operations-ledger-v1',
+      bindingVersion: 2,
+      status: mode,
+      operationId,
+      coachUid: coachId,
+      cohortId,
+      runtimeSha,
+      fenceGeneration: effectiveGeneration,
+      coverageStatus: 'PARTIAL',
+      exactCoverageVerified: false,
+      scope: { enabled: false, clientIds: ids },
+      windows: compactWindows,
+      ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
+    };
+    const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };
     for (const id of ids) {
       const e = windows[id];
       const result = C.validateFencedBindingV2({ now, window: e.window, fence: { ...e.window, enabled: true },
-        release: prospectiveRelease, operation: op, expectedOperationStatus: 'REQUESTED', client: e.client, plan: e.plan,
+        release: prospectiveRelease, operation: op, expectedOperationStatus: mode, client: e.client, plan: e.plan,
         planVersion: e.planVersion, root: e.root, meso: e.meso });
       assert.ok(result.ok, 'V2_REQUEST_BINDING_INVALID:' + (result.reason || 'UNKNOWN'));
     }
     const beforeWrite = clock();
-    assert.ok(Number.isFinite(beforeWrite) && Date.parse(lock.leaseExpiresAt) > beforeWrite &&
+    assert.ok(Number.isFinite(beforeWrite) &&
+      (mode === 'QUEUED' || Date.parse((lockUpdate || lock).leaseExpiresAt) > beforeWrite) &&
       ids.every(id => C.windowValid(compactWindows[id], beforeWrite)), 'V2_TIME_EXPIRED');
     if (existing) {
       const same = existing.bindingVersion === 2 && existing.operationId === operationId && existing.coachUid === coachId &&
-        existing.cohortId === cohortId && existing.runtimeSha === runtimeSha && existing.fenceGeneration === generation &&
-        existing.scope && require('node:util').isDeepStrictEqual(existing.scope.clientIds, ids) &&
-        require('node:util').isDeepStrictEqual(existing.windows, compactWindows);
+        existing.cohortId === cohortId && existing.runtimeSha === runtimeSha && existing.fenceGeneration === effectiveGeneration &&
+        existing.scope && isDeepStrictEqual(existing.scope.clientIds, ids) &&
+        isDeepStrictEqual(existing.windows, compactWindows);
       assert.ok(same, 'V2_REQUEST_IDENTITY_CONFLICT');
-      return { status: 'ALREADY_EXISTS', operationId };
+      return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
     }
+    if (shouldWriteLock && lockUpdate) tx.set(lockRef, lockUpdate);
     tx.create(opRef, op);
-    return { status: 'REQUESTED', operationId, coverageStatus: 'PARTIAL' };
+    return { status: mode, operationId, fenceGeneration: effectiveGeneration, coverageStatus: 'PARTIAL' };
+  });
+}
+
+async function promoteQueuedV2Request(db, input) {
+  const { coachId, operationId, leaseMs = 15 * 60000 } = input || {};
+  const clock = typeof input.clock === 'function' ? input.clock : Date.now;
+  assert.ok(SAFE.test(coachId || '') && SAFE.test(operationId || ''), 'V2_PROMOTE_SCOPE_INVALID');
+  const ref = path => db.doc(path);
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
+    const opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const lockRef = ref('releaseControl/numericPilotGlobalLock');
+    const [opSnap, lockSnap, stopSnap] = await Promise.all([
+      tx.get(opRef), tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')),
+    ]);
+    const op = data(opSnap), lock = data(lockSnap), stop = data(stopSnap);
+    assert.ok(op && op.bindingVersion === 2 && op.status === 'QUEUED' && op.coachUid === coachId &&
+      op.scope && Array.isArray(op.scope.clientIds) && op.scope.clientIds.length > 0, 'V2_PROMOTE_OP_INVALID');
+    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    const lockBusy = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) ||
+      (lock.activeOperationId && lock.activeOperationId !== operationId && Date.parse(lock.leaseExpiresAt) > now)));
+    assert.ok(!lockBusy, 'V2_PROMOTE_LOCK_BUSY');
+
+    const nextGeneration = (Number(lock && lock.version) || 0) + 1;
+    const ids = op.scope.clientIds.slice();
+    const windows = {};
+    for (const uid of ids) {
+      const prevWin = op.windows && op.windows[uid];
+      assert.ok(prevWin && SAFE.test(prevWin.planId || ''), 'V2_PROMOTE_WINDOW_INVALID');
+      const clientSnap = await tx.get(ref('clients/' + uid)), client = data(clientSnap);
+      assert.ok(client && client.coachId === coachId && client.activePlanId === prevWin.planId && eligibility.isClientStatusValid(client), 'V2_PROMOTE_CLIENT_DRIFT');
+      const planSnap = await tx.get(ref('plans/' + client.activePlanId)), plan = data(planSnap);
+      const [rootSnap, mesoSnap] = await Promise.all([tx.get(ref('logs/' + uid)), tx.get(ref('logs/' + uid + '/mesos/' + client.activePlanId))]);
+      assert.ok(eligibility.isPlanStatusValid(plan, client), 'V2_PROMOTE_PLAN_INVALID');
+      const pids = extractAuthoritativeStrengthPids(plan);
+      assert.ok(pids && pids.length > 0, 'V2_PROMOTE_PIDS_INVALID');
+      const rebuilt = C.buildV2Window({
+        planSnapshot: planSnap, coachId, uid, planId: client.activePlanId, cohortId: op.cohortId,
+        pids, fenceGeneration: nextGeneration, operationId, runtimeSha: op.runtimeSha,
+        startsAt: prevWin.startsAt, expiresAt: prevWin.expiresAt, now,
+      });
+      assert.ok(rebuilt && rebuilt.planContentHash === prevWin.planContentHash && rebuilt.pidsHash === prevWin.pidsHash, 'V2_PROMOTE_PRESCRIPTION_DRIFT');
+      windows[uid] = { window: rebuilt, client, plan, planVersion: versionOf(planSnap), root: data(rootSnap), meso: data(mesoSnap) };
+    }
+    const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
+    const updatedOp = {
+      ...op,
+      status: 'REQUESTED',
+      fenceGeneration: nextGeneration,
+      queuedBehindOperationId: null,
+      windows: compactWindows,
+      updatedAt: new Date(now).toISOString(),
+    };
+    const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId: op.cohortId, operationId, fenceGeneration: nextGeneration, expiresAt: windows[ids[0]].window.expiresAt, clientIds: ids };
+    for (const id of ids) {
+      const e = windows[id];
+      const res = C.validateFencedBindingV2({
+        now, window: e.window, fence: { ...e.window, enabled: true }, release: prospectiveRelease,
+        operation: updatedOp, expectedOperationStatus: 'REQUESTED', client: e.client, plan: e.plan,
+        planVersion: e.planVersion, root: e.root, meso: e.meso,
+      });
+      assert.ok(res.ok, 'V2_PROMOTE_BINDING_INVALID:' + (res.reason || 'UNKNOWN'));
+    }
+    const beforeWrite = clock();
+    assert.ok(Number.isFinite(beforeWrite) && ids.every(id => C.windowValid(compactWindows[id], beforeWrite)), 'V2_TIME_EXPIRED');
+    const nextQueue = (Array.isArray(lock && lock.pendingQueue) ? lock.pendingQueue : []).filter(q => q && q.operationId !== operationId);
+    tx.set(lockRef, {
+      schema: 'vdsen-numeric-global-lock-v1',
+      activeOperationId: operationId,
+      cohortId: op.cohortId,
+      coachUid: coachId,
+      bindingVersion: 2,
+      status: 'REQUESTED',
+      acquiredAt: new Date(now).toISOString(),
+      updatedAt: new Date(now).toISOString(),
+      leaseExpiresAt: new Date(now + leaseMs).toISOString(),
+      pendingQueue: nextQueue,
+      version: nextGeneration,
+    });
+    tx.set(opRef, updatedOp);
+    return { status: 'REQUESTED', operationId, fenceGeneration: nextGeneration };
   });
 }
 
@@ -160,4 +330,182 @@ async function rearmV2Transaction(db, input) {
     return { cohortId, generation, memberCount: ids.length };
   });
 }
-module.exports = { createV2Request, rearmV2Transaction, versionOf };
+function validateV2RuntimeAttestation(attestation, expected) {
+  assert.ok(attestation && typeof attestation === 'object' && !Array.isArray(attestation), 'V2_ATTESTATION_MISSING');
+  assert.equal(attestation.schema, 'vdsen-v2-runtime-attestation-v1', 'V2_ATTESTATION_SCHEMA_INVALID');
+  assert.match(attestation.deploymentId || '', /^dpl_[A-Za-z0-9]+$/, 'V2_ATTESTATION_DEPLOYMENT_INVALID');
+  assert.equal(attestation.productionAliasDeploymentId, attestation.deploymentId, 'V2_ATTESTATION_NOT_PROMOTED_TO_ALIAS');
+  assert.equal(attestation.promoted, true, 'V2_ATTESTATION_NOT_PROMOTED');
+  assert.ok(Number.isInteger(attestation.verifiedPublicPaths) && attestation.verifiedPublicPaths > 0, 'V2_ATTESTATION_PUBLIC_PATHS_INVALID');
+  assert.equal(attestation.runtimeSha, expected.runtimeSha, 'V2_ATTESTATION_RUNTIME_SHA_MISMATCH');
+  assert.equal(attestation.cohortId, expected.cohortId, 'V2_ATTESTATION_COHORT_MISMATCH');
+  assert.equal(attestation.operationId, expected.operationId, 'V2_ATTESTATION_OPERATION_MISMATCH');
+  assert.equal(attestation.bindingVersion, 2, 'V2_ATTESTATION_VERSION_INVALID');
+  assert.equal(attestation.fenceGeneration, expected.fenceGeneration, 'V2_ATTESTATION_GENERATION_MISMATCH');
+  assert.equal(attestation.v2ContractConsistent, true, 'V2_ATTESTATION_CONTRACT_INCONSISTENT');
+  assert.equal(attestation.windowCount, expected.windows.length, 'V2_ATTESTATION_WINDOW_COUNT_MISMATCH');
+  assert.equal(attestation.v2WindowsDigest, computeServedCohortDigestV2(expected.windows), 'V2_ATTESTATION_DIGEST_MISMATCH');
+  assert.ok(Number.isFinite(Date.parse(attestation.attestedAt || '')), 'V2_ATTESTATION_TIMESTAMP_INVALID');
+  return attestation;
+}
+
+async function finalizeV2RenewalTransaction(db, input) {
+  const { coachId, cohortId, operationId, generation, attestation } = input || {};
+  const clock = typeof input.clock === 'function' ? input.clock : Date.now;
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_FINALIZE_SCOPE_INVALID');
+  assert.ok(Number.isSafeInteger(generation) && generation > 0, 'V2_FINALIZE_GENERATION_INVALID');
+  const ref = path => db.doc(path);
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
+    const opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const lockRef = ref('releaseControl/numericPilotGlobalLock');
+    const relRef = ref('releaseControl/autonomousProgression_cohort_' + cohortId);
+    const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
+    const coachRef = ref('coaches/' + coachId);
+    const [opSnap, lockSnap, stopSnap, relSnap, numSnap, coachSnap] = await Promise.all([
+      tx.get(opRef), tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')),
+      tx.get(relRef), tx.get(numRef), tx.get(coachRef),
+    ]);
+    const op = data(opSnap), lock = data(lockSnap), stop = data(stopSnap), rel = data(relSnap), num = data(numSnap), coach = data(coachSnap);
+    assert.ok(op && op.bindingVersion === 2 && op.status === 'RESERVED' && op.renewalStatus === 'REARMED_UNVERIFIED' &&
+      op.operationId === operationId && op.coachUid === coachId && op.cohortId === cohortId && op.fenceGeneration === generation,
+    'V2_FINALIZE_OPERATION_NOT_REARMED');
+    assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now,
+      'V2_FINALIZE_LOCK_INVALID');
+    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assert.ok(rel && rel.enabled === true && num && num.enabled === true && coach, 'V2_FINALIZE_FENCES_INVALID');
+    const ids = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds : [];
+    assert.ok(ids.length >= 1 && op.windows, 'V2_FINALIZE_MEMBERS_MISSING');
+    const windows = ids.map(id => op.windows[id]);
+    validateV2RuntimeAttestation(attestation, { runtimeSha: op.runtimeSha, cohortId, operationId, fenceGeneration: generation, windows });
+    for (const w of windows) {
+      assert.ok(w && SAFE.test(w.planId || ''), 'V2_FINALIZE_WINDOW_INVALID');
+      const [c, p, root, meso] = await Promise.all([
+        tx.get(ref('clients/' + w.uid)), tx.get(ref('plans/' + w.planId)),
+        tx.get(ref('logs/' + w.uid)), tx.get(ref('logs/' + w.uid + '/mesos/' + w.planId)),
+      ]);
+      assert.ok(eligibility.isClientStatusValid(data(c)) && eligibility.isPlanStatusValid(data(p), data(c)), 'V2_FINALIZE_INACTIVE_CLIENT_OR_PLAN');
+      const res = C.validateFencedBindingV2({
+        now, window: w, fence: num.windows && num.windows[w.uid], release: rel,
+        operation: op, expectedOperationStatus: 'RESERVED', client: data(c), plan: data(p),
+        planVersion: versionOf(p), root: data(root), meso: data(meso),
+      });
+      assert.ok(res.ok, 'V2_FINALIZE_BINDING_REJECTED:' + (res.reason || 'UNKNOWN'));
+    }
+    const beforeWrite = clock();
+    assert.ok(Number.isFinite(beforeWrite) && Date.parse(lock.leaseExpiresAt) > beforeWrite &&
+      windows.every(w => C.windowValid(w, beforeWrite)), 'V2_TIME_EXPIRED');
+    const finalizedAt = new Date(beforeWrite).toISOString();
+    tx.set(opRef, {
+      ...op,
+      renewalStatus: 'RENEWED_VERIFIED',
+      deploymentId: attestation.deploymentId,
+      runtimeAttestation: { ...attestation },
+      finalizedAt,
+      updatedAt: finalizedAt,
+    });
+    tx.set(lockRef, {
+      ...lock,
+      activeOperationId: null,
+      status: 'RENEWED_VERIFIED',
+      releasedAt: finalizedAt,
+      updatedAt: finalizedAt,
+    });
+    return { status: 'RENEWED_VERIFIED', operationId, cohortId, fenceGeneration: generation, deploymentId: attestation.deploymentId };
+  });
+}
+
+async function executeV2RenewCohortOperation(opts) {
+  const {
+    db, coachId, cohortId, operationId, generation, clock = Date.now,
+    buildCandidate, probeCandidate, promoteDeployment, revertAlias, closeFences,
+  } = opts || {};
+  assert.ok(db && SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_EXEC_SCOPE_INVALID');
+  const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
+  const opSnap = await db.runTransaction(async tx => tx.get(opRef));
+  const op = data(opSnap);
+  assert.ok(op && op.bindingVersion === 2 && op.operationId === operationId && op.coachUid === coachId && op.cohortId === cohortId, 'V2_EXEC_OP_INVALID');
+  assert.equal(op.exactCoverageVerified, true, 'V2_EXACT_COVERAGE_REQUIRED');
+  assert.equal(op.coverageStatus, 'EXACT', 'V2_EXACT_COVERAGE_REQUIRED');
+  assert.ok(['REQUESTED', 'VALIDATING'].includes(op.status), 'V2_EXEC_STATE_NOT_ELIGIBLE:' + op.status);
+
+  const ids = op.scope.clientIds;
+  const windows = ids.map(id => op.windows[id]);
+  let promoted = false;
+  let fencesMutated = false;
+  let candidate = null;
+  let previousDeploymentId = null;
+
+  try {
+    candidate = await buildCandidate({ operation: op, windows });
+    assert.ok(candidate && /^dpl_[A-Za-z0-9]+$/.test(candidate.deploymentId || ''), 'V2_CANDIDATE_INVALID');
+    previousDeploymentId = candidate.previousDeploymentId || null;
+
+    const probe = await probeCandidate({ deploymentId: candidate.deploymentId, cohortId, windows });
+    assert.ok(probe && probe.deploymentId === candidate.deploymentId && probe.runtimeSha === op.runtimeSha &&
+      probe.bindingVersion === 2 && probe.v2ContractConsistent === true && probe.fenceGeneration === generation &&
+      probe.v2WindowsDigest === computeServedCohortDigestV2(windows), 'V2_PROBE_ATTESTATION_MISMATCH');
+
+    const promo = await promoteDeployment({ deploymentId: candidate.deploymentId, operationId, cohortId });
+    assert.ok(promo && promo.promoted === true && promo.productionAliasDeploymentId === candidate.deploymentId &&
+      Number.isInteger(promo.verifiedPublicPaths) && promo.verifiedPublicPaths > 0, 'V2_PROMOTION_UNVERIFIED');
+    promoted = true;
+
+    await db.runTransaction(async tx => {
+      const cur = data(await tx.get(opRef));
+      assert.ok(cur && cur.status === op.status, 'V2_EXEC_OP_CHANGED');
+      tx.set(opRef, { ...cur, status: 'REARMING', deploymentId: candidate.deploymentId, updatedAt: new Date(clock()).toISOString() });
+    });
+
+    fencesMutated = true;
+    await rearmV2Transaction(db, { coachId, cohortId, operationId, generation, windows, clock });
+
+    const attestation = {
+      schema: 'vdsen-v2-runtime-attestation-v1',
+      deploymentId: candidate.deploymentId,
+      productionAliasDeploymentId: promo.productionAliasDeploymentId,
+      promoted: true,
+      verifiedPublicPaths: promo.verifiedPublicPaths,
+      runtimeSha: op.runtimeSha,
+      cohortId,
+      operationId,
+      bindingVersion: 2,
+      fenceGeneration: generation,
+      v2ContractConsistent: true,
+      windowCount: windows.length,
+      v2WindowsDigest: probe.v2WindowsDigest,
+      attestedAt: new Date(clock()).toISOString(),
+    };
+    return await finalizeV2RenewalTransaction(db, { coachId, cohortId, operationId, generation, attestation, clock });
+  } catch (err) {
+    if (!promoted && !fencesMutated) {
+      await db.runTransaction(async tx => {
+        const cur = data(await tx.get(opRef));
+        if (cur) tx.set(opRef, { ...cur, status: 'FAILED', errorCode: String(err.message || 'V2_EXEC_FAILED').slice(0, 64), updatedAt: new Date(clock()).toISOString() });
+      }).catch(() => {});
+      throw err;
+    }
+    let rolledBack = false;
+    try {
+      if (promoted && typeof revertAlias === 'function' && previousDeploymentId) await revertAlias({ previousDeploymentId, candidateDeploymentId: candidate.deploymentId });
+      if (fencesMutated && typeof closeFences === 'function') await closeFences({ cohortId, operationId });
+      rolledBack = true;
+    } catch (_) { rolledBack = false; }
+    await db.runTransaction(async tx => {
+      const cur = data(await tx.get(opRef));
+      if (cur) tx.set(opRef, { ...cur, status: rolledBack ? 'ROLLED_BACK_VERIFIED' : 'ROLLBACK_REQUIRED', errorCode: String(err.message || 'V2_ROLLBACK').slice(0, 64), updatedAt: new Date(clock()).toISOString() });
+    }).catch(() => {});
+    throw err;
+  }
+}
+
+module.exports = {
+  createV2Request,
+  promoteQueuedV2Request,
+  rearmV2Transaction,
+  validateV2RuntimeAttestation,
+  finalizeV2RenewalTransaction,
+  executeV2RenewCohortOperation,
+  versionOf,
+};
