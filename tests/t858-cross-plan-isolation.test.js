@@ -28,6 +28,13 @@ const NEW_D1_PIDS = [
 ];
 
 function extractFn(src, name) {
+  if (name === '_initNewPlanWeekOne' || name === '_recoverAmbiguousLogInitialization') {
+    return extractFn(src, '_matchingInitializedLogs') + '\n' + extractFunctionBody(src, name);
+  }
+  return extractFunctionBody(src, name);
+}
+
+function extractFunctionBody(src, name) {
   let idx = src.indexOf('async function ' + name + '(');
   if (idx < 0) idx = src.indexOf('function ' + name + '(');
   assert.ok(idx >= 0, 'Missing function: ' + name);
@@ -117,18 +124,19 @@ test('T858.3 App Cliente & App Coach wire cross-plan isolation into loadPlan, Da
   assert.ok(COACH_HTML.includes('window._selectCoachLogForActivePlan(logsSnap.data(), _monitorActivePlanId, null)'));
   assert.ok(COACH_HTML.includes('window._selectCoachLogForActivePlan(_rawLogsData, activePlanId, activeMesoData)'));
   // Plan activation invokes _initNewPlanWeekOne
-  assert.ok(COACH_HTML.includes("if (outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function') await _initNewPlanWeekOne(o.clientId, planId, prevId);"));
-  assert.ok(COACH_HTML.includes('await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId);'));
+  assert.match(COACH_HTML, /if \(outcome === 'COMMITTED' && typeof _initNewPlanWeekOne === 'function'\)\s*\{\s*logInitialization = await _initNewPlanWeekOne\(o\.clientId, planId, prevId\);/);
+  assert.ok(COACH_HTML.includes('await _initNewPlanWeekOne(clientId, planId, _prevActivePlanId)'));
 });
 
 test('T858.4 _initNewPlanWeekOne initializes Week 1 on new plan while preserving previous meso & exerciseHistory, and never overwrites existing sets', async () => {
   const store = new Map();
+  store.set('clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN });
   const oldRoot = makeOldPlanRootLog();
   store.set('logs/ayrton', structuredClone(oldRoot));
   store.set('logs/ayrton/mesos/' + OLD_PLAN, structuredClone(oldRoot));
 
   const ctx = {
-    Date, Object, Promise, console,
+    Date, Object, Promise, console, currentCoach: { uid: 'coach-1' },
     doc: (_db, ...segs) => segs.join('/'),
     db: {},
     runTransaction: async (_db, fn) => {
@@ -164,6 +172,242 @@ test('T858.4 _initNewPlanWeekOne initializes Week 1 on new plan while preserving
   store.set('logs/ayrton/mesos/' + NEW_PLAN, structuredClone(newMeso));
   await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN);
   assert.equal(store.get('logs/ayrton/mesos/' + NEW_PLAN).entries.log_1_0_0_s0.carga, 4.5, 'existing real workout sets never overwritten');
+});
+
+test('T858: delayed initialization never overwrites a newer active plan or a different coach', async () => {
+  for (const client of [{ coachId: 'coach-1', activePlanId: 'newer-plan' }, { coachId: 'other-coach', activePlanId: NEW_PLAN }, null]) {
+    const store = new Map([['logs/ayrton', { planId: 'newer-plan', entries: { log_1: { reps: 8 } } }]]);
+    if (client) store.set('clients/ayrton', client);
+    const before = structuredClone([...store]);
+    let writeCount = 0;
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: () => { writeCount++; } }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN);
+    assert.equal(writeCount, 0, 'stale initialization must not write');
+    assert.deepEqual([...store], before);
+  }
+});
+
+test('log initializer reports PENDING when the transaction fails', async () => {
+  const ctx = { Date, Object, Promise, console: { warn() {} }, currentCoach: { uid: 'coach-1' }, db: {},
+    doc: (_db, ...p) => p.join('/'), runTransaction: async () => { throw new Error('permission-denied'); } };
+  vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+});
+
+test('previous-plan root evidence remains untouched even if its archive is absent', async () => {
+  const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', { planId: OLD_PLAN, entries: { log_1: { reps: 8 } } }]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('non-set historical entries are preserved when their archive is absent', async () => {
+  for (const key of ['ci_sem_1', 'postsession_1', 'exnote_1', 'progrec_1']) {
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', { planId: OLD_PLAN, entries: { [key]: { value: 1 } } }]]);
+    let writes = 0;
+    const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
+test('previous-plan units are preserved when no full archive exists', async () => {
+  const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', { planId: OLD_PLAN, entries: {}, exerciseUnits: { fictional: 'kg' } }]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('existing new-plan mesocycle history is never overwritten when root is absent', async () => {
+  const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client/mesos/' + NEW_PLAN, { planId: NEW_PLAN, entries: {}, exerciseHistory: { x: { load: 30 } }, exerciseUnits: { x: 'kg' } }]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('existing new-plan root is preserved when its mesocycle is absent', async () => {
+  const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', { planId: NEW_PLAN, entries: {}, exerciseUnits: { x: 'kg' } }]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('previous-plan root evidence is not replaced for mismatched or non-finite archived entries', async () => {
+  for (const kind of ['different', 'non-finite', 'negative-zero', 'unsafe-integer']) {
+    const entries = { log_1: { reps: kind === 'non-finite' ? NaN : kind === 'negative-zero' ? -0 : kind === 'unsafe-integer' ? 9007199254740992 : 8 } };
+    const archive = { log_1: { reps: kind === 'non-finite' ? null : kind === 'negative-zero' ? 0 : kind === 'unsafe-integer' ? 9007199254740992 : 9 } };
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', { planId: OLD_PLAN, entries }],
+      ['logs/fictional-client/mesos/' + OLD_PLAN, { planId: OLD_PLAN, entries: archive }]]);
+    let writes = 0;
+    const ctx = { Date, Object, Number, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
+test('log initializer keeps an incomplete root and mesocycle binding pending without writes', async () => {
+  const store = new Map([
+    ['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/fictional-client', { planId: OLD_PLAN, entries: {} }],
+    ['logs/fictional-client/mesos/' + NEW_PLAN, { planId: NEW_PLAN, entries: { log_1: { reps: 8 } } }],
+  ]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+  assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('log initializer does not call divergent root and mesocycle records ready', async () => {
+  for (const reverse of [false, true]) {
+    const withRecord = { planId: NEW_PLAN, entries: { log_1: { reps: 8 } } };
+    const empty = { planId: NEW_PLAN, entries: {} };
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', reverse ? empty : withRecord], ['logs/fictional-client/mesos/' + NEW_PLAN, reverse ? withRecord : empty]]);
+    let writes = 0;
+    const ctx = { Date, Object, JSON, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
+test('ambiguous or malformed mirrors never become READY by JSON coercion or missing metadata', async () => {
+  const blank = () => ({ planId: NEW_PLAN, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+  for (const mutate of [
+    (r, m) => { r.entries = null; delete m.entries; },
+    (r, m) => { r.entries = { log_1: { reps: NaN } }; m.entries = { log_1: { reps: null } }; },
+    (r, m) => { r.currentWeek = 4; },
+  ]) {
+    const root = blank(), meso = blank(); mutate(root, meso);
+    const store = new Map([['clients/fictional-client', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/fictional-client', root], ['logs/fictional-client/mesos/' + NEW_PLAN, meso]]);
+    let writes = 0;
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_initNewPlanWeekOne') + '\n' + extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._initNewPlanWeekOne('fictional-client', NEW_PLAN, OLD_PLAN), 'PENDING');
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('fictional-client', NEW_PLAN), 'PENDING');
+    assert.equal(writes, 0);
+  }
+});
+
+test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {
+  for (const existing of [false, true]) {
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }]]);
+    if (existing) store.set('logs/ayrton', { planId: OLD_PLAN, entries: { log_1: { reps: 8 } } });
+    const before = structuredClone([...store]);
+    const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: (ref, value) => store.set(ref, structuredClone(value)) }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), existing ? 'PENDING' : 'READY');
+    if (existing) assert.deepEqual([...store], before);
+    else {
+      assert.equal(store.get('logs/ayrton').planId, NEW_PLAN);
+      assert.equal(store.get('logs/ayrton/mesos/' + NEW_PLAN).planId, NEW_PLAN);
+      const initialized = structuredClone([...store]);
+      assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'READY');
+      assert.deepEqual([...store], initialized);
+    }
+  }
+});
+
+test('ambiguous recovery refuses stale, foreign, denied or partially initialized evidence', async () => {
+  for (const scenario of ['stale', 'foreign', 'denied', 'root-only', 'meso-only']) {
+    const store = new Map([['clients/ayrton', { coachId: scenario === 'foreign' ? 'other' : 'coach-1',
+      activePlanId: scenario === 'stale' ? 'newer-plan' : NEW_PLAN }]]);
+    if (scenario === 'root-only') store.set('logs/ayrton', { planId: NEW_PLAN, entries: {} });
+    if (scenario === 'meso-only') store.set('logs/ayrton/mesos/' + NEW_PLAN, { planId: NEW_PLAN, entries: {} });
+    const before = structuredClone([...store]); let writes = 0;
+    const ctx = { Date, Object, Promise, console: { warn() {} }, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => scenario === 'denied' ? Promise.reject(new Error('permission-denied')) : fn({
+        get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+        set: () => { writes++; } }) };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'PENDING', scenario);
+    assert.equal(writes, 0, scenario);
+    assert.deepEqual([...store], before, scenario);
+  }
+});
+
+test('ambiguous recovery recognizes matching populated later-week logs without writes', async () => {
+  for (const incompatible of [false, true]) {
+    const log = { planId: NEW_PLAN, currentWeek: 3, entries: { set: { reps: 8, note: 'synthetic' } },
+      exerciseHistory: { exercise: [{ load: 20 }] }, exerciseUnits: { exercise: 'kg' } };
+    const mirror = structuredClone(log);
+    if (incompatible) mirror.entries.set.reps = 9;
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+      ['logs/ayrton', log], ['logs/ayrton/mesos/' + NEW_PLAN, mirror]]);
+    const before = structuredClone([...store]); let writes = 0;
+    const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+      runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+    vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization') + '\n' + extractFn(COACH_HTML, '_initNewPlanWeekOne'), ctx);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), incompatible ? 'PENDING' : 'READY');
+    assert.equal(await ctx._initNewPlanWeekOne('ayrton', NEW_PLAN, OLD_PLAN), incompatible ? 'PENDING' : 'READY');
+    assert.equal(writes, 0); assert.deepEqual([...store], before);
+  }
+});
+
+test('matching initialized log mirrors tolerate unrelated root-only metadata without writes', async () => {
+  const root = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {},
+    seguimientoSummary: { pendingReviewCount: 1 }, updatedAt: 1 };
+  const meso = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {}, updatedAt: 2 };
+  const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/ayrton', root], ['logs/ayrton/mesos/' + NEW_PLAN, meso]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+  assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'READY');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('matching initialized log mirrors reject sparse arrays', () => {
+  const sparse = new Array(1);
+  const log = { planId: NEW_PLAN, currentWeek: 1, entries: { set: sparse }, exerciseHistory: {}, exerciseUnits: {} };
+  const ctx = { Object, Array, Number }; vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs'), ctx);
+  assert.equal(ctx._matchingInitializedLogs(log, structuredClone(log), NEW_PLAN), false);
+});
+
+test('matching initialized log mirrors reject unsafe integers', () => {
+  const log = { planId: NEW_PLAN, currentWeek: 1, entries: { set: { value: Number.MAX_SAFE_INTEGER + 1 } }, exerciseHistory: {}, exerciseUnits: {} };
+  const ctx = { Object, Array, Number }; vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs'), ctx);
+  assert.equal(ctx._matchingInitializedLogs(log, structuredClone(log), NEW_PLAN), false);
 });
 
 test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 real sets Week 1 Day 1 (NEEDS_EVIDENCE, returning athlete)', () => {

@@ -395,6 +395,31 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
   assert.equal(rPlanDrift.rep.errorCode, 'PLAN_CHANGED_DURING_DEPLOYMENT');
   assert.equal(rPlanDrift.getAlias(), 'dpl_prev_live');
 
+  // Change the plan after the pre-promotion read but before the re-arm.
+  const rPostPromoteDrift = await runScenario((store, _get, setAlias) => ({
+    promoteDeployment: async ({ deploymentId }) => {
+      setAlias(deploymentId);
+      store.get('clients/client-c1').activePlanId = 'plan-c1-after-promote';
+      return { promoted: true, deploymentId, verifiedPublicPaths: 46 };
+    },
+  }));
+  assert.equal(rPostPromoteDrift.rep.status, 'ROLLED_BACK_VERIFIED');
+  assert.equal(rPostPromoteDrift.getAlias(), 'dpl_prev_live');
+
+  for (const change of ['missing', 'unbound', 'foreign']) {
+    const rInvalid = await runScenario((store) => ({
+      buildDeployment: async () => {
+        if (change === 'missing') store.delete('clients/client-c1');
+        if (change === 'unbound') delete store.get('clients/client-c1').activePlanId;
+        if (change === 'foreign') store.get('clients/client-c1').coachId = 'other-coach';
+        return { deploymentId: 'dpl_cand_invalid', url: 'cand.vercel.app', readyState: 'READY' };
+      },
+    }));
+    assert.equal(rInvalid.rep.status, 'FAILED', change);
+    assert.equal(rInvalid.rep.errorCode, 'PLAN_CHANGED_DURING_DEPLOYMENT', change);
+    assert.equal(rInvalid.getAlias(), 'dpl_prev_live', change);
+  }
+
   // C. Alias moved concurrently before promote -> FAILED (optimistic concurrency)
   const rAliasMoved = await runScenario((_store, _get, setAlias) => ({
     buildDeployment: async () => {
@@ -670,6 +695,12 @@ test('T883-B.4 & B.5 & B.6: Authenticated status polling endpoint enforces Coach
   assert.equal(rOwner.body.engineState, 'MOTOR_INTEGRATED_AUTHORIZED');
   assert.equal(rOwner.body.numericApplyAuthorized, true);
   assert.equal(rOwner.body.deploymentId, 'dpl_verified_99');
+
+  docs['clients/client-c1'].activePlanId = 'plan-c1-replaced';
+  const rSuperseded = makeRes();
+  await statusHandler({ method: 'GET', headers: { authorization: 'Bearer tok-coach-1' }, query: { operationId: 'T883-OP-POLL', clientId: 'client-c1' } }, rSuperseded);
+  assert.equal(rSuperseded.body.status, 'SUPERSEDED');
+  assert.equal(rSuperseded.body.numericApplyAuthorized, false);
 
   // Coach HTML static checks for B4/B5/B6
   const coachHtml = fs.readFileSync('vdsen-coach.html', 'utf8');
