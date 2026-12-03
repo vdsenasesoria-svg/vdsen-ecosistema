@@ -100,6 +100,16 @@ created by this proposal. The current request producer and Coach endpoint do
 not implement this V2 contract; in particular, a pre-rearm operation without
 the scope field cannot be discovered by it.
 
+`createV2Request` is an unwired REQUESTED producer prototype. Under an existing
+lock owned by that operation, it reads owned clients, active plans and both log
+mirrors in a transaction, derives V2 windows and creates only the operation
+document with scope and `coverageStatus: PARTIAL`. A collision or changed read
+aborts; the helper does not dispatch or write clients, plans, logs or fences.
+It takes an existing operation ID and does not define how it is generated or
+recovered. It deliberately rejects an operation that does not own the lock;
+the generation and lease semantics of QUEUED requests remain undesigned. A
+PARTIAL request is not evidence for rearm or authorization.
+
 Legacy windows do not contain these fields. A reviewed rollout must define
 fail-closed handling, initial binding, compatibility and rollback before any
 production data migration or activation. No migration, permission change,

@@ -10,6 +10,68 @@ const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
 
+// Experimental REQUESTED producer: only an already-owned lock is accepted.
+// No dispatch, fence, plan, client or log writes occur here. QUEUED needs a
+// separately reviewed generation/lease contract and is deliberately rejected.
+async function createV2Request(db, input) {
+  const { coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt } = input || {};
+  const clock = typeof input.clock === 'function' ? input.clock : Date.now;
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
+    Number.isSafeInteger(generation) && generation > 0 && /^[a-f0-9]{40}$/.test(runtimeSha || ''), 'V2_REQUEST_SCOPE_INVALID');
+  assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= C.COHORT_MAX_CLIENTS, 'V2_REQUEST_MEMBERS_INVALID');
+  const ids = members.map(m => m && m.uid);
+  assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
+  const ref = path => db.doc(path);
+  return db.runTransaction(async tx => {
+    const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
+    const [lockSnap, stopSnap, existingSnap] = await Promise.all([
+      tx.get(ref('releaseControl/numericPilotGlobalLock')), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef),
+    ]);
+    const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap);
+    assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now,
+      'V2_REQUEST_LOCK_NOT_OWNED');
+    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    const windows = {};
+    for (const member of members) {
+      const clientSnap = await tx.get(ref('clients/' + member.uid)), client = data(clientSnap);
+      assert.ok(client && client.coachId === coachId && SAFE.test(client.activePlanId || '') && eligibility.isClientStatusValid(client), 'V2_REQUEST_CLIENT_INVALID');
+      const planSnap = await tx.get(ref('plans/' + client.activePlanId)), plan = data(planSnap);
+      const [rootSnap, mesoSnap] = await Promise.all([tx.get(ref('logs/' + member.uid)), tx.get(ref('logs/' + member.uid + '/mesos/' + client.activePlanId))]);
+      assert.ok(eligibility.isPlanStatusValid(plan, client), 'V2_REQUEST_PLAN_INVALID');
+      const window = C.buildV2Window({ planSnapshot: planSnap, coachId, uid: member.uid, planId: client.activePlanId,
+        cohortId, pids: member.pids, fenceGeneration: generation, operationId, runtimeSha, startsAt, expiresAt, now });
+      assert.ok(window, 'V2_REQUEST_WINDOW_INVALID');
+      windows[member.uid] = { window, client, plan, planVersion: versionOf(planSnap), root: data(rootSnap), meso: data(mesoSnap) };
+    }
+    const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
+    const op = { schema: 'vdsen-numeric-operations-ledger-v1', bindingVersion: 2, status: 'REQUESTED',
+      operationId, coachUid: coachId, cohortId, runtimeSha, fenceGeneration: generation,
+      coverageStatus: 'PARTIAL', exactCoverageVerified: false, scope: { enabled: false, clientIds: ids }, windows: compactWindows };
+    const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: generation, expiresAt, clientIds: ids };
+    for (const id of ids) {
+      const e = windows[id];
+      const result = C.validateFencedBindingV2({ now, window: e.window, fence: { ...e.window, enabled: true },
+        release: prospectiveRelease, operation: op, expectedOperationStatus: 'REQUESTED', client: e.client, plan: e.plan,
+        planVersion: e.planVersion, root: e.root, meso: e.meso });
+      assert.ok(result.ok, 'V2_REQUEST_BINDING_INVALID:' + (result.reason || 'UNKNOWN'));
+    }
+    const beforeWrite = clock();
+    assert.ok(Number.isFinite(beforeWrite) && Date.parse(lock.leaseExpiresAt) > beforeWrite &&
+      ids.every(id => C.windowValid(compactWindows[id], beforeWrite)), 'V2_TIME_EXPIRED');
+    if (existing) {
+      const same = existing.bindingVersion === 2 && existing.operationId === operationId && existing.coachUid === coachId &&
+        existing.cohortId === cohortId && existing.runtimeSha === runtimeSha && existing.fenceGeneration === generation &&
+        existing.scope && require('node:util').isDeepStrictEqual(existing.scope.clientIds, ids) &&
+        require('node:util').isDeepStrictEqual(existing.windows, compactWindows);
+      assert.ok(same, 'V2_REQUEST_IDENTITY_CONFLICT');
+      return { status: 'ALREADY_EXISTS', operationId };
+    }
+    tx.create(opRef, op);
+    return { status: 'REQUESTED', operationId, coverageStatus: 'PARTIAL' };
+  });
+}
+
 async function rearmV2Transaction(db, input) {
   const { coachId, cohortId, operationId, generation, windows } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
@@ -98,4 +160,4 @@ async function rearmV2Transaction(db, input) {
     return { cohortId, generation, memberCount: ids.length };
   });
 }
-module.exports = { rearmV2Transaction, versionOf };
+module.exports = { createV2Request, rearmV2Transaction, versionOf };

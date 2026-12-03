@@ -6,12 +6,14 @@ function fakeDb(initial, beforeCommit) {
   return { docs, doc: path => path, async runTransaction(fn) {
     const reads = {}, writes = [];
     const tx = { async get(path) { const v = versions[path]; reads[path] = v;
-      const d = docs[path]; return { exists: d !== undefined, updateTime: d && { seconds: v, nanoseconds: 0 }, data: () => structuredClone(d) }; },
-      set(path, value, opts) { writes.push([path, structuredClone(value), opts]); } };
+      const d = docs[path]; return { exists: d !== undefined, ref: { path }, updateTime: d && { seconds: v, nanoseconds: 0 }, data: () => structuredClone(d) }; },
+      set(path, value, opts) { writes.push([path, structuredClone(value), opts]); },
+      create(path, value) { writes.push([path, structuredClone(value), { create: true }]); } };
     const result = await fn(tx);
     if (beforeCommit) await beforeCommit({ docs, versions });
     if (Object.keys(reads).some(path => versions[path] !== reads[path])) throw new Error('ABORTED');
-    for (const [path, value, opts] of writes) docs[path] = opts && opts.merge ? { ...docs[path], ...value } : value;
+    for (const [path, , opts] of writes) if (opts && opts.create && docs[path] !== undefined) throw new Error('ALREADY_EXISTS');
+    for (const [path, value, opts] of writes) { docs[path] = opts && opts.merge ? { ...docs[path], ...value } : value; versions[path] = (versions[path] || 100) + 1; }
     return result;
   } };
 }
