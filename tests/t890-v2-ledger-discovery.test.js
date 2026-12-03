@@ -41,6 +41,11 @@ test('shared V2 rearm ledger is discoverable for its owner without claiming auth
   assert.equal(C.resolveScopedV2Discovery({ ...base, planSnapshot: { ...base.planSnapshot, data: () => changedPlan } }).reason, 'DISCOVERY_INCOMPATIBLE');
   const forged = structuredClone(op); forged.windows.client.coachId = 'other';
   assert.equal(C.resolveScopedV2Discovery({ ...base, candidates: [{ id: 'operation-1', data: forged }] }).reason, 'DISCOVERY_INCOMPATIBLE');
+  const singleOnly = structuredClone(op), win = singleOnly.windows.client;
+  delete win.pids; delete win.pidsHash; delete win.pidCount; win.pid = 'pid1';
+  assert.equal(C.resolveScopedV2Discovery({ ...base, candidates: [{ id: 'operation-1', data: singleOnly }] }).reason, 'DISCOVERY_INCOMPATIBLE');
+  const altered = structuredClone(op); altered.windows.client.pids = ['other'];
+  assert.equal(C.resolveScopedV2Discovery({ ...base, candidates: [{ id: 'operation-1', data: altered }] }).reason, 'DISCOVERY_INCOMPATIBLE');
 });
 
 test('V2 rearm cannot publish a mismatched discovery scope', async () => {

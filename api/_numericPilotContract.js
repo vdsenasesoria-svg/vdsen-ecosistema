@@ -216,6 +216,7 @@ function resolveScopedV2Discovery(input) {
         !op.scope.clientIds.every(function(id) { return typeof id === 'string' && ID_RE.test(id); }) ||
         new Set(op.scope.clientIds).size !== op.scope.clientIds.length || w.schema !== COHORT_SCHEMA_V2 || w.bindingVersion !== 2 ||
         w.uid !== uid || w.coachId !== coachId || w.cohortId !== op.cohortId || w.operationId !== row.id ||
+        !hasMultiPidBinding(w) || !Array.isArray(w.pids) || w.pids.length !== w.pidCount || computePidsHash(w.pids) !== w.pidsHash ||
         w.fenceGeneration !== op.fenceGeneration || !SHA256_RE.test(w.planContentHash || '') || w.planVersion !== 'training-sha256-v1:' + w.planContentHash ||
         computeTrainingPrescriptionHash(plan) !== w.planContentHash || !livePlanPidsMatch(w, plan))
       return { ok: false, reason: 'DISCOVERY_INCOMPATIBLE' };
