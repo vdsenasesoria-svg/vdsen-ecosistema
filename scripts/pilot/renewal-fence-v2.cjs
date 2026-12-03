@@ -9,7 +9,7 @@ const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
-const { proposeInventory, validateCustodyReceipt } = require('./window-inventory-proposal.cjs');
+const { proposeInventory, evaluateIndependentWindowInventory, validateCustodyReceipt } = require('./window-inventory-proposal.cjs');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const data = s => s && s.exists === true ? s.data() : null;
@@ -33,17 +33,48 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
   assert.ok(src && src.acquiredUnderTransaction === true && src.derivedFromKnownMembersOnly === false &&
     typeof src.snapshotVersion === 'string' && src.snapshotVersion.length > 0, 'V2_COVERAGE_INDEPENDENT_SOURCE_REQUIRED');
 
+  const mapIds = Object.keys((numDoc && numDoc.windows && typeof numDoc.windows === 'object') ? numDoc.windows : {}).sort();
+  const relIds = (relDoc && Array.isArray(relDoc.clientIds)) ? relDoc.clientIds.slice().sort() : [];
+  const cc = coachDoc && coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[op.cohortId];
+  const coachIds = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice().sort() : [];
+  const opIds = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds.slice().sort() : [];
+
+  const isAtomicV1ToV2 = Boolean(
+    op.transitionFromV1 === true &&
+    coverageEvidence.transitionMode === 'V1_TO_V2_ATOMIC' &&
+    numDoc && (!numDoc.bindingVersion || numDoc.bindingVersion !== 2) && !numDoc.windowInventory
+  );
+
+  if (isAtomicV1ToV2) {
+    assert.ok(
+      mapIds.length > 0 && isDeepStrictEqual(mapIds, relIds) &&
+      isDeepStrictEqual(mapIds, coachIds) && isDeepStrictEqual(mapIds, opIds),
+      'V2_COVERAGE_MEMBERSHIP_MISMATCH'
+    );
+    const expectedDigest = computeWindowInventoryDigest({
+      coachId: op.coachUid,
+      cohortId: op.cohortId,
+      operationId: op.operationId,
+      fenceGeneration: op.fenceGeneration,
+    }, mapIds);
+    assert.equal(op.coverageWindowsDigest, expectedDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+    assert.equal(op.coverageVerifiedFromVersion, src.snapshotVersion, 'V2_COVERAGE_VERSION_MISMATCH');
+    validateCustodyReceipt(coverageEvidence.custodyReceipt, {
+      coachId: op.coachUid,
+      cohortId: op.cohortId,
+      operationId: op.operationId,
+      expectedDocVersion: src.snapshotVersion,
+      windowsDigest: expectedDigest,
+    });
+    return;
+  }
+
   assert.ok(numDoc && numDoc.windowInventory && numDoc.windowInventory.schema === 'vdsen-window-inventory-v1' &&
     numDoc.windowInventory.bindingVersion === 2 && numDoc.windowInventory.coachId === op.coachUid &&
     numDoc.windowInventory.cohortId === op.cohortId && Array.isArray(numDoc.windowInventory.windowIds),
   'V2_WINDOW_INVENTORY_MISSING');
 
   const invIds = numDoc.windowInventory.windowIds.slice().sort();
-  const mapIds = Object.keys((numDoc.windows && typeof numDoc.windows === 'object') ? numDoc.windows : {}).sort();
-  const relIds = (relDoc && Array.isArray(relDoc.clientIds)) ? relDoc.clientIds.slice().sort() : [];
-  const cc = coachDoc && coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[op.cohortId];
-  const coachIds = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice().sort() : [];
-  const opIds = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds.slice().sort() : [];
 
   assert.ok(isDeepStrictEqual(invIds, mapIds) && isDeepStrictEqual(invIds, relIds) &&
     isDeepStrictEqual(invIds, coachIds) && isDeepStrictEqual(invIds, opIds),
@@ -55,12 +86,18 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
     fenceGeneration: numDoc.windowInventory.fenceGeneration,
   }, invIds);
   assert.equal(numDoc.windowInventory.digest, expectedDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+  const opDigest = computeWindowInventoryDigest({
+    coachId: op.coachUid,
+    cohortId: op.cohortId,
+    operationId: op.operationId,
+    fenceGeneration: Number.isSafeInteger(op.fenceGeneration) ? op.fenceGeneration : numDoc.windowInventory.fenceGeneration,
+  }, invIds);
   validateCustodyReceipt(coverageEvidence.custodyReceipt, {
     coachId: op.coachUid,
     cohortId: op.cohortId,
     operationId: op.operationId,
     expectedDocVersion: src.snapshotVersion,
-    windowsDigest: expectedDigest,
+    windowsDigest: opDigest,
   });
 }
 
@@ -312,6 +349,96 @@ async function promoteQueuedV2Request(db, input) {
   });
 }
 
+async function verifyAndUpgradeV2CoverageTransaction(db, input) {
+  const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, clock = Date.now } = input || {};
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_COVERAGE_SCOPE_INVALID');
+  assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'INVENTORY_VERSION_REQUIRED');
+  validateCustodyReceipt(custodyReceipt, { coachId, cohortId, operationId, expectedDocVersion });
+  const ref = path => db.doc(path);
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
+    const opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
+    const relRef = ref('releaseControl/autonomousProgression_cohort_' + cohortId);
+    const coachRef = ref('coaches/' + coachId);
+    const lockRef = ref('releaseControl/numericPilotGlobalLock');
+    const stopRef = ref('releaseControl/autoCohortRenewalControl');
+    const [opSnap, numSnap, relSnap, coachSnap, lockSnap, stopSnap] = await Promise.all([
+      tx.get(opRef), tx.get(numRef), tx.get(relRef), tx.get(coachRef), tx.get(lockRef), tx.get(stopRef),
+    ]);
+    const op = data(opSnap), numDoc = data(numSnap), relDoc = data(relSnap), coachDoc = data(coachSnap), lock = data(lockSnap), stop = data(stopSnap);
+    assert.ok(op && op.bindingVersion === 2 && op.status === 'REQUESTED' && op.coachUid === coachId && op.cohortId === cohortId, 'V2_COVERAGE_OP_INVALID');
+    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assert.ok(lock && lock.activeOperationId === operationId && lock.version === op.fenceGeneration && Date.parse(lock.leaseExpiresAt) > now, 'V2_COVERAGE_LOCK_INVALID');
+    assert.ok(numDoc && relDoc && coachDoc, 'INVENTORY_CONTROL_DOCS_MISSING');
+    assert.equal(versionOf(numSnap), expectedDocVersion, 'INVENTORY_VERSION_CONFLICT');
+
+    const observedWindowIds = Object.keys((numDoc.windows && typeof numDoc.windows === 'object' && !Array.isArray(numDoc.windows)) ? numDoc.windows : {});
+    const releaseMembers = Array.isArray(relDoc.clientIds) ? relDoc.clientIds : [];
+    const coachCohort = coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[cohortId];
+    const coachMembers = (coachCohort && Array.isArray(coachCohort.clientIds)) ? coachCohort.clientIds : [];
+    const v2ScopeMembers = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds : [];
+
+    const evaluation = evaluateIndependentWindowInventory({
+      scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: op.fenceGeneration },
+      independentSource: {
+        kind: 'FIRESTORE_TRANSACTION_MAP_KEYS',
+        snapshotVersion: expectedDocVersion,
+        acquiredUnderTransaction: true,
+        derivedFromKnownMembersOnly: false,
+      },
+      observedWindowIds,
+      releaseMembers,
+      coachMembers,
+      v2ScopeMembers,
+    });
+    assert.equal(evaluation.status, 'EXACT_MATCH_UNATTESTED', 'V2_COVERAGE_MEMBERSHIP_MISMATCH');
+
+    validateCustodyReceipt(custodyReceipt, {
+      coachId,
+      cohortId,
+      operationId,
+      expectedDocVersion,
+      windowsDigest: evaluation.proposal.digest,
+    });
+
+    const isV1Source = !(numDoc.bindingVersion === 2 && Number.isSafeInteger(numDoc.fenceGeneration) && numDoc.fenceGeneration >= 1);
+    if (!isV1Source) {
+      assert.ok(numDoc.windowInventory && numDoc.windowInventory.schema === 'vdsen-window-inventory-v1', 'V2_WINDOW_INVENTORY_MISSING');
+      const existingDigest = computeWindowInventoryDigest({
+        coachId: numDoc.windowInventory.coachId,
+        cohortId: numDoc.windowInventory.cohortId,
+        operationId: numDoc.windowInventory.operationId,
+        fenceGeneration: numDoc.windowInventory.fenceGeneration,
+      }, numDoc.windowInventory.windowIds);
+      assert.equal(numDoc.windowInventory.digest, existingDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+    }
+
+    // Never write windowInventory onto a V1 cohort before atomic V2 rearm; doing so would trigger
+    // LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT if V2 is aborted before promotion.
+    tx.set(opRef, {
+      ...op,
+      coverageStatus: 'EXACT',
+      exactCoverageVerified: true,
+      coverageVerifiedFromVersion: expectedDocVersion,
+      coverageWindowsDigest: evaluation.proposal.digest,
+      coverageCustodyDigest: custodyReceipt.ciphertextSha256,
+      transitionFromV1: isV1Source,
+      updatedAt: new Date(now).toISOString(),
+    });
+    return {
+      status: 'EXACT_VERIFIED',
+      operationId,
+      cohortId,
+      fenceGeneration: op.fenceGeneration,
+      transitionFromV1: isV1Source,
+      windowsDigest: evaluation.proposal.digest,
+      expectedDocVersion,
+    };
+  });
+}
+
 async function rearmV2Transaction(db, input) {
   const { coachId, cohortId, operationId, generation, windows } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
@@ -351,6 +478,7 @@ async function rearmV2Transaction(db, input) {
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
     let verifiedV2Transition = false;
+    let verifiedV1ToV2Transition = false;
     if (oldNum.windows !== undefined) {
       assert.ok(oldNum.windows && typeof oldNum.windows === 'object' && !Array.isArray(oldNum.windows), 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
       const oldWindowKeys = Object.keys(oldNum.windows);
@@ -364,12 +492,25 @@ async function rearmV2Transaction(db, input) {
           computeWindowInventoryDigest(oldNum.windowInventory, oldWindowKeys) === oldNum.windowInventory.digest &&
           oldWindowKeys.every(uid => ids.includes(uid))
         );
-        assert.ok(hasV2TransitionProof, 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
-        verifiedV2Transition = true;
+        const hasAtomicV1ToV2Proof = Boolean(
+          op.transitionFromV1 === true &&
+          op.coverageStatus === 'EXACT' &&
+          op.exactCoverageVerified === true &&
+          (!oldNum.bindingVersion || oldNum.bindingVersion !== 2) &&
+          !oldNum.windowInventory &&
+          oldNum.enabled === false &&
+          oldRel.enabled === false &&
+          versionOf(numSnap) === op.coverageVerifiedFromVersion &&
+          computeWindowInventoryDigest({ coachId, cohortId, operationId, fenceGeneration: generation }, oldWindowKeys) === op.coverageWindowsDigest &&
+          oldWindowKeys.every(uid => ids.includes(uid))
+        );
+        assert.ok(hasV2TransitionProof || hasAtomicV1ToV2Proof, 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
+        verifiedV2Transition = hasV2TransitionProof;
+        verifiedV1ToV2Transition = hasAtomicV1ToV2Proof;
       }
     }
     if (oldRel.clientIds !== undefined) {
-      if (verifiedV2Transition) {
+      if (verifiedV2Transition || verifiedV1ToV2Transition) {
         assert.ok(Array.isArray(oldRel.clientIds) && new Set(oldRel.clientIds).size === oldRel.clientIds.length &&
           oldRel.clientIds.every(id => ids.includes(id)) && ids.length <= C.COHORT_MAX_CLIENTS,
         'V2_EXISTING_RELEASE_MEMBERS_MISMATCH');
@@ -417,6 +558,10 @@ async function rearmV2Transaction(db, input) {
       fenceGeneration: generation,
       windowIds: sortedIds,
       digest: computeWindowInventoryDigest({ coachId, cohortId, operationId, fenceGeneration: generation }, sortedIds),
+      ...(verifiedV1ToV2Transition ? {
+        initializedFromVersion: op.coverageVerifiedFromVersion,
+        custodyDigest: op.coverageCustodyDigest,
+      } : {}),
     };
     tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });
     tx.set(numRef, { ...oldNum, ...proposed, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', windows: windowsMap, windowInventory });
@@ -617,10 +762,45 @@ async function runProtectedV2RenewWorkflow(opts) {
   });
 }
 
+async function rollbackV1ToV2TransitionTransaction(db, input) {
+  const { coachId, cohortId, expectedDocVersion, previousV1NumDoc, previousV1RelDoc, previousV1CoachCohort } = input || {};
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || ''), 'V2_ROLLBACK_SCOPE_INVALID');
+  assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'INVENTORY_VERSION_REQUIRED');
+  assert.ok(previousV1NumDoc && typeof previousV1NumDoc === 'object' && previousV1RelDoc && typeof previousV1RelDoc === 'object' &&
+    previousV1CoachCohort && typeof previousV1CoachCohort === 'object', 'V2_ROLLBACK_SNAPSHOT_REQUIRED');
+  const ref = path => db.doc(path);
+  return db.runTransaction(async tx => {
+    const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
+    const relRef = ref('releaseControl/autonomousProgression_cohort_' + cohortId);
+    const coachRef = ref('coaches/' + coachId);
+    const [numSnap, relSnap, coachSnap] = await Promise.all([tx.get(numRef), tx.get(relRef), tx.get(coachRef)]);
+    assert.ok(numSnap && numSnap.exists === true && relSnap && relSnap.exists === true && coachSnap && coachSnap.exists === true, 'V2_ROLLBACK_DOCS_MISSING');
+    assert.equal(versionOf(numSnap), expectedDocVersion, 'V2_ROLLBACK_VERSION_CONFLICT');
+    const restoredNum = { ...previousV1NumDoc, enabled: false };
+    delete restoredNum.windowInventory;
+    delete restoredNum.bindingVersion;
+    delete restoredNum.fenceGeneration;
+    const restoredRel = { ...previousV1RelDoc, enabled: false };
+    delete restoredRel.bindingVersion;
+    delete restoredRel.fenceGeneration;
+    const coachDoc = data(coachSnap) || {};
+    const auto = coachDoc.autoApplyCanary || {};
+    const restoredCoachCohort = { ...previousV1CoachCohort, enabled: false };
+    delete restoredCoachCohort.bindingVersion;
+    delete restoredCoachCohort.fenceGeneration;
+    tx.set(numRef, restoredNum);
+    tx.set(relRef, restoredRel);
+    tx.set(coachRef, { autoApplyCanary: { ...auto, cohorts: { ...(auto.cohorts || {}), [cohortId]: restoredCoachCohort } } }, { merge: true });
+    return { rolledBack: true, cohortId, restoredSchema: restoredNum.schema || C.COHORT_SCHEMA, bindingVersion: 1 };
+  });
+}
+
 module.exports = {
   createV2Request,
   promoteQueuedV2Request,
+  verifyAndUpgradeV2CoverageTransaction,
   rearmV2Transaction,
+  rollbackV1ToV2TransitionTransaction,
   validateV2RuntimeAttestation,
   validateAuthoritativeCoverageEvidence,
   computeWindowInventoryDigest,

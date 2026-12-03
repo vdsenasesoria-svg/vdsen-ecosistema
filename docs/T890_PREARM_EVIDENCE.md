@@ -85,13 +85,15 @@ La implementación existente de `armCohort` construye `ledgerWindows` y `windows
    - Ejecutar `vdsen-numeric-pilot.yml` (`action=audit-status`, `pilot_uid=FLEET:ALL`) y `action=diagnose-scoped-drift` (`cohort-01`, custodia cifrada `age`) bajo WIF en `Environment: Production` para capturar `snapshotVersion`, claves reales de `windows` y recibo `t890-encrypted-custody-receipt-v1`.
 4. **Dry-run sin mutación**:
    - Ejecutar `evaluateIndependentWindowInventory(...)` offline sobre la evidencia capturada para acreditar `EXACT_MATCH_UNATTESTED` (0 huérfanos, 0 omitidos, 0 drift).
-5. **Compatibilidad de escritores y renovaciones pendientes**:
-   - Verificar que no queden renovaciones pendientes de clientes prioritarios (incluidas Barbara Orihuela y Augusto Zelaya Castro, ya confirmadas por el propietario, y Ayrton Vázquez) atrapadas en un estado intermedio: habilitar V2 protegido en la cohorte destino **antes o en la misma ventana autorizada** en que se persista `windowInventory`.
-6. **Inicialización propuesta y transición V1→V2**:
-   - Con autorización explícita de escritura productiva del propietario, ejecutar `initializeWindowInventoryTransaction` con `expectedDocVersion` y `custodyReceipt`, seguido de `runProtectedV2RenewWorkflow` con `v2ProtectedWorkflowEnabled: true` y `coverageEvidence` (`vdsen-exact-coverage-evidence-v1`).
+5. **Compatibilidad de escritores y renovaciones pendientes (sin dependencia circular)**:
+   - `verifyAndUpgradeV2CoverageTransaction` promueve la operación `REQUESTED` de `PARTIAL` a `EXACT` (`exactCoverageVerified: true`, `transitionFromV1: true`) leyendo en transacción los mapas reales, verificando `EXACT_MATCH_UNATTESTED` y vinculando el recibo de custodia cifrada T890 **sin escribir todavía `windowInventory` en `numericPilot_cohort_{cohortId}`**, evitando disparar `LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT` antes del rearmado V2.
+   - Verificar que no queden renovaciones pendientes de clientes prioritarios (incluidas Barbara Orihuela y Augusto Zelaya Castro, ya confirmadas por el propietario, y Ayrton Vázquez) atrapadas en un estado intermedio.
+6. **Inicialización y transición atómica V1→V2**:
+   - Con autorización explícita de escritura productiva del propietario, ejecutar `runProtectedV2RenewWorkflow` con `v2ProtectedWorkflowEnabled: true` y `coverageEvidence` (`transitionMode: 'V1_TO_V2_ATOMIC'`). `rearmV2Transaction` escribe **atómicamente en una sola transacción** `bindingVersion: 2`, `fenceGeneration: 1`, `windows` y `windowInventory` (con `initializedFromVersion` y `custodyDigest`).
 7. **Postcondiciones**:
    - `windows` intacto, `windowInventory.digest` verificado, `fenceGeneration` monotónico, `RENEWED_VERIFIED` y atestación de runtime servido antes de abrir cualquier ventana.
 8. **Rollback inmediato**:
-   - Ante cualquier anomalía post-inicialización (sin rearmado V2), ejecutar `rollbackWindowInventoryTransaction` con `expectedDocVersion` para retirar únicamente `windowInventory` y restaurar compatibilidad legacy; ante fallo en promoción V2, `executeV2RenewCohortOperation` revierte alias y cierra fences (`ROLLED_BACK_VERIFIED`).
+   - Si falla antes del rearmado V2: el documento V1 de la cohorte permanece sin `windowInventory` y sin bloqueo legacy.
+   - Si falla tras `rearmV2Transaction` o requiere reversión controlada: ejecutar `rollbackV1ToV2TransitionTransaction` con `expectedDocVersion` para restaurar la cohorte V1 cerrada (`enabled: false`, sin `windowInventory`, `bindingVersion` ni `fenceGeneration`); ante fallo en promoción V2, `executeV2RenewCohortOperation` revierte alias y cierra fences (`ROLLED_BACK_VERIFIED`).
 9. **Validación posterior de bitácoras**:
    - Confirmar que `logs/{uid}`, `logs/{uid}/mesos/{planId}` y `exerciseHistory` de todos los clientes afectados permanecen 100% intactos sin pérdidas ni duplicaciones.
