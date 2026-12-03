@@ -5,6 +5,7 @@ const {
   proposeInventory,
   compareInventoryProposal,
   evaluateIndependentWindowInventory,
+  validateCustodyReceipt,
 } = require('../scripts/pilot/window-inventory-proposal.cjs');
 const scope = { bindingVersion: 2, coachId: 'coach-test', cohortId: 'cohort-01', operationId: 'operation-test', fenceGeneration: 3 };
 
@@ -74,4 +75,38 @@ test('evaluateIndependentWindowInventory rejects known-members-only sources and 
   assert.deepEqual(mismatch.omittedClients, ['omitted-1']);
   assert.deepEqual(mismatch.membershipDrift, ['omitted-1']);
   assert.equal(mismatch.armAuthorized, false);
+});
+
+test('validateCustodyReceipt binds transaction source, scope, snapshotVersion, and windowsDigest', () => {
+  const proposal = proposeInventory(scope, ['client-a']);
+  const validReceipt = {
+    schema: 't890-encrypted-custody-receipt-v1',
+    acquiredUnderTransaction: true,
+    source: 'T890_PROTECTED_DIAGNOSTIC',
+    coachId: scope.coachId,
+    cohortId: scope.cohortId,
+    operationId: scope.operationId,
+    snapshotVersion: '100:000000000',
+    windowsDigest: proposal.digest,
+    ciphertextSha256: 'c'.repeat(64),
+    recipientFingerprint: 'FINGERPRINT_T890_TEST',
+    artifactPath: 'custody/op.age',
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  const expected = { coachId: scope.coachId, cohortId: scope.cohortId, operationId: scope.operationId, expectedDocVersion: '100:000000000', windowsDigest: proposal.digest };
+  validateCustodyReceipt(validReceipt, expected);
+
+  for (const mutate of [
+    r => { r.acquiredUnderTransaction = false; },
+    r => { r.source = 'UNVERIFIED_LIST'; },
+    r => { r.snapshotVersion = '999:000000000'; },
+    r => { r.windowsDigest = 'd'.repeat(64); },
+    r => { r.cohortId = 'cohort-02'; },
+    r => { r.coachId = 'other-coach'; },
+    r => { r.operationId = 'other-op'; },
+  ]) {
+    const bad = structuredClone(validReceipt);
+    mutate(bad);
+    assert.throws(() => validateCustodyReceipt(bad, expected));
+  }
 });

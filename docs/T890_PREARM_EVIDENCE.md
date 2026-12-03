@@ -37,6 +37,38 @@ La implementación existente de `armCohort` construye `ledgerWindows` y `windows
 ## Inicialización protegida y rollback (`window-inventory-proposal.cjs`)
 
 - `evaluateIndependentWindowInventory` exige una fuente independiente transaccional (`acquiredUnderTransaction: true`, `derivedFromKnownMembersOnly: false`, `snapshotVersion`), rechaza listas derivadas solo de miembros conocidos (`INDEPENDENT_SOURCE_REQUIRED`) y calcula `orphanWindows`, `omittedClients` y `membershipDrift`.
-- `initializeWindowInventoryTransaction` exige recibo de custodia cifrada T890 (`t890-encrypted-custody-receipt-v1`), verifica `expectedDocVersion === snapshotVersion(numSnap)` dentro de la transacción de Firestore, inspecciona las claves reales de `windows` contra `release`, `coach` y (si es V2) `op.scope.clientIds`, aborta sin escrituras ante cualquier huérfano/omitido/drift/conflicto de versión (sin exponer UIDs en el resumen público) y escribe únicamente `windowInventory` preservando `windows` intacto.
+- `initializeWindowInventoryTransaction` exige recibo de custodia cifrada T890 (`t890-encrypted-custody-receipt-v1`) vinculado a `acquiredUnderTransaction: true`, `source: 'T890_PROTECTED_DIAGNOSTIC'`, `coachId`, `cohortId`, `operationId`, `snapshotVersion` y `windowsDigest`, verifica `expectedDocVersion === snapshotVersion(numSnap)` dentro de la transacción de Firestore, inspecciona las claves reales de `windows` contra `release`, `coach` y (si es V2) `op.scope.clientIds`, aborta con 0 escrituras ante cualquier huérfano/omitido/drift/conflicto de versión (sin exponer UIDs en el resumen público) y escribe únicamente `windowInventory` preservando `windows` intacto.
 - `rollbackWindowInventoryTransaction` verifica `expectedDocVersion` y retira únicamente `windowInventory` conservando `windows`.
 - **Prohibición productiva**: ninguna ejecución productiva está autorizada sin aprobación explícita del propietario y verificación de paridad de todos los escritores; la inicialización mantiene `coverageStatus: PARTIAL`, `exactCoverageVerified: false` y `armAuthorized: false`.
+
+## Auditoría de Paridad de Escritores de `windows`
+
+| Escritor / Ruta | Archivo y función | Fuente autoritativa | Comportamiento transaccional | Inventario (`windowInventory`) | Generación | Errores / Compatibilidad |
+|---|---|---|---|---|---|---|
+| Creación legacy de cohorte | `scripts/pilot/numeric-cohort-ops.cjs` (`armCohort`) | Padrón T876 + `loadLiveRoster` | `fsCommit` atómico con `currentDocument: { exists: false }` en ledger | **Bloqueado** (`LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT`) si ya existe `windowInventory` o `bindingVersion === 2` | N/A (V1) | Falla cerrado; preserva registros V1 |
+| Renovación legacy por workflow | `scripts/pilot/numeric-cohort-ops.cjs` (`rearmCohortFences` en `executeRenewCohortOperation`) | Ledger persistido + `readDoc` + lock | `fsCommit` con `updateMask` + `currentDocument.updateTime` | **Bloqueado** (`LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT`) si `windowInventory` o `bindingVersion === 2` | `lockVersion` | Bloquea ops V2 (`VERSIONED_RENEWAL_WORKFLOW_NOT_READY`) |
+| Renovación inline legacy | `api/_planActivationSync.js` (`makeHandler` Step 6E) | Padrón + `planDoc` + `clientDoc` | `db.runTransaction` (rel/num/coach/op) | **Bloqueado** (`LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT`) si `curNum.windowInventory` o `bindingVersion === 2` | N/A (V1) | Falla cerrado; no sobrescribe V2 |
+| STOP de cohortes | `scripts/pilot/numeric-cohort-ops.cjs` (`stopCohorts`) | `discoverOpenCohortIds` + `fsCommit` | `updateMask` (`enabled`, `stoppedAt`, `stopReason`) | No modifica `windows` ni `windowInventory`; mantiene paridad intacta | N/A | Conserva autorizaciones históricas |
+| Rollback de renovación | `scripts/pilot/numeric-cohort-ops.cjs` (`executeRenewCohortOperation` catch) | `prevFenceSnapshot.num` pre-rearm | Restaura snapshot previo solo si no hubo promoción más nueva | Restaura documento íntegro (incluyendo `windowInventory` previo si existía) | `lockVersion` | Marca `ROLLBACK_REQUIRED` si falla |
+| Rearmado V2 protegido | `scripts/pilot/renewal-fence-v2.cjs` (`rearmV2Transaction`) | Operación V2 + lock + clientes + planes + bitácoras | `db.runTransaction` único sobre rel/num/coach/op | **Actualiza atómicamente** `windowInventory` junto con `windows` | `fenceGeneration` monotónica | Rechaza `oldNum.windows` no vacíos sin contrato de transición |
+| Inicialización / Rollback inventario | `scripts/pilot/window-inventory-proposal.cjs` (`initializeWindowInventoryTransaction` / `rollbackWindowInventoryTransaction`) | Claves reales de `numDoc.windows` + `rel` + `coach` + `op` | `db.runTransaction` con `expectedDocVersion` exacto | Escribe o retira únicamente `windowInventory`; `windows` intacto | `scope.fenceGeneration` | Aborta con `INVENTORY_VERSION_CONFLICT` o `MISMATCH` sin escrituras |
+| Flujos legacy single-client | `scripts/pilot/numeric-pilot-ops.cjs`, `ayrton-window-ops.cjs`, `numeric-stop-recovery.cjs` | `releaseControl/numericPilot` (doc único, no cohorte) | `fsCommit` sobre `releaseControl/numericPilot` | No escriben en `numericPilot_cohort_{id}` | N/A | Compatibles e independientes |
+
+## Procedimiento Productivo Revisable de Inicialización de Inventario (NO EJECUTADO)
+
+1. **Precondiciones**:
+   - PR #271, PR #272 y PR #267 revisados e integrados con CI en verde; `NUMERIC_APPLY_ENABLED=false`; `Numeric Guard` en `DISARMED`; sin operaciones `PROMOTING` o `ROLLBACK_REQUIRED` activas en `releaseControl/numericPilotGlobalLock`.
+   - Paridad de todos los escritores verificada (`LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT` desplegado antes de inicializar cualquier cohorte).
+2. **Alcance**:
+   - Exclusivamente `releaseControl/numericPilot_cohort_{cohortId}` para cohortes autorizadas explícitamente por el propietario; cero modificaciones a `plans`, `clients`, `logs`, `firestore.rules` o IAM.
+3. **Dry-run y Evidencia Cifrada T890**:
+   - Ejecutar diagnóstico protegido de solo lectura bajo WIF en `vdsen-numeric-pilot.yml` obteniendo en transacción de lectura: `expectedDocVersion`, claves reales de `windows`, miembros de `release`, `coach` y `op.scope.clientIds`, y generar artefacto cifrado T890 (`t890-encrypted-custody-receipt-v1`) con `acquiredUnderTransaction: true`, `source: 'T890_PROTECTED_DIAGNOSTIC'`, `snapshotVersion` y `windowsDigest`.
+   - Verificar `evaluateIndependentWindowInventory(...) === 'EXACT_MATCH_UNATTESTED'` (0 huérfanos, 0 omitidos, 0 drift).
+4. **Operación exacta**:
+   - Con autorización explícita del propietario, ejecutar `initializeWindowInventoryTransaction` en workflow protegido con `expectedDocVersion` y `custodyReceipt`. Solo agrega el campo `windowInventory` conservando `windows` bit a bit.
+5. **Postcondiciones**:
+   - Releer `numericPilot_cohort_{cohortId}` y confirmar `windows` idéntico al previo, `windowInventory.digest` coincidente, `coverageStatus: PARTIAL`, `exactCoverageVerified: false`, `armAuthorized: false` hasta revisión final.
+6. **Rollback**:
+   - Ejecutar `rollbackWindowInventoryTransaction` con el `snapshotVersion` actualizado para retirar únicamente `windowInventory` preservando `windows` intacto.
+7. **Criterios de interrupción**:
+   - Abortar inmediatamente ante `INVENTORY_VERSION_CONFLICT`, `MISMATCH` (cualquier huérfano, omitido o drift), error de custodia T890, lock activo o cambio concurrente de membresía.

@@ -87,19 +87,36 @@ function evaluateIndependentWindowInventory(input) {
   };
 }
 
-function validateCustodyReceipt(receipt) {
+function validateCustodyReceipt(receipt, expected) {
   assert.ok(receipt && typeof receipt === 'object' && !Array.isArray(receipt), 'T890_CUSTODY_RECEIPT_REQUIRED');
   assert.equal(receipt.schema, 't890-encrypted-custody-receipt-v1', 'T890_CUSTODY_SCHEMA_INVALID');
+  assert.equal(receipt.acquiredUnderTransaction, true, 'T890_CUSTODY_TRANSACTION_REQUIRED');
+  assert.equal(receipt.source, 'T890_PROTECTED_DIAGNOSTIC', 'T890_CUSTODY_SOURCE_UNVERIFIED');
   assert.match(receipt.ciphertextSha256 || '', SHA256_RE, 'T890_CUSTODY_DIGEST_INVALID');
   assert.ok(typeof receipt.recipientFingerprint === 'string' && receipt.recipientFingerprint.length >= 8, 'T890_CUSTODY_RECIPIENT_INVALID');
   assert.ok(typeof receipt.artifactPath === 'string' && receipt.artifactPath.length > 0, 'T890_CUSTODY_ARTIFACT_INVALID');
+  assert.ok(Number.isFinite(Date.parse(receipt.createdAt || '')), 'T890_CUSTODY_TIMESTAMP_INVALID');
+  if (expected) {
+    assert.equal(receipt.coachId, expected.coachId, 'T890_CUSTODY_COACH_MISMATCH');
+    assert.equal(receipt.cohortId, expected.cohortId, 'T890_CUSTODY_COHORT_MISMATCH');
+    assert.equal(receipt.operationId, expected.operationId, 'T890_CUSTODY_OPERATION_MISMATCH');
+    assert.equal(receipt.snapshotVersion, expected.expectedDocVersion, 'T890_CUSTODY_VERSION_MISMATCH');
+    if (expected.windowsDigest) {
+      assert.equal(receipt.windowsDigest, expected.windowsDigest, 'T890_CUSTODY_WINDOWS_DIGEST_MISMATCH');
+    }
+  }
 }
 
 async function initializeWindowInventoryTransaction(db, input) {
   const { scope, expectedDocVersion, custodyReceipt } = input || {};
   validateScope(scope);
   assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'INVENTORY_VERSION_REQUIRED');
-  validateCustodyReceipt(custodyReceipt);
+  validateCustodyReceipt(custodyReceipt, {
+    coachId: scope.coachId,
+    cohortId: scope.cohortId,
+    operationId: scope.operationId,
+    expectedDocVersion,
+  });
 
   const ref = path => db.doc(path);
   const numRef = ref('releaseControl/numericPilot_cohort_' + scope.cohortId);
@@ -155,6 +172,14 @@ async function initializeWindowInventoryTransaction(db, input) {
       };
     }
 
+    validateCustodyReceipt(custodyReceipt, {
+      coachId: scope.coachId,
+      cohortId: scope.cohortId,
+      operationId: scope.operationId,
+      expectedDocVersion,
+      windowsDigest: evaluation.proposal.digest,
+    });
+
     const windowInventory = {
       schema: 'vdsen-window-inventory-v1',
       bindingVersion: 2,
@@ -201,6 +226,7 @@ module.exports = {
   proposeInventory,
   compareInventoryProposal,
   evaluateIndependentWindowInventory,
+  validateCustodyReceipt,
   initializeWindowInventoryTransaction,
   rollbackWindowInventoryTransaction,
   snapshotVersion,

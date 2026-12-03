@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const {
+  proposeInventory,
   initializeWindowInventoryTransaction,
   rollbackWindowInventoryTransaction,
   snapshotVersion,
@@ -20,12 +21,21 @@ test('protected window inventory init detects orphans/omitted/conflicts, writes 
   const coachPath = 'coaches/inv-coach';
   const opPath = 'releaseControl/numericPilot/operations/inv-op-1';
   const scope = { bindingVersion: 2, coachId: 'inv-coach', cohortId: 'cohort-01', operationId: 'inv-op-1', fenceGeneration: 2 };
-  const custodyReceipt = {
+  const exactProposal = proposeInventory(scope, ['c1', 'c2']);
+  const makeReceipt = (version, digest = exactProposal.digest) => ({
     schema: 't890-encrypted-custody-receipt-v1',
+    acquiredUnderTransaction: true,
+    source: 'T890_PROTECTED_DIAGNOSTIC',
+    coachId: scope.coachId,
+    cohortId: scope.cohortId,
+    operationId: scope.operationId,
+    snapshotVersion: version,
+    windowsDigest: digest,
     ciphertextSha256: 'c'.repeat(64),
     recipientFingerprint: 'FINGERPRINT_T890_TEST',
     artifactPath: 'custody/inv-op-1.age',
-  };
+    createdAt: '2026-01-01T00:00:00Z',
+  });
 
   try {
     await Promise.all([numPath, relPath, coachPath, opPath].map(p => db.doc(p).delete()));
@@ -38,7 +48,7 @@ test('protected window inventory init detects orphans/omitted/conflicts, writes 
 
     // 1. Orphan window blocks initialization with 0 writes
     const vOrphan = snapshotVersion(await db.doc(numPath).get());
-    const orphanRes = await initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOrphan, custodyReceipt });
+    const orphanRes = await initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOrphan, custodyReceipt: makeReceipt(vOrphan) });
     assert.equal(orphanRes.initialized, false);
     assert.equal(orphanRes.status, 'MISMATCH');
     assert.equal(orphanRes.orphanCount, 1);
@@ -48,7 +58,7 @@ test('protected window inventory init detects orphans/omitted/conflicts, writes 
     // 2. Omitted client blocks initialization with 0 writes
     await db.doc(numPath).set({ enabled: false, cohortId: 'cohort-01', windows: { c1: { uid: 'c1' } } });
     const vOmitted = snapshotVersion(await db.doc(numPath).get());
-    const omittedRes = await initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOmitted, custodyReceipt });
+    const omittedRes = await initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOmitted, custodyReceipt: makeReceipt(vOmitted) });
     assert.equal(omittedRes.initialized, false);
     assert.equal(omittedRes.omittedCount, 1);
     assert.equal((await db.doc(numPath).get()).data().windowInventory, undefined);
@@ -56,13 +66,20 @@ test('protected window inventory init detects orphans/omitted/conflicts, writes 
     // 3. Stale expectedDocVersion aborts with INVENTORY_VERSION_CONFLICT
     const windows = { c1: { uid: 'c1', planId: 'p1' }, c2: { uid: 'c2', planId: 'p2' } };
     await db.doc(numPath).set({ enabled: false, cohortId: 'cohort-01', windows });
+    const vExact = snapshotVersion(await db.doc(numPath).get());
     await assert.rejects(
-      initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOmitted, custodyReceipt }),
+      initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vOmitted, custodyReceipt: makeReceipt(vOmitted) }),
       /INVENTORY_VERSION_CONFLICT/
     );
 
+    // 3b. Reused or mismatched custody receipt digest is rejected with 0 writes
+    await assert.rejects(
+      initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vExact, custodyReceipt: makeReceipt(vExact, 'd'.repeat(64)) }),
+      /T890_CUSTODY_WINDOWS_DIGEST_MISMATCH/
+    );
+
     // 4. Valid custody-gated initialization writes ONLY windowInventory and keeps PARTIAL / armAuthorized=false
-    const vExact = snapshotVersion(await db.doc(numPath).get());
+    const custodyReceipt = makeReceipt(vExact);
     const okRes = await initializeWindowInventoryTransaction(db, { scope, expectedDocVersion: vExact, custodyReceipt });
     assert.equal(okRes.initialized, true);
     assert.equal(okRes.status, 'INVENTORY_INITIALIZED');

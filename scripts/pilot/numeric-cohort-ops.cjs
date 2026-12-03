@@ -993,6 +993,10 @@ async function armCohort(opts) {
   const ledgerWindows = {};
   for (const w of co.compactWindows) ledgerWindows[w.uid] = w;
 
+  const numExisting = await fsGet(projectId, googleToken, 'releaseControl/numericPilot_cohort_' + co.cohortId, opts.fetcher || globalThis.fetch);
+  if (numExisting && (numExisting.windowInventory || numExisting.bindingVersion === 2)) {
+    throw new Error('LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT:' + co.cohortId);
+  }
   const writes = [
     {
       update: {
@@ -2015,6 +2019,10 @@ async function executeRenewCohortOperation(opts) {
     const relPath = 'releaseControl/autonomousProgression_cohort_' + cohort.cohortId;
     const numPath = 'releaseControl/numericPilot_cohort_' + cohort.cohortId;
     const coachPath = 'coaches/' + coachId;
+    const existingNum = fenceBase ? fromFsDoc(fenceBase[1]) : (await readDoc(numPath));
+    if (existingNum && (existingNum.windowInventory || existingNum.bindingVersion === 2)) {
+      throw new Error('LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT:' + cohort.cohortId);
+    }
     const windowsMap = {};
     for (const cl of cohort.clients) {
       windowsMap[cl.uid] = {
