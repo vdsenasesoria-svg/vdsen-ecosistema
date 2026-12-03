@@ -261,6 +261,8 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
     schema: 't890-encrypted-custody-receipt-v1',
     acquiredUnderTransaction: true,
     source: 'T890_PROTECTED_DIAGNOSTIC',
+    simulated: true,
+    admissibleAsProductionEvidence: false,
     ciphertextSha256: opts.ciphertextSha256 || 'a'.repeat(64),
     recipientFingerprint: '6d655276889086d5',
     artifactPath: 'scoped-plan-drift.json.age',
@@ -271,8 +273,14 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
     snapshotVersion: v1DocVersion,
     windowsDigest: eval1.proposal.digest,
   };
+  await assert.rejects(
+    verifyAndUpgradeV2CoverageTransaction(db, {
+      coachId, cohortId, operationId: op1, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs,
+    }),
+    /T890_SIMULATED_RECEIPT_REJECTED/
+  );
   const upgraded = await verifyAndUpgradeV2CoverageTransaction(db, {
-    coachId, cohortId, operationId: op1, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs,
+    coachId, cohortId, operationId: op1, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs, allowSimulated: true,
   });
   assert.equal(upgraded.status, 'EXACT_VERIFIED');
   assert.equal(upgraded.transitionFromV1, true);
@@ -282,6 +290,7 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   const exec1 = await executeV2RenewCohortOperation({
     db, coachId, cohortId, operationId: op1, generation: 1, clock: () => nowMs,
     v2ProtectedWorkflowEnabled: true,
+    allowSimulated: true,
     coverageEvidence: {
       schema: 'vdsen-exact-coverage-evidence-v1',
       transitionMode: 'V1_TO_V2_ATOMIC',
@@ -336,11 +345,12 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
     windowsDigest: computeWindowInventoryDigest({ coachId, cohortId, operationId: op2, fenceGeneration: 2 }, memberIds),
   };
   await verifyAndUpgradeV2CoverageTransaction(db, {
-    coachId, cohortId, operationId: op2, expectedDocVersion: v2DocVersion, custodyReceipt: custody2, clock: () => nowMs + 1000,
+    coachId, cohortId, operationId: op2, expectedDocVersion: v2DocVersion, custodyReceipt: custody2, clock: () => nowMs + 1000, allowSimulated: true,
   });
   const exec2 = await executeV2RenewCohortOperation({
     db, coachId, cohortId, operationId: op2, generation: 2, clock: () => nowMs + 1000,
     v2ProtectedWorkflowEnabled: true,
+    allowSimulated: true,
     coverageEvidence: {
       schema: 'vdsen-exact-coverage-evidence-v1',
       writerParityVerified: true,
@@ -377,17 +387,26 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
 
   return {
     schema: 'vdsen-v1-to-v2-dry-run-v1',
-    status: 'DRY_RUN_PASS',
+    status: 'SIMULATED_MIRROR_DRY_RUN_PASS',
+    classification: 'SIMULATED_MECHANISM_TEST_ONLY',
+    admissibleAsProductionEvidence: false,
+    attestationsSimulated: true,
+    attestationsReal: false,
+    productionLogbookIntegrityVerified: false,
     cohortId,
     memberCount: memberIds.length,
     numericApplyEnabled: false,
     circularDependencyEliminated: true,
     prematureInventoryWriteBlocked: false,
-    failClosedChecks: ['V2_EXACT_COVERAGE_REQUIRED', 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION'],
+    failClosedChecks: ['V2_EXACT_COVERAGE_REQUIRED', 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION', 'T890_SIMULATED_RECEIPT_REJECTED'],
     v1ToV2AtomicStatus: exec1.status,
     v2ToV2Gen2Status: exec2.status,
     rollbackStatus: rb.rolledBack ? 'RESTORED_V1_CLOSED' : 'FAILED',
-    logbookBitForBitPreserved: memberIds.length,
+    simulatedMirrorLogbookBitForBitPreserved: memberIds.length,
+    evidenceClassification: {
+      acquiredProductionEvidence: ['cohortId', 'memberCount', 'reverseMembershipStatus', 'changedPlanIds'],
+      syntheticMirrorData: ['prescriptions', 'pids', 'logbooks', 'docVersions', 'windows', 'custodyReceipt', 'vercelResponses'],
+    },
   };
 }
 

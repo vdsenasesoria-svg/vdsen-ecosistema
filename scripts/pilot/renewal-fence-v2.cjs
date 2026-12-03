@@ -25,7 +25,8 @@ function computeWindowInventoryDigest(scope, windowIds) {
   }, Array.isArray(windowIds) ? windowIds : []).digest;
 }
 
-function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc) {
+function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, opts = {}) {
+  const allowSimulated = Boolean(opts && opts.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
   assert.ok(coverageEvidence && typeof coverageEvidence === 'object' && !Array.isArray(coverageEvidence), 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
   assert.equal(coverageEvidence.schema, 'vdsen-exact-coverage-evidence-v1', 'V2_COVERAGE_EVIDENCE_UNVERIFIED');
   assert.equal(coverageEvidence.writerParityVerified, true, 'V2_COVERAGE_WRITER_PARITY_UNVERIFIED');
@@ -65,6 +66,7 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
       operationId: op.operationId,
       expectedDocVersion: src.snapshotVersion,
       windowsDigest: expectedDigest,
+      allowSimulated,
     });
     return;
   }
@@ -98,6 +100,7 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
     operationId: op.operationId,
     expectedDocVersion: src.snapshotVersion,
     windowsDigest: opDigest,
+    allowSimulated,
   });
 }
 
@@ -350,10 +353,11 @@ async function promoteQueuedV2Request(db, input) {
 }
 
 async function verifyAndUpgradeV2CoverageTransaction(db, input) {
-  const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, clock = Date.now } = input || {};
+  const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, clock = Date.now, allowSimulated = false } = input || {};
+  const allowSim = Boolean(allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_COVERAGE_SCOPE_INVALID');
   assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'INVENTORY_VERSION_REQUIRED');
-  validateCustodyReceipt(custodyReceipt, { coachId, cohortId, operationId, expectedDocVersion });
+  validateCustodyReceipt(custodyReceipt, { coachId, cohortId, operationId, expectedDocVersion, allowSimulated: allowSim });
   const ref = path => db.doc(path);
   return db.runTransaction(async tx => {
     const now = clock();
@@ -401,6 +405,7 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
       operationId,
       expectedDocVersion,
       windowsDigest: evaluation.proposal.digest,
+      allowSimulated: allowSim,
     });
 
     const isV1Source = !(numDoc.bindingVersion === 2 && Number.isSafeInteger(numDoc.fenceGeneration) && numDoc.fenceGeneration >= 1);
@@ -680,7 +685,9 @@ async function executeV2RenewCohortOperation(opts) {
   assert.ok(op && op.bindingVersion === 2 && op.operationId === operationId && op.coachUid === coachId && op.cohortId === cohortId, 'V2_EXEC_OP_INVALID');
   assert.equal(op.exactCoverageVerified, true, 'V2_EXACT_COVERAGE_REQUIRED');
   assert.equal(op.coverageStatus, 'EXACT', 'V2_EXACT_COVERAGE_REQUIRED');
-  validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc);
+  validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, {
+    allowSimulated: Boolean(opts && opts.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true'),
+  });
   assert.ok(['REQUESTED', 'VALIDATING'].includes(op.status), 'V2_EXEC_STATE_NOT_ELIGIBLE:' + op.status);
 
   const ids = op.scope.clientIds;

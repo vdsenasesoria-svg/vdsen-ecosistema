@@ -89,6 +89,15 @@ function evaluateIndependentWindowInventory(input) {
 
 function validateCustodyReceipt(receipt, expected) {
   assert.ok(receipt && typeof receipt === 'object' && !Array.isArray(receipt), 'T890_CUSTODY_RECEIPT_REQUIRED');
+  const allowSimulated = Boolean(expected && expected.allowSimulated === true && process.env.GITHUB_ACTIONS !== 'true');
+  if (!allowSimulated) {
+    assert.ok(
+      receipt.simulated !== true &&
+      receipt.admissibleAsProductionEvidence !== false &&
+      !/^DRYRUN-/i.test(String(receipt.operationId || '')),
+      'T890_SIMULATED_RECEIPT_REJECTED'
+    );
+  }
   assert.equal(receipt.schema, 't890-encrypted-custody-receipt-v1', 'T890_CUSTODY_SCHEMA_INVALID');
   assert.equal(receipt.acquiredUnderTransaction, true, 'T890_CUSTODY_TRANSACTION_REQUIRED');
   assert.equal(receipt.source, 'T890_PROTECTED_DIAGNOSTIC', 'T890_CUSTODY_SOURCE_UNVERIFIED');

@@ -126,6 +126,32 @@ test('T890 real Firestore Emulator: atomic V1 -> EXACT -> V2 -> V2(gen2) -> Roll
 
     assert.equal(sha((await db.doc('logs/' + uid).get()).data()), sha(rootLog));
     assert.equal(sha((await db.doc('logs/' + uid + '/mesos/' + planId).get()).data()), sha(mesoLog));
+
+    // Also verify extended baseline capture (root + activeMeso + historicalMesos) in a real Firestore REST transaction
+    await db.doc('logs/' + uid + '/mesos/plan-hist-01').set({ planId: 'plan-hist-01', entries: { h1: { kg: 40 } }, exerciseHistory: { 'pid-old': [{ kg: 40 }] } });
+    const host = process.env.FIRESTORE_EMULATOR_HOST;
+    const ops = require('../scripts/pilot/numeric-cohort-ops.cjs');
+    const emuFetcher = async (input, init = {}) => {
+      const url = new URL(input);
+      const pathname = url.pathname.replace('/projects/vdsen-ecosistema/', '/projects/' + project + '/');
+      const body = init.body && init.body.replaceAll('/projects/vdsen-ecosistema/', '/projects/' + project + '/').replaceAll('projects/vdsen-ecosistema/', 'projects/' + project + '/');
+      const response = await fetch('http://' + host + pathname + url.search, {
+        ...init, body, signal: AbortSignal.timeout(10000), headers: { ...init.headers, authorization: 'Bearer owner' },
+      });
+      const text = await response.text();
+      return new Response(text.replaceAll('projects/' + project + '/', 'projects/vdsen-ecosistema/'), {
+        status: response.status, headers: { 'content-type': 'application/json' },
+      });
+    };
+    const extRep = await ops.detectPlanChangeDrift({
+      projectId: 'vdsen-ecosistema', googleToken: 'synthetic', coachId,
+      diagnosticScope: { cohortId, operationId: 'OP-V1-01', includeExtendedBaseline: true },
+      fetcher: emuFetcher,
+    });
+    assert.equal(extRep.memberBaselines.length, 1);
+    assert.equal(extRep.memberBaselines[0].activeMeso.mesoId, planId);
+    assert.equal(extRep.memberBaselines[0].historicalMesoCount, 1);
+    assert.equal(extRep.memberBaselines[0].historicalMesos[0].mesoId, 'plan-hist-01');
   } finally {
     await deleteApp(app);
   }

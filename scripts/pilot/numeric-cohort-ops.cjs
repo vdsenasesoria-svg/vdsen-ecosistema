@@ -1801,20 +1801,92 @@ async function detectScopedPlanDrift(opts) {
     const nano = String(m[2] || '').padEnd(9, '0');
     return String(sec) + ':' + nano;
   };
-  const summarizeLogDoc = doc => {
-    if (!doc) return { exists: false, entryCount: 0, weekCount: 0, cardioCount: 0, exerciseHistoryCount: 0, sha256: null };
-    const entries = (doc.entries && typeof doc.entries === 'object' && !Array.isArray(doc.entries)) ? Object.keys(doc.entries).length : 0;
-    const weeks = (doc.weeks && typeof doc.weeks === 'object' && !Array.isArray(doc.weeks)) ? Object.keys(doc.weeks).length : 0;
-    const cardio = Array.isArray(doc.cardioLogs) ? doc.cardioLogs.length : 0;
-    const exHist = (doc.exerciseHistory && typeof doc.exerciseHistory === 'object' && !Array.isArray(doc.exerciseHistory))
-      ? Object.keys(doc.exerciseHistory).length : 0;
+  const canonicalStringify = val => {
+    if (val === null || typeof val !== 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) return '[' + val.map(canonicalStringify).join(',') + ']';
+    const keys = Object.keys(val).sort();
+    return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalStringify(val[k])).join(',') + '}';
+  };
+  const canonicalSha256 = val => require('node:crypto').createHash('sha256').update(canonicalStringify(val), 'utf8').digest('hex');
+  const countNestedRecords = mapVal => {
+    if (!mapVal || typeof mapVal !== 'object' || Array.isArray(mapVal)) return 0;
+    let total = 0;
+    for (const v of Object.values(mapVal)) {
+      total += Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 1);
+    }
+    return total;
+  };
+  const summarizeLogDoc = (doc, meta = {}) => {
+    if (!doc) {
+      return {
+        exists: false,
+        snapshotVersion: meta.snapshotVersion || null,
+        planId: null,
+        currentWeek: null,
+        updatedAt: null,
+        entryCount: 0,
+        entryDigests: {},
+        entriesSha256: null,
+        weekCount: 0,
+        weeksSha256: null,
+        cardioCount: 0,
+        cardioSha256: null,
+        exerciseHistoryKeyCount: 0,
+        exerciseHistoryRecordCount: 0,
+        exerciseHistorySha256: null,
+        exerciseUnitsCount: 0,
+        exerciseUnitsSha256: null,
+        progressionApplicationsCount: 0,
+        progressionApplicationsSha256: null,
+        nextExposureOverlaysCount: 0,
+        nextExposureOverlaysSha256: null,
+        consumptionReceiptsCount: 0,
+        consumptionReceiptsSha256: null,
+        hasProgressionApplicationSummary: false,
+        progressionApplicationSummarySha256: null,
+        canonicalSha256: null,
+      };
+    }
+    const entriesObj = (doc.entries && typeof doc.entries === 'object' && !Array.isArray(doc.entries)) ? doc.entries : {};
+    const entryKeys = Object.keys(entriesObj).sort();
+    const entryDigests = {};
+    for (const k of entryKeys) entryDigests[k] = canonicalSha256(entriesObj[k]);
+    const weeksObj = (doc.weeks && typeof doc.weeks === 'object' && !Array.isArray(doc.weeks)) ? doc.weeks : {};
+    const cardioVal = Array.isArray(doc.cardioLogs) ? doc.cardioLogs : (Array.isArray(doc.cardio) ? doc.cardio : (doc.cardio && typeof doc.cardio === 'object' ? doc.cardio : []));
+    const cardioCount = Array.isArray(cardioVal) ? cardioVal.length : Object.keys(cardioVal).length;
+    const exHistObj = (doc.exerciseHistory && typeof doc.exerciseHistory === 'object' && !Array.isArray(doc.exerciseHistory)) ? doc.exerciseHistory : {};
+    const exUnitsObj = (doc.exerciseUnits && typeof doc.exerciseUnits === 'object' && !Array.isArray(doc.exerciseUnits)) ? doc.exerciseUnits : {};
+    const progAppsObj = (doc.progressionApplications && typeof doc.progressionApplications === 'object' && !Array.isArray(doc.progressionApplications)) ? doc.progressionApplications : {};
+    const overlaysObj = (doc.nextExposureOverlays && typeof doc.nextExposureOverlays === 'object' && !Array.isArray(doc.nextExposureOverlays)) ? doc.nextExposureOverlays : {};
+    const receiptsObj = (doc.consumptionReceipts && typeof doc.consumptionReceipts === 'object' && !Array.isArray(doc.consumptionReceipts)) ? doc.consumptionReceipts : {};
+    const hasSummary = Boolean(doc.progressionApplicationSummary && typeof doc.progressionApplicationSummary === 'object');
     return {
       exists: true,
-      entryCount: entries,
-      weekCount: weeks,
-      cardioCount: cardio,
-      exerciseHistoryCount: exHist,
-      sha256: require('node:crypto').createHash('sha256').update(JSON.stringify(doc), 'utf8').digest('hex'),
+      snapshotVersion: meta.snapshotVersion || null,
+      planId: doc.planId || null,
+      currentWeek: Number.isSafeInteger(doc.currentWeek) ? doc.currentWeek : null,
+      updatedAt: doc.updatedAt || null,
+      entryCount: entryKeys.length,
+      entryDigests,
+      entriesSha256: canonicalSha256(entriesObj),
+      weekCount: Object.keys(weeksObj).length,
+      weeksSha256: canonicalSha256(weeksObj),
+      cardioCount,
+      cardioSha256: canonicalSha256(cardioVal),
+      exerciseHistoryKeyCount: Object.keys(exHistObj).length,
+      exerciseHistoryRecordCount: countNestedRecords(exHistObj),
+      exerciseHistorySha256: canonicalSha256(exHistObj),
+      exerciseUnitsCount: Object.keys(exUnitsObj).length,
+      exerciseUnitsSha256: canonicalSha256(exUnitsObj),
+      progressionApplicationsCount: Object.keys(progAppsObj).length,
+      progressionApplicationsSha256: canonicalSha256(progAppsObj),
+      nextExposureOverlaysCount: Object.keys(overlaysObj).length,
+      nextExposureOverlaysSha256: canonicalSha256(overlaysObj),
+      consumptionReceiptsCount: Object.keys(receiptsObj).length,
+      consumptionReceiptsSha256: canonicalSha256(receiptsObj),
+      hasProgressionApplicationSummary: hasSummary,
+      progressionApplicationSummarySha256: hasSummary ? canonicalSha256(doc.progressionApplicationSummary) : null,
+      canonicalSha256: canonicalSha256(doc),
     };
   };
   assert.equal(projectId, 'vdsen-ecosistema', 'DIAGNOSTIC_PROJECT_INVALID');
@@ -1975,24 +2047,70 @@ async function detectScopedPlanDrift(opts) {
       comparison.previousPlanId === comparison.currentPlanId && comparison.previousPidsHash === comparison.currentPidsHash &&
       comparison.addedPids.length === 0 && comparison.removedPids.length === 0;
     if (includeExtendedBaseline) {
-      const [cMeta, pMeta, rootLog, mesoLog] = await Promise.all([
-        read('clients/' + uid, ['name', 'displayName', 'status', 'activePlanId']),
-        read('plans/' + client.activePlanId, ['name', 'title', 'updatedAt', 'status']),
-        read('logs/' + uid, ['planId', 'entries', 'weeks', 'cardioLogs', 'exerciseHistory', 'updatedAt']),
-        read('logs/' + uid + '/mesos/' + client.activePlanId, ['planId', 'entries', 'weeks', 'cardioLogs', 'exerciseHistory', 'updatedAt']),
+      const logFields = [
+        'planId', 'currentWeek', 'entries', 'weeks', 'cardioLogs', 'cardio',
+        'exerciseHistory', 'exerciseUnits', 'progressionApplications',
+        'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt',
+      ];
+      const readWithMeta = async (docPath, fields) => {
+        const res = await fetcher(base + ':batchGet', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+          body: JSON.stringify({ documents: [docName(projectId, docPath)], mask: { fieldPaths: fields }, transaction: tx }),
+        });
+        assert.equal(res.status, 200, 'DIAGNOSTIC_READ_FAILED');
+        const rows = await res.json();
+        const found = Array.isArray(rows) && rows[0] && rows[0].found ? rows[0].found : null;
+        if (found) remember(docPath, found.updateTime);
+        return { data: fromFsDoc(found), snapshotVersion: found ? toSnapshotVersion(found.updateTime) : null };
+      };
+      const [cMetaRes, pMetaRes, rootLogRes, mesosQueryRes] = await Promise.all([
+        readWithMeta('clients/' + uid, ['name', 'displayName', 'status', 'activePlanId']),
+        readWithMeta('plans/' + client.activePlanId, ['name', 'title', 'updatedAt', 'status']),
+        readWithMeta('logs/' + uid, logFields),
+        fetcher(base + '/logs/' + encodeURIComponent(uid) + ':runQuery', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
+          body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'mesos' }] }, transaction: tx }),
+        }),
       ]);
+      assert.equal(mesosQueryRes.status, 200, 'DIAGNOSTIC_MESOS_QUERY_FAILED');
+      const mesosRows = await mesosQueryRes.json();
+      assert.ok(Array.isArray(mesosRows), 'DIAGNOSTIC_MESOS_QUERY_INVALID');
+      let activeMeso = summarizeLogDoc(null);
+      const historicalMesos = [];
+      for (const row of mesosRows) {
+        if (!row || !row.document) continue;
+        const doc = row.document;
+        const relDocPath = doc.name.split('/documents/')[1];
+        const mesoId = relDocPath.split('/').pop();
+        remember(relDocPath, doc.updateTime);
+        const summarized = summarizeLogDoc(fromFsDoc(doc), { snapshotVersion: toSnapshotVersion(doc.updateTime) });
+        if (mesoId === client.activePlanId) {
+          activeMeso = { mesoId, ...summarized };
+        } else {
+          historicalMesos.push({ mesoId, ...summarized });
+        }
+      }
+      historicalMesos.sort((a, b) => String(a.mesoId).localeCompare(String(b.mesoId)));
+      const cMeta = cMetaRes.data;
+      const pMeta = pMetaRes.data;
       memberBaselines.push({
         uid,
         displayName: (cMeta && (cMeta.displayName || cMeta.name)) || null,
         clientStatus: (cMeta && cMeta.status) || null,
+        clientSnapshotVersion: cMetaRes.snapshotVersion,
         previousPlanId: previous.planId || null,
         currentPlanId: client.activePlanId,
         planChanged: previous.planId !== client.activePlanId,
         planUpdatedAt: (pMeta && pMeta.updatedAt) || null,
+        planSnapshotVersion: pMetaRes.snapshotVersion,
         pidCount: pids.length,
         currentPidsHash: comparison.currentPidsHash || null,
-        rootLog: summarizeLogDoc(rootLog),
-        mesoLog: summarizeLogDoc(mesoLog),
+        rootLog: summarizeLogDoc(rootLogRes.data, { snapshotVersion: rootLogRes.snapshotVersion }),
+        activeMeso,
+        historicalMesoCount: historicalMesos.length,
+        historicalMesos,
       });
     }
     if (unchanged) continue;
@@ -2002,10 +2120,17 @@ async function detectScopedPlanDrift(opts) {
       historicalEvidence: 'RETAINED_COHORT_WINDOW', ...comparison });
   }
   for (const check of checks) await check();
+  const snapshotVersions = includeExtendedBaseline ? {
+    coach: versions.get(coachPath) ? toSnapshotVersion(versions.get(coachPath)) : null,
+    release: versions.get(relPath) ? toSnapshotVersion(versions.get(relPath)) : null,
+    numeric: versions.get('releaseControl/numericPilot_cohort_' + cohortId)
+      ? toSnapshotVersion(versions.get('releaseControl/numericPilot_cohort_' + cohortId))
+      : null,
+  } : undefined;
   return { schema: 'vdsen-scoped-plan-drift-v1', coachId, cohortId, operationId, reverseMembershipStatus,
     coverageStatus: 'PARTIAL', listedMembersStatus: coverage.compared === coverage.expected ? 'COMPARED' : 'PARTIAL', coverage,
     classification: 'UNKNOWN', limitation: 'Release/coach membership is compared, but orphan windows and roster completeness are not established; snapshot does not establish cause or authorize ARM.', consistency: 'READ_ONLY_TRANSACTION', entries,
-    ...(includeExtendedBaseline ? { windowInventoryEvidence, memberBaselines } : {}),
+    ...(includeExtendedBaseline ? { snapshotVersions, windowInventoryEvidence, memberBaselines } : {}),
     checkedAt: new Date().toISOString() };
   } finally {
     const end = await fetcher(base + ':rollback', { method: 'POST', headers: { authorization: 'Bearer ' + googleToken, 'content-type': 'application/json' },
@@ -2772,6 +2897,53 @@ async function executeRenewCohortOperation(opts) {
   }
 }
 
+function compareLogbookBaseline(before, after) {
+  assert.ok(before && typeof before === 'object' && after && typeof after === 'object', 'LOGBOOK_BASELINE_REQUIRED');
+  const beforeEntries = (before.rootLog && before.rootLog.entryDigests) || {};
+  const afterEntries = (after.rootLog && after.rootLog.entryDigests) || {};
+  const missingOrMutatedKeys = [];
+  for (const [key, digest] of Object.entries(beforeEntries)) {
+    if (afterEntries[key] !== digest) missingOrMutatedKeys.push(key);
+  }
+  const addedEntryCount = Object.keys(afterEntries).filter(k => !Object.prototype.hasOwnProperty.call(beforeEntries, k)).length;
+
+  const beforeHist = new Map((before.historicalMesos || []).map(m => [m.mesoId, m]));
+  const afterHist = new Map((after.historicalMesos || []).map(m => [m.mesoId, m]));
+  const mutatedHistoricalMesos = [];
+  for (const [mesoId, prevMeso] of beforeHist.entries()) {
+    const nextMeso = afterHist.get(mesoId);
+    if (!nextMeso || nextMeso.canonicalSha256 !== prevMeso.canonicalSha256) {
+      mutatedHistoricalMesos.push(mesoId);
+    }
+  }
+
+  const rootBefore = before.rootLog || {};
+  const rootAfter = after.rootLog || {};
+  const countDrop =
+    (rootAfter.exerciseHistoryRecordCount || 0) < (rootBefore.exerciseHistoryRecordCount || 0) ||
+    (rootAfter.consumptionReceiptsCount || 0) < (rootBefore.consumptionReceiptsCount || 0) ||
+    (rootAfter.cardioCount || 0) < (rootBefore.cardioCount || 0);
+
+  if (missingOrMutatedKeys.length > 0 || mutatedHistoricalMesos.length > 0 || countDrop) {
+    return {
+      status: 'LOSS_OR_MUTATION_DETECTED',
+      addedEntryCount,
+      missingOrMutatedKeys,
+      mutatedHistoricalMesos,
+      countDrop,
+    };
+  }
+  return {
+    status: addedEntryCount > 0 || rootAfter.canonicalSha256 !== rootBefore.canonicalSha256
+      ? 'LEGITIMATE_APPEND'
+      : 'INTACT_UNCHANGED',
+    addedEntryCount,
+    missingOrMutatedKeys: [],
+    mutatedHistoricalMesos: [],
+    countDrop: false,
+  };
+}
+
 if (require.main === module) {
   main().catch((err) => {
     console.error('COHORT_OPS_ERROR:', err && err.message ? err.message : String(err));
@@ -2800,6 +2972,7 @@ module.exports = {
   renewDriftedCohort,
   executeRenewCohortOperation,
   extractPlanPids,
+  compareLogbookBaseline,
   toFsFields,
   MAX_COHORT_CLIENTS,
 };

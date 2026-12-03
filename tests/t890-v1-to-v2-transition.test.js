@@ -24,14 +24,19 @@ test('T890 V1->V2 dry-run resolves circular dependency, preserves logbooks, and 
       { uid: 'u2', previousPlanId: 'p2-old', currentPlanId: 'p2-new' },
     ],
   });
-  assert.equal(res.status, 'DRY_RUN_PASS');
+  assert.equal(res.status, 'SIMULATED_MIRROR_DRY_RUN_PASS');
+  assert.equal(res.classification, 'SIMULATED_MECHANISM_TEST_ONLY');
+  assert.equal(res.admissibleAsProductionEvidence, false);
+  assert.equal(res.attestationsSimulated, true);
+  assert.equal(res.attestationsReal, false);
+  assert.equal(res.productionLogbookIntegrityVerified, false);
   assert.equal(res.numericApplyEnabled, false);
   assert.equal(res.circularDependencyEliminated, true);
   assert.equal(res.prematureInventoryWriteBlocked, false);
   assert.equal(res.v1ToV2AtomicStatus, 'RENEWED_VERIFIED');
   assert.equal(res.v2ToV2Gen2Status, 'RENEWED_VERIFIED');
   assert.equal(res.rollbackStatus, 'RESTORED_V1_CLOSED');
-  assert.equal(res.logbookBitForBitPreserved, 3);
+  assert.equal(res.simulatedMirrorLogbookBitForBitPreserved, 3);
 });
 
 test('T890 verifyAndUpgradeV2CoverageTransaction rejects concurrent version change and membership mismatch', async () => {
@@ -104,8 +109,17 @@ test('T890 detectScopedPlanDrift includeExtendedBaseline captures windowInventor
     ['coaches/' + coach]: { autoApplyCanary: { cohorts: { [cohort]: { operationId: op, enabled: false, clientIds: [uid] } } } },
     ['clients/' + uid]: { coachId: coach, activePlanId: 'plan-new', displayName: 'Client Fictional', status: 'active' },
     'plans/plan-new': { clientId: uid, coachId: coach, updatedAt: '2026-12-01T00:00:00Z', days: [{ exercises: [{ prescriptionExerciseId: 'pid-2' }] }] },
-    ['logs/' + uid]: { planId: 'plan-new', entries: { e1: { kg: 50 } }, weeks: { w1: {} }, cardioLogs: [{ min: 15 }], exerciseHistory: { 'pid-2': [{ kg: 50 }] } },
+    ['logs/' + uid]: {
+      planId: 'plan-new', currentWeek: 2,
+      entries: { e1: { kg: 50 } }, weeks: { w1: {} }, cardioLogs: [{ min: 15 }],
+      exerciseHistory: { 'pid-2': [{ kg: 50 }] },
+      progressionApplications: { 'app-1': { delta: 2.5 } },
+      nextExposureOverlays: { 'ov-1': { targetKg: 52.5 } },
+      consumptionReceipts: { 'rc-1': { applied: true } },
+      progressionApplicationSummary: { total: 1 },
+    },
     ['logs/' + uid + '/mesos/plan-new']: { planId: 'plan-new', entries: { e1: { kg: 50 } } },
+    ['logs/' + uid + '/mesos/plan-hist-01']: { planId: 'plan-hist-01', entries: { h1: { kg: 40 } }, exerciseHistory: { 'pid-1': [{ kg: 40 }] } },
   };
   const snapTime = '2026-12-03T18:00:00.123456Z';
   const fetcher = async (url, init = {}) => {
@@ -114,6 +128,15 @@ test('T890 detectScopedPlanDrift includeExtendedBaseline captures windowInventor
     if (request.endsWith(':rollback')) return { status: 200 };
     if (request.endsWith(':runQuery')) {
       const body = JSON.parse(init.body);
+      if (body.structuredQuery.from[0].collectionId === 'mesos') {
+        return {
+          status: 200,
+          json: async () => [
+            { document: { name: 'projects/vdsen-ecosistema/databases/(default)/documents/logs/' + uid + '/mesos/plan-new', updateTime: snapTime, fields: ops.toFsFields(docs['logs/' + uid + '/mesos/plan-new']) } },
+            { document: { name: 'projects/vdsen-ecosistema/databases/(default)/documents/logs/' + uid + '/mesos/plan-hist-01', updateTime: snapTime, fields: ops.toFsFields(docs['logs/' + uid + '/mesos/plan-hist-01']) } },
+          ],
+        };
+      }
       if (body.structuredQuery.from[0].collectionId === 'clients') {
         const clientName = body.structuredQuery.where.compositeFilter.filters[0].fieldFilter.value.referenceValue;
         return { status: 200, json: async () => [{ document: { name: clientName, updateTime: snapTime } }] };
@@ -135,15 +158,38 @@ test('T890 detectScopedPlanDrift includeExtendedBaseline captures windowInventor
     fetcher,
   });
   assert.equal(rep.cohortId, cohort);
+  assert.ok(rep.snapshotVersions && rep.snapshotVersions.numeric);
   assert.ok(rep.windowInventoryEvidence);
   assert.equal(rep.windowInventoryEvidence.bindingVersion, 1);
   assert.equal(rep.windowInventoryEvidence.hasWindowInventory, false);
   assert.equal(rep.windowInventoryEvidence.matchesReleaseList, true);
   assert.equal(rep.memberBaselines.length, 1);
-  assert.equal(rep.memberBaselines[0].displayName, 'Client Fictional');
-  assert.equal(rep.memberBaselines[0].rootLog.entryCount, 1);
-  assert.equal(rep.memberBaselines[0].rootLog.cardioCount, 1);
-  assert.equal(rep.memberBaselines[0].rootLog.exerciseHistoryCount, 1);
-  assert.match(rep.memberBaselines[0].rootLog.sha256, /^[a-f0-9]{64}$/);
-  assert.equal(rep.memberBaselines[0].mesoLog.exists, true);
+  const mb = rep.memberBaselines[0];
+  assert.equal(mb.displayName, 'Client Fictional');
+  assert.equal(mb.rootLog.entryCount, 1);
+  assert.equal(mb.rootLog.cardioCount, 1);
+  assert.equal(mb.rootLog.exerciseHistoryRecordCount, 1);
+  assert.equal(mb.rootLog.progressionApplicationsCount, 1);
+  assert.equal(mb.rootLog.nextExposureOverlaysCount, 1);
+  assert.equal(mb.rootLog.consumptionReceiptsCount, 1);
+  assert.equal(mb.rootLog.hasProgressionApplicationSummary, true);
+  assert.match(mb.rootLog.canonicalSha256, /^[a-f0-9]{64}$/);
+  assert.equal(mb.activeMeso.exists, true);
+  assert.equal(mb.historicalMesoCount, 1);
+  assert.equal(mb.historicalMesos[0].mesoId, 'plan-hist-01');
+
+  // Append-safe baseline comparison
+  const afterAppend = structuredClone(mb);
+  afterAppend.rootLog.entryDigests.e2 = 'f'.repeat(64);
+  afterAppend.rootLog.canonicalSha256 = 'e'.repeat(64);
+  assert.equal(ops.compareLogbookBaseline(mb, afterAppend).status, 'LEGITIMATE_APPEND');
+  assert.equal(ops.compareLogbookBaseline(mb, afterAppend).addedEntryCount, 1);
+
+  const afterLoss = structuredClone(mb);
+  delete afterLoss.rootLog.entryDigests.e1;
+  assert.equal(ops.compareLogbookBaseline(mb, afterLoss).status, 'LOSS_OR_MUTATION_DETECTED');
+
+  const afterHistMut = structuredClone(mb);
+  afterHistMut.historicalMesos[0].canonicalSha256 = '0'.repeat(64);
+  assert.equal(ops.compareLogbookBaseline(mb, afterHistMut).status, 'LOSS_OR_MUTATION_DETECTED');
 });

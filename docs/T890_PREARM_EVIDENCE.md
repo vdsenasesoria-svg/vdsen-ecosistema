@@ -96,4 +96,12 @@ La implementación existente de `armCohort` construye `ledgerWindows` y `windows
    - Si falla antes del rearmado V2: el documento V1 de la cohorte permanece sin `windowInventory` y sin bloqueo legacy.
    - Si falla tras `rearmV2Transaction` o requiere reversión controlada: ejecutar `rollbackV1ToV2TransitionTransaction` con `expectedDocVersion` para restaurar la cohorte V1 cerrada (`enabled: false`, sin `windowInventory`, `bindingVersion` ni `fenceGeneration`); ante fallo en promoción V2, `executeV2RenewCohortOperation` revierte alias y cierra fences (`ROLLED_BACK_VERIFIED`).
 9. **Validación posterior de bitácoras**:
-   - Confirmar que `logs/{uid}`, `logs/{uid}/mesos/{planId}` y `exerciseHistory` de todos los clientes afectados permanecen 100% intactos sin pérdidas ni duplicaciones.
+   - Confirmar que `logs/{uid}`, `logs/{uid}/mesos/{planId}`, mesociclos históricos, `exerciseHistory`, entradas, cardio, `progressionApplications`, `nextExposureOverlays`, `consumptionReceipts` y `progressionApplicationSummary` conservan sus entradas históricas intactas sin pérdidas ni duplicaciones (distinguiendo nuevas entradas legítimas posteriores mediante `compareLogbookBaseline`).
+
+## Clasificación estricta de evidencia y límites del dry-run (`v1-to-v2-dry-run.cjs`)
+
+- **Evidencia productiva adquirida**: únicamente lecturas reales obtenidas bajo WIF en transacción `READ_ONLY_TRANSACTION` o API oficial (`audit-status`, `diagnose-scoped-drift`, `app-diagnostics`).
+- **Datos sintéticos**: prescripciones, PIDs, bitácoras espejo, `snapshotVersion`, ventanas y recibos generados por `buildCohortMirrorFromEvidence`.
+- **Comportamiento probado en simulación**: `SIMULATED_MIRROR_DRY_RUN_PASS` acredita únicamente la lógica de transición/rollback del mecanismo sobre un espejo simulado; **no acredita preservación bit a bit de las bitácoras productivas reales**.
+- **Integridad productiva verificada**: requiere comparación de instantáneas reales (`rootLog`, `activeMeso`, `historicalMesos[]`) capturadas en producción antes y después.
+- **Atestaciones simuladas vs reales**: `validateCustodyReceipt`, `verifyAndUpgradeV2CoverageTransaction` y `validateAuthoritativeCoverageEvidence` rechazan por defecto recibos marcados con `simulated: true`, `admissibleAsProductionEvidence: false` u `operationId` `DRYRUN-*` (`T890_SIMULATED_RECEIPT_REJECTED`); solo el runner offline explícito habilita `allowSimulated: true` fuera de GitHub Actions. Las atestaciones simuladas nunca sustituyen respuestas reales de Vercel o Firestore.
