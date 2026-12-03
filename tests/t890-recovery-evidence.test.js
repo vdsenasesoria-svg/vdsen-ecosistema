@@ -47,6 +47,13 @@ test('matching invalid log values are not accepted as recovery evidence', () => 
   }
 });
 
+test('unrelated root metadata and distinct update times do not invalidate matching log evidence', () => {
+  const f = fixture(); f.rootLog.seguimientoSummary = { pendingReviewCount: 1 }; f.rootLog.updatedAt = 1; f.mesoLog.updatedAt = 2;
+  const before = structuredClone(f);
+  assert.equal(sync.validateRecoveryEvidence(f).ok, true);
+  assert.deepEqual(f, before);
+});
+
 test('legacy cardio uses canonical type normalization without relaxing strength PIDs', () => {
   for (const cardio of [{ exerciseType: 'CARDIO' }, { tipo: ' cardio ' }]) {
     const f = fixture(); f.plan.days[0].exercises.push({ ...cardio, sets: [] });

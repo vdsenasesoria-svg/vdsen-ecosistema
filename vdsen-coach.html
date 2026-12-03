@@ -10079,13 +10079,14 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       if (Array.isArray(a) !== Array.isArray(b)) return false;
       if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
       if (Array.isArray(a) && a.length !== b.length) return false;
+      if (Array.isArray(a) && Array.from({ length: a.length }, (_, i) => Object.prototype.hasOwnProperty.call(a, i) && Object.prototype.hasOwnProperty.call(b, i)).some(ok => !ok)) return false;
       const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
       return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
     };
     return !!(rd && md && rd.planId === planId && md.planId === planId &&
       Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
       ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
-        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k])) && equal(rd, md));
+        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) && equal(rd[k], md[k])));
   }
 
   async function _recoverAmbiguousLogInitialization(clientId, planId) {

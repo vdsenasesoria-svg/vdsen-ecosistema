@@ -662,8 +662,9 @@ function validateRecoveryEvidence({ coachUid, clientId, client, plan, operationI
     if (!value || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) return false;
     return Object.keys(value).every(key => comparable(value[key]));
   };
-  if (!validLog(rootLog) || !validLog(mesoLog) || !comparable(rootLog) || !comparable(mesoLog) ||
-      !require('node:util').isDeepStrictEqual(rootLog, mesoLog))
+  const relevantFields = ['currentWeek', 'entries', 'exerciseHistory', 'exerciseUnits'];
+  if (!validLog(rootLog) || !validLog(mesoLog) || !relevantFields.every(key =>
+    comparable(rootLog[key]) && comparable(mesoLog[key]) && require('node:util').isDeepStrictEqual(rootLog[key], mesoLog[key])))
     return { ok: false, reason: 'LOG_EVIDENCE_MISMATCH' };
   return { ok: true, planId: client.activePlanId, pidsHash: check.pidsHash };
 }

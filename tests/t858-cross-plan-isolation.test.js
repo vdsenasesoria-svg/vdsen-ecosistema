@@ -381,6 +381,28 @@ test('ambiguous recovery recognizes matching populated later-week logs without w
   }
 });
 
+test('matching initialized log mirrors tolerate unrelated root-only metadata without writes', async () => {
+  const root = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {},
+    seguimientoSummary: { pendingReviewCount: 1 }, updatedAt: 1 };
+  const meso = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {}, updatedAt: 2 };
+  const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    ['logs/ayrton', root], ['logs/ayrton/mesos/' + NEW_PLAN, meso]]);
+  const before = structuredClone([...store]); let writes = 0;
+  const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
+    runTransaction: async (_db, fn) => fn({ get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }), set: () => { writes++; } }) };
+  vm.createContext(ctx); vm.runInContext(extractFn(COACH_HTML, '_recoverAmbiguousLogInitialization'), ctx);
+  assert.equal(await ctx._recoverAmbiguousLogInitialization('ayrton', NEW_PLAN), 'READY');
+  assert.equal(writes, 0); assert.deepEqual([...store], before);
+});
+
+test('matching initialized log mirrors reject sparse arrays', () => {
+  const sparse = new Array(1);
+  const log = { planId: NEW_PLAN, currentWeek: 1, entries: { set: sparse }, exerciseHistory: {}, exerciseUnits: {} };
+  const ctx = { Object, Array, Number }; vm.createContext(ctx);
+  vm.runInContext(extractFn(COACH_HTML, '_matchingInitializedLogs'), ctx);
+  assert.equal(ctx._matchingInitializedLogs(log, structuredClone(log), NEW_PLAN), false);
+});
+
 test('T858.5 Eligibility on Ayrton scenario: 0 exposures on virgin plan -> 19 real sets Week 1 Day 1 (NEEDS_EVIDENCE, returning athlete)', () => {
   const nowIso = '2026-11-21T21:00:00.000Z';
   const planActivated = '2026-11-21T06:00:00.000Z';
