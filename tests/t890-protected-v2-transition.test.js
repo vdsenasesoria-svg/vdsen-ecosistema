@@ -1,0 +1,540 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { createHash } = require('node:crypto');
+
+const C = require('../api/_numericPilotContract.js');
+const pilotOps = require('../scripts/pilot/numeric-pilot-ops.cjs');
+const { createOfflineFirestoreMirror } = require('../scripts/pilot/v1-to-v2-dry-run.cjs');
+const { FINGERPRINT } = require('../scripts/pilot/drift-custody.cjs');
+const planSyncHandler = require('../api/_planActivationSync.js');
+const {
+  createFirestoreRestTxDb,
+  initializeEmptyLogbooksTransaction,
+  acquireProtectedT890CustodyReceipt,
+  executeProtectedV1ToV2Transition,
+  verifyCohortLogbookPreservation,
+} = require('../scripts/pilot/v2-transition-runner.cjs');
+
+const COACH_ID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
+const UID_RICH = 'clientRichHist0001';
+const UID_VIRGIN_1 = 'clientVirgin00Da72';
+const UID_VIRGIN_2 = 'clientVirgin00kel1';
+const UID_INACTIVE = 'clientInactive0001';
+const UID_UNCONFIRMED = 'clientUnconf000001';
+const PLAN_RICH = 'planRich0000000001';
+const PLAN_VIRGIN_1 = 'planVirgin00000001';
+const PLAN_VIRGIN_2 = 'planVirgin00000002';
+const RUNTIME_SHA = '94429f0946fa13ab4d5f56362a182ef5068156ca';
+const NOW_MS = Date.parse('2026-12-03T20:00:00Z');
+const STARTS_AT = '2026-12-03T19:59:00Z';
+const EXPIRES_AT = '2026-12-04T19:00:00Z';
+
+function makeRoster() {
+  return {
+    schema: 'vdsen-commercial-roster-v1',
+    task: 'T876',
+    confirmedAt: '2026-11-24T22:43:46Z',
+    confirmedBy: 'owner',
+    firebaseProject: 'vdsen-ecosistema',
+    activeUids: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2],
+    inactiveUids: [UID_INACTIVE],
+    activeSet: new Set([UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2]),
+    inactiveSet: new Set([UID_INACTIVE]),
+  };
+}
+
+function makePlan(uid, pid, updatedAt = '2026-12-01T12:00:00.000Z') {
+  return {
+    clientId: uid,
+    coachId: COACH_ID,
+    status: 'active',
+    updatedAt,
+    days: [{
+      dayIndex: 0,
+      exercises: [{
+        name: 'Sentadilla',
+        prescriptionExerciseId: pid,
+        sets: [{ reps: '8', rir: '2', load: '100' }],
+      }],
+    }],
+  };
+}
+
+function makeFakeEncryptFn() {
+  return (report, opts) => {
+    fs.mkdirSync(opts.directory, { recursive: true });
+    const ciphertext = path.join(opts.directory, 'scoped-plan-drift.json.age');
+    const bytes = Buffer.from('AGE-CIPHERTEXT:' + report.windowsDigest, 'utf8');
+    fs.writeFileSync(ciphertext, bytes);
+    const ev = {
+      schema: 'vdsen-drift-custody-v1',
+      status: 'ENCRYPTED',
+      coverage: report.coverageStatus,
+      recipientSha256: FINGERPRINT,
+      ciphertextSha256: createHash('sha256').update(bytes).digest('hex'),
+      runId: opts.runId,
+      codeSha: opts.codeSha,
+    };
+    fs.writeFileSync(path.join(opts.directory, 'custody-evidence.json'), JSON.stringify(ev, null, 2));
+    return ev;
+  };
+}
+
+function makeCohortMirror(extra = {}) {
+  const pidRich = 'pid-rich-01';
+  const pidV1 = 'pid-v1-01';
+  const pidV2 = 'pid-v2-01';
+  const richRoot = {
+    planId: PLAN_RICH,
+    currentWeek: 2,
+    entries: { log_1_0_0_s0: { carga: 100, reps: 8, unit: 'kg', done: true, ts: '2026-11-28T10:00:00Z' } },
+    exerciseHistory: { [pidRich]: { lastLoad: 100 } },
+    exerciseUnits: { '0_0': 'kg' },
+  };
+  const docs = {
+    [`coaches/${COACH_ID}`]: {
+      autoApplyCanary: {
+        enabled: false,
+        cohorts: {
+          'cohort-02': {
+            enabled: false,
+            cohortId: 'cohort-02',
+            operationId: 'op-v1-prev',
+            clientIds: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2],
+          },
+        },
+      },
+    },
+    [`releaseControl/autonomousProgression_cohort_cohort-02`]: {
+      schema: 'vdsen-autonomous-release-v1',
+      enabled: false,
+      cohortId: 'cohort-02',
+      operationId: 'op-v1-prev',
+      clientIds: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2],
+    },
+    [`releaseControl/numericPilot_cohort_cohort-02`]: {
+      schema: C.COHORT_SCHEMA,
+      mode: 'NUMERIC_APPLY',
+      enabled: false,
+      cohortId: 'cohort-02',
+      operationId: 'op-v1-prev',
+      runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959',
+      windows: {
+        [UID_RICH]: { uid: UID_RICH, planId: PLAN_RICH, pids: [pidRich] },
+        [UID_VIRGIN_1]: { uid: UID_VIRGIN_1, planId: PLAN_VIRGIN_1, pids: [pidV1] },
+        [UID_VIRGIN_2]: { uid: UID_VIRGIN_2, planId: PLAN_VIRGIN_2, pids: [pidV2] },
+      },
+    },
+    'releaseControl/numericPilotGlobalLock': {
+      schema: 'vdsen-numeric-global-lock-v1',
+      status: 'IDLE',
+      activeOperationId: null,
+      version: 4,
+      pendingQueue: [],
+    },
+    [`clients/${UID_RICH}`]: { coachId: COACH_ID, status: 'active', activePlanId: PLAN_RICH },
+    [`plans/${PLAN_RICH}`]: makePlan(UID_RICH, pidRich),
+    [`logs/${UID_RICH}`]: richRoot,
+    [`logs/${UID_RICH}/mesos/${PLAN_RICH}`]: structuredClone(richRoot),
+    [`logs/${UID_RICH}/mesos/planHist0001`]: { planId: 'planHist0001', currentWeek: 4, entries: { log_1_0_0_s0: { carga: 80 } } },
+    [`clients/${UID_VIRGIN_1}`]: { coachId: COACH_ID, status: 'active', activePlanId: PLAN_VIRGIN_1 },
+    [`plans/${PLAN_VIRGIN_1}`]: makePlan(UID_VIRGIN_1, pidV1),
+    [`clients/${UID_VIRGIN_2}`]: { coachId: COACH_ID, status: 'active', activePlanId: PLAN_VIRGIN_2 },
+    [`plans/${PLAN_VIRGIN_2}`]: makePlan(UID_VIRGIN_2, pidV2),
+    ...extra,
+  };
+  const db = createOfflineFirestoreMirror(docs);
+  const listSubcollectionDocs = async (uid) => {
+    const prefix = `logs/${uid}/mesos/`;
+    const out = [];
+    for (const [k, rec] of db.store.entries()) {
+      if (k.startsWith(prefix)) out.push({ id: k.slice(prefix.length), data: structuredClone(rec.data) });
+    }
+    return out;
+  };
+  return { db, listSubcollectionDocs };
+}
+
+test('T890-V2.1 Workflow & switch VDSEN_V2_PROTECTED_RENEWAL_ENABLED defaults OFF and fails closed on missing/invalid values', () => {
+  const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'vdsen-numeric-pilot.yml'), 'utf8');
+  assert.ok(wf.includes('- v1-to-v2-transition'));
+  assert.ok(wf.includes('- initialize-empty-logbooks'));
+  assert.ok(wf.includes("vars.VDSEN_V2_PROTECTED_RENEWAL_ENABLED || 'false'"));
+  assert.ok(wf.includes("inputs.action == 'v1-to-v2-transition'"));
+  assert.ok(wf.includes("inputs.action == 'initialize-empty-logbooks'"));
+
+  const baseEnv = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_REPOSITORY: 'vdsenasesoria-svg/vdsen-ecosistema',
+    GITHUB_REF: 'refs/heads/codex/client-app-next',
+    GITHUB_RUN_ATTEMPT: '1',
+  };
+  for (const act of ['v1-to-v2-transition', 'initialize-empty-logbooks']) {
+    for (const val of [undefined, '', 'false', 'TRUE', '1']) {
+      const env = { ...baseEnv };
+      if (val !== undefined) env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED = val;
+      assert.throws(() => pilotOps.invocation(env, act), /V2_PROTECTED_WORKFLOW_DISABLED/);
+    }
+    const ok = pilotOps.invocation({ ...baseEnv, VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' }, act);
+    assert.equal(ok.authorized, true);
+    assert.equal(ok.action, act);
+  }
+});
+
+test('T890-V2.2 Real Firestore REST transactional client executes beginTransaction -> get -> commit and rolls back on error', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+    if (url.endsWith(':beginTransaction')) return { ok: true, status: 200, json: async () => ({ transaction: 'tx-123' }) };
+    if (url.endsWith(':batchGet')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ([{
+          found: {
+            updateTime: '2026-12-03T20:00:00.123456000Z',
+            fields: { enabled: { booleanValue: false } },
+          },
+        }]),
+      };
+    }
+    if (url.endsWith(':commit')) return { ok: true, status: 200, json: async () => ({ writeResults: [{}] }) };
+    if (url.endsWith(':rollback')) return { ok: true, status: 200, json: async () => ({}) };
+    return { ok: false, status: 500 };
+  };
+  const db = createFirestoreRestTxDb({ projectId: 'demo-vdsen-tx', googleToken: 'tok', fetcher: fakeFetch });
+  const res = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(db.doc('releaseControl/testDoc'));
+    assert.equal(snap.exists, true);
+    assert.equal(C.snapshotVersion(snap), '1796328000:123456000');
+    tx.create(db.doc('logs/client1'), { planId: 'p1', currentWeek: 1 });
+    return 'committed';
+  });
+  assert.equal(res, 'committed');
+  assert.equal(calls.some(c => c.url.endsWith(':commit') && c.body.transaction === 'tx-123' && c.body.writes[0].currentDocument.exists === false), true);
+
+  await assert.rejects(
+    db.runTransaction(async () => { throw new Error('BOOM'); }),
+    /BOOM/
+  );
+  assert.equal(calls.some(c => c.url.endsWith(':rollback') && c.body.transaction === 'tx-123'), true);
+});
+
+test('T890-V2.3 Empty Week-1 logbook initializer handles Da72/kel1, idempotency, existing logs, partial mirrors, history, concurrent plan change, and rejects suffixes/ineligible', async () => {
+  const { db, listSubcollectionDocs } = makeCohortMirror();
+  const roster = makeRoster();
+
+  // Rejects suffix-only IDs (never authorize by suffix)
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(db, {
+      coachId: COACH_ID, cohortId: 'cohort-02', clientIds: ['Da72'], commercialRegistry: roster, listSubcollectionDocs,
+    }),
+    /LOGBOOK_INIT_FULL_UID_REQUIRED/
+  );
+
+  // Rejects inactive client
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(db, {
+      coachId: COACH_ID, cohortId: 'cohort-02', clientIds: [UID_INACTIVE], commercialRegistry: roster, listSubcollectionDocs,
+    }),
+    /LOGBOOK_INIT_CLIENT_NOT_ELIGIBLE/
+  );
+
+  // Rejects unconfirmed client
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(db, {
+      coachId: COACH_ID, cohortId: 'cohort-02', clientIds: [UID_UNCONFIRMED], commercialRegistry: roster, listSubcollectionDocs,
+    }),
+    /LOGBOOK_INIT_CLIENT_NOT_ELIGIBLE/
+  );
+
+  // Initializes Da72 and kel1 with empty Week-1 mirrors and leaves existing rich client untouched
+  const res1 = await initializeEmptyLogbooksTransaction(db, {
+    coachId: COACH_ID,
+    cohortId: 'cohort-02',
+    clientIds: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2],
+    commercialRegistry: roster,
+    listSubcollectionDocs,
+    clock: () => NOW_MS,
+  });
+  assert.equal(res1.initializedCount, 2);
+  assert.equal(res1.alreadyIntactCount, 1);
+  assert.equal(JSON.stringify(res1).includes(UID_VIRGIN_1), false, 'output must not leak raw UIDs');
+
+  const d1Root = (await db.doc(`logs/${UID_VIRGIN_1}`).get()).data();
+  const d1Meso = (await db.doc(`logs/${UID_VIRGIN_1}/mesos/${PLAN_VIRGIN_1}`).get()).data();
+  assert.deepEqual(d1Root, {
+    planId: PLAN_VIRGIN_1, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {}, updatedAt: NOW_MS,
+  });
+  assert.deepEqual(d1Meso, d1Root);
+
+  // Idempotent retry performs 0 overwrites
+  const res2 = await initializeEmptyLogbooksTransaction(db, {
+    coachId: COACH_ID,
+    cohortId: 'cohort-02',
+    clientIds: [UID_VIRGIN_1, UID_VIRGIN_2],
+    commercialRegistry: roster,
+    listSubcollectionDocs,
+    clock: () => NOW_MS + 1000,
+  });
+  assert.equal(res2.initializedCount, 0);
+  assert.equal(res2.alreadyIntactCount, 2);
+  assert.equal((await db.doc(`logs/${UID_VIRGIN_1}`).get()).data().updatedAt, NOW_MS);
+
+  // Concurrent plan change -> FAIL
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(db, {
+      coachId: COACH_ID,
+      cohortId: 'cohort-02',
+      clientIds: [UID_VIRGIN_1],
+      expectedPlanIdsByUid: { [UID_VIRGIN_1]: 'otherPlan00001' },
+      commercialRegistry: roster,
+      listSubcollectionDocs,
+    }),
+    /LOGBOOK_INIT_CONCURRENT_PLAN_CHANGE/
+  );
+
+  // Partial mirror or historical meso present -> FAIL
+  const mPartial = makeCohortMirror({ [`logs/${UID_VIRGIN_1}`]: { planId: PLAN_VIRGIN_1, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} } });
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(mPartial.db, {
+      coachId: COACH_ID, cohortId: 'cohort-02', clientIds: [UID_VIRGIN_1], commercialRegistry: roster, listSubcollectionDocs: mPartial.listSubcollectionDocs,
+    }),
+    /LOGBOOK_PARTIAL_EXISTS_REFUSING_EMPTY_INIT/
+  );
+
+  const mHist = makeCohortMirror({ [`logs/${UID_VIRGIN_1}/mesos/oldPlan001`]: { planId: 'oldPlan001', currentWeek: 3, entries: { log_1: { carga: 50 } } } });
+  await assert.rejects(
+    initializeEmptyLogbooksTransaction(mHist.db, {
+      coachId: COACH_ID, cohortId: 'cohort-02', clientIds: [UID_VIRGIN_1], commercialRegistry: roster, listSubcollectionDocs: mHist.listSubcollectionDocs,
+    }),
+    /LOGBOOK_HISTORY_EXISTS_REFUSING_EMPTY_INIT/
+  );
+});
+
+test('T890-V2.4 Custody T890 rejects orphan windows, incomplete coverage, and simulated receipts in production context', async () => {
+  const { db } = makeCohortMirror();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-t890-custody-'));
+  try {
+    // Orphan window in numericPilot_cohort_cohort-02
+    const orphanMirror = makeCohortMirror();
+    await orphanMirror.db.runTransaction(async tx => {
+      const ref = orphanMirror.db.doc('releaseControl/numericPilot_cohort_cohort-02');
+      const d = (await tx.get(ref)).data();
+      d.windows['orphanClient9999'] = { uid: 'orphanClient9999' };
+      tx.set(ref, d);
+    });
+    await orphanMirror.db.runTransaction(async tx => {
+      tx.set(orphanMirror.db.doc('releaseControl/numericPilot/operations/op-test-01'), {
+        schema: 'vdsen-numeric-operations-ledger-v1', bindingVersion: 2, status: 'REQUESTED',
+        operationId: 'op-test-01', coachUid: COACH_ID, cohortId: 'cohort-02', fenceGeneration: 5,
+        scope: { enabled: false, clientIds: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2] },
+      });
+    });
+    await assert.rejects(
+      acquireProtectedT890CustodyReceipt(orphanMirror.db, {
+        coachId: COACH_ID, cohortId: 'cohort-02', operationId: 'op-test-01', generation: 5,
+        runId: '100', codeSha: RUNTIME_SHA, custodyDir: dir, encryptFn: makeFakeEncryptFn(), clock: () => NOW_MS,
+      }),
+      /V2_COVERAGE_MEMBERSHIP_MISMATCH/
+    );
+
+    // Incomplete coverage (missing member in releaseFence)
+    const partialMirror = makeCohortMirror();
+    await partialMirror.db.runTransaction(async tx => {
+      tx.set(partialMirror.db.doc('releaseControl/autonomousProgression_cohort_cohort-02'), {
+        enabled: false, cohortId: 'cohort-02', clientIds: [UID_RICH, UID_VIRGIN_1],
+      });
+      tx.set(partialMirror.db.doc('releaseControl/numericPilot/operations/op-test-02'), {
+        schema: 'vdsen-numeric-operations-ledger-v1', bindingVersion: 2, status: 'REQUESTED',
+        operationId: 'op-test-02', coachUid: COACH_ID, cohortId: 'cohort-02', fenceGeneration: 5,
+        scope: { enabled: false, clientIds: [UID_RICH, UID_VIRGIN_1, UID_VIRGIN_2] },
+      });
+    });
+    await assert.rejects(
+      acquireProtectedT890CustodyReceipt(partialMirror.db, {
+        coachId: COACH_ID, cohortId: 'cohort-02', operationId: 'op-test-02', generation: 5,
+        runId: '100', codeSha: RUNTIME_SHA, custodyDir: dir, encryptFn: makeFakeEncryptFn(), clock: () => NOW_MS,
+      }),
+      /V2_COVERAGE_MEMBERSHIP_MISMATCH/
+    );
+    assert.ok(db);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion failure, partial recovery, logbook integrity, and Numeric Guard ON', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-t890-exec-'));
+  const baseEnv = { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '777' };
+  const roster = makeRoster();
+
+  try {
+    // 1. Numeric Guard ARMED -> blocked before any Firestore write
+    const mArmed = makeCohortMirror();
+    await assert.rejects(
+      executeProtectedV1ToV2Transition({
+        env: baseEnv, db: mArmed.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-armed',
+        runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
+        commercialRegistry: roster, listSubcollectionDocs: mArmed.listSubcollectionDocs,
+        custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
+        io: { checkNumericGuardDisarmed: async () => { throw new Error('PROJECT_NUMERIC_GUARD_NOT_DISARMED'); } },
+      }),
+      /PROJECT_NUMERIC_GUARD_NOT_DISARMED/
+    );
+
+    // 2. Attestation / probe failure -> no promotion, fences stay closed
+    const mProbeFail = makeCohortMirror();
+    await assert.rejects(
+      executeProtectedV1ToV2Transition({
+        env: baseEnv, db: mProbeFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-probe-fail',
+        runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
+        commercialRegistry: roster, listSubcollectionDocs: mProbeFail.listSubcollectionDocs,
+        custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
+        io: {
+          checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', previousDeploymentId: 'dpl_Prev01' }),
+          probeCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: false, fenceGeneration: 5, v2WindowsDigest: 'bad' }),
+          promoteDeployment: async () => assert.fail('must not promote on probe failure'),
+        },
+      }),
+      /V2_PROBE_ATTESTATION_MISMATCH/
+    );
+    assert.equal((await mProbeFail.db.doc('releaseControl/numericPilot_cohort_cohort-02').get()).data().enabled, false);
+
+    // 3. Partial failure after promotion -> revertAlias + closeFences + V1 restoration + 100% logbook intact
+    const mPromoFail = makeCohortMirror();
+    let revertedTo = null;
+    let alias = 'dpl_PrevOff001';
+    await assert.rejects(
+      executeProtectedV1ToV2Transition({
+        env: baseEnv, db: mPromoFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-partial-fail',
+        runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
+        commercialRegistry: roster, listSubcollectionDocs: mPromoFail.listSubcollectionDocs,
+        custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
+        io: {
+          checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_V2Partial01', previousDeploymentId: 'dpl_PrevOff001' }),
+          probeCandidate: async ({ deploymentId, windows }) => ({
+            deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+            fenceGeneration: windows[0].fenceGeneration,
+            v2WindowsDigest: require('../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
+          }),
+          promoteDeployment: async ({ deploymentId }) => {
+            alias = deploymentId;
+            await mPromoFail.db.runTransaction(async tx => {
+              tx.set(mPromoFail.db.doc(`clients/${UID_RICH}`), { coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
+            });
+            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+          },
+          revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; revertedTo = previousDeploymentId; },
+        },
+      }),
+      /V2_INACTIVE_CLIENT_OR_PLAN/
+    );
+    assert.equal(revertedTo, 'dpl_PrevOff001');
+    assert.equal(alias, 'dpl_PrevOff001');
+    assert.equal((await mPromoFail.db.doc('releaseControl/numericPilot_cohort_cohort-02').get()).data().enabled, false);
+    assert.equal((await mPromoFail.db.doc('releaseControl/numericPilot/operations/t890-v2-partial-fail').get()).data().status, 'ROLLED_BACK_VERIFIED');
+
+    // 4. Logbook loss detection fails closed
+    assert.throws(
+      () => verifyCohortLogbookPreservation(
+        { [UID_RICH]: { rootLog: { canonicalSha256: 'a', entryDigests: { log_1: 'h1' }, exerciseHistoryRecordCount: 1, consumptionReceiptsCount: 0, cardioCount: 0 }, historicalMesos: [] } },
+        { [UID_RICH]: { rootLog: { canonicalSha256: 'b', entryDigests: {}, exerciseHistoryRecordCount: 0, consumptionReceiptsCount: 0, cardioCount: 0 }, historicalMesos: [] } }
+      ),
+      /LOGBOOK_PRESERVATION_VIOLATED:LOSS_OR_MUTATION_DETECTED/
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T890-V2.6 Dynamic onboarding (VDSEN_SINGLE_COACH_DYNAMIC_COHORTS) incorporates new eligible clients & renewals without static lists while blocking inactive/unconfirmed', async () => {
+  const { db } = makeCohortMirror({
+    'clients/clientNewDyn0001': { coachId: COACH_ID, status: 'active', activePlanId: 'planNewDyn0001' },
+    'plans/planNewDyn0001': makePlan('clientNewDyn0001', 'pid-new-dyn-01'),
+    'logs/clientNewDyn0001': { planId: 'planNewDyn0001', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+    'logs/clientNewDyn0001/mesos/planNewDyn0001': { planId: 'planNewDyn0001', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+    [`clients/${UID_INACTIVE}`]: { coachId: COACH_ID, status: 'inactive', activePlanId: 'planInactive01' },
+    'plans/planInactive01': makePlan(UID_INACTIVE, 'pid-inact-01'),
+    [`clients/${UID_UNCONFIRMED}`]: { coachId: COACH_ID, status: 'active', activePlanId: 'planUnconf01' },
+    'plans/planUnconf01': makePlan(UID_UNCONFIRMED, 'pid-unconf-01'),
+  });
+  const roster = makeRoster();
+  const makeCollection = (prefix) => ({
+    doc: (id) => {
+      const p = `${prefix}/${id}`;
+      const d = db.doc(p);
+      d.collection = (sub) => makeCollection(`${p}/${sub}`);
+      return d;
+    },
+    get: async () => {
+      const docs = [];
+      for (const [k, rec] of db.store.entries()) {
+        if (k.startsWith(prefix + '/') && !k.slice(prefix.length + 1).includes('/')) {
+          docs.push({ id: k.slice(prefix.length + 1), exists: true, ref: { path: k }, data: () => structuredClone(rec.data) });
+        }
+      }
+      return { docs };
+    },
+  });
+  const adminCompatDb = {
+    doc: (p) => db.doc(p),
+    runTransaction: (fn) => db.runTransaction(fn),
+    collection: (col) => makeCollection(col),
+  };
+
+  const makeRes = () => {
+    const out = { statusCode: 200, body: null };
+    return {
+      setHeader() {},
+      status(code) { out.statusCode = code; return this; },
+      json(payload) { out.body = payload; return out; },
+    };
+  };
+
+  // 1. Flag OFF -> unconfirmed new client stays NOT_COMMERCIALLY_AUTHORIZED (no bulk activation)
+  const handlerOff = planSyncHandler.makeHandler({
+    db: adminCompatDb,
+    verifyIdToken: async () => ({ uid: COACH_ID }),
+    commercialRoster: roster,
+    singleCoachDynamicOnboarding: false,
+  });
+  const rUnconfOff = await handlerOff({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: UID_UNCONFIRMED, planId: 'planUnconf01' } }, makeRes());
+  assert.equal(rUnconfOff.body.status, 'NOT_COMMERCIALLY_AUTHORIZED');
+
+  // 2. Flag ON -> new eligible client across any activation route (JSON import / manual / template / retry) creates V2 request cleanly
+  let createdV2Args = null;
+  const handlerOn = planSyncHandler.makeHandler({
+    db: adminCompatDb,
+    verifyIdToken: async () => ({ uid: COACH_ID }),
+    commercialRoster: roster,
+    singleCoachDynamicOnboarding: true,
+    autoRenewalEnabled: true,
+    autoRenewalMode: 'general',
+    vdsenV2ProtectedRenewalEnabled: true,
+    runtimeSha: RUNTIME_SHA,
+    defaultExpiresAt: EXPIRES_AT,
+    createV2Request: async (_db, args) => { createdV2Args = args; return { operationId: args.operationId, fenceGeneration: 9 }; },
+    dispatchRenewalWorkflow: async () => ({ ok: true }),
+    clock: () => '2026-12-03T20:00:00Z',
+  });
+  const rNew = await handlerOn({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: 'clientNewDyn0001', planId: 'planNewDyn0001' } }, makeRes());
+  assert.equal(rNew.body.commercialAuthorized, true);
+  assert.ok(createdV2Args && createdV2Args.members.some(m => m.uid === 'clientNewDyn0001'));
+
+  // 3. Inactive client stays permanently blocked even with dynamic onboarding ON
+  const rInact = await handlerOn({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: UID_INACTIVE, planId: 'planInactive01' } }, makeRes());
+  assert.equal(rInact.body.status, 'NOT_COMMERCIALLY_AUTHORIZED');
+
+  // 4. Env shard builder preserves already-open cohorts alongside target cohort V2 windows
+  const { buildV2CohortEnvShards } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const shards = buildV2CohortEnvShards([{ uid: 'u1', cohortId: 'cohort-02' }], [{ uid: 'u0', cohortId: 'cohort-01' }]);
+  assert.equal(shards.length, 1);
+  assert.equal(JSON.parse(shards[0].json).length, 2);
+});

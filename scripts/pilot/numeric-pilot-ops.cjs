@@ -53,6 +53,13 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  if (action === 'v1-to-v2-transition' || action === 'initialize-empty-logbooks') {
+    if (env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED !== 'true') {
+      throw new Error('V2_PROTECTED_WORKFLOW_DISABLED: VDSEN_V2_PROTECTED_RENEWAL_ENABLED must be explicitly true for ' + action + '.');
+    }
+    return { authorized: true, action };
+  }
+
   // Read-only actions (preflight-check, audit-status)
   return { authorized: true, action: action };
 }
