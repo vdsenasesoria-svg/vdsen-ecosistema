@@ -538,3 +538,91 @@ test('T890-V2.6 Dynamic onboarding (VDSEN_SINGLE_COACH_DYNAMIC_COHORTS) incorpor
   assert.equal(shards.length, 1);
   assert.equal(JSON.parse(shards[0].json).length, 2);
 });
+
+test('T890-V2.7 numeric-cohort-ops exports Vercel constants and adapters never hit undefined project/team URLs', async () => {
+  const cohortOps = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  assert.equal(cohortOps.DEFAULT_PROJECT_ID, 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN');
+  assert.equal(cohortOps.DEFAULT_TEAM_ID, 'team_VZc5H7Q1DBIJ3g0mwrSBz1o8');
+  assert.equal(cohortOps.EXPECTED_ALIAS, 'vdsen-ecosistema.vercel.app');
+
+  const { createProtectedV2DeploymentAdapters } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const seenUrls = [];
+  const adapters = createProtectedV2DeploymentAdapters({
+    vercelToken: 'tok-test',
+    fetcher: async (url) => {
+      seenUrls.push(url);
+      return {
+        status: 200,
+        json: async () => ({
+          envs: [
+            { key: 'AUTONOMOUS_PROGRESSION_ENABLED', value: 'false', type: 'plain', target: ['production'] },
+            { key: 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED', value: 'false', type: 'plain', target: ['production'] },
+          ],
+        }),
+      };
+    },
+  });
+  const guard = await adapters.checkNumericGuardDisarmed();
+  assert.equal(guard.status, 'DISARMED');
+  assert.equal(seenUrls.length, 1);
+  assert.ok(seenUrls[0].includes('prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN'));
+  assert.ok(seenUrls[0].includes('team_VZc5H7Q1DBIJ3g0mwrSBz1o8'));
+  assert.ok(!seenUrls[0].includes('undefined'));
+});
+
+test('T890-V2.8 buildV2CohortEnvShards projects compact V2 windows under 4KB for 25 production-sized clients across 3 cohorts', () => {
+  const { buildV2CohortEnvShards } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const makePids = (prefix) => Array.from({ length: 35 }, (_, i) => `506fb437-f151-499a-${prefix}-${String(i).padStart(12, '0')}`);
+  const makeWindow = (cohortId, idx, gen, opId, enabled) => {
+    const pids = makePids(cohortId.slice(-2) + String(idx).padStart(2, '0'));
+    return {
+      schema: C.COHORT_SCHEMA_V2,
+      mode: 'NUMERIC_APPLY',
+      bindingVersion: 2,
+      uid: `client${cohortId.slice(-2)}${String(idx).padStart(16, '0')}`,
+      coachId: COACH_ID,
+      planId: `plan${cohortId.slice(-2)}${String(idx).padStart(14, '0')}`,
+      cohortId,
+      planVersion: `training-sha256-v1:${'a'.repeat(64)}`,
+      planContentHash: 'a'.repeat(64),
+      pids,
+      pidsHash: C.computePidsHash(pids),
+      pidCount: pids.length,
+      fenceGeneration: gen,
+      operationId: opId,
+      runtimeSha: RUNTIME_SHA,
+      startsAt: STARTS_AT,
+      expiresAt: EXPIRES_AT,
+      ...(enabled !== undefined ? { enabled } : {}),
+    };
+  };
+
+  const c2Windows = Array.from({ length: 10 }, (_, i) => makeWindow('cohort-02', i, 2, 't890-v2-cohort-02-01'));
+  const c1Open = Array.from({ length: 10 }, (_, i) => makeWindow('cohort-01', i, 1, 't890-v2-cohort-01-01', true));
+  const c3Open = Array.from({ length: 5 }, (_, i) => makeWindow('cohort-03', i, 3, 't890-v2-cohort-03-01', true));
+
+  const shards = buildV2CohortEnvShards(c2Windows, [...c1Open, ...c3Open]);
+  assert.ok(shards.length >= 5 && shards.length <= 20, `expected <=20 shards, got ${shards.length}`);
+  const envObj = {};
+  const allSharded = [];
+  for (const sh of shards) {
+    assert.ok(Buffer.byteLength(sh.json, 'utf8') < 3900, `${sh.name} exceeded 3900B`);
+    envObj[sh.name] = sh.json;
+    const arr = JSON.parse(sh.json);
+    for (const w of arr) {
+      assert.equal('pids' in w, false);
+      assert.equal('enabled' in w, false);
+      assert.equal(C.windowValid(w, NOW_MS), true);
+      allSharded.push(w);
+    }
+  }
+  assert.equal(allSharded.length, 25);
+
+  for (const [cid, expectedWins] of [['cohort-01', c1Open], ['cohort-02', c2Windows], ['cohort-03', c3Open]]) {
+    const probe = planSyncHandler.buildServedCohortProbePayload(envObj, cid);
+    assert.equal(probe.bindingVersion, 2);
+    assert.equal(probe.v2ContractConsistent, true);
+    assert.equal(probe.windowCount, expectedWins.length);
+    assert.equal(probe.v2WindowsDigest, planSyncHandler.computeServedCohortDigestV2(expectedWins));
+  }
+});

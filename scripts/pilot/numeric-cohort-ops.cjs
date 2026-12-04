@@ -3019,6 +3019,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_PROJECT_ID,
+  DEFAULT_TEAM_ID,
+  EXPECTED_ALIAS,
   buildCohortsFromRoster,
   loadCommercialRoster,
   loadLiveRoster,

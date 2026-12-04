@@ -41,6 +41,10 @@ const {
   compareLogbookBaseline,
 } = require('./numeric-cohort-ops.cjs');
 
+assert.ok(typeof DEFAULT_PROJECT_ID === 'string' && DEFAULT_PROJECT_ID.length > 0, 'V2_RUNNER_DEFAULT_PROJECT_ID_MISSING');
+assert.ok(typeof DEFAULT_TEAM_ID === 'string' && DEFAULT_TEAM_ID.length > 0, 'V2_RUNNER_DEFAULT_TEAM_ID_MISSING');
+assert.ok(typeof EXPECTED_ALIAS === 'string' && EXPECTED_ALIAS.length > 0, 'V2_RUNNER_EXPECTED_ALIAS_MISSING');
+
 function fromFsValue(v) {
   if (!v || typeof v !== 'object') return null;
   if ('stringValue' in v) return v.stringValue;
@@ -546,18 +550,52 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
 }
 
 // ── Real Vercel / OIDC Deployment Adapters for V2 Transitions ──────────────────────────────────
+function compactV2ShardWindow(w) {
+  assert.ok(w && typeof w === 'object' && !Array.isArray(w), 'V2_SHARD_WINDOW_INVALID');
+  return {
+    schema: w.schema,
+    mode: w.mode,
+    bindingVersion: w.bindingVersion,
+    uid: w.uid,
+    coachId: w.coachId,
+    planId: w.planId,
+    cohortId: w.cohortId,
+    planVersion: w.planVersion,
+    planContentHash: w.planContentHash,
+    pidsHash: w.pidsHash,
+    pidCount: w.pidCount,
+    fenceGeneration: w.fenceGeneration,
+    operationId: w.operationId,
+    runtimeSha: w.runtimeSha,
+    startsAt: w.startsAt,
+    expiresAt: w.expiresAt,
+  };
+}
+
 function buildV2CohortEnvShards(windows, extraOpenWindows = []) {
-  const combined = [...(Array.isArray(windows) ? windows : []), ...(Array.isArray(extraOpenWindows) ? extraOpenWindows : [])];
+  const combined = [...(Array.isArray(windows) ? windows : []), ...(Array.isArray(extraOpenWindows) ? extraOpenWindows : [])]
+    .map(compactV2ShardWindow);
   const shards = [];
   let idx = 1;
-  for (let i = 0; i < combined.length; i += 5) {
+  let current = [];
+  const flush = () => {
+    if (current.length === 0) return;
     assert.ok(idx <= 20, 'COHORT_ENV_SHARD_CAP_EXCEEDED_20');
-    const slice = combined.slice(i, i + 5);
-    const json = JSON.stringify(slice);
+    const json = JSON.stringify(current);
     const bytes = Buffer.byteLength(json, 'utf8');
     assert.ok(bytes < 4000, `COHORT_ENV_SHARD_EXCEEDS_4KB:VDSEN_NUMERIC_COHORT_${idx}`);
     shards.push({ name: `VDSEN_NUMERIC_COHORT_${idx++}`, json });
+    current = [];
+  };
+  for (const w of combined) {
+    const candidate = [...current, w];
+    const candidateBytes = Buffer.byteLength(JSON.stringify(candidate), 'utf8');
+    if (current.length >= 5 || (current.length > 0 && candidateBytes >= 3900)) {
+      flush();
+    }
+    current.push(w);
   }
+  flush();
   return shards;
 }
 
@@ -619,7 +657,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     ];
     for (const sh of shards) args.push('-e', `${sh.name}=${sh.json}`);
     const r = await A.runVercelCli(args, dest, { VERCEL_ORG_ID: DEFAULT_TEAM_ID, VERCEL_PROJECT_ID: DEFAULT_PROJECT_ID });
-    assert.equal(r.code, 0, 'V2_STAGE_DEPLOY_FAILED');
+    assert.equal(r.code, 0, 'V2_STAGE_DEPLOY_FAILED: ' + A.diagnosticLines(r.out, r.err));
     const match = (`${r.out}\n${r.err}`).match(/https:\/\/([A-Za-z0-9.-]+\.vercel\.app)/);
     assert.ok(match, 'V2_STAGE_URL_MISSING');
     const staged = await A.deployment(s, match[1]);
@@ -925,5 +963,6 @@ module.exports = {
   acquireProtectedT890CustodyReceipt,
   createProtectedV2DeploymentAdapters,
   executeProtectedV1ToV2Transition,
+  compactV2ShardWindow,
   buildV2CohortEnvShards,
 };
