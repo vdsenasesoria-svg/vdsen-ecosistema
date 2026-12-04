@@ -667,7 +667,7 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
   const planWithEnvelope = {
     ...makePlan(UID_RICH, pidRich),
     name: 'Fuerza Base',
-    objetivo: 'Hipertrofia',
+    title: 'Hipertrofia',
     notas: 'Controlar RIR',
     nutricion: { kcal: 2400 },
     suplementacion: { creatina: '5g' },
