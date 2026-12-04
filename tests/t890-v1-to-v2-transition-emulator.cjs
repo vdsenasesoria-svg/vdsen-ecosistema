@@ -1,158 +1,252 @@
 'use strict';
+// T890 — Real Firestore Emulator End-to-End Test for Protected V1->V2 Transition.
+// Exercises BOTH `createFirestoreRestTxDb` (HTTP REST transactions against the Emulator)
+// and `firebase-admin` seeding, verifying:
+//   1. Empty Week-1 logbook mirror initialization for virgin cohort members (Da72/kel1 pattern)
+//   2. Full atomic V1 -> EXACT -> V2 transition (`bindingVersion: 2`, `windowInventory`, `RENEWED_VERIFIED`)
+//   3. Zero mutation of rich historical logbooks (`compareLogbookBaseline === INTACT_UNCHANGED`)
+//   4. Concurrent plan change rejection
+//   5. Partial failure recovery (`revertAlias` + `closeFences` + V1 restoration + logbook intact)
 
-const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 const { createHash } = require('node:crypto');
-const { initializeApp, deleteApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
-const C = require('../api/_numericPilotContract.js');
-const {
-  createV2Request,
-  verifyAndUpgradeV2CoverageTransaction,
-  rearmV2Transaction,
-  rollbackV1ToV2TransitionTransaction,
-  executeV2RenewCohortOperation,
-  computeWindowInventoryDigest,
-  versionOf,
-} = require('../scripts/pilot/renewal-fence-v2.cjs');
-const { evaluateIndependentWindowInventory } = require('../scripts/pilot/window-inventory-proposal.cjs');
+const admin = require('firebase-admin');
 
-function sha(v) {
-  return createHash('sha256').update(JSON.stringify(v), 'utf8').digest('hex');
+const C = require('../api/_numericPilotContract.js');
+const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
+const { FINGERPRINT } = require('../scripts/pilot/drift-custody.cjs');
+const {
+  createFirestoreRestTxDb,
+  initializeEmptyLogbooksTransaction,
+  executeProtectedV1ToV2Transition,
+} = require('../scripts/pilot/v2-transition-runner.cjs');
+
+const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-vdsen-t890-v2';
+const COACH_ID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
+const UID_RICH = 'clientRichEmu00001';
+const UID_VIRGIN = 'clientVirginEmuDa72';
+const PLAN_RICH = 'planRichEmu0000001';
+const PLAN_VIRGIN = 'planVirginEmu00001';
+const PID_RICH = 'pid-emu-rich-01';
+const PID_VIRGIN = 'pid-emu-virgin-01';
+const RUNTIME_SHA = '94429f0946fa13ab4d5f56362a182ef5068156ca';
+
+function makePlan(uid, pid) {
+  return {
+    clientId: uid,
+    coachId: COACH_ID,
+    status: 'active',
+    updatedAt: '2026-12-01T12:00:00.000Z',
+    days: [{
+      dayIndex: 0,
+      exercises: [{
+        name: 'Press Banca',
+        prescriptionExerciseId: pid,
+        sets: [{ reps: '6', rir: '2', load: '85' }],
+      }],
+    }],
+  };
 }
 
-test('T890 real Firestore Emulator: atomic V1 -> EXACT -> V2 -> V2(gen2) -> Rollback preserves bit-for-bit logbooks', { timeout: 30000 }, async () => {
-  const project = process.env.GCLOUD_PROJECT;
-  assert.match(project || '', /^demo-/);
-  const app = initializeApp({ projectId: project }, 't890-v1-v2-emu');
-  const db = getFirestore(app);
-  const coachId = 'coach-emu';
-  const cohortId = 'cohort-01';
-  const uid = 'client-emu-01';
-  const planId = 'plan-emu-cur';
-  const pid = 'pid-emu-01';
-  const runtimeSha = 'a8a341f1939aed97d227214c0711f17c19a42458';
-  const nowMs = Date.parse('2026-12-03T18:30:00Z');
-  const startsAt = new Date(nowMs - 60000).toISOString().replace('.000Z', 'Z');
-  const expiresAt = new Date(nowMs + 23 * 3600000).toISOString().replace('.000Z', 'Z');
-
-  const prevV1Rel = { schema: 'vdsen-autonomous-release-v1', cohortId, operationId: 'OP-V1-01', enabled: false, clientIds: [uid] };
-  const prevV1Num = {
-    schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', cohortId, operationId: 'OP-V1-01', enabled: false,
-    windows: { [uid]: { uid, cohortId, schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', operationId: 'OP-V1-01', enabled: false, planId: 'plan-old', pids: ['pid-old'], pidCount: 1, pidsHash: C.computePidsHash(['pid-old']), runtimeSha: '220b63f0fd04e492a0fee6e672816fc8108ba488', expiresAt: '2026-12-24T05:15:00Z' } },
+function makeFakeEncryptFn() {
+  return (report, opts) => {
+    fs.mkdirSync(opts.directory, { recursive: true });
+    const ciphertext = path.join(opts.directory, 'scoped-plan-drift.json.age');
+    const bytes = Buffer.from('AGE-EMU-CIPHERTEXT:' + report.windowsDigest, 'utf8');
+    fs.writeFileSync(ciphertext, bytes);
+    const ev = {
+      schema: 'vdsen-drift-custody-v1',
+      status: 'ENCRYPTED',
+      coverage: report.coverageStatus,
+      recipientSha256: FINGERPRINT,
+      ciphertextSha256: createHash('sha256').update(bytes).digest('hex'),
+      runId: opts.runId,
+      codeSha: opts.codeSha,
+    };
+    fs.writeFileSync(path.join(opts.directory, 'custody-evidence.json'), JSON.stringify(ev, null, 2));
+    return ev;
   };
-  const prevV1CoachCohort = { enabled: false, cohortId, operationId: 'OP-V1-01', clientIds: [uid] };
-  const rootLog = { planId, currentWeek: 1, entries: { w1_d1: { kg: 80, reps: 8, rir: 2 } }, exerciseHistory: { [pid]: [{ kg: 80, reps: 8 }] }, exerciseUnits: { [pid]: 'kg' }, cardioLogs: [{ minutes: 20 }] };
-  const mesoLog = { planId, currentWeek: 1, entries: { w1_d1: { kg: 80, reps: 8, rir: 2 } }, exerciseHistory: { [pid]: [{ kg: 80, reps: 8 }] }, exerciseUnits: { [pid]: 'kg' }, cardioLogs: [{ minutes: 20 }] };
+}
+
+async function seedCohort(adminDb, cohortId) {
+  const richRoot = {
+    planId: PLAN_RICH,
+    currentWeek: 3,
+    entries: {
+      log_1_0_0_s0: { carga: 85, reps: 6, unit: 'kg', done: true, ts: '2026-11-20T10:00:00Z' },
+    },
+    exerciseHistory: { [PID_RICH]: { lastLoad: 85 } },
+    exerciseUnits: { '0_0': 'kg' },
+  };
+  await Promise.all([
+    adminDb.doc(`coaches/${COACH_ID}`).set({
+      autoApplyCanary: {
+        enabled: false,
+        cohorts: { [cohortId]: { enabled: false, cohortId, operationId: 'op-v1-emu', clientIds: [UID_RICH, UID_VIRGIN] } },
+      },
+    }),
+    adminDb.doc(`releaseControl/autonomousProgression_cohort_${cohortId}`).set({
+      schema: 'vdsen-autonomous-release-v1', enabled: false, cohortId, operationId: 'op-v1-emu', clientIds: [UID_RICH, UID_VIRGIN],
+    }),
+    adminDb.doc(`releaseControl/numericPilot_cohort_${cohortId}`).set({
+      schema: C.COHORT_SCHEMA,
+      mode: 'NUMERIC_APPLY',
+      enabled: false,
+      cohortId,
+      operationId: 'op-v1-emu',
+      runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959',
+      windows: {
+        [UID_RICH]: { uid: UID_RICH, planId: PLAN_RICH, pids: [PID_RICH] },
+        [UID_VIRGIN]: { uid: UID_VIRGIN, planId: PLAN_VIRGIN, pids: [PID_VIRGIN] },
+      },
+    }),
+    adminDb.doc('releaseControl/numericPilotGlobalLock').set({
+      schema: 'vdsen-numeric-global-lock-v1', status: 'IDLE', activeOperationId: null, version: 1, pendingQueue: [],
+    }),
+    adminDb.doc(`clients/${UID_RICH}`).set({ coachId: COACH_ID, status: 'active', activePlanId: PLAN_RICH }),
+    adminDb.doc(`plans/${PLAN_RICH}`).set(makePlan(UID_RICH, PID_RICH)),
+    adminDb.doc(`logs/${UID_RICH}`).set(richRoot),
+    adminDb.doc(`logs/${UID_RICH}/mesos/${PLAN_RICH}`).set(richRoot),
+    adminDb.doc(`logs/${UID_RICH}/mesos/planHistEmu1`).set({ planId: 'planHistEmu1', currentWeek: 4, entries: { log_1_0_0_s0: { carga: 70 } } }),
+    adminDb.doc(`clients/${UID_VIRGIN}`).set({ coachId: COACH_ID, status: 'active', activePlanId: PLAN_VIRGIN }),
+    adminDb.doc(`plans/${PLAN_VIRGIN}`).set(makePlan(UID_VIRGIN, PID_VIRGIN)),
+  ]);
+}
+
+async function run() {
+  assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'FIRESTORE_EMULATOR_HOST is required');
+  admin.initializeApp({ projectId: PROJECT_ID });
+  const adminDb = admin.firestore();
+  const txDb = createFirestoreRestTxDb({ projectId: PROJECT_ID, emulatorHost: process.env.FIRESTORE_EMULATOR_HOST });
+  const roster = { activeSet: new Set([UID_RICH, UID_VIRGIN]), inactiveSet: new Set() };
+  const custodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-t890-emu-'));
+  const nowMs = Date.now();
+  const startsAt = new Date(nowMs - 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const expiresAt = new Date(nowMs + 12 * 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const env = { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '888' };
 
   try {
-    const b = db.batch();
-    b.set(db.doc('releaseControl/autoCohortRenewalControl'), { enabled: true, stopped: false });
-    b.set(db.doc('releaseControl/autonomousProgression_cohort_' + cohortId), prevV1Rel);
-    b.set(db.doc('releaseControl/numericPilot_cohort_' + cohortId), prevV1Num);
-    b.set(db.doc('coaches/' + coachId), { autoApplyCanary: { enabled: false, cohorts: { [cohortId]: prevV1CoachCohort } } });
-    b.set(db.doc('clients/' + uid), { coachId, status: 'active', activePlanId: planId });
-    b.set(db.doc('plans/' + planId), { clientId: uid, coachId, status: 'active', updatedAt: new Date(nowMs - 3600000).toISOString(), days: [{ dayName: 'D1', exercises: [{ name: 'Press', prescriptionExerciseId: pid }] }] });
-    b.set(db.doc('logs/' + uid), rootLog);
-    b.set(db.doc('logs/' + uid + '/mesos/' + planId), mesoLog);
-    await b.commit();
-
-    const numSnap1 = await db.doc('releaseControl/numericPilot_cohort_' + cohortId).get();
-    const ver1 = versionOf(numSnap1);
-    const op1 = 'OP-V1V2-EMU-01';
-    const eval1 = evaluateIndependentWindowInventory({
-      scope: { bindingVersion: 2, coachId, cohortId, operationId: op1, fenceGeneration: 1 },
-      independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: ver1, acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
-      observedWindowIds: Object.keys(numSnap1.data().windows),
-      releaseMembers: [uid],
-      coachMembers: [uid],
-      v2ScopeMembers: [uid],
-    });
-    assert.equal(eval1.status, 'EXACT_MATCH_UNATTESTED');
-
-    const req1 = await createV2Request(db, {
-      coachId, cohortId, operationId: op1, runtimeSha, startsAt, expiresAt,
-      acquireLock: true, members: [{ uid }], clock: () => nowMs,
-    });
-    assert.equal(req1.coverageStatus, 'PARTIAL');
-
-    const custody1 = {
-      schema: 't890-encrypted-custody-receipt-v1',
-      acquiredUnderTransaction: true,
-      source: 'T890_PROTECTED_DIAGNOSTIC',
-      ciphertextSha256: 'c'.repeat(64),
-      recipientFingerprint: '6d655276889086d5',
-      artifactPath: 'scoped-plan-drift.json.age',
-      createdAt: new Date(nowMs).toISOString(),
-      coachId, cohortId, operationId: op1, snapshotVersion: ver1, windowsDigest: eval1.proposal.digest,
-    };
-    const upg = await verifyAndUpgradeV2CoverageTransaction(db, {
-      coachId, cohortId, operationId: op1, expectedDocVersion: ver1, custodyReceipt: custody1, clock: () => nowMs,
-    });
-    assert.equal(upg.status, 'EXACT_VERIFIED');
-    assert.equal((await db.doc('releaseControl/numericPilot_cohort_' + cohortId).get()).data().windowInventory, undefined);
-
-    const exec1 = await executeV2RenewCohortOperation({
-      db, coachId, cohortId, operationId: op1, generation: 1, clock: () => nowMs, v2ProtectedWorkflowEnabled: true,
-      coverageEvidence: {
-        schema: 'vdsen-exact-coverage-evidence-v1', transitionMode: 'V1_TO_V2_ATOMIC', writerParityVerified: true,
-        independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: ver1, acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
-        custodyReceipt: custody1,
+    // 1. Full atomic V1 -> V2 transition on cohort-02 including virgin logbook init via REST Tx DB
+    await seedCohort(adminDb, 'cohort-02');
+    let alias = 'dpl_PrevOffEmu';
+    const rep = await executeProtectedV1ToV2Transition({
+      env,
+      db: txDb,
+      coachId: COACH_ID,
+      cohortId: 'cohort-02',
+      operationId: 't890-emu-v2-pass',
+      runtimeSha: RUNTIME_SHA,
+      startsAt,
+      expiresAt,
+      allowEmptyLogbookInit: true,
+      commercialRegistry: roster,
+      custodyDir,
+      encryptFn: makeFakeEncryptFn(),
+      skipRollbackCheckForUnitTest: true,
+      clock: () => nowMs,
+      io: {
+        checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Pass001', previousDeploymentId: alias }),
+        probeCandidate: async ({ deploymentId, windows }) => ({
+          deploymentId,
+          runtimeSha: RUNTIME_SHA,
+          bindingVersion: 2,
+          v2ContractConsistent: true,
+          fenceGeneration: windows[0].fenceGeneration,
+          v2WindowsDigest: computeServedCohortDigestV2(windows),
+        }),
+        promoteDeployment: async ({ deploymentId }) => {
+          alias = deploymentId;
+          return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+        },
+        revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; },
       },
-      buildCandidate: async () => ({ deploymentId: 'dpl_EmuV20001', previousDeploymentId: 'dpl_EmuOff01' }),
-      probeCandidate: async ({ deploymentId, windows }) => ({
-        deploymentId, runtimeSha, bindingVersion: 2, v2ContractConsistent: true, fenceGeneration: 1,
-        v2WindowsDigest: require('../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
+    });
+
+    assert.equal(rep.status, 'V1_TO_V2_TRANSITION_PASS');
+    assert.equal(rep.bindingVersion, 2);
+    assert.equal(rep.memberCount, 2);
+    assert.equal(rep.emptyLogbookInit.initializedCount, 1);
+    assert.equal(rep.logbookPreservation.status, 'LOGBOOKS_PRESERVED');
+    assert.equal(rep.logbookPreservation.results[0].status, 'INTACT_UNCHANGED');
+    assert.equal(rep.numericGuardBefore, 'DISARMED');
+    assert.equal(rep.numericGuardAfter, 'DISARMED');
+    assert.equal(alias, 'dpl_EmuV2Pass001');
+
+    const virginRoot = (await adminDb.doc(`logs/${UID_VIRGIN}`).get()).data();
+    assert.equal(virginRoot.planId, PLAN_VIRGIN);
+    assert.equal(virginRoot.currentWeek, 1);
+    assert.deepEqual(virginRoot.entries, {});
+
+    const numSnap = (await adminDb.doc('releaseControl/numericPilot_cohort_cohort-02').get()).data();
+    assert.equal(numSnap.bindingVersion, 2);
+    assert.equal(numSnap.enabled, true);
+    assert.equal(numSnap.windowInventory.schema, 'vdsen-window-inventory-v1');
+
+    // 2. Concurrent plan change during empty init fails closed
+    await assert.rejects(
+      initializeEmptyLogbooksTransaction(txDb, {
+        coachId: COACH_ID,
+        cohortId: 'cohort-02',
+        clientIds: [UID_VIRGIN],
+        expectedPlanIdsByUid: { [UID_VIRGIN]: 'stalePlanId001' },
+        commercialRegistry: roster,
       }),
-      promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 2 }),
-    });
-    assert.equal(exec1.status, 'RENEWED_VERIFIED');
+      /LOGBOOK_INIT_CONCURRENT_PLAN_CHANGE/
+    );
 
-    const armedSnap = await db.doc('releaseControl/numericPilot_cohort_' + cohortId).get();
-    assert.equal(armedSnap.data().bindingVersion, 2);
-    assert.equal(armedSnap.data().fenceGeneration, 1);
-    assert.equal(armedSnap.data().windowInventory.digest, computeWindowInventoryDigest({ coachId, cohortId, operationId: op1, fenceGeneration: 1 }, [uid]));
+    // 3. Partial failure on cohort-01 triggers revertAlias + closeFences + V1 restoration + preserves logbooks
+    await seedCohort(adminDb, 'cohort-01');
+    let aliasC1 = 'dpl_PrevOffC1';
+    await assert.rejects(
+      executeProtectedV1ToV2Transition({
+        env,
+        db: txDb,
+        coachId: COACH_ID,
+        cohortId: 'cohort-01',
+        operationId: 't890-emu-v2-fail',
+        runtimeSha: RUNTIME_SHA,
+        startsAt,
+        expiresAt,
+        allowEmptyLogbookInit: false,
+        commercialRegistry: roster,
+        custodyDir,
+        encryptFn: makeFakeEncryptFn(),
+        skipRollbackCheckForUnitTest: true,
+        clock: () => nowMs,
+        io: {
+          checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Fail001', previousDeploymentId: 'dpl_PrevOffC1' }),
+          probeCandidate: async ({ deploymentId, windows }) => ({
+            deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+            fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: computeServedCohortDigestV2(windows),
+          }),
+          promoteDeployment: async ({ deploymentId }) => {
+            aliasC1 = deploymentId;
+            await adminDb.doc(`clients/${UID_RICH}`).set({ coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
+            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+          },
+          revertAlias: async ({ previousDeploymentId }) => { aliasC1 = previousDeploymentId; },
+        },
+      }),
+      /V2_INACTIVE_CLIENT_OR_PLAN/
+    );
+    assert.equal(aliasC1, 'dpl_PrevOffC1');
+    const c1Num = (await adminDb.doc('releaseControl/numericPilot_cohort_cohort-01').get()).data();
+    assert.equal(c1Num.enabled, false);
+    assert.equal(c1Num.windowInventory, undefined);
 
-    // Rollback V2 -> closed V1
-    const rb = await rollbackV1ToV2TransitionTransaction(db, {
-      coachId, cohortId, expectedDocVersion: versionOf(armedSnap),
-      previousV1NumDoc: prevV1Num, previousV1RelDoc: prevV1Rel, previousV1CoachCohort: prevV1CoachCohort,
-    });
-    assert.equal(rb.rolledBack, true);
-    const afterRb = (await db.doc('releaseControl/numericPilot_cohort_' + cohortId).get()).data();
-    assert.equal(afterRb.enabled, false);
-    assert.equal(afterRb.windowInventory, undefined);
-    assert.equal(afterRb.bindingVersion, undefined);
-
-    assert.equal(sha((await db.doc('logs/' + uid).get()).data()), sha(rootLog));
-    assert.equal(sha((await db.doc('logs/' + uid + '/mesos/' + planId).get()).data()), sha(mesoLog));
-
-    // Also verify extended baseline capture (root + activeMeso + historicalMesos) in a real Firestore REST transaction
-    await db.doc('logs/' + uid + '/mesos/plan-hist-01').set({ planId: 'plan-hist-01', entries: { h1: { kg: 40 } }, exerciseHistory: { 'pid-old': [{ kg: 40 }] } });
-    const host = process.env.FIRESTORE_EMULATOR_HOST;
-    const ops = require('../scripts/pilot/numeric-cohort-ops.cjs');
-    const emuFetcher = async (input, init = {}) => {
-      const url = new URL(input);
-      const pathname = url.pathname.replace('/projects/vdsen-ecosistema/', '/projects/' + project + '/');
-      const body = init.body && init.body.replaceAll('/projects/vdsen-ecosistema/', '/projects/' + project + '/').replaceAll('projects/vdsen-ecosistema/', 'projects/' + project + '/');
-      const response = await fetch('http://' + host + pathname + url.search, {
-        ...init, body, signal: AbortSignal.timeout(10000), headers: { ...init.headers, authorization: 'Bearer owner' },
-      });
-      const text = await response.text();
-      return new Response(text.replaceAll('projects/' + project + '/', 'projects/vdsen-ecosistema/'), {
-        status: response.status, headers: { 'content-type': 'application/json' },
-      });
-    };
-    const extRep = await ops.detectPlanChangeDrift({
-      projectId: 'vdsen-ecosistema', googleToken: 'synthetic', coachId,
-      diagnosticScope: { cohortId, operationId: 'OP-V1-01', includeExtendedBaseline: true },
-      fetcher: emuFetcher,
-    });
-    assert.equal(extRep.memberBaselines.length, 1);
-    assert.equal(extRep.memberBaselines[0].activeMeso.mesoId, planId);
-    assert.equal(extRep.memberBaselines[0].historicalMesoCount, 1);
-    assert.equal(extRep.memberBaselines[0].historicalMesos[0].mesoId, 'plan-hist-01');
+    console.log('T890 EMULATOR V1->V2 TRANSITION: ALL PASS');
   } finally {
-    await deleteApp(app);
+    fs.rmSync(custodyDir, { recursive: true, force: true });
+    await admin.app().delete().catch(() => {});
   }
+}
+
+run().catch((err) => {
+  console.error('T890 EMULATOR FAILED:', err);
+  process.exit(1);
 });

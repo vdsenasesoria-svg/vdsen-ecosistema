@@ -1654,16 +1654,83 @@ async function main() {
     if (rep.status !== 'COHORT_RENEWED_VERIFIED') process.exitCode = 1;
     return;
   }
+  if (cmd === 'initialize-empty-logbooks') {
+    assert.ok(cohortId, 'COHORT_ID_REQUIRED');
+    assert.equal(env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true', true, 'V2_PROTECTED_WORKFLOW_DISABLED');
+    const { createFirestoreRestTxDb, initializeEmptyLogbooksTransaction } = require('./v2-transition-runner.cjs');
+    const db = createFirestoreRestTxDb({ projectId, googleToken });
+    const rawUids = String(env.INPUT_PID || '').split(',').map(s => s.trim()).filter(Boolean);
+    assert.ok(rawUids.length >= 1, 'LOGBOOK_INIT_FULL_UID_REQUIRED');
+    const rep = await initializeEmptyLogbooksTransaction(db, {
+      coachId: env.INPUT_COACH,
+      cohortId,
+      clientIds: rawUids,
+    });
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'empty-logbook-init-' + cohortId + '.json'), JSON.stringify(rep, null, 2) + '\n');
+    console.log(JSON.stringify(rep, null, 2));
+    return;
+  }
+  if (cmd === 'v1-to-v2-transition') {
+    assert.ok(cohortId, 'COHORT_ID_REQUIRED');
+    const { createFirestoreRestTxDb, executeProtectedV1ToV2Transition } = require('./v2-transition-runner.cjs');
+    const db = createFirestoreRestTxDb({ projectId, googleToken });
+    const rep = await executeProtectedV1ToV2Transition({
+      env,
+      db,
+      vercelToken,
+      coachId: env.INPUT_COACH,
+      cohortId,
+      operationId: env.INPUT_OPERATION,
+      runtimeSha: env.INPUT_RUNTIME,
+      startsAt: env.INPUT_STARTS,
+      expiresAt: env.INPUT_EXPIRES,
+      allowEmptyLogbookInit: env.INPUT_ALLOW_EMPTY_LOGBOOK_INIT === 'true',
+      runId: env.GITHUB_RUN_ID || '1',
+      ageBinary: env.DRIFT_AGE_BINARY || 'age',
+      custodyDir: path.join(reportDir, 'encrypted'),
+      outFile: path.join(reportDir, 'v1-to-v2-transition-' + cohortId + '.json'),
+    });
+    console.log(JSON.stringify(rep, null, 2));
+    if (rep.status !== 'V1_TO_V2_TRANSITION_PASS') process.exitCode = 1;
+    return;
+  }
   if (cmd === 'renew-cohort-op') {
     const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
     if (existingOp && existingOp.bindingVersion === 2) {
       const { runProtectedV2RenewWorkflow } = require('./renewal-fence-v2.cjs');
-      const repV2 = await runProtectedV2RenewWorkflow({
-        env,
+      const { createFirestoreRestTxDb, acquireProtectedT890CustodyReceipt, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
+      const db = createFirestoreRestTxDb({ projectId, googleToken });
+      const gen = Number(existingOp.fenceGeneration || 0);
+      const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken });
+      const custody = await acquireProtectedT890CustodyReceipt(db, {
         coachId: env.INPUT_COACH,
         cohortId,
         operationId: env.INPUT_OPERATION,
-        generation: Number(existingOp.fenceGeneration || 0),
+        generation: gen,
+        runId: env.GITHUB_RUN_ID || '1',
+        codeSha: existingOp.runtimeSha || env.INPUT_RUNTIME,
+        ageBinary: env.DRIFT_AGE_BINARY || 'age',
+        custodyDir: path.join(reportDir, 'encrypted'),
+      });
+      const repV2 = await runProtectedV2RenewWorkflow({
+        env,
+        db,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        generation: gen,
+        coverageEvidence: {
+          schema: 'vdsen-exact-coverage-evidence-v1',
+          writerParityVerified: true,
+          independentSource: custody.independentSource,
+          custodyReceipt: custody.custodyReceipt,
+        },
+        buildCandidate: adapters.buildCandidate,
+        probeCandidate: (p) => adapters.probeCandidate(p),
+        promoteDeployment: adapters.promoteDeployment,
+        revertAlias: adapters.revertAlias,
+        closeFences: (c) => adapters.closeFences({ ...c, coachId: env.INPUT_COACH }),
       });
       console.log(JSON.stringify(repV2, null, 2));
       if (repV2.status !== 'RENEWED_VERIFIED') process.exitCode = 1;
