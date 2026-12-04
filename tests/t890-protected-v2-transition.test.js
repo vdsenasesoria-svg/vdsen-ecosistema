@@ -626,3 +626,23 @@ test('T890-V2.8 buildV2CohortEnvShards projects compact V2 windows under 4KB for
     assert.equal(probe.v2WindowsDigest, planSyncHandler.computeServedCohortDigestV2(expectedWins));
   }
 });
+
+test('T890-V2.9 CLI entrypoint numeric-cohort-ops.cjs exports symbols before main() so v1-to-v2-transition has zero circular-dependency warnings', () => {
+  const { spawnSync } = require('node:child_process');
+  const scriptPath = path.join(__dirname, '..', 'scripts', 'pilot', 'numeric-cohort-ops.cjs');
+  const res = spawnSync(process.execPath, [scriptPath, 'v1-to-v2-transition'], {
+    env: {
+      ...process.env,
+      GCP_PROJECT_ID: 'demo-vdsen-cli-test',
+      GOOGLE_ACCESS_TOKEN: 'tok',
+      INPUT_UID: 'COHORT:cohort-01',
+      VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'false',
+    },
+    encoding: 'utf8',
+  });
+  assert.notEqual(res.status, 0);
+  const stderr = String(res.stderr || '');
+  assert.equal(/circular dependency/i.test(stderr), false, stderr);
+  assert.equal(stderr.includes('V2_RUNNER_DEFAULT_PROJECT_ID_MISSING'), false, stderr);
+  assert.match(stderr, /V2_PROTECTED_WORKFLOW_DISABLED/);
+});

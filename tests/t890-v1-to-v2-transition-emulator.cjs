@@ -239,6 +239,121 @@ async function run() {
     assert.equal(c1Num.enabled, false);
     assert.equal(c1Num.windowInventory, undefined);
 
+    // 4. Full CLI entrypoint reproduction (`node -r mock-adapters numeric-cohort-ops.cjs v1-to-v2-transition`)
+    const { spawnSync } = require('node:child_process');
+    const rosterJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.release', 'commercial-roster-t876.json'), 'utf8'));
+    const cliUids = rosterJson.activeUids.slice(0, 10);
+    assert.equal(cliUids.length, 10);
+
+    await adminDb.doc('releaseControl/numericPilotGlobalLock').set({
+      schema: 'vdsen-numeric-global-lock-v1', status: 'IDLE', activeOperationId: null, version: 10, pendingQueue: [],
+    });
+    await adminDb.doc('releaseControl/autoCohortRenewalControl').set({ enabled: true, stopped: false });
+    await adminDb.doc('releaseControl/autonomousProgression_cohort_cohort-03').set({
+      schema: 'vdsen-autonomous-release-v1', enabled: false, cohortId: 'cohort-03', operationId: 'op-v1-emu-c3', clientIds: cliUids,
+    });
+    const cliV1Windows = {};
+    for (let i = 0; i < cliUids.length; i++) {
+      const uid = cliUids[i];
+      const planId = `cliPlanC3_${String(i).padStart(4, '0')}`;
+      const pids = Array.from({ length: 34 }, (_, k) => `506fb437-f151-499a-c3${String(i).padStart(2, '0')}-${String(k).padStart(12, '0')}`);
+      cliV1Windows[uid] = { uid, planId, pids };
+      await adminDb.doc(`clients/${uid}`).set({ coachId: COACH_ID, status: 'active', activePlanId: planId });
+      await adminDb.doc(`plans/${planId}`).set({
+        clientId: uid,
+        coachId: COACH_ID,
+        status: 'active',
+        updatedAt: '2026-12-01T12:00:00.000Z',
+        days: [{ dayIndex: 0, exercises: pids.map((pid, k) => ({ name: `Ex ${k}`, prescriptionExerciseId: pid, sets: [{ reps: '8', rir: '2', load: '80' }] })) }],
+      });
+      const rootLog = {
+        planId,
+        currentWeek: 2,
+        entries: { log_1_0_0_s0: { carga: 80, reps: 8, unit: 'kg', done: true } },
+        exerciseHistory: { [pids[0]]: { lastLoad: 80 } },
+        exerciseUnits: { '0_0': 'kg' },
+      };
+      await adminDb.doc(`logs/${uid}`).set(rootLog);
+      await adminDb.doc(`logs/${uid}/mesos/${planId}`).set(rootLog);
+      await adminDb.doc(`logs/${uid}/mesos/cliHist_${i}`).set({ planId: `cliHist_${i}`, currentWeek: 4, entries: { log_1_0_0_s0: { carga: 70 } } });
+    }
+    await adminDb.doc('releaseControl/numericPilot_cohort_cohort-03').set({
+      schema: C.COHORT_SCHEMA,
+      mode: 'NUMERIC_APPLY',
+      enabled: false,
+      cohortId: 'cohort-03',
+      operationId: 'op-v1-emu-c3',
+      runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959',
+      windows: cliV1Windows,
+    });
+    const coachSnapC3 = await adminDb.doc(`coaches/${COACH_ID}`).get();
+    const coachDataC3 = coachSnapC3.data() || {};
+    const cohortsC3 = Object.assign({}, (coachDataC3.autoApplyCanary && coachDataC3.autoApplyCanary.cohorts) || {});
+    cohortsC3['cohort-03'] = { enabled: false, cohortId: 'cohort-03', operationId: 'op-v1-emu-c3', clientIds: cliUids };
+    await adminDb.doc(`coaches/${COACH_ID}`).set({ autoApplyCanary: Object.assign({}, coachDataC3.autoApplyCanary || {}, { cohorts: cohortsC3 }) });
+
+    const cliReportDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-emu-cli-'));
+    try {
+      const shardMetaPath = path.join(cliReportDir, 'shard-meta.json');
+      const preloadPath = path.join(__dirname, 'helpers', 'v2-cli-external-adapters-mock.cjs');
+      const cliPath = path.join(__dirname, '..', 'scripts', 'pilot', 'numeric-cohort-ops.cjs');
+      const cliRes = spawnSync(process.execPath, ['-r', preloadPath, cliPath, 'v1-to-v2-transition'], {
+        cwd: path.join(__dirname, '..'),
+        env: {
+          ...process.env,
+          NODE_OPTIONS: '',
+          GCP_PROJECT_ID: PROJECT_ID,
+          GOOGLE_ACCESS_TOKEN: 'owner',
+          VERCEL_TOKEN: 'mock-vercel-tok',
+          GITHUB_RUN_ID: '99999999',
+          INPUT_ACTION: 'v1-to-v2-transition',
+          INPUT_OPERATION: 't890-emu-cli-cohort-03',
+          INPUT_RUNTIME: RUNTIME_SHA,
+          INPUT_UID: 'COHORT:cohort-03',
+          INPUT_COACH: COACH_ID,
+          INPUT_STARTS: startsAt,
+          INPUT_EXPIRES: expiresAt,
+          INPUT_ALLOW_EMPTY_LOGBOOK_INIT: 'false',
+          VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true',
+          REPORT_DIR: cliReportDir,
+          REPRO_META_OUT: shardMetaPath,
+        },
+        encoding: 'utf8',
+      });
+      assert.equal(cliRes.status, 0, `CLI exited ${cliRes.status}: ${cliRes.stderr}`);
+      assert.equal(/circular dependency/i.test(String(cliRes.stderr || '')), false, cliRes.stderr);
+
+      const cliReport = JSON.parse(fs.readFileSync(path.join(cliReportDir, 'v1-to-v2-transition-cohort-03.json'), 'utf8'));
+      assert.equal(cliReport.status, 'V1_TO_V2_TRANSITION_PASS');
+      assert.equal(cliReport.bindingVersion, 2);
+      assert.equal(cliReport.memberCount, 10);
+      assert.equal(cliReport.totalPids, 340);
+      assert.equal(cliReport.logbookPreservation.status, 'LOGBOOKS_PRESERVED');
+      assert.equal(cliReport.numericGuardBefore, 'DISARMED');
+      assert.equal(cliReport.numericGuardAfter, 'DISARMED');
+
+      const shardMeta = JSON.parse(fs.readFileSync(shardMetaPath, 'utf8'));
+      assert.ok(shardMeta.shardBytes.length >= 2 && shardMeta.shardBytes.length <= 20);
+      assert.ok(shardMeta.shardBytes.every(s => s.bytes < 3900));
+      const { buildServedCohortProbePayload } = require('../api/_planActivationSync.js');
+      const openC2Probe = buildServedCohortProbePayload(shardMeta.capturedShardsEnv, 'cohort-02');
+      assert.equal(openC2Probe.v2ContractConsistent, true);
+      assert.equal(openC2Probe.windowCount, 2);
+
+      const c3Num = (await adminDb.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data();
+      const c3Op = (await adminDb.doc('releaseControl/numericPilot/operations/t890-emu-cli-cohort-03').get()).data();
+      const postLock = (await adminDb.doc('releaseControl/numericPilotGlobalLock').get()).data();
+      assert.equal(c3Num.bindingVersion, 2);
+      assert.equal(c3Num.enabled, true);
+      assert.equal(c3Num.windowInventory.windowIds.length, 10);
+      assert.equal(c3Op.status, 'RESERVED');
+      assert.equal(c3Op.renewalStatus, 'RENEWED_VERIFIED');
+      assert.equal(postLock.activeOperationId, null);
+      assert.equal(postLock.status, 'RENEWED_VERIFIED');
+    } finally {
+      fs.rmSync(cliReportDir, { recursive: true, force: true });
+    }
+
     console.log('T890 EMULATOR V1->V2 TRANSITION: ALL PASS');
   } finally {
     fs.rmSync(custodyDir, { recursive: true, force: true });

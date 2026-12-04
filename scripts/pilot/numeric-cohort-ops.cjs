@@ -3011,13 +3011,6 @@ function compareLogbookBaseline(before, after) {
   };
 }
 
-if (require.main === module) {
-  main().catch((err) => {
-    console.error('COHORT_OPS_ERROR:', err && err.message ? err.message : String(err));
-    process.exit(1);
-  });
-}
-
 module.exports = {
   DEFAULT_PROJECT_ID,
   DEFAULT_TEAM_ID,
@@ -3046,3 +3039,10 @@ module.exports = {
   toFsFields,
   MAX_COHORT_CLIENTS,
 };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('COHORT_OPS_ERROR:', err && err.message ? err.message : String(err));
+    process.exit(1);
+  });
+}
