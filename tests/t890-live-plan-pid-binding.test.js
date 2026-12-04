@@ -148,3 +148,70 @@ test('V2 proposal rejects stale plan, PID, logs, ledger and fence generation', (
     assert.equal(contract.validateFencedBindingV2(changed).ok, false);
   }
 });
+
+test('computeTrainingPrescriptionHash hashes every training-relevant field individually and stripEntryServerStamps strips only sts', () => {
+  const base = {
+    ...plan(),
+    weeks: 6,
+    daysPerWeek: 1,
+    rirByWeek: { '1': 2 },
+    carb_cycling_y3t: { mode: 'standard' },
+    distribucion_zonas_carga: { primary: '6-10' },
+    musclePriorities: ['cuadriceps'],
+    cardio: { minutes: 20 },
+    calentamiento: '5m',
+    movilidad: 'cadera',
+    periodizacion: 'ondulante',
+    indicaciones: 'controlar excentrica',
+    notas: 'nota 1',
+    notes: 'note 1',
+    coachNotes: 'coach 1',
+    nutricion: { kcal: 2400 },
+    suplementacion: { creatina: '5g' },
+    name: 'Plan A',
+    title: 'Bloque 1',
+    updatedAt: '2026-12-01T00:00:00Z',
+    status: 'active',
+    displayName: 'Atleta',
+  };
+  const baseDigest = contract.computeTrainingPrescriptionHash(base);
+  assert.match(baseDigest, /^[a-f0-9]{64}$/);
+
+  const trainingFields = [
+    ['weeks', 8],
+    ['daysPerWeek', 2],
+    ['days', [{ dayIndex: 0, exercises: [{ name: 'Sentadilla', prescriptionExerciseId: pids[0], sets: [{ reps: 10 }] }] }]],
+    ['rirByWeek', { '1': 3 }],
+    ['carb_cycling_y3t', { mode: 'high' }],
+    ['distribucion_zonas_carga', { primary: '8-12' }],
+    ['musclePriorities', ['isquios']],
+    ['cardio', { minutes: 30 }],
+    ['calentamiento', '10m'],
+    ['movilidad', 'hombro'],
+    ['periodizacion', 'lineal'],
+    ['indicaciones', 'pausa 1s'],
+    ['notas', 'nota 2'],
+    ['notes', 'note 2'],
+    ['coachNotes', 'coach 2'],
+  ];
+  for (const [k, v] of trainingFields) {
+    const mutated = structuredClone(base);
+    mutated[k] = v;
+    assert.notEqual(contract.computeTrainingPrescriptionHash(mutated), baseDigest, `mutating ${k} must change digest`);
+  }
+
+  for (const [k, v] of [['nutricion', { kcal: 2800 }], ['suplementacion', { whey: '30g' }], ['name', 'Plan B'], ['title', 'Bloque 2'], ['updatedAt', '2026-12-02T00:00:00Z'], ['status', 'draft_approved'], ['displayName', 'Otro']]) {
+    const adminMutated = structuredClone(base);
+    adminMutated[k] = v;
+    assert.equal(contract.computeTrainingPrescriptionHash(adminMutated), baseDigest, `mutating non-training ${k} must keep digest`);
+  }
+
+  for (const unknown of ['futureTrainingControl', 'descanso', 'frecuencia', 'entrenamiento']) {
+    assert.equal(contract.computeTrainingPrescriptionHash({ ...base, [unknown]: 'x' }), null, `unknown ${unknown} must fail closed`);
+  }
+
+  const strippedA = contract.stripEntryServerStamps({ log_1: { carga: 100, reps: 8, rir: 2, unit: 'kg', done: true, ts: '2026-12-01T10:00:00Z', note: 'ok', sts: { seconds: 10, nanoseconds: 1 } } });
+  const strippedB = contract.stripEntryServerStamps({ log_1: { carga: 100, reps: 8, rir: 2, unit: 'kg', done: true, ts: '2026-12-01T10:00:00Z', note: 'ok', sts: { seconds: 10, nanoseconds: 99 } } });
+  assert.deepEqual(strippedA, strippedB);
+  assert.equal('sts' in strippedA.log_1, false);
+});
