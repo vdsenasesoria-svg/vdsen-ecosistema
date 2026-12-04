@@ -48,9 +48,12 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
   );
 
   if (isAtomicV1ToV2) {
+    const prunedIds = Array.isArray(op.prunedMissingClientIds) ? op.prunedMissingClientIds.slice().sort() : [];
+    const expectedV1Ids = [...opIds, ...prunedIds].sort();
+    assert.equal(new Set(expectedV1Ids).size, opIds.length + prunedIds.length, 'V2_COVERAGE_PRUNED_OVERLAP');
     assert.ok(
       mapIds.length > 0 && isDeepStrictEqual(mapIds, relIds) &&
-      isDeepStrictEqual(mapIds, coachIds) && isDeepStrictEqual(mapIds, opIds),
+      isDeepStrictEqual(mapIds, coachIds) && isDeepStrictEqual(mapIds, expectedV1Ids),
       'V2_COVERAGE_MEMBERSHIP_MISMATCH'
     );
     const expectedDigest = computeWindowInventoryDigest({
@@ -124,6 +127,7 @@ async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
+    prunedMissingClientIds = [],
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -139,6 +143,9 @@ async function createV2Request(db, input) {
   assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= C.COHORT_MAX_CLIENTS, 'V2_REQUEST_MEMBERS_INVALID');
   const ids = members.map(m => m && m.uid);
   assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
+  assert.ok(Array.isArray(prunedMissingClientIds) && prunedMissingClientIds.every(id => SAFE.test(id || '') && !ids.includes(id)) &&
+    new Set(prunedMissingClientIds).size === prunedMissingClientIds.length, 'V2_REQUEST_PRUNED_INVALID');
+  const sortedPrunedIds = prunedMissingClientIds.slice().sort();
   const ref = path => db.doc(path);
   return db.runTransaction(async tx => {
     const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
@@ -222,6 +229,10 @@ async function createV2Request(db, input) {
       assert.ok(window, 'V2_REQUEST_WINDOW_INVALID');
       windows[member.uid] = { window, client, plan, planVersion: versionOf(planSnap), root: data(rootSnap), meso: data(mesoSnap) };
     }
+    for (const missingUid of sortedPrunedIds) {
+      const mSnap = await tx.get(ref('clients/' + missingUid));
+      assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
+    }
     const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
     const op = {
       schema: 'vdsen-numeric-operations-ledger-v1',
@@ -236,6 +247,7 @@ async function createV2Request(db, input) {
       coverageStatus: 'PARTIAL',
       exactCoverageVerified: false,
       scope: { enabled: false, clientIds: ids },
+      ...(sortedPrunedIds.length > 0 ? { prunedMissingClientIds: sortedPrunedIds } : {}),
       windows: compactWindows,
       ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
     };
@@ -255,6 +267,7 @@ async function createV2Request(db, input) {
       const same = existing.bindingVersion === 2 && existing.operationId === operationId && existing.coachUid === coachId &&
         existing.cohortId === cohortId && existing.runtimeSha === runtimeSha && existing.fenceGeneration === effectiveGeneration &&
         existing.scope && isDeepStrictEqual(existing.scope.clientIds, ids) &&
+        isDeepStrictEqual((existing.prunedMissingClientIds || []).slice().sort(), sortedPrunedIds) &&
         isDeepStrictEqual(existing.windows, compactWindows);
       assert.ok(same, 'V2_REQUEST_IDENTITY_CONFLICT');
       return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
@@ -385,6 +398,12 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
     const coachCohort = coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[cohortId];
     const coachMembers = (coachCohort && Array.isArray(coachCohort.clientIds)) ? coachCohort.clientIds : [];
     const v2ScopeMembers = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds : [];
+    const prunedIds = Array.isArray(op.prunedMissingClientIds) ? op.prunedMissingClientIds.slice().sort() : [];
+    for (const missingUid of prunedIds) {
+      assert.equal(v2ScopeMembers.includes(missingUid), false, 'V2_COVERAGE_PRUNED_OVERLAP');
+      const mSnap = await tx.get(ref('clients/' + missingUid));
+      assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
+    }
 
     const evaluation = evaluateIndependentWindowInventory({
       scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: op.fenceGeneration },
@@ -397,7 +416,7 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
       observedWindowIds,
       releaseMembers,
       coachMembers,
-      v2ScopeMembers,
+      v2ScopeMembers: [...v2ScopeMembers, ...prunedIds],
     });
     assert.equal(evaluation.status, 'EXACT_MATCH_UNATTESTED', 'V2_COVERAGE_MEMBERSHIP_MISMATCH');
 
@@ -486,6 +505,13 @@ async function rearmV2Transaction(db, input) {
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
     let verifiedV2Transition = false;
     let verifiedV1ToV2Transition = false;
+    const prunedIds = Array.isArray(op.prunedMissingClientIds) ? op.prunedMissingClientIds.slice().sort() : [];
+    const prunedSet = new Set(prunedIds);
+    for (const missingUid of prunedIds) {
+      assert.equal(ids.includes(missingUid), false, 'V2_REARM_PRUNED_OVERLAP');
+      const mSnap = await tx.get(ref('clients/' + missingUid));
+      assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
+    }
     if (oldNum.windows !== undefined) {
       assert.ok(oldNum.windows && typeof oldNum.windows === 'object' && !Array.isArray(oldNum.windows), 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
       const oldWindowKeys = Object.keys(oldNum.windows);
@@ -509,7 +535,7 @@ async function rearmV2Transaction(db, input) {
           oldRel.enabled === false &&
           versionOf(numSnap) === op.coverageVerifiedFromVersion &&
           computeWindowInventoryDigest({ coachId, cohortId, operationId, fenceGeneration: generation }, oldWindowKeys) === op.coverageWindowsDigest &&
-          oldWindowKeys.every(uid => ids.includes(uid))
+          oldWindowKeys.every(uid => ids.includes(uid) || prunedSet.has(uid))
         );
         assert.ok(hasV2TransitionProof || hasAtomicV1ToV2Proof, 'V2_EXISTING_WINDOWS_REQUIRE_TRANSITION');
         verifiedV2Transition = hasV2TransitionProof;
@@ -519,7 +545,7 @@ async function rearmV2Transaction(db, input) {
     if (oldRel.clientIds !== undefined) {
       if (verifiedV2Transition || verifiedV1ToV2Transition) {
         assert.ok(Array.isArray(oldRel.clientIds) && new Set(oldRel.clientIds).size === oldRel.clientIds.length &&
-          oldRel.clientIds.every(id => ids.includes(id)) && ids.length <= C.COHORT_MAX_CLIENTS,
+          oldRel.clientIds.every(id => ids.includes(id) || prunedSet.has(id)) && ids.length <= C.COHORT_MAX_CLIENTS,
         'V2_EXISTING_RELEASE_MEMBERS_MISMATCH');
       } else {
         assert.ok(Array.isArray(oldRel.clientIds) && oldRel.clientIds.length === ids.length &&
@@ -568,6 +594,7 @@ async function rearmV2Transaction(db, input) {
       ...(verifiedV1ToV2Transition ? {
         initializedFromVersion: op.coverageVerifiedFromVersion,
         custodyDigest: op.coverageCustodyDigest,
+        ...(prunedIds.length > 0 ? { prunedMissingClientCount: prunedIds.length } : {}),
       } : {}),
     };
     tx.set(relRef, { ...oldRel, ...proposed, schema: 'vdsen-autonomous-release-v1' });

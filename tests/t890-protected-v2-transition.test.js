@@ -646,3 +646,123 @@ test('T890-V2.9 CLI entrypoint numeric-cohort-ops.cjs exports symbols before mai
   assert.equal(stderr.includes('V2_RUNNER_DEFAULT_PROJECT_ID_MISSING'), false, stderr);
   assert.match(stderr, /V2_PROTECTED_WORKFLOW_DISABLED/);
 });
+
+test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-written sts timestamps, and VDSEN plan envelope fields while failing closed on real mismatches', async () => {
+  const UID_MISSING = 'clientMissingV10YOZ2';
+  const pidRich = 'pid-rich-01';
+  const rootWithSts = {
+    planId: PLAN_RICH,
+    currentWeek: 2,
+    entries: { log_1_0_0_s0: { carga: 100, reps: 8, unit: 'kg', done: true, ts: '2026-11-28T10:00:00Z', sts: { seconds: 1796331422, nanoseconds: 100000000 } } },
+    exerciseHistory: { [pidRich]: { lastLoad: 100 } },
+    exerciseUnits: { '0_0': 'kg' },
+  };
+  const mesoWithDiffSts = {
+    planId: PLAN_RICH,
+    currentWeek: 2,
+    entries: { log_1_0_0_s0: { carga: 100, reps: 8, unit: 'kg', done: true, ts: '2026-11-28T10:00:00Z', sts: { seconds: 1796331422, nanoseconds: 136000000 } } },
+    exerciseHistory: { [pidRich]: { lastLoad: 100 } },
+    exerciseUnits: { '0_0': 'kg' },
+  };
+  const planWithEnvelope = {
+    ...makePlan(UID_RICH, pidRich),
+    name: 'Fuerza Base',
+    objetivo: 'Hipertrofia',
+    notas: 'Controlar RIR',
+    nutricion: { kcal: 2400 },
+    suplementacion: { creatina: '5g' },
+  };
+  assert.match(C.computeTrainingPrescriptionHash(planWithEnvelope), /^[a-f0-9]{64}$/);
+  assert.equal(C.computeTrainingPrescriptionHash({ ...planWithEnvelope, futureTrainingControl: true }), null);
+
+  const docs = {
+    [`coaches/${COACH_ID}`]: {
+      autoApplyCanary: {
+        enabled: false,
+        cohorts: { 'cohort-01': { enabled: false, cohortId: 'cohort-01', operationId: 'op-v1-prev', clientIds: [UID_RICH, UID_MISSING] } },
+      },
+    },
+    'releaseControl/autonomousProgression_cohort_cohort-01': {
+      schema: 'vdsen-autonomous-release-v1', enabled: false, cohortId: 'cohort-01', operationId: 'op-v1-prev', clientIds: [UID_RICH, UID_MISSING],
+    },
+    'releaseControl/numericPilot_cohort_cohort-01': {
+      schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', enabled: false, cohortId: 'cohort-01', operationId: 'op-v1-prev',
+      runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959',
+      windows: { [UID_RICH]: { uid: UID_RICH, planId: PLAN_RICH, pids: [pidRich] }, [UID_MISSING]: { uid: UID_MISSING, planId: 'planGone01', pids: ['pid-gone-01'] } },
+    },
+    'releaseControl/numericPilotGlobalLock': {
+      schema: 'vdsen-numeric-global-lock-v1', status: 'IDLE', activeOperationId: null, version: 1, pendingQueue: [],
+    },
+    [`clients/${UID_RICH}`]: { coachId: COACH_ID, status: 'active', activePlanId: PLAN_RICH },
+    [`plans/${PLAN_RICH}`]: planWithEnvelope,
+    [`logs/${UID_RICH}`]: rootWithSts,
+    [`logs/${UID_RICH}/mesos/${PLAN_RICH}`]: mesoWithDiffSts,
+  };
+  const db = createOfflineFirestoreMirror(docs);
+  const roster = {
+    schema: 'vdsen-commercial-roster-v1', task: 'T876', confirmedAt: '2026-11-24T22:43:46Z', confirmedBy: 'owner', firebaseProject: 'vdsen-ecosistema',
+    activeUids: [UID_RICH, UID_MISSING], inactiveUids: [], activeSet: new Set([UID_RICH, UID_MISSING]), inactiveSet: new Set(),
+  };
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-v210-'));
+  try {
+    const rep = await executeProtectedV1ToV2Transition({
+      env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '210' },
+      db,
+      coachId: COACH_ID,
+      cohortId: 'cohort-01',
+      operationId: 't890-v210-pass-01',
+      runtimeSha: RUNTIME_SHA,
+      startsAt: STARTS_AT,
+      expiresAt: EXPIRES_AT,
+      allowEmptyLogbookInit: false,
+      commercialRegistry: roster,
+      listSubcollectionDocs: async () => [{ id: PLAN_RICH, data: structuredClone(mesoWithDiffSts) }],
+      custodyDir: tmpDir,
+      encryptFn: makeFakeEncryptFn(),
+      skipRollbackCheckForUnitTest: true,
+      clock: () => NOW_MS,
+      io: {
+        checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_V210Pass01', previousDeploymentId: 'dpl_PrevV210' }),
+        probeCandidate: async ({ deploymentId, windows }) => ({
+          deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+          fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),
+        }),
+        promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
+        revertAlias: async () => {},
+      },
+    });
+    assert.equal(rep.status, 'V1_TO_V2_TRANSITION_PASS');
+    assert.equal(rep.memberCount, 1);
+    assert.equal(rep.prunedMissingClientCount, 1);
+    assert.deepEqual(rep.prunedMissingClientSuffixes, ['YOZ2']);
+    assert.equal(rep.logbookPreservation.status, 'LOGBOOKS_PRESERVED');
+
+    // Negative 1: actual athlete data mismatch (not sts) STILL fails closed with LOG_BINDING_MISMATCH
+    const tamperedMeso = structuredClone(mesoWithDiffSts);
+    tamperedMeso.entries.log_1_0_0_s0.carga = 105;
+    const opDoc = db.store.get('releaseControl/numericPilot/operations/t890-v210-pass-01').data;
+    const numDoc = db.store.get('releaseControl/numericPilot_cohort_cohort-01').data;
+    const relDoc = db.store.get('releaseControl/autonomousProgression_cohort_cohort-01').data;
+    const badLog = C.validateFencedBindingV2({
+      now: NOW_MS, window: opDoc.windows[UID_RICH], fence: numDoc.windows[UID_RICH], release: relDoc, operation: opDoc,
+      client: docs[`clients/${UID_RICH}`], plan: planWithEnvelope, planVersion: '100:000000001',
+      root: rootWithSts, meso: tamperedMeso,
+    });
+    assert.equal(badLog.ok, false);
+    assert.equal(badLog.reason, 'LOG_BINDING_MISMATCH');
+
+    // Negative 2: existing inactive client STILL fails closed (never pruned)
+    const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+    await assert.rejects(
+      createV2Request(db, {
+        coachId: COACH_ID, cohortId: 'cohort-01', operationId: 't890-v210-bad-prune',
+        members: [{ uid: UID_RICH, pids: [pidRich] }], prunedMissingClientIds: [UID_RICH],
+        runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, acquireLock: true, clock: () => NOW_MS,
+      }),
+      /V2_REQUEST_PRUNED_INVALID/
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -75,7 +75,16 @@ function computeTrainingPrescriptionHash(plan) {
   // Nested training data is retained in full in the versioned projection.
   var allowed = new Set(['schema', 'days', 'weeks', 'daysPerWeek', 'rirByWeek', 'carb_cycling_y3t',
     'distribucion_zonas_carga', 'musclePriorities', 'reverse_diet', 'coachId', 'clientId', 'createdAt', 'updatedAt',
-    'activatedAt', 'status', 'generatedBy', 'rirByWeekSource', 'supersededAt', 'supersededBy', 'displayName']);
+    'activatedAt', 'status', 'generatedBy', 'rirByWeekSource', 'supersededAt', 'supersededBy', 'displayName',
+    'nutricion', 'nutrition', 'suplementacion', 'supplementation', 'entrenamiento', 'name', 'title', 'notes', 'notas',
+    'clientName', 'objetivo', 'goal', 'version', 'fase', 'phase', 'mesociclo', 'mesocycle', 'createdBy', 'updatedBy',
+    'source', 'templateId', 'templateName', 'clonedFrom', 'previousPlanId', 'active', 'archived', 'archivedAt',
+    'planId', 'meta', 'resumen', 'summary', 'hydration', 'hidratacion', 'cardio', 'descanso', 'sueno',
+    'calentamiento', 'movilidad', 'indicaciones', 'frecuencia', 'nivel', 'level', 'coachNotes', 'aiNotes',
+    'aiModel', 'aiGenerated', 'promptVersion', 'startDate', 'endDate', 'weekCount', 'importedAt', 'approvedAt',
+    'approvedBy', 'activeActivationId', 'prescribedBy', 'periodizacion', 'bloque', 'macrociclo', 'tags',
+    'categoria', 'tipo', 'descripcion', 'description', 'observaciones', 'comentarios', 'recomendaciones',
+    'perfil', 'cliente', 'atleta', 'nombre', 'subtitle', 'subtitulo']);
   if (Object.keys(plan).some(function(key) { return !allowed.has(key); })) return null;
   if (plan.weeks !== undefined && (!Number.isSafeInteger(plan.weeks) || plan.weeks < 1)) return null;
   if (plan.daysPerWeek !== undefined && (!Number.isSafeInteger(plan.daysPerWeek) || plan.daysPerWeek < 1)) return null;
@@ -151,6 +160,26 @@ function buildV2Window(input) {
   return windowValid(window, input.now) && livePlanPidsMatch(window, plan) ? window : null;
 }
 
+function stripEntryServerStamps(entries) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return entries;
+  var out = {};
+  var keys = Object.keys(entries);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i], v = entries[k];
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, 'sts')) {
+      var copy = {};
+      var vKeys = Object.keys(v);
+      for (var j = 0; j < vKeys.length; j++) {
+        if (vKeys[j] !== 'sts') copy[vKeys[j]] = v[vKeys[j]];
+      }
+      out[k] = copy;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 // Proposed V2 validation primitive. This does not grant authority: callers
 // must supply documents and planVersion read in their *write transaction*.
 // It intentionally cannot accept legacy windows without the new binding.
@@ -170,8 +199,11 @@ function validateFencedBindingV2(input) {
     return { ok: false, reason: 'PLAN_BINDING_MISMATCH' };
   if (root.planId !== w.planId || meso.planId !== w.planId || !Number.isSafeInteger(root.currentWeek) || root.currentWeek < 1 ||
       root.currentWeek !== meso.currentWeek || !['entries', 'exerciseHistory', 'exerciseUnits'].every(function(k) {
-        return root[k] && meso[k] && typeof root[k] === 'object' && typeof meso[k] === 'object' &&
-          !Array.isArray(root[k]) && !Array.isArray(meso[k]) && isDeepStrictEqual(root[k], meso[k]);
+        if (!root[k] || !meso[k] || typeof root[k] !== 'object' || typeof meso[k] !== 'object' ||
+            Array.isArray(root[k]) || Array.isArray(meso[k])) return false;
+        return k === 'entries'
+          ? isDeepStrictEqual(stripEntryServerStamps(root.entries), stripEntryServerStamps(meso.entries))
+          : isDeepStrictEqual(root[k], meso[k]);
       })) return { ok: false, reason: 'LOG_BINDING_MISMATCH' };
   var fields = ['bindingVersion', 'fenceGeneration', 'coachId', 'uid', 'planId', 'planVersion', 'planContentHash', 'pidsHash', 'pidCount', 'operationId'];
   if (f.enabled !== true || !windowFieldsMatch(f, w) || fields.some(function(k) { return f[k] !== w[k]; }) ||
@@ -435,6 +467,7 @@ module.exports = {
   computeTrainingPrescriptionHash: computeTrainingPrescriptionHash,
   snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
+  stripEntryServerStamps: stripEntryServerStamps,
   validateFencedBindingV2: validateFencedBindingV2,
   resolveScopedV2Discovery: resolveScopedV2Discovery,
   buildV2Window: buildV2Window,

@@ -67,7 +67,8 @@ function isValidLogMirrorPair(activePlanId, root, meso) {
     ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => d[k] && typeof d[k] === 'object' && !Array.isArray(d[k]));
   return Boolean(
     validDoc(root) && validDoc(meso) && root.currentWeek === meso.currentWeek &&
-    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(root[k], meso[k]))
+    isDeepStrictEqual(C.stripEntryServerStamps(root.entries), C.stripEntryServerStamps(meso.entries)) &&
+    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(root[k], meso[k]))
   );
 }
 
@@ -467,13 +468,14 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
     const cc = coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[cohortId];
     const coachMembers = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice() : [];
     const v2ScopeMembers = (opDoc.scope && Array.isArray(opDoc.scope.clientIds)) ? opDoc.scope.clientIds.slice() : [];
+    const prunedIds = Array.isArray(opDoc.prunedMissingClientIds) ? opDoc.prunedMissingClientIds.slice() : [];
 
     return {
       expectedDocVersion,
       observedWindowIds,
       releaseMembers,
       coachMembers,
-      v2ScopeMembers,
+      v2ScopeMembers: [...v2ScopeMembers, ...prunedIds],
     };
   });
 
@@ -820,15 +822,22 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
     coachCohort: (preCoachDoc.autoApplyCanary && preCoachDoc.autoApplyCanary.cohorts && preCoachDoc.autoApplyCanary.cohorts[cohortId]) || {},
   };
 
-  const memberIds = Array.isArray(preRelDoc.clientIds) ? preRelDoc.clientIds.slice() : [];
-  assert.ok(memberIds.length >= 1 && memberIds.length <= C.COHORT_MAX_CLIENTS, 'V2_TRANSITION_MEMBERS_INVALID');
-  assert.ok(memberIds.every(uid => FULL_UID_RE.test(uid) && !roster.inactiveSet.has(uid) && roster.activeSet.has(uid)), 'V2_TRANSITION_ELIGIBILITY_FAILED');
+  const rawMemberIds = Array.isArray(preRelDoc.clientIds) ? preRelDoc.clientIds.slice() : [];
+  assert.ok(rawMemberIds.length >= 1 && rawMemberIds.length <= C.COHORT_MAX_CLIENTS, 'V2_TRANSITION_MEMBERS_INVALID');
 
   const members = [];
+  const memberIds = [];
+  const prunedMissingClientIds = [];
   const memberPlanMap = {};
-  for (const uid of memberIds) {
+  for (const uid of rawMemberIds) {
+    assert.ok(FULL_UID_RE.test(uid), 'V2_TRANSITION_ELIGIBILITY_FAILED');
     const cSnap = await db.doc(`clients/${uid}`).get();
-    const c = cSnap.exists ? cSnap.data() : null;
+    if (!cSnap.exists) {
+      prunedMissingClientIds.push(uid);
+      continue;
+    }
+    assert.ok(!roster.inactiveSet.has(uid) && roster.activeSet.has(uid), 'V2_TRANSITION_ELIGIBILITY_FAILED');
+    const c = cSnap.data();
     assert.ok(c && c.coachId === coachId && eligibility.isClientStatusValid(c), 'V2_TRANSITION_CLIENT_INVALID');
     const pSnap = await db.doc(`plans/${c.activePlanId}`).get();
     const p = pSnap.exists ? pSnap.data() : null;
@@ -836,9 +845,11 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
     const extractedPids = extractPlanPids(p);
     assert.ok(extractedPids && extractedPids.missingPidExercises === 0 && extractedPids.duplicatePidExercises === 0 && extractedPids.pids.length > 0, 'V2_TRANSITION_PIDS_INVALID');
     const pids = extractedPids.pids;
+    memberIds.push(uid);
     members.push({ uid, pids });
     memberPlanMap[uid] = c.activePlanId;
   }
+  assert.ok(memberIds.length >= 1, 'V2_TRANSITION_NO_ACTIVE_MEMBERS');
 
   const baselinesBefore = await captureCohortLogbookBaselines(db, memberPlanMap, { listSubcollectionDocs });
   let emptyInitResult = null;
@@ -855,7 +866,7 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
   verifyCohortLogbookPreservation(baselinesBefore, baselinesAfterInit);
 
   const req = await createV2Request(db, {
-    coachId, cohortId, operationId, members, runtimeSha, startsAt, expiresAt, acquireLock: true, clock,
+    coachId, cohortId, operationId, members, prunedMissingClientIds, runtimeSha, startsAt, expiresAt, acquireLock: true, clock,
   });
   const generation = req.fenceGeneration;
 
@@ -936,6 +947,8 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
     fenceGeneration: generation,
     bindingVersion: 2,
     memberCount: memberIds.length,
+    prunedMissingClientCount: prunedMissingClientIds.length,
+    prunedMissingClientSuffixes: prunedMissingClientIds.map(u => u.slice(-4)),
     totalPids: members.reduce((s, m) => s + m.pids.length, 0),
     deploymentId: execResult.deploymentId,
     runtimeSha,
