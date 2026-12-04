@@ -214,11 +214,11 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assertAppReleaseCoherence(STATE);
   assertPublishedRulesCoherence(STATE);
 
-  // Keep distinct production vs rollback roles in .release/vdsen-client.json until next APP-ONLY promotion.
-  assert.equal(STATE.rollback_deployment, 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT');
-  assert.equal(STATE.rollback_runtime_sha, 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f');
-  assert.equal(STATE.app_release.safe_recovery_deployment, 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT');
-  assert.equal(STATE.app_release.safe_recovery_runtime_sha, 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f');
+  // T890 aligns rollback roles to the live accredited SAFE_OFF_BASELINE; every accredited release event retains its exact provenance.
+  assert.equal(STATE.rollback_deployment, NEW_DEPLOYMENT);
+  assert.equal(STATE.rollback_runtime_sha, NEW_SHA);
+  assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
+  assert.equal(STATE.app_release.safe_recovery_runtime_sha, NEW_SHA);
   assert.notEqual(STATE.production_deployment, STATE.rollback_deployment);
   assert.notEqual(STATE.runtime_sha, STATE.rollback_runtime_sha);
   assert.ok(STATE.observation_source.includes('Historical rollback provenance remains dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8'));
@@ -385,6 +385,21 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
       STATE.published_rules.sha256 === '72bc064271b6e6b609621213b027591a60da69f064f5978a987860c9d9687b6c' &&
       STATE.observation_source.includes('sha256:c14b0970d1850c01761f11f87471ba9878138b0cd2d4f5e34e8d80fa572c083f') &&
       STATE.observation_source.includes('sha256:4766ac99ab941994f2b5cb78363844afa93de129d592746cd5da2a42fc6bebe4') &&
+      STATE.observation_source.includes(NEW_DEPLOYMENT) &&
+      STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
+    ) ||
+    (
+      // T890: exact actual APP-ONLY publication 47240201982, independently accredited by its official artifact.
+      STATE.production_deployment === 'dpl_HnZk5Sj1JagTkQgu61x2nox1WWjr' &&
+      STATE.runtime_sha === '94429f0946fa13ab4d5f56362a182ef5068156ca' &&
+      STATE.app_release.source_release_run === '47240201982' &&
+      STATE.app_release.completed_at === '2026-12-04T01:15:35Z' &&
+      STATE.app_release.previous_deployment === NEW_DEPLOYMENT &&
+      STATE.app_release.previous_runtime_sha === NEW_SHA &&
+      STATE.app_release.verified_surfaces === 46 &&
+      STATE.published_rules.source_release_run === '46329039938' &&
+      STATE.published_rules.sha256 === '72bc064271b6e6b609621213b027591a60da69f064f5978a987860c9d9687b6c' &&
+      STATE.observation_source.includes('sha256:ff2350f6da5448ad83d1e480d71581ed8c1534b01567786f1ff6f73e2b696f9a') &&
       STATE.observation_source.includes(NEW_DEPLOYMENT) &&
       STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
     ),
