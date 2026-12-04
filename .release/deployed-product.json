@@ -1,10 +1,10 @@
 {
   "schema": "vdsen-deployed-product-v1",
-  "runtime_sha": "ba751d1c55cd983a8a94ec1f0750418b38e59959",
+  "runtime_sha": "94429f0946fa13ab4d5f56362a182ef5068156ca",
   "note": "Frozen per-file sha256 of the served surface at the DEPLOYED runtime commit. Regenerate only as part of an authorized deploy.",
   "files": {
-    "vdsen-cliente.html": "92f067d3f5949bf3629b72e1537cf22c9b6709f6824e9ef6d39b143af831feb0",
-    "vdsen-coach.html": "5d49af5309a39767dc71a13cc28adcb05c83e8df24004f557c877d48296466be",
+    "vdsen-cliente.html": "ac5f3cf0ef92992d7d15c8ed89bf2c6f5040e82aa6a57dd9afef7dc89c2b9d93",
+    "vdsen-coach.html": "be815689468e935f56d3413ab2fbf714b5e86dc1bc7cb29d3737d67ecab6a411",
     "ficha-publica.html": "d8f43e838fa494d19c9698d30e61bdab0e36e01339ee2b5fbaf71391df6d3826",
     "sw.js": "6c72553067dda59abd58db9af037e9b9aa412ed2de2c4d57f2e0e83ec385cd1a",
     "vdsen-push.js": "644801509b7c7bbcd570139b43190dfa15366b4b7c23b920cbddc7c098849fbb",
@@ -28,7 +28,7 @@
     "assets/exercise-visual-metadata-editor.js": "8bd0e54255fe1e921dbf5fce7b0b16990c83293635183802452d5c64ee8ce1a4",
     "assets/exercises/pending-license.svg": "565b92ebed2f0d6f0bcc4407e543e1f41914e51499aab6ab57ca8fb91cd38ab9",
     "assets/progression-application-consumer.js": "de940c1ae7408e36bf108b725712b4bfed316d6fb8646b08471272fd9715363f",
-    "assets/progression-auto-apply-shadow.js": "39f54521b5d248fdaefce9cfe0cfaffc9741d02a358dd04b7eca4eed95d1dc3b",
+    "assets/progression-auto-apply-shadow.js": "2ad5f429826a9f1d334d718ad6696f09e07acfc3963efe179863cbeb488d4c96",
     "assets/progression-effective-prescription.js": "a937c64518d3b613d61eb38c36f0f77a82a00d27e030d4d495e0fbe7bff8b652",
     "assets/progression-equipment-resolver.js": "006da3b9061b26973e8463df17a0415ea404ee90bc02b92b34fd97bdd9bd3a42",
     "assets/progression-magnitude-policy.js": "ac6535b66cc5d28ddf091aa14995fdd6d214e04cb82196ce6811ad64cfde1e64",
