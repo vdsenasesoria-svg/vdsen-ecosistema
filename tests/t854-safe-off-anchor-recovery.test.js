@@ -402,6 +402,21 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
       STATE.observation_source.includes('sha256:ff2350f6da5448ad83d1e480d71581ed8c1534b01567786f1ff6f73e2b696f9a') &&
       STATE.observation_source.includes(NEW_DEPLOYMENT) &&
       STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
+    ) ||
+    (
+      // T890 PR #279: exact actual APP-ONLY publication 47446514741, independently accredited by its official artifact.
+      STATE.production_deployment === 'dpl_FioXyVVBvEs6hR7TML27roxtonqN' &&
+      STATE.runtime_sha === '0f997ffce48dc7677a3dfcadacbea23ab40e4447' &&
+      STATE.app_release.source_release_run === '47446514741' &&
+      STATE.app_release.completed_at === '2026-12-04T23:35:10Z' &&
+      STATE.app_release.previous_deployment === 'dpl_HnZk5Sj1JagTkQgu61x2nox1WWjr' &&
+      STATE.app_release.previous_runtime_sha === '94429f0946fa13ab4d5f56362a182ef5068156ca' &&
+      STATE.app_release.verified_surfaces === 46 &&
+      STATE.published_rules.source_release_run === '46329039938' &&
+      STATE.published_rules.sha256 === '72bc064271b6e6b609621213b027591a60da69f064f5978a987860c9d9687b6c' &&
+      STATE.observation_source.includes('sha256:39087acad1bb86f940d8c0f0d21df63fe48044814a35bfdc4ad9bf456617c631') &&
+      STATE.observation_source.includes(NEW_DEPLOYMENT) &&
+      STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST)
     ),
     'SAFE_OFF_BASELINE anchor and exact accredited current/previous release identities are verified in canonical provenance'
   );
