@@ -31,12 +31,14 @@ const deployedProduct = require('./deployed-product.cjs');
 const numericGuard = require('./numeric-guard.cjs');
 
 const STATE = '.release/vdsen-client.json';
-// Reviewed immutable OFF build; rotated in T854 to the current live accredited OFF release (run 44662166798)
-// after historical anchor dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8 (run 43132135716) aged out of Vercel retention (HTTP 404).
-// `evidenceArtifactDigest` pins the GitHub-reported digest of artifact `app-release-result-44662166798` of the official run
-// (verified via GitHub Actions API and independent SHA-256 of the downloaded ZIP).
-const SAFE_OFF_BASELINE = Object.freeze({ runtimeSha: 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f', deployment: 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT', officialReleaseRun: '44662166798',
-  evidenceArtifactDigest: 'sha256:05e67f626c98e128963d55485dff86d11279072a8215ca2cdb3702b87c404b82' });
+// Reviewed immutable OFF build; rotated in T890 to the current live accredited OFF release (run 46331280748)
+// after prior anchors dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT (run 44662166798) and dpl_6MGQMrVHCm9WtQ5AbZ9pEM6zm8Z3
+// (run 46095085499) returned HTTP 404 in protected read-only diagnostic run 47222897820 while
+// dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP verified HTTP 200 READY.
+// `evidenceArtifactDigest` pins the GitHub-reported digest of artifact `app-release-result-46331280748` of the official run
+// (verified via GitHub Actions API, artifact id 15338745683, expires 2027-02-28).
+const SAFE_OFF_BASELINE = Object.freeze({ runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959', deployment: 'dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP', officialReleaseRun: '46331280748',
+  evidenceArtifactDigest: 'sha256:c14b0970d1850c01761f11f87471ba9878138b0cd2d4f5e34e8d80fa572c083f' });
 // Configurable so tests can exercise the full flow against a temp directory.
 let OUT = 'release-output';
 const VERCEL_API = 'https://api.vercel.com';
