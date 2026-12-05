@@ -35,6 +35,14 @@ on:
         description: Explicit pilot UID or fleet selector, including FLEET:RECOVERY-STAGE and FLEET:RECOVERY-PROMOTE.
         default: 'z82EDPvsCaabfMN3eGAP3rpxeMt1'
         type: string
+      recover_closed_v2:
+        description: Prepare or promote the approved runtime with closed V2 cohorts and deployment Numeric Apply OFF.
+        type: boolean
+        default: false
+      recovery_stage_run_id:
+        description: Official successful closed V2 stage run ID, required for promotion.
+        type: string
+        default: ''
       plan_id:
         description: Explicit authorized planId (yoQVsI7drVJbcHOg4sZQ)
         default: 'yoQVsI7drVJbcHOg4sZQ'
@@ -99,6 +107,9 @@ jobs:
       INPUT_ACTION: ${{ inputs.action }}
       INPUT_OPERATION: ${{ inputs.operation_id }}
       INPUT_RUNTIME: ${{ inputs.runtime_sha }}
+      INPUT_RECOVER_CLOSED_V2: ${{ inputs.recover_closed_v2 }}
+      INPUT_RECOVERY_STAGE_RUN_ID: ${{ inputs.recovery_stage_run_id }}
+      VDSEN_V2_RECOVERY_APPROVED_SHA: ${{ vars.VDSEN_V2_RECOVERY_APPROVED_SHA }}
       INPUT_DEPLOYMENT: ${{ inputs.deployment_id }}
       INPUT_UID: ${{ inputs.pilot_uid }}
       INPUT_PLAN: ${{ inputs.plan_id }}

@@ -26,16 +26,22 @@ test('redaction scrubs tokens, jwt, email, phone, query and ids but keeps error 
 });
 
 test('log summary keeps structured trigger fields and filters unrelated entries', () => {
-  const trig = JSON.stringify({ event: 'VDSEN_PROGRESSION_TRIGGER', requestId: 'r1', httpStatus: 500, authentication: 'VERIFIED', processingEnabled: true, numericApplyEnabled: true, outcome: 'PROCESSING_FAILED', created: 0, applied: 0, consumed: 0, errorCategory: 'PROCESSING' });
+  const requestId = 'b47116ec-8ced-4e09-82f8-7fc56e537ab9';
+  const trig = JSON.stringify({ event: 'VDSEN_PROGRESSION_TRIGGER', requestId, httpStatus: 500, authentication: 'VERIFIED', processingEnabled: true, numericApplyEnabled: true, outcome: 'PROCESSING_FAILED', created: 0, applied: 0, consumed: 0, errorCategory: 'PROCESSING' });
   const out = D.summarizeRuntimeLogs([
     { requestPath: '/api/autonomous-progression-trigger?x=1', responseStatusCode: 500, message: trig, level: 'info' },
+    { requestPath: '/api/plan-activation-sync?private=hidden', responseStatusCode: 409, level: 'info',
+      message: JSON.stringify({ event: 'VDSEN_PLAN_ACTIVATION_SYNC', requestId: 'user-supplied-id', httpStatus: 409, errorCategory: 'PERMISSION_DENIED', uid: 'private-client' }) },
     { requestPath: '/other', responseStatusCode: 200, level: 'info', message: 'ok' },
     { requestPath: '/z', level: 'error', message: 'TypeError: x at api/a.js:1 mail a@b.com' },
   ]);
-  assert.equal(out.length, 2);
+  assert.equal(out.length, 3);
   assert.equal(out[0].structuredTrigger.errorCategory, 'PROCESSING');
-  assert.ok(!('requestId' in out[0].structuredTrigger));
-  assert.ok(!/a@b\.com|x=1/.test(JSON.stringify(out)));
+  assert.equal(out[0].structuredTrigger.requestId, requestId);
+  assert.equal(out[1].structuredTrigger.requestId, null);
+  assert.equal(out[1].structuredTrigger.errorCategory, 'PERMISSION_DENIED');
+  assert.equal(out[1].structuredTrigger.httpStatus, 409);
+  assert.ok(!/a@b\.com|x=1|private-client|hidden|user-supplied-id/.test(JSON.stringify(out)));
 });
 
 test('collect rejects invalid deployment id and tolerates aborted stream', async () => {

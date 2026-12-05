@@ -28,6 +28,21 @@ function invocation(env, action) {
   assert.equal(env.GITHUB_REPOSITORY, 'vdsenasesoria-svg/vdsen-ecosistema', 'Invalid repository.');
   assert.equal(env.GITHUB_REF, 'refs/heads/codex/client-app-next', 'Must target canonical branch codex/client-app-next.');
 
+  if (env.INPUT_RECOVER_CLOSED_V2 === 'true') {
+    assert.equal(action, 'prepare-runtime', 'RECOVERY_ACTION_INVALID');
+    assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'RECOVERY_DISPATCH_REQUIRED');
+    assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
+    assert.equal(env.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED, 'false', 'NUMERIC_PILOT_MUST_REMAIN_DISABLED');
+    assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'RECOVERY_CANONICAL_SHA_REQUIRED');
+    assert.equal(env.INPUT_RUNTIME, env.GITHUB_SHA, 'RECOVERY_CANONICAL_SHA_MISMATCH');
+    assert.equal(env.VDSEN_V2_RECOVERY_APPROVED_SHA, env.GITHUB_SHA, 'RECOVERY_EXACT_SHA_NOT_APPROVED');
+    assert.ok(['FLEET:RECOVERY-STAGE', 'FLEET:RECOVERY-PROMOTE'].includes(env.INPUT_UID), 'RECOVERY_SELECTOR_INVALID');
+    if (env.INPUT_UID === 'FLEET:RECOVERY-PROMOTE') {
+      assert.match(env.INPUT_RECOVERY_STAGE_RUN_ID || '', /^[1-9][0-9]*$/, 'RECOVERY_STAGE_RUN_REQUIRED');
+    }
+    return { authorized: true, action };
+  }
+
   if (action === 'stop' || action === 'restore-off-runtime') {
     // STOP and restore-off-runtime are emergency safety disarm/rollback actions.
     // They do NOT require the activation release switch and are never blocked by job re-runs.
