@@ -176,11 +176,13 @@ function makeHandler(deps) {
         commercialRoster: deps.commercialRoster,
         autoRenewalEnabled: deps.autoRenewalEnabled,
         autoRenewalMode: deps.autoRenewalMode,
+        singleCoachDynamicOnboarding: deps.singleCoachDynamicOnboarding,
         pilotScope: deps.pilotScope,
         runtimeSha: deps.runtimeSha,
         clock: deps.clock,
         dispatchRenewalWorkflow: deps.dispatchRenewalWorkflow,
         syncCohortRuntimeEnv: deps.syncCohortRuntimeEnv,
+        createV2Request: deps.createV2Request,
       })(req, res);
     }
     var header = req.headers && req.headers.authorization;
@@ -223,6 +225,7 @@ async function defaultHandler(req, res) {
   try { await admin.acceptRequestOidcToken(req.headers && req.headers['x-vercel-oidc-token']); app = admin.getAdminApp(); firebaseAdmin = require('firebase-admin'); } catch (_) {
     return reply(res, 503, { error: 'RUNTIME_NOT_CONFIGURED' }, {}, { enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true', numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true' });
   }
+  var v2Fence = require('../scripts/pilot/renewal-fence-v2.cjs');
   return makeHandler({ db: firebaseAdmin.firestore(app), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     pilotWindow: process.env.VDSEN_PILOT_WINDOW,
     numericPilotWindow: process.env.VDSEN_NUMERIC_PILOT_WINDOW,
@@ -232,9 +235,11 @@ async function defaultHandler(req, res) {
     commercialRoster: function() { return planSyncLib.loadBundledCommercialRoster(); },
     autoRenewalEnabled: process.env.VDSEN_AUTO_COHORT_RENEWAL_ENABLED === 'true',
     autoRenewalMode: process.env.VDSEN_AUTO_COHORT_RENEWAL_MODE,
+    singleCoachDynamicOnboarding: process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true',
     pilotScope: process.env.VDSEN_AUTO_COHORT_RENEWAL_PILOT_SCOPE,
     runtimeSha: process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || process.env.VERCEL_GIT_COMMIT_SHA || null,
-    dispatchRenewalWorkflow: planSyncLib.createGitHubActionsRenewalDispatcher(process.env) })(req, res);
+    dispatchRenewalWorkflow: planSyncLib.createGitHubActionsRenewalDispatcher(process.env),
+    createV2Request: v2Fence.createV2Request })(req, res);
 }
 
 module.exports = defaultHandler;
