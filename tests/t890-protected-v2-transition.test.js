@@ -853,3 +853,270 @@ test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('T890-V2.12: auditFleet recognizes authoritative V2 9/10/5 cohort membership without repartitioning and fails closed on any real mismatch', async () => {
+  const ops = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const { computeWindowInventoryDigest } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-v212-'));
+  const v2Sha = '894263192e9656cb398b553f59cd1ead79d37159';
+  const legacySha = '220b63f0fd04e492a0fee6e672816fc8108ba488';
+  const v2Starts = '2026-12-05T00:00:00Z';
+  const futureExp = '2027-01-04T00:00:00Z';
+  const mkUid = (n) => `clientV212Active_${String(n).padStart(2, '0')}`;
+  const shapes = [['cohort-01', 9, 5], ['cohort-02', 10, 6], ['cohort-03', 5, 7]];
+  const activeUids = [];
+  const store = new Map();
+  const coachCohorts = {};
+  let idx = 1;
+
+  for (const [cohortId, count, gen] of shapes) {
+    const cids = [];
+    const cPids = [];
+    const winMap = {};
+    const opId = `t890-v2-${cohortId}-01`;
+    for (let j = 0; j < count; j++) {
+      const uid = mkUid(idx++);
+      const planId = `plan_${uid}`;
+      const pid = `pid_${uid}_01`;
+      activeUids.push(uid);
+      cids.push(uid);
+      cPids.push(pid);
+      const plan = makePlan(uid, pid);
+      const planContentHash = C.computeTrainingPrescriptionHash(plan);
+      const pidsHash = C.computePidsHash([pid]);
+      store.set(`clients/${uid}`, { coachId: COACH_ID, status: 'active', activePlanId: planId });
+      store.set(`plans/${planId}`, plan);
+      winMap[uid] = {
+        schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: true,
+        uid, coachId: COACH_ID, planId, cohortId, planContentHash,
+        planVersion: 'training-sha256-v1:' + planContentHash,
+        pids: [pid], pidsHash, pidCount: 1, fenceGeneration: gen,
+        operationId: opId, runtimeSha: v2Sha, startsAt: v2Starts, expiresAt: futureExp,
+      };
+    }
+    const sortedIds = cids.slice().sort();
+    store.set(`releaseControl/autonomousProgression_cohort_${cohortId}`, {
+      schema: 'vdsen-autonomous-release-v1', enabled: true, bindingVersion: 2,
+      cohortId, operationId: opId, fenceGeneration: gen, expiresAt: futureExp, clientIds: sortedIds,
+    });
+    store.set(`releaseControl/numericPilot_cohort_${cohortId}`, {
+      schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', enabled: true, bindingVersion: 2,
+      cohortId, operationId: opId, fenceGeneration: gen, runtimeSha: legacySha, expiresAt: futureExp,
+      windows: winMap,
+      windowInventory: {
+        schema: 'vdsen-window-inventory-v1', bindingVersion: 2, coachId: COACH_ID,
+        cohortId, operationId: opId, fenceGeneration: gen, windowIds: sortedIds,
+        digest: computeWindowInventoryDigest({ coachId: COACH_ID, cohortId, operationId: opId, fenceGeneration: gen }, sortedIds),
+      },
+    });
+    coachCohorts[cohortId] = {
+      enabled: true, bindingVersion: 2, cohortId, operationId: opId, fenceGeneration: gen,
+      expiresAt: futureExp, clientIds: sortedIds, prescriptionExerciseIds: cPids.slice().sort(),
+    };
+  }
+  store.set(`coaches/${COACH_ID}`, { autoApplyCanary: { enabled: true, cohorts: coachCohorts } });
+  store.set('releaseControl/numericPilotGlobalLock', { schema: 'vdsen-numeric-global-lock-v1', status: 'RENEWED_VERIFIED', bindingVersion: 2, version: 7 });
+
+  const rosterPath = path.join(tmpDir, 'roster.json');
+  fs.writeFileSync(rosterPath, JSON.stringify({
+    schema: 'vdsen-commercial-roster-v1', task: 'T876', confirmedAt: '2026-11-24T22:43:46Z', confirmedBy: 'owner',
+    firebaseProject: 'vdsen-ecosistema', activeUids, inactiveUids: ['inactive_v212_01'],
+  }));
+
+  const makeFetcher = (overrideFn) => {
+    const s = new Map(store);
+    if (overrideFn) overrideFn(s);
+    const toFs = (obj) => {
+      if (obj === null) return { nullValue: null };
+      if (typeof obj === 'string') return { stringValue: obj };
+      if (typeof obj === 'boolean') return { booleanValue: obj };
+      if (typeof obj === 'number') return Number.isInteger(obj) ? { integerValue: String(obj) } : { doubleValue: obj };
+      if (Array.isArray(obj)) return { arrayValue: { values: obj.map(toFs) } };
+      const fields = {};
+      for (const [k, v] of Object.entries(obj)) if (v !== undefined) fields[k] = toFs(v);
+      return { mapValue: { fields } };
+    };
+    const encDoc = (docPath, obj) => ({ name: `projects/vdsen-ecosistema/databases/(default)/documents/${docPath}`, fields: toFs(obj).mapValue.fields });
+    return async (url) => {
+      const u = String(url);
+      const marker = '/databases/(default)/documents/';
+      const idxM = u.indexOf(marker);
+      const tail = u.slice(idxM + marker.length).split('?')[0];
+      if (s.has(tail)) return { status: 200, ok: true, json: async () => encDoc(tail, s.get(tail)) };
+      const prefix = tail + '/';
+      const docs = [];
+      for (const [k, v] of s.entries()) if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) docs.push(encDoc(k, v));
+      if (docs.length > 0 || ['clients', 'plans', 'releaseControl', 'releaseControl/numericPilot/operations'].includes(tail)) {
+        return { status: 200, ok: true, json: async () => ({ documents: docs }) };
+      }
+      return { status: 404, ok: false, json: async () => ({ error: { status: 'NOT_FOUND' } }) };
+    };
+  };
+
+  try {
+    const okAudit = await ops.auditFleet({
+      projectId: 'vdsen-ecosistema', googleToken: 'tok', coachId: COACH_ID,
+      expectedRuntimeSha: v2Sha, commercialRosterPath: rosterPath, fetcher: makeFetcher(),
+    });
+    assert.equal(okAudit.status, 'FLEET_AUDIT_SUCCESS');
+    assert.equal(okAudit.eligibleCount, 24, JSON.stringify({ eligibleCount: okAudit.eligibleCount, excludedByReason: okAudit.excludedByReason }));
+    assert.deepEqual(okAudit.cohorts.map(c => c.mismatches), [[], [], []]);
+    assert.deepEqual(okAudit.staleOpenCohorts, []);
+    assert.deepEqual(okAudit.outOfRosterClients, []);
+    assert.equal(okAudit.exactCoverageVerified, true);
+    assert.equal(okAudit.allCohortsArmed, true);
+    assert.equal(okAudit.coveredEligibleCount, 24);
+    assert.equal(okAudit.uncoveredEligibleCount, 0);
+    assert.equal(okAudit.duplicateCohortMembersCount, 0);
+    assert.deepEqual(okAudit.cohorts.map(c => c.clientCount), [9, 10, 5]);
+    assert.ok(okAudit.cohorts.every(c => c.exactMatch === true && c.runtimeSha === v2Sha));
+
+    // Negative 1: tampered windowInventory digest fails closed
+    const badInv = await ops.auditFleet({
+      projectId: 'vdsen-ecosistema', googleToken: 'tok', coachId: COACH_ID,
+      expectedRuntimeSha: v2Sha, commercialRosterPath: rosterPath,
+      fetcher: makeFetcher(s => {
+        const d = structuredClone(s.get('releaseControl/numericPilot_cohort_cohort-01'));
+        d.windowInventory.digest = '0'.repeat(64);
+        s.set('releaseControl/numericPilot_cohort_cohort-01', d);
+      }),
+    });
+    assert.equal(badInv.exactCoverageVerified, false);
+    assert.ok(badInv.cohorts[0].mismatches.includes('WINDOW_INVENTORY_MISMATCH'));
+
+    // Negative 2: duplicate membership across cohorts fails closed
+    const dupAudit = await ops.auditFleet({
+      projectId: 'vdsen-ecosistema', googleToken: 'tok', coachId: COACH_ID,
+      expectedRuntimeSha: v2Sha, commercialRosterPath: rosterPath,
+      fetcher: makeFetcher(s => {
+        const c1 = s.get('releaseControl/numericPilot_cohort_cohort-01');
+        const c3 = structuredClone(s.get('releaseControl/numericPilot_cohort_cohort-03'));
+        const u1 = Object.keys(c1.windows)[0];
+        c3.windows[u1] = { ...c1.windows[u1], cohortId: 'cohort-03', operationId: c3.operationId, fenceGeneration: c3.fenceGeneration };
+        s.set('releaseControl/numericPilot_cohort_cohort-03', c3);
+      }),
+    });
+    assert.equal(dupAudit.exactCoverageVerified, false);
+    assert.ok(dupAudit.duplicateCohortMembersCount >= 1);
+
+    // Negative 3: inconsistent window.runtimeSha fails closed
+    const badSha = await ops.auditFleet({
+      projectId: 'vdsen-ecosistema', googleToken: 'tok', coachId: COACH_ID,
+      expectedRuntimeSha: v2Sha, commercialRosterPath: rosterPath,
+      fetcher: makeFetcher(s => {
+        const c2 = structuredClone(s.get('releaseControl/numericPilot_cohort_cohort-02'));
+        const u = Object.keys(c2.windows)[0];
+        c2.windows[u].runtimeSha = 'f'.repeat(40);
+        s.set('releaseControl/numericPilot_cohort_cohort-02', c2);
+      }),
+    });
+    assert.equal(badSha.exactCoverageVerified, false);
+    assert.ok(badSha.cohorts[1].mismatches.includes('WINDOW_RUNTIME_SHA_INCONSISTENT'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('T890-V2.13: _planActivationSync recognizes V2 cohort windows idempotently and routes drift to createV2Request', async () => {
+  const { makeHandler } = planSyncHandler;
+  const uid = 'clientV213Active0001';
+  const planId = 'planV213Active01';
+  const newPlanId = 'planV213Next0002';
+  const pid1 = 'pid-v213-01';
+  const pid2 = 'pid-v213-02';
+  const v2Sha = '894263192e9656cb398b553f59cd1ead79d37159';
+  const futureExp = '2027-01-04T00:00:00Z';
+  const opId = 't890-v2-cohort-01-04';
+  const plan1 = makePlan(uid, pid1);
+  const plan2 = makePlan(uid, pid2);
+  const hash1 = C.computeTrainingPrescriptionHash(plan1);
+  const pidsHash1 = C.computePidsHash([pid1]);
+
+  const docs = {
+    [`clients/${uid}`]: { coachId: COACH_ID, status: 'active', activePlanId: planId },
+    [`plans/${planId}`]: plan1,
+    [`plans/${newPlanId}`]: plan2,
+    [`coaches/${COACH_ID}`]: {
+      autoApplyCanary: {
+        enabled: true,
+        cohorts: {
+          'cohort-01': {
+            enabled: true, bindingVersion: 2, cohortId: 'cohort-01', operationId: opId,
+            fenceGeneration: 5, expiresAt: futureExp, clientIds: [uid], prescriptionExerciseIds: [pid1],
+          },
+        },
+      },
+    },
+    'releaseControl/autonomousProgression_cohort_cohort-01': {
+      schema: 'vdsen-autonomous-release-v1', enabled: true, bindingVersion: 2,
+      cohortId: 'cohort-01', operationId: opId, fenceGeneration: 5, expiresAt: futureExp, clientIds: [uid],
+    },
+    'releaseControl/numericPilot_cohort_cohort-01': {
+      schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', enabled: true, bindingVersion: 2,
+      cohortId: 'cohort-01', operationId: opId, fenceGeneration: 5, runtimeSha: '220b63f0fd04e492a0fee6e672816fc8108ba488',
+      expiresAt: futureExp,
+      windows: {
+        [uid]: {
+          schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: true,
+          uid, coachId: COACH_ID, planId, cohortId: 'cohort-01', planContentHash: hash1,
+          planVersion: 'training-sha256-v1:' + hash1, pids: [pid1], pidsHash: pidsHash1, pidCount: 1,
+          fenceGeneration: 5, operationId: opId, runtimeSha: v2Sha, startsAt: '2026-12-05T00:00:00Z', expiresAt: futureExp,
+        },
+      },
+    },
+  };
+  const makeAdminDb = () => {
+    const colProxy = (prefix) => ({
+      doc: (id) => {
+        const p = prefix + '/' + id;
+        return {
+          path: p,
+          get: async () => ({ exists: !!docs[p], ref: { path: p }, data: () => docs[p] ? structuredClone(docs[p]) : undefined }),
+          collection: (sub) => colProxy(p + '/' + sub),
+        };
+      },
+      get: async () => ({ docs: Object.entries(docs).filter(([k]) => k.startsWith(prefix + '/') && !k.slice(prefix.length + 1).includes('/')).map(([k, v]) => ({ id: k.split('/').pop(), exists: true, data: () => structuredClone(v) })) }),
+    });
+    return { collection: (name) => colProxy(name) };
+  };
+  const roster = {
+    schema: 'vdsen-commercial-roster-v1', task: 'T876', confirmedAt: '2026-11-24T22:43:46Z', confirmedBy: 'owner',
+    firebaseProject: 'vdsen-ecosistema', activeUids: [uid], inactiveUids: [], activeSet: new Set([uid]), inactiveSet: new Set(),
+  };
+  let v2ReqCalled = false;
+  const handler = makeHandler({
+    db: makeAdminDb(),
+    verifyIdToken: async () => ({ uid: COACH_ID, coach: true }),
+    commercialRoster: () => roster,
+    autoRenewalEnabled: true,
+    autoRenewalMode: 'general',
+    now: () => Date.parse('2026-12-05T02:00:00Z'),
+    createV2Request: async (_db, arg) => {
+      v2ReqCalled = true;
+      return { status: 'REQUESTED', operationId: arg.operationId, fenceGeneration: 6, coverageStatus: 'PARTIAL' };
+    },
+  });
+  const invoke = async (pId) => {
+    let statusCode = 0, body = null;
+    await handler(
+      { method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: uid, planId: pId } },
+      { status: (c) => { statusCode = c; return { json: (j) => { body = j; return j; } }; } }
+    );
+    return { statusCode, body };
+  };
+
+  // Same plan -> 200 AUTHORIZED_VERIFIED (idempotent, NOT 409 AUTHORIZATION_BINDING_MISMATCH)
+  const sameRes = await invoke(planId);
+  assert.equal(sameRes.statusCode, 200);
+  assert.equal(sameRes.body.status, 'AUTHORIZED_VERIFIED');
+  assert.equal(sameRes.body.idempotent, true);
+  assert.equal(v2ReqCalled, false);
+
+  // Plan drift -> routes to createV2Request (202 AUTHORIZATION_PREPARING, bindingVersion: 2)
+  docs[`clients/${uid}`].activePlanId = newPlanId;
+  const driftRes = await invoke(newPlanId);
+  assert.equal(driftRes.statusCode, 202, JSON.stringify(driftRes.body));
+  assert.equal(driftRes.body.bindingVersion, 2);
+  assert.equal(driftRes.body.status, 'REQUESTED');
+  assert.equal(v2ReqCalled, true);
+});

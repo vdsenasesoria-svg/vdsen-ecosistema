@@ -1254,59 +1254,241 @@ function _verifyCohortAuthorizationExact(co, f, activeSet, expectedRuntimeSha) {
   };
 }
 
+function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest) {
+  const mismatches = [];
+  const outOfRoster = new Set();
+  const rel = f.releaseFence;
+  const num = f.numericFence;
+  const cc = f.coachCanaryCohort;
+  const relEnabled = !!(rel && rel.enabled === true);
+  const numEnabled = !!(num && num.enabled === true);
+  const ccEnabled = !!(cc && cc.enabled === true);
+
+  if (!relEnabled) mismatches.push('RELEASE_FENCE_DISABLED');
+  if (!numEnabled) mismatches.push('NUMERIC_FENCE_DISABLED');
+  if (!ccEnabled) mismatches.push('COACH_COHORT_DISABLED');
+  if (!f.coachCanaryEnabled) mismatches.push('COACH_CANARY_DISABLED');
+
+  const winMap = (num && num.windows && typeof num.windows === 'object' && !Array.isArray(num.windows)) ? num.windows : {};
+  const winKeys = Object.keys(winMap);
+  const relIds = (rel && Array.isArray(rel.clientIds)) ? rel.clientIds : [];
+  const ccIds = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds : [];
+
+  for (const u of [...relIds, ...ccIds, ...winKeys]) {
+    if (reg && reg.inactiveSet && reg.inactiveSet.has(u)) outOfRoster.add(u);
+    else if (!eligibleByUid.has(u)) outOfRoster.add(u);
+  }
+
+  if (!rel || rel.bindingVersion !== 2) mismatches.push('RELEASE_BINDING_VERSION_INVALID');
+  if (!num || num.bindingVersion !== 2) mismatches.push('NUMERIC_BINDING_VERSION_INVALID');
+  if (!cc || cc.bindingVersion !== 2) mismatches.push('COACH_BINDING_VERSION_INVALID');
+
+  const gen = num && Number.isSafeInteger(num.fenceGeneration) && num.fenceGeneration >= 1 ? num.fenceGeneration : null;
+  if (!gen || !rel || rel.fenceGeneration !== gen || !cc || cc.fenceGeneration !== gen) {
+    mismatches.push('FENCE_GENERATION_MISMATCH');
+  }
+
+  const opId = (num && num.operationId) || null;
+  const expAt = (rel && rel.expiresAt) || null;
+  if (!opId || !rel || rel.operationId !== opId || !cc || cc.operationId !== opId) mismatches.push('OPERATION_ID_MISMATCH');
+  if (!expAt || !num || num.expiresAt !== expAt || !cc || cc.expiresAt !== expAt) mismatches.push('EXPIRES_AT_MISMATCH');
+  if (expAt && (!Number.isFinite(Date.parse(expAt)) || Date.parse(expAt) <= Date.now())) mismatches.push('WINDOW_EXPIRED');
+
+  if (winKeys.length < 1 || winKeys.length > MAX_COHORT_CLIENTS) mismatches.push('V2_WINDOW_COUNT_INVALID');
+  if (new Set(relIds).size !== relIds.length || !_sameSortedArray(relIds, winKeys)) mismatches.push('RELEASE_CLIENT_IDS_MISMATCH');
+  if (new Set(ccIds).size !== ccIds.length || !_sameSortedArray(ccIds, winKeys)) mismatches.push('COACH_CLIENT_IDS_MISMATCH');
+
+  const inv = num && num.windowInventory;
+  if (!inv || inv.schema !== 'vdsen-window-inventory-v1' || inv.bindingVersion !== 2 ||
+      inv.cohortId !== cohortId || inv.operationId !== opId || inv.fenceGeneration !== gen ||
+      !_sameSortedArray(inv.windowIds, winKeys) ||
+      computeWindowInventoryDigest(inv, winKeys) !== inv.digest) {
+    mismatches.push('WINDOW_INVENTORY_MISMATCH');
+  }
+
+  const matchedClients = [];
+  const windowRuntimeShas = new Set();
+  for (const uid of winKeys) {
+    const client = eligibleByUid.get(uid);
+    const w = winMap[uid];
+    if (!client) {
+      mismatches.push('ELIGIBLE_CLIENT_MISSING_' + uid);
+      continue;
+    }
+    matchedClients.push(client);
+    if (!w || w.enabled !== true) { mismatches.push('WINDOW_DISABLED_' + uid); continue; }
+    if (w.bindingVersion !== 2 || w.schema !== C.COHORT_SCHEMA_V2 || w.fenceGeneration !== gen || w.cohortId !== cohortId) {
+      mismatches.push('WINDOW_V2_CONTRACT_MISMATCH_' + uid);
+    }
+    if (w.planId !== client.planId) mismatches.push('PLAN_ID_MISMATCH_' + uid);
+    if (w.pidsHash !== client.pidsHash) mismatches.push('PIDS_HASH_MISMATCH_' + uid);
+    if (w.pidCount !== client.pidCount) mismatches.push('PID_COUNT_MISMATCH_' + uid);
+    if (!_sameSortedArray(w.pids, client.pids)) mismatches.push('PIDS_LIST_MISMATCH_' + uid);
+    if (typeof w.planContentHash !== 'string' || !/^[a-f0-9]{64}$/.test(w.planContentHash) ||
+        w.planVersion !== 'training-sha256-v1:' + w.planContentHash) {
+      mismatches.push('PLAN_VERSION_HASH_INVALID_' + uid);
+    }
+    if (w.operationId !== opId) mismatches.push('WINDOW_OPERATION_ID_MISMATCH_' + uid);
+    if (w.expiresAt !== expAt) mismatches.push('WINDOW_EXPIRES_AT_MISMATCH_' + uid);
+    if (typeof w.runtimeSha !== 'string' || !/^[0-9a-f]{40}$/.test(w.runtimeSha)) {
+      mismatches.push('WINDOW_RUNTIME_SHA_INVALID_' + uid);
+    } else {
+      windowRuntimeShas.add(w.runtimeSha);
+    }
+  }
+
+  let rtSha = null;
+  if (windowRuntimeShas.size === 1) {
+    rtSha = [...windowRuntimeShas][0];
+    if (expectedRuntimeSha && rtSha !== expectedRuntimeSha) mismatches.push('RUNTIME_SHA_MISMATCH');
+  } else {
+    mismatches.push('WINDOW_RUNTIME_SHA_INCONSISTENT');
+  }
+
+  const cohortAllPids = [...new Set(matchedClients.flatMap(c => c.pids || []))];
+  if (ccEnabled && !_sameSortedArray(cc.prescriptionExerciseIds, cohortAllPids)) mismatches.push('COACH_PIDS_MISMATCH');
+
+  return {
+    cohortId,
+    clientIds: winKeys.slice().sort(),
+    clientCount: winKeys.length,
+    pidCount: matchedClients.reduce((sum, c) => sum + (c.pidCount || 0), 0),
+    releaseFenceEnabled: relEnabled,
+    numericFenceEnabled: numEnabled,
+    coachCohortEnabled: ccEnabled,
+    runtimeSha: rtSha,
+    expiresAt: expAt,
+    operationId: opId,
+    exactMatch: mismatches.length === 0 && outOfRoster.size === 0,
+    mismatches,
+    outOfRosterClients: [...outOfRoster].sort(),
+  };
+}
+
 async function auditFleet(opts) {
   const { projectId, googleToken, coachId, outFile, expectedRuntimeSha, fetcher = globalThis.fetch, commercialRosterPath } = opts;
   const reg = loadCommercialRoster(commercialRosterPath);
   const manifest = await loadLiveRoster(projectId, googleToken, { fetcher, commercialRegistry: reg });
-  const expectedCohortSet = new Set(manifest.cohorts.map(c => c.cohortId));
   const discovery = await discoverOpenCohortIds(projectId, googleToken, coachId, fetcher);
+
+  const eligibleList = (manifest.cohorts || []).flatMap(c => c.clients || []);
+  const eligibleByUid = new Map(eligibleList.map(c => [c.uid, c]));
+  const allDiscoveredIds = [...new Set([...discovery.cohortIds, ...manifest.cohorts.map(c => c.cohortId)])].sort();
+  const fencesById = new Map();
+  for (const cid of allDiscoveredIds) {
+    fencesById.set(cid, await fetchCohortFences(projectId, googleToken, cid, coachId, fetcher));
+  }
+
+  const v2CohortIds = allDiscoveredIds.filter(cid => {
+    const f = fencesById.get(cid);
+    return f && f.numericFence && f.numericFence.bindingVersion === 2;
+  });
 
   const cohortStates = [];
   const allOutOfRoster = new Set();
-  for (const co of manifest.cohorts) {
-    const f = await fetchCohortFences(projectId, googleToken, co.cohortId, coachId, fetcher);
-    const v = _verifyCohortAuthorizationExact(co, f, reg.activeSet, expectedRuntimeSha);
-    for (const u of v.outOfRosterClients) allOutOfRoster.add(u);
-    const numF = f.numericFence || null;
-    cohortStates.push({
-      cohortId: co.cohortId,
-      clientCount: co.clientCount,
-      pidCount: co.pidCount,
-      releaseFenceEnabled: v.releaseFenceEnabled,
-      numericFenceEnabled: v.numericFenceEnabled,
-      coachCohortEnabled: v.coachCohortEnabled,
-      bindingVersion: numF && Number.isSafeInteger(numF.bindingVersion) ? numF.bindingVersion : 1,
-      fenceGeneration: numF && Number.isSafeInteger(numF.fenceGeneration) ? numF.fenceGeneration : null,
-      hasWindowInventory: Boolean(numF && numF.windowInventory && numF.windowInventory.schema === 'vdsen-window-inventory-v1'),
-      windowKeyCount: numF && numF.windows && typeof numF.windows === 'object' ? Object.keys(numF.windows).length : 0,
-      runtimeSha: v.runtimeSha,
-      expiresAt: v.expiresAt,
-      operationId: v.operationId,
-      exactMatch: v.exactMatch,
-      mismatches: v.mismatches,
-    });
-  }
-
-  // Detect any stale/legacy cohorts still open outside the current commercial manifest
   const staleOpenCohorts = [];
-  for (const cid of discovery.cohortIds) {
-    if (expectedCohortSet.has(cid)) continue;
-    const f = await fetchCohortFences(projectId, googleToken, cid, coachId, fetcher);
-    const anyOpen = !!(
-      (f.releaseFence && f.releaseFence.enabled === true) ||
-      (f.numericFence && f.numericFence.enabled === true) ||
-      (f.coachCanaryCohort && f.coachCanaryCohort.enabled === true)
-    );
-    if (anyOpen) {
-      staleOpenCohorts.push(cid);
-      if (f.releaseFence && Array.isArray(f.releaseFence.clientIds)) {
-        for (const u of f.releaseFence.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+  const duplicateCohortMembers = [];
+  const uncoveredEligibleClients = [];
+  const seenUids = new Set();
+
+  if (v2CohortIds.length > 0) {
+    const { computeWindowInventoryDigest } = require('./renewal-fence-v2.cjs');
+    for (const cid of v2CohortIds) {
+      const f = fencesById.get(cid);
+      const v = _verifyV2CohortAuthorizationExact(cid, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest);
+      for (const u of v.outOfRosterClients) allOutOfRoster.add(u);
+      for (const u of v.clientIds) {
+        if (seenUids.has(u)) duplicateCohortMembers.push(u);
+        else seenUids.add(u);
       }
-      if (f.numericFence && f.numericFence.windows && typeof f.numericFence.windows === 'object') {
-        for (const u of Object.keys(f.numericFence.windows)) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+      const numF = f.numericFence || null;
+      cohortStates.push({
+        cohortId: cid,
+        clientCount: v.clientCount,
+        pidCount: v.pidCount,
+        releaseFenceEnabled: v.releaseFenceEnabled,
+        numericFenceEnabled: v.numericFenceEnabled,
+        coachCohortEnabled: v.coachCohortEnabled,
+        bindingVersion: 2,
+        fenceGeneration: numF && Number.isSafeInteger(numF.fenceGeneration) ? numF.fenceGeneration : null,
+        hasWindowInventory: Boolean(numF && numF.windowInventory && numF.windowInventory.schema === 'vdsen-window-inventory-v1'),
+        windowKeyCount: numF && numF.windows && typeof numF.windows === 'object' ? Object.keys(numF.windows).length : 0,
+        runtimeSha: v.runtimeSha,
+        expiresAt: v.expiresAt,
+        operationId: v.operationId,
+        exactMatch: v.exactMatch,
+        mismatches: v.mismatches,
+      });
+    }
+    for (const client of eligibleList) {
+      if (!seenUids.has(client.uid)) uncoveredEligibleClients.push(client.uid);
+    }
+    const v2Set = new Set(v2CohortIds);
+    for (const cid of discovery.cohortIds) {
+      if (v2Set.has(cid)) continue;
+      const f = fencesById.get(cid) || await fetchCohortFences(projectId, googleToken, cid, coachId, fetcher);
+      const anyOpen = !!(
+        (f.releaseFence && f.releaseFence.enabled === true) ||
+        (f.numericFence && f.numericFence.enabled === true) ||
+        (f.coachCanaryCohort && f.coachCanaryCohort.enabled === true)
+      );
+      if (anyOpen) {
+        staleOpenCohorts.push(cid);
+        if (f.releaseFence && Array.isArray(f.releaseFence.clientIds)) {
+          for (const u of f.releaseFence.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
+        if (f.numericFence && f.numericFence.windows && typeof f.numericFence.windows === 'object') {
+          for (const u of Object.keys(f.numericFence.windows)) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
+        if (f.coachCanaryCohort && Array.isArray(f.coachCanaryCohort.clientIds)) {
+          for (const u of f.coachCanaryCohort.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
       }
-      if (f.coachCanaryCohort && Array.isArray(f.coachCanaryCohort.clientIds)) {
-        for (const u of f.coachCanaryCohort.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+    }
+  } else {
+    const expectedCohortSet = new Set(manifest.cohorts.map(c => c.cohortId));
+    for (const co of manifest.cohorts) {
+      const f = fencesById.get(co.cohortId) || await fetchCohortFences(projectId, googleToken, co.cohortId, coachId, fetcher);
+      const v = _verifyCohortAuthorizationExact(co, f, reg.activeSet, expectedRuntimeSha);
+      for (const u of v.outOfRosterClients) allOutOfRoster.add(u);
+      const numF = f.numericFence || null;
+      cohortStates.push({
+        cohortId: co.cohortId,
+        clientCount: co.clientCount,
+        pidCount: co.pidCount,
+        releaseFenceEnabled: v.releaseFenceEnabled,
+        numericFenceEnabled: v.numericFenceEnabled,
+        coachCohortEnabled: v.coachCohortEnabled,
+        bindingVersion: numF && Number.isSafeInteger(numF.bindingVersion) ? numF.bindingVersion : 1,
+        fenceGeneration: numF && Number.isSafeInteger(numF.fenceGeneration) ? numF.fenceGeneration : null,
+        hasWindowInventory: Boolean(numF && numF.windowInventory && numF.windowInventory.schema === 'vdsen-window-inventory-v1'),
+        windowKeyCount: numF && numF.windows && typeof numF.windows === 'object' ? Object.keys(numF.windows).length : 0,
+        runtimeSha: v.runtimeSha,
+        expiresAt: v.expiresAt,
+        operationId: v.operationId,
+        exactMatch: v.exactMatch,
+        mismatches: v.mismatches,
+      });
+    }
+    for (const cid of discovery.cohortIds) {
+      if (expectedCohortSet.has(cid)) continue;
+      const f = fencesById.get(cid) || await fetchCohortFences(projectId, googleToken, cid, coachId, fetcher);
+      const anyOpen = !!(
+        (f.releaseFence && f.releaseFence.enabled === true) ||
+        (f.numericFence && f.numericFence.enabled === true) ||
+        (f.coachCanaryCohort && f.coachCanaryCohort.enabled === true)
+      );
+      if (anyOpen) {
+        staleOpenCohorts.push(cid);
+        if (f.releaseFence && Array.isArray(f.releaseFence.clientIds)) {
+          for (const u of f.releaseFence.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
+        if (f.numericFence && f.numericFence.windows && typeof f.numericFence.windows === 'object') {
+          for (const u of Object.keys(f.numericFence.windows)) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
+        if (f.coachCanaryCohort && Array.isArray(f.coachCanaryCohort.clientIds)) {
+          for (const u of f.coachCanaryCohort.clientIds) if (!reg.activeSet.has(u)) allOutOfRoster.add(u);
+        }
       }
     }
   }
@@ -1315,6 +1497,8 @@ async function auditFleet(opts) {
   const outOfRosterClients = [...allOutOfRoster].sort();
   const exactCoverageVerified = allCohortsArmed &&
     cohortStates.every(x => x.exactMatch === true) &&
+    duplicateCohortMembers.length === 0 &&
+    uncoveredEligibleClients.length === 0 &&
     staleOpenCohorts.length === 0 &&
     outOfRosterClients.length === 0 &&
     discovery.complete === true;
@@ -1401,7 +1585,11 @@ async function auditFleet(opts) {
     excludedByReason: manifest.excludedByReason,
     unconfirmedBreakdown,
     totalEligiblePids: manifest.totalEligiblePids,
-    cohortCount: manifest.cohortCount,
+    cohortCount: cohortStates.length,
+    coveredEligibleCount: v2CohortIds.length > 0 ? seenUids.size : manifest.eligibleCount,
+    uncoveredEligibleCount: uncoveredEligibleClients.length,
+    duplicateCohortMembersCount: duplicateCohortMembers.length,
+    coveredPidCount: cohortStates.reduce((sum, x) => sum + (x.pidCount || 0), 0),
     allCohortsArmed,
     exactCoverageVerified,
     staleOpenCohorts,
