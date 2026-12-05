@@ -1179,15 +1179,85 @@ function makeHandler(deps) {
             : undefined,
           clock: () => nowMs,
         });
-        const v2Status = v2Req.status === 'ALREADY_EXISTS' ? RENEWAL_STATES.QUEUED : v2Req.status;
+        const v2Status = v2Req.status === 'ALREADY_EXISTS' ? RENEWAL_STATES.QUEUED : (v2Req.status || RENEWAL_STATES.QUEUED);
+        const shouldDispatch = v2Req.status !== 'ALREADY_EXISTS' &&
+          v2Req.status !== RENEWAL_STATES.QUEUED &&
+          typeof deps.dispatchRenewalWorkflow === 'function';
+        let workflowDispatched = false;
+        if (shouldDispatch) {
+          const dispRes = await deps.dispatchRenewalWorkflow({
+            operationId: v2Req.operationId,
+            cohortId,
+            clientId,
+            planId,
+            coachUid,
+            runtimeSha,
+            startsAt,
+            expiresAt,
+            renewalMode,
+          });
+          if (!dispRes || dispRes.ok !== true) {
+            const errCode = (dispRes && dispRes.errorCode) || 'GITHUB_DISPATCH_FAILED';
+            try {
+              const v2OpRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(v2Req.operationId);
+              const v2LockRef = db.collection('releaseControl').doc('numericPilotGlobalLock');
+              await db.runTransaction(async (tx) => {
+                const [curOpSnap, curLockSnap] = await Promise.all([tx.get(v2OpRef), tx.get(v2LockRef)]);
+                const curOp = _data(curOpSnap) || {};
+                const curLock = _data(curLockSnap) || {};
+                if (curOp.status === RENEWAL_STATES.REQUESTED) {
+                  const hist = Array.isArray(curOp.history) ? curOp.history.slice(-20) : [];
+                  tx.set(v2OpRef, Object.assign({}, curOp, {
+                    status: RENEWAL_STATES.FAILED,
+                    errorCode: errCode,
+                    failedAt: nowIso,
+                    updatedAt: nowIso,
+                    history: hist.concat([{ state: RENEWAL_STATES.FAILED, at: nowIso, errorCode: errCode }]),
+                  }));
+                }
+                if (curLock.activeOperationId === v2Req.operationId) {
+                  tx.set(v2LockRef, Object.assign({}, curLock, {
+                    activeOperationId: null,
+                    status: 'IDLE',
+                    updatedAt: nowIso,
+                    leaseExpiresAt: null,
+                    version: (Number(curLock.version) || 0) + 1,
+                  }));
+                }
+              });
+            } catch (_) {
+              // Best-effort cleanup; read-only Firestore mode or mock DBs without lock docs must still return 502.
+            }
+            return res.status(502).json({
+              schema: 'vdsen-plan-activation-sync-v1',
+              bindingVersion: 2,
+              status: RENEWAL_STATES.FAILED,
+              engineState: 'COACH_INTERVENTION_REQUIRED',
+              commercialAuthorized: true,
+              numericApplyAuthorized: false,
+              renewed: false,
+              retryable: true,
+              operationId: v2Req.operationId,
+              cohortId,
+              clientId,
+              previousPlanId,
+              planId,
+              pidsHash: planCheck.pidsHash,
+              pidCount: planCheck.pidCount,
+              errorCode: errCode,
+            });
+          }
+          workflowDispatched = true;
+        }
         return res.status(202).json({
           schema: 'vdsen-plan-activation-sync-v1',
           bindingVersion: 2,
-          status: v2Status,
+          status: workflowDispatched ? RENEWAL_STATES.QUEUED : v2Status,
           engineState: 'AUTHORIZATION_PREPARING',
           commercialAuthorized: true,
           numericApplyAuthorized: false,
           renewed: false,
+          workflowDispatched,
           alreadyInProgress: v2Req.status === 'ALREADY_EXISTS',
           dynamicOnboarded: !roster.activeSet.has(clientId),
           operationId: v2Req.operationId,

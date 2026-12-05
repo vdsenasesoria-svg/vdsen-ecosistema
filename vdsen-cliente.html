@@ -12776,7 +12776,7 @@ function _scheduleTrustedProgression(uid, planId, recovering) {
         stage = 'RESPONSE_INVALID';
         return Promise.resolve().then(function() { return res.json(); }).then(function(body) {
           var status = body && body.status, allowed = [
-            'DISARMED', 'OUT_OF_ALLOWLIST', 'OUT_OF_CANARY', 'PLAN_MISMATCH', 'SOURCE_INVALID',
+            'DISARMED', 'OUT_OF_ALLOWLIST', 'OUT_OF_CANARY', 'OUT_OF_NUMERIC_PILOT', 'PLAN_MISMATCH', 'SOURCE_INVALID',
             'NO_CHANGE', 'MATERIALIZED', 'INACTIVE_CLIENT', 'NO_VERIFIABLE_APP_USAGE',
             'AWAITING_FIRST_ACTIVITY', 'NEW_CLIENT_AWAITING_FIRST_ACTIVITY',
             'NEEDS_VERIFIED_ACTIVITY', 'NO_TEMPORAL_EVIDENCE', 'SAFETY_HOLD', 'NOT_ELIGIBLE',

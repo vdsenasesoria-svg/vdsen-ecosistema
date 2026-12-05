@@ -122,7 +122,7 @@ jobs:
         run: node -e "require('./scripts/pilot/numeric-pilot-ops.cjs').invocation(process.env, process.env.INPUT_ACTION)"
 
       - name: Install pinned age for diagnostic
-        if: inputs.action == 'diagnose-scoped-drift' || inputs.action == 'v1-to-v2-transition'
+        if: inputs.action == 'diagnose-scoped-drift' || inputs.action == 'v1-to-v2-transition' || inputs.action == 'renew-cohort'
         run: |
           set -euo pipefail
           curl --fail --location --silent --show-error --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
@@ -227,6 +227,8 @@ jobs:
         if: inputs.action == 'renew-cohort' && startsWith(inputs.pilot_uid, 'COHORT:')
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          DRIFT_RECIPIENT: age153nsmktunkn0avnfxa95vtktsu64hzw4rr4ku5m6d9ydv6nvs3zsltafu0
+          DRIFT_AGE_BINARY: ${{ runner.temp }}/age/age
         run: node scripts/pilot/numeric-cohort-ops.cjs renew-cohort-op
 
       - name: Initialize empty Week-1 logbook mirrors for verified virgin cohort clients (T890)

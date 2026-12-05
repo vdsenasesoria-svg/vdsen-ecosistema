@@ -1120,3 +1120,170 @@ test('T890-V2.13: _planActivationSync recognizes V2 cohort windows idempotently 
   assert.equal(driftRes.body.status, 'REQUESTED');
   assert.equal(v2ReqCalled, true);
 });
+
+test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispatches renew-cohort, releases lock on 502, and workflow has age custody', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const trigger = require('../api/autonomous-progression-trigger.js');
+  const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+
+  const uid = 'clientV214Dynamic01';
+  const planId = 'planV214Dynamic001';
+  const pid1 = 'pid-v214-01';
+  const v2Sha = '894263192e9656cb398b553f59cd1ead79d37159';
+  const futureExp = '2027-01-04T00:00:00Z';
+  const existingOpId = 't890-v2-cohort-01-04';
+  const existingUid = 'existingMember0001';
+  const existingPlanId = 'existingPlan00001';
+  const existingPid = 'pid-existing-001';
+  const existingPlan = makePlan(existingUid, existingPid);
+  const newPlan = makePlan(uid, pid1);
+
+  const makeStoreDb = () => {
+    const docs = {
+      [`clients/${uid}`]: { coachId: COACH_ID, status: 'active', activePlanId: planId },
+      [`plans/${planId}`]: newPlan,
+      [`logs/${uid}`]: { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+      [`logs/${uid}/mesos/${planId}`]: { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+      [`clients/${existingUid}`]: { coachId: COACH_ID, status: 'active', activePlanId: existingPlanId },
+      [`plans/${existingPlanId}`]: existingPlan,
+      [`logs/${existingUid}`]: { planId: existingPlanId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+      [`logs/${existingUid}/mesos/${existingPlanId}`]: { planId: existingPlanId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} },
+      [`coaches/${COACH_ID}`]: {
+        autoApplyCanary: {
+          enabled: true,
+          cohorts: {
+            'cohort-01': {
+              enabled: true, bindingVersion: 2, cohortId: 'cohort-01', operationId: existingOpId,
+              fenceGeneration: 5, expiresAt: futureExp, clientIds: [existingUid], prescriptionExerciseIds: [existingPid],
+            },
+          },
+        },
+      },
+      'releaseControl/autonomousProgression_cohort_cohort-01': {
+        schema: 'vdsen-autonomous-release-v1', enabled: true, bindingVersion: 2,
+        cohortId: 'cohort-01', operationId: existingOpId, fenceGeneration: 5, expiresAt: futureExp, clientIds: [existingUid],
+      },
+      'releaseControl/numericPilot_cohort_cohort-01': {
+        schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', enabled: true, bindingVersion: 2,
+        cohortId: 'cohort-01', operationId: existingOpId, fenceGeneration: 5, runtimeSha: v2Sha, expiresAt: futureExp,
+        windows: {
+          [existingUid]: {
+            schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, uid: existingUid, coachId: COACH_ID,
+            planId: existingPlanId, cohortId: 'cohort-01',
+            planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(existingPlan),
+            planContentHash: C.computeTrainingPrescriptionHash(existingPlan),
+            pids: [existingPid], pidsHash: C.computePidsHash([existingPid]), pidCount: 1,
+            fenceGeneration: 5, operationId: existingOpId, runtimeSha: v2Sha,
+            startsAt: '2026-12-03T00:00:00Z', expiresAt: futureExp,
+          },
+        },
+      },
+      'releaseControl/numericPilotGlobalLock': {
+        schema: 'vdsen-numeric-global-lock-v1', activeOperationId: null, status: 'IDLE', version: 7, pendingQueue: [],
+      },
+    };
+    const makeDocRef = (p) => ({
+      path: p,
+      get: async () => ({ exists: Object.prototype.hasOwnProperty.call(docs, p), ref: { path: p }, data: () => structuredClone(docs[p]), updateTime: { seconds: 200, nanoseconds: 0 } }),
+      set: async (val, opts) => { docs[p] = opts && opts.merge ? Object.assign({}, docs[p] || {}, structuredClone(val)) : structuredClone(val); },
+      collection: (sub) => makeCol(p + '/' + sub),
+    });
+    const makeCol = (prefix) => ({
+      doc: (id) => makeDocRef(prefix + '/' + id),
+      get: async () => ({
+        docs: Object.entries(docs)
+          .filter(([k]) => k.startsWith(prefix + '/') && !k.slice(prefix.length + 1).includes('/'))
+          .map(([k, v]) => ({ id: k.split('/').pop(), exists: true, ref: { path: k }, data: () => structuredClone(v), updateTime: { seconds: 200, nanoseconds: 0 } })),
+      }),
+    });
+    const db = {
+      docs,
+      doc: (p) => makeDocRef(p),
+      collection: (name) => makeCol(name),
+      runTransaction: async (fn) => {
+        const tx = {
+          get: async (ref) => ref.get(),
+          create: (ref, val) => {
+            if (Object.prototype.hasOwnProperty.call(docs, ref.path)) throw new Error('ALREADY_EXISTS');
+            docs[ref.path] = structuredClone(val);
+          },
+          set: (ref, val, opts) => { docs[ref.path] = opts && opts.merge ? Object.assign({}, docs[ref.path] || {}, structuredClone(val)) : structuredClone(val); },
+          update: (ref, val) => { docs[ref.path] = Object.assign({}, docs[ref.path] || {}, structuredClone(val)); },
+        };
+        return fn(tx);
+      },
+    };
+    return db;
+  };
+
+  const roster = {
+    schema: 'vdsen-commercial-roster-v1', task: 'T876', confirmedAt: '2026-11-24T22:43:46Z', confirmedBy: 'owner',
+    firebaseProject: 'vdsen-ecosistema', activeUids: [existingUid], inactiveUids: [],
+    activeSet: new Set([existingUid]), inactiveSet: new Set(),
+  };
+
+  // 1. Trigger makeHandler forwards createV2Request & dispatches renew-cohort -> 202 workflowDispatched: true
+  const db1 = makeStoreDb();
+  let dispatchArgs = null;
+  const h1 = trigger.makeHandler({
+    db: db1,
+    verifyIdToken: async () => ({ uid: COACH_ID, coach: true }),
+    commercialRoster: () => roster,
+    autoRenewalEnabled: true,
+    autoRenewalMode: 'general',
+    singleCoachDynamicOnboarding: true,
+    runtimeSha: v2Sha,
+    clock: () => '2026-12-05T02:00:00Z',
+    createV2Request,
+    dispatchRenewalWorkflow: async (args) => { dispatchArgs = args; return { ok: true }; },
+  });
+  let status1 = 0, body1 = null;
+  await h1(
+    { method: 'POST', query: { action: 'plan-activation-sync' }, headers: { authorization: 'Bearer tok' }, body: { action: 'plan-activation-sync', clientId: uid, planId } },
+    { setHeader() {}, status: (c) => { status1 = c; return { json: (j) => { body1 = j; return j; } }; } }
+  );
+  assert.equal(status1, 202, JSON.stringify(body1));
+  assert.equal(body1.bindingVersion, 2);
+  assert.equal(body1.workflowDispatched, true);
+  assert.equal(body1.numericApplyAuthorized, false);
+  assert.ok(dispatchArgs && dispatchArgs.operationId === body1.operationId);
+  assert.equal(dispatchArgs.cohortId, 'cohort-01');
+  assert.equal(dispatchArgs.clientId, uid);
+  assert.equal(dispatchArgs.planId, planId);
+  assert.equal(dispatchArgs.coachUid, COACH_ID);
+  assert.equal(dispatchArgs.runtimeSha, v2Sha);
+  assert.equal(dispatchArgs.renewalMode, 'GENERAL_AUTHORIZED');
+
+  // 2. Dispatch failure -> 502 FAILED retryable:true, releases global lock and marks V2 operation FAILED
+  const db2 = makeStoreDb();
+  const h2 = trigger.makeHandler({
+    db: db2,
+    verifyIdToken: async () => ({ uid: COACH_ID, coach: true }),
+    commercialRoster: () => roster,
+    autoRenewalEnabled: true,
+    autoRenewalMode: 'general',
+    singleCoachDynamicOnboarding: true,
+    runtimeSha: v2Sha,
+    clock: () => '2026-12-05T02:00:00Z',
+    createV2Request,
+    dispatchRenewalWorkflow: async () => ({ ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' }),
+  });
+  let status2 = 0, body2 = null;
+  await h2(
+    { method: 'POST', query: { action: 'plan-activation-sync' }, headers: { authorization: 'Bearer tok' }, body: { action: 'plan-activation-sync', clientId: uid, planId } },
+    { setHeader() {}, status: (c) => { status2 = c; return { json: (j) => { body2 = j; return j; } }; } }
+  );
+  assert.equal(status2, 502, JSON.stringify(body2));
+  assert.equal(body2.bindingVersion, 2);
+  assert.equal(body2.status, 'FAILED');
+  assert.equal(body2.retryable, true);
+  assert.equal(body2.errorCode, 'GITHUB_DISPATCH_FAILED');
+  assert.equal(db2.docs['releaseControl/numericPilotGlobalLock'].activeOperationId, null);
+  assert.equal(db2.docs[`releaseControl/numericPilot/operations/${body2.operationId}`].status, 'FAILED');
+
+  // 3. Workflow YAML installs age for renew-cohort and passes DRIFT_RECIPIENT + DRIFT_AGE_BINARY
+  const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'vdsen-numeric-pilot.yml'), 'utf8');
+  assert.match(wf, /inputs\.action == 'diagnose-scoped-drift' \|\| inputs\.action == 'v1-to-v2-transition' \|\| inputs\.action == 'renew-cohort'/);
+  assert.match(wf, /Renew isolated cohort asynchronously[\s\S]*?DRIFT_RECIPIENT:\s*age153nsmktunkn0avnfxa95vtktsu64hzw4rr4ku5m6d9ydv6nvs3zsltafu0[\s\S]*?DRIFT_AGE_BINARY:\s*\$\{\{\s*runner\.temp\s*\}\}\/age\/age[\s\S]*?renew-cohort-op/);
+});
