@@ -58,7 +58,8 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
   };
   const deploymentId = 'dpl_verified';
   let alias = state.production_deployment;
-  let staged, saved, badDigest = false, failSmoke = false, promotions = 0, rollbacks = 0;
+  let staged, saved, badDigest = false, extraWindow = false, guardOn = false, failSmoke = false, promotions = 0, rollbacks = 0;
+  const consumed = new Set();
   const env = {};
   const mockApp = {
     currentApp: async () => alias,
@@ -67,6 +68,7 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     servedSurface: () => ['vdsen-cliente.html'],
     verifyExportedTree: () => {},
     verifyCompleteExport: () => 1147,
+    completeExportIdentity: () => ({ packageTree: 'c'.repeat(40), verifiedExportFiles: 1147 }),
     exportCandidateTree: () => {},
     runVercelCli: async args => {
       const meta = {};
@@ -95,13 +97,18 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
       assert.ok(!options.method || options.method === 'GET', 'recovery must not write Firestore');
       return fetch('http://' + host + u.pathname + u.search, { headers: { authorization: 'Bearer owner' } });
     }
-    if (u.pathname.endsWith('/env')) return Response.json({ envs: [] });
+    if (u.pathname.endsWith('/env')) return Response.json({ envs: guardOn ?
+      [{ key: 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED', value: 'true', type: 'plain', target: ['production'] }] : [] });
     if (u.pathname === '/v9/projects/' + projectIdVercel) return Response.json({});
     if (u.pathname.startsWith('/v6/deployments')) return Response.json({ deployments: [] });
     if (u.pathname.startsWith('/v13/deployments')) return Response.json(staged);
     if (u.pathname.startsWith('/v2/aliases')) return Response.json({ deploymentId: alias });
     if (u.hostname === 'private-test-staged.vercel.app') {
-      const observed = buildServedCohortProbePayload(env, u.searchParams.get('cohortId'));
+      const probeEnv = { ...env };
+      if (extraWindow) probeEnv.VDSEN_NUMERIC_COHORT_1 = JSON.stringify([
+        ...JSON.parse(env.VDSEN_NUMERIC_COHORT_1), { cohortId: 'cohort-20' },
+      ]);
+      const observed = buildServedCohortProbePayload(probeEnv, u.searchParams.get('cohortId'), true);
       return Response.json(badDigest ? { ...observed, v2WindowsDigest: 'bad' } : observed);
     }
     throw new Error('unexpected mock endpoint');
@@ -124,24 +131,45 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     assert.equal(env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED, 'false');
     assert.equal(JSON.parse(env.VDSEN_NUMERIC_COHORT_1)[0].runtimeSha, state.runtime_sha);
 
-    const promote = { ...opts, stagedRecoveryId: deploymentId, recoveryStageRunId: '1',
-      readClosedStageEvidence: () => saved, outFile: require('node:path').join(process.env.VDSEN_TEST_TEMP || require('node:os').tmpdir(), 'vdsen-closed-' + process.pid + '.json') };
+    const outFile = require('node:path').join(require('node:os').tmpdir(), 'vdsen-closed-' + process.pid + '.json');
+    const promotion = (op, stageRunId) => ({ ...op, stagedRecoveryId: deploymentId, recoveryStageRunId: stageRunId,
+      readClosedStageEvidence: () => saved, outFile, verifyClosedPromotionClaim: () => {
+        assert.ok(!consumed.has(stageRunId), 'RECOVERY_STAGE_ALREADY_CONSUMED');
+        consumed.add(stageRunId);
+      } });
+    const promote = promotion(opts, '1');
     await assert.rejects(prepareFleetRuntime({ ...promote, readClosedStageEvidence: () => ({ ...saved, stagedId: 'dpl_foreign' }) }),
+      /RECOVERY_STAGE_EVIDENCE_MISMATCH/);
+    await assert.rejects(prepareFleetRuntime({ ...promote, readClosedStageEvidence: () => ({ ...saved, packageTree: 'd'.repeat(40) }) }),
       /RECOVERY_STAGE_EVIDENCE_MISMATCH/);
     badDigest = true;
     await assert.rejects(prepareFleetRuntime(promote), /RECOVERY_PROBE_V2_DIGEST_MISMATCH/);
-    assert.equal(promotions, 0);
     badDigest = false;
+    extraWindow = true;
+    await assert.rejects(prepareFleetRuntime(promote), /RECOVERY_PROBE_SHARD_SET_DIGEST_MISMATCH/);
+    extraWindow = false;
+    await assert.rejects(prepareFleetRuntime({ ...promote, verifyClosedPromotionClaim: undefined }), /RECOVERY_PROMOTION_CLAIM_REQUIRED/);
+    await assert.rejects(prepareFleetRuntime({ ...promote, verifyClosedPromotionClaim: () => { guardOn = true; } }), /NUMERIC_APPLY_ACTIVE/);
+    guardOn = false;
+    assert.equal(promotions, 0);
     failSmoke = true;
     await assert.rejects(prepareFleetRuntime(promote), /mock public byte mismatch/);
     assert.equal(rollbacks, 1);
+    const rollback = JSON.parse(require('node:fs').readFileSync(outFile, 'utf8'));
+    assert.equal(rollback.status, 'ROLLBACK_VERIFIED');
+    assert.equal(rollback.baselineDeployment, state.production_deployment);
+    assert.equal(rollback.recoveryStageRunId, '1');
     assert.equal(alias, state.production_deployment);
     failSmoke = false;
-    const complete = await prepareFleetRuntime(promote);
+    await assert.rejects(prepareFleetRuntime(promote), /RECOVERY_STAGE_ALREADY_CONSUMED/);
+    assert.equal(promotions, 1);
+    const fresh = { ...opts, operationId: 'package-run-02' };
+    saved = await prepareFleetRuntime({ ...fresh, stageOnly: true, expectedDeploymentId: alias });
+    const complete = await prepareFleetRuntime(promotion(fresh, '2'));
     assert.equal(complete.status, 'FLEET_RUNTIME_READY_FENCES_CLOSED');
     assert.equal(alias, deploymentId);
     for (const [key, value] of Object.entries(documents)) assert.deepEqual((await db.doc(key).get()).data(), value, key);
-    require('node:fs').unlinkSync(promote.outFile);
+    require('node:fs').unlinkSync(outFile);
   } finally {
     await Promise.all(Object.keys(documents).map(key => db.doc(key).delete()));
     await deleteApp(firestoreApp);

@@ -147,7 +147,13 @@ function computeServedCohortDigestV2(windows) {
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
-function buildServedCohortProbePayload(env, cohortId) {
+function computeServedShardSetDigest(env) {
+  const shards = Object.keys(env).filter(key => /^VDSEN_NUMERIC_COHORT_\d+$/.test(key)).sort()
+    .map(key => [key, env[key]]);
+  return crypto.createHash('sha256').update(JSON.stringify(shards)).digest('hex');
+}
+
+function buildServedCohortProbePayload(env, cohortId, reportShardSet = false) {
   env = env || process.env;
   const matched = [];
   for (let s = 1; s <= 20; s++) {
@@ -170,6 +176,7 @@ function buildServedCohortProbePayload(env, cohortId) {
     windowCount: matched.length,
     windowsDigest: computeServedCohortDigest(matched),
   };
+  if (reportShardSet) payload.shardSetDigest = computeServedShardSetDigest(env);
   if (hasV2) {
     const gens = [...new Set(matched.map(w => w && w.fenceGeneration))];
     const ops = [...new Set(matched.map(w => w && w.operationId))];
@@ -1990,7 +1997,7 @@ function makeHandler(deps) {
 // T883-B4: Authenticated, Coach+client-isolated read-only status endpoint for async renewal operations.
 function makeStatusHandler(deps) {
   deps = deps || {};
-  return async function statusHandler(req, res) {
+  async function handle(req, res, send) {
     if (typeof res.setHeader === 'function') res.setHeader('Cache-Control', 'no-store');
     if (req.method !== 'GET') return res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
     const authHeader = (req.headers && req.headers.authorization) || '';
@@ -2026,14 +2033,14 @@ function makeStatusHandler(deps) {
         : (typeof C.resolveScopedV2Discovery === 'function' ? C.resolveScopedV2Discovery : null));
     let opDoc;
     if (!operationId) {
-      if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return res.status(409).json({ error: 'ACTIVE_PLAN_REQUIRED' });
+      if (!clientDoc.activePlanId || typeof clientDoc.activePlanId !== 'string') return send(409, { error: 'ACTIVE_PLAN_REQUIRED' });
       // Bound the search to this already-authorized client across both V1 and V2
       // single-field indexes. Ambiguity or truncation never resolves by guessing.
       const [v1Snap, v2Snap] = await Promise.all([
         operations.where('clientId', '==', clientId).limit(101).get(),
         operations.where('scope.clientIds', 'array-contains', clientId).limit(101).get(),
       ]);
-      if (v1Snap.size > 100 || v2Snap.size > 100) return res.status(409).json({ error: 'OPERATION_SEARCH_INCOMPLETE' });
+      if (v1Snap.size > 100 || v2Snap.size > 100) return send(409, { error: 'OPERATION_SEARCH_INCOMPLETE' });
       const v2ById = new Map();
       for (const s of [...v2Snap.docs, ...v1Snap.docs]) {
         const d = _data(s);
@@ -2064,7 +2071,7 @@ function makeStatusHandler(deps) {
             return !d.windows || !Object.prototype.hasOwnProperty.call(d.windows, clientId) || !d.windows[clientId] ||
               d.windows[clientId].planId === clientDoc.activePlanId;
           });
-          if (targetsCurrentOrMalformed) return res.status(409).json({ error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
+          if (targetsCurrentOrMalformed) return send(409, { error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
         } else {
           const v2Res = resolveV2({
             uid: clientId,
@@ -2075,9 +2082,9 @@ function makeStatusHandler(deps) {
             candidates: projectedV2,
           });
           if (v2Res && v2Res.ok === true) {
-            if (v1Candidates.length > 0) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
+            if (v1Candidates.length > 0) return send(409, { error: 'OPERATION_AMBIGUOUS' });
             if (!validateLogMirrors(clientDoc.activePlanId, _data(rootSnap), _data(mesoSnap))) {
-              return res.status(409).json({ error: 'LOG_EVIDENCE_MISMATCH' });
+              return send(409, { error: 'LOG_EVIDENCE_MISMATCH' });
             }
             const matched = projectedV2.find(p => p.id === v2Res.operationId);
             const matchedOp = matched ? matched.data : {};
@@ -2104,20 +2111,20 @@ function makeStatusHandler(deps) {
             });
           }
           if (!v2Res || v2Res.reason !== 'DISCOVERY_NOT_FOUND') {
-            return res.status(409).json({ error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
+            return send(409, { error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
           }
         }
       }
 
       if (!v1Candidates.length) return res.status(404).json({ error: 'OPERATION_NOT_FOUND' });
-      if (v1Candidates.length !== 1) return res.status(409).json({ error: 'OPERATION_AMBIGUOUS' });
+      if (v1Candidates.length !== 1) return send(409, { error: 'OPERATION_AMBIGUOUS' });
       opDoc = _data(v1Candidates[0]);
       operationId = v1Candidates[0].id;
       if (!/^[a-zA-Z0-9_-]{8,80}$/.test(operationId) || opDoc.operationId !== operationId)
-        return res.status(409).json({ error: 'OPERATION_IDENTITY_INVALID' });
+        return send(409, { error: 'OPERATION_IDENTITY_INVALID' });
       const evidence = validateRecoveryEvidence({ coachUid, clientId, client: clientDoc, plan: _data(planSnap),
         operationId, operation: opDoc, rootLog: _data(rootSnap), mesoLog: _data(mesoSnap) });
-      if (!evidence.ok) return res.status(409).json({ error: evidence.reason });
+      if (!evidence.ok) return send(409, { error: evidence.reason });
     } else {
       opDoc = _data(await operations.doc(operationId).get());
       if (opDoc && opDoc.bindingVersion === 2) {
@@ -2125,7 +2132,7 @@ function makeStatusHandler(deps) {
           return res.status(403).json({ error: 'OPERATION_NOT_OWNED' });
         }
         if (!opDoc.windows || !Object.prototype.hasOwnProperty.call(opDoc.windows, clientId) || !opDoc.windows[clientId]) {
-          return res.status(409).json({ error: 'DISCOVERY_INCOMPATIBLE' });
+          return send(409, { error: 'DISCOVERY_INCOMPATIBLE' });
         }
         const w = opDoc.windows[clientId];
         if (!w.planId || clientDoc.activePlanId !== w.planId) {
@@ -2142,7 +2149,7 @@ function makeStatusHandler(deps) {
             errorCode: 'ACTIVE_PLAN_MISMATCH',
           });
         }
-        if (!resolveV2) return res.status(409).json({ error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
+        if (!resolveV2) return send(409, { error: 'V2_DISCOVERY_CONTRACT_UNAVAILABLE' });
         const logRef = db.collection('logs').doc(clientId);
         const [planSnap, rootSnap, mesoSnap] = await Promise.all([
           db.collection('plans').doc(clientDoc.activePlanId).get(), logRef.get(),
@@ -2158,10 +2165,10 @@ function makeStatusHandler(deps) {
           candidates: [projected],
         });
         if (!v2Res || v2Res.ok !== true) {
-          return res.status(409).json({ error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
+          return send(409, { error: (v2Res && v2Res.reason) || 'DISCOVERY_INCOMPATIBLE' });
         }
         if (!validateLogMirrors(clientDoc.activePlanId, _data(rootSnap), _data(mesoSnap))) {
-          return res.status(409).json({ error: 'LOG_EVIDENCE_MISMATCH' });
+          return send(409, { error: 'LOG_EVIDENCE_MISMATCH' });
         }
         const v2Status = v2Res.operationStatus || opDoc.status || RENEWAL_STATES.AUTHORIZATION_PENDING;
         return res.status(200).json({
@@ -2227,6 +2234,12 @@ function makeStatusHandler(deps) {
       errorCode: opDoc.errorCode || null,
       updatedAt: opDoc.updatedAt || null,
     });
+  }
+
+  return async function handler(req, res) {
+    const send = activationReply(res, deps.log, 'VDSEN_PLAN_ACTIVATION_STATUS');
+    try { return await handle(req, res, send); }
+    catch (err) { return send(500, { error: 'PLAN_ACTIVATION_STATUS_FAILED' }, errorCategoryOf(err)); }
   };
 }
 
@@ -2269,5 +2282,6 @@ defaultHandler.createVercelCohortShardSyncer = createVercelCohortShardSyncer;
 defaultHandler.shardKeysForCohort = shardKeysForCohort;
 defaultHandler.computeServedCohortDigest = computeServedCohortDigest;
 defaultHandler.computeServedCohortDigestV2 = computeServedCohortDigestV2;
+defaultHandler.computeServedShardSetDigest = computeServedShardSetDigest;
 defaultHandler.buildServedCohortProbePayload = buildServedCohortProbePayload;
 module.exports = defaultHandler;

@@ -32,6 +32,8 @@ test('log summary keeps structured trigger fields and filters unrelated entries'
     { requestPath: '/api/autonomous-progression-trigger?x=1', responseStatusCode: 500, message: trig, level: 'info' },
     { requestPath: '/api/plan-activation-sync?private=hidden', responseStatusCode: 409, level: 'info',
       message: JSON.stringify({ event: 'VDSEN_PLAN_ACTIVATION_SYNC', requestId: 'user-supplied-id', httpStatus: 409, errorCategory: 'PERMISSION_DENIED', uid: 'private-client' }) },
+    { requestPath: '/other', responseStatusCode: 200, level: 'info',
+      message: '{"event":"VDSEN_PROGRESSION_TRIGGER","event":"private-event","httpStatus":500}' },
     { requestPath: '/other', responseStatusCode: 200, level: 'info', message: 'ok' },
     { requestPath: '/z', level: 'error', message: 'TypeError: x at api/a.js:1 mail a@b.com' },
   ]);
@@ -41,7 +43,7 @@ test('log summary keeps structured trigger fields and filters unrelated entries'
   assert.equal(out[1].structuredTrigger.requestId, null);
   assert.equal(out[1].structuredTrigger.errorCategory, 'PERMISSION_DENIED');
   assert.equal(out[1].structuredTrigger.httpStatus, 409);
-  assert.ok(!/a@b\.com|x=1|private-client|hidden|user-supplied-id/.test(JSON.stringify(out)));
+  assert.ok(!/a@b\.com|x=1|private-client|hidden|user-supplied-id|private-event/.test(JSON.stringify(out)));
 });
 
 test('collect rejects invalid deployment id and tolerates aborted stream', async () => {

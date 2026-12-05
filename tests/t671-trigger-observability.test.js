@@ -166,3 +166,24 @@ test('activation 500 and 409 correlate only server-generated request IDs and fix
   assert.notEqual(events[0].requestId, events[1].requestId);
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
+
+test('activation status GET correlates 409 and runtime 500 without logging request data', async () => {
+  for (const failed of [false, true]) {
+    const res = response();
+    const logs = [];
+    const handler = trigger.makeHandler({
+      verifyIdToken: async () => ({ uid: 'private-coach' }),
+      db: { collection: () => ({ doc: () => ({ collection: () => ({}), get: async () => {
+        if (failed) throw Object.assign(new Error('private exception'), { code: 7 });
+        return { exists: true, data: () => ({ coachId: 'private-coach' }) };
+      } }) }) },
+      log: line => logs.push(JSON.parse(line)),
+    });
+    await handler({ method: 'GET', query: { check: 'plan-activation-status', clientId: 'private-client' },
+      headers: { authorization: 'Bearer private-token' } }, res);
+    assert.deepEqual(logs, [{ event: 'VDSEN_PLAN_ACTIVATION_STATUS', requestId: res.headers['x-vdsen-progression-request-id'],
+      httpStatus: failed ? 500 : 409, errorCategory: failed ? 'PERMISSION_DENIED' : 'ACTIVE_PLAN_REQUIRED' }]);
+    assert.match(logs[0].requestId, /^[a-f0-9-]{36}$/);
+    assert.doesNotMatch(JSON.stringify(logs), /private/);
+  }
+});

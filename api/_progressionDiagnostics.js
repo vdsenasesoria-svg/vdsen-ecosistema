@@ -21,18 +21,20 @@ const ERROR_CATEGORIES = new Set([
   'COMMERCIAL_ROSTER_PROJECT_MISMATCH', 'COMMERCIAL_ROSTER_UNAPPROVED', 'COMMERCIAL_ROSTER_INVALID_CONFIRMED_AT',
   'COMMERCIAL_ROSTER_EMPTY_ACTIVE_UIDS', 'COMMERCIAL_ROSTER_INVALID_UID', 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID',
   'COMMERCIAL_ROSTER_INVALID_INACTIVE_UID', 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID', 'COMMERCIAL_ROSTER_OVERLAP',
+  'ACTIVE_PLAN_REQUIRED', 'OPERATION_SEARCH_INCOMPLETE', 'V2_DISCOVERY_CONTRACT_UNAVAILABLE', 'OPERATION_AMBIGUOUS',
+  'LOG_EVIDENCE_MISMATCH', 'OPERATION_IDENTITY_INVALID', 'DISCOVERY_INCOMPATIBLE', 'ACTIVATION_STATUS_CONFLICT', 'IDENTITY_MISMATCH',
   'STOP_INCOMPLETE', 'POST_RENEWAL_VERIFY_FAILED', 'RENEWAL_EXECUTION_ERROR',
 ]);
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function activationReply(res, log) {
+function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
   const requestId = randomUUID();
   return (httpStatus, body, category) => {
     if (httpStatus === 409 || httpStatus === 500) {
-      const code = category || body.errorCode;
+      const code = category || body.errorCode || body.error;
       if (typeof res.setHeader === 'function') res.setHeader('x-vdsen-progression-request-id', requestId);
-      const errorCategory = ERROR_CATEGORIES.has(code) ? code : (httpStatus === 409 ? 'V2_REQUEST_FAILED' : 'PROCESSING');
-      try { (log || console.info)(JSON.stringify({ event: 'VDSEN_PLAN_ACTIVATION_SYNC', requestId, httpStatus, errorCategory })); }
+      const errorCategory = ERROR_CATEGORIES.has(code) ? code : (httpStatus === 500 ? 'PROCESSING' : event === 'VDSEN_PLAN_ACTIVATION_STATUS' ? 'ACTIVATION_STATUS_CONFLICT' : 'V2_REQUEST_FAILED');
+      try { (log || console.info)(JSON.stringify({ event, requestId, httpStatus, errorCategory })); }
       catch (_) { /* Diagnostics must never change a response. */ }
     }
     return res.status(httpStatus).json(body);

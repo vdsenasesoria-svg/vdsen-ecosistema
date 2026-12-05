@@ -160,10 +160,10 @@ function makeHandler(deps) {
         try { await deps.verifyIdToken(csToken[1]); } catch (_) { return res.status(401).json({ error: 'AUTH_INVALID' }); }
       }
       if (!/^cohort-\d{2}$/.test(cid)) return res.status(400).json({ error: 'COHORT_ID_INVALID' });
-      return res.status(200).json(planSyncLib.buildServedCohortProbePayload(deps.runtimeEnv || process.env, cid));
+      return res.status(200).json(planSyncLib.buildServedCohortProbePayload(deps.runtimeEnv || process.env, cid, req.query.auth === 'workflow-oidc'));
     }
     if (req.method === 'GET' && req.query && req.query.check === 'plan-activation-status') {
-      return planSyncLib.makeStatusHandler({ db: deps.db, verifyIdToken: deps.verifyIdToken, clock: deps.clock })(req, res);
+      return planSyncLib.makeStatusHandler({ db: deps.db, verifyIdToken: deps.verifyIdToken, clock: deps.clock, log: deps.log })(req, res);
     }
     if (req.method === 'GET' && (deps.pilotWindow !== undefined || deps.numericPilotWindow !== undefined)) return res.status(403).json({ error: 'PILOT_CRON_DISABLED' });
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,

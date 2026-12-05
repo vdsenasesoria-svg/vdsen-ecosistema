@@ -31,17 +31,18 @@ function redactLogLine(text) {
 }
 
 function structuredTrigger(message) {
-  const m = /\{[^{}]*"event"\s*:\s*"VDSEN_(?:PROGRESSION_TRIGGER|PLAN_ACTIVATION_SYNC)"[^{}]*\}/.exec(String(message || ""));
+  const m = /\{[^{}]*"event"\s*:\s*"VDSEN_(?:PROGRESSION_TRIGGER|PLAN_ACTIVATION_SYNC|PLAN_ACTIVATION_STATUS)"[^{}]*\}/.exec(String(message || ""));
   if (!m) return null;
   try {
     const o = JSON.parse(m[0]);
+    if (!["VDSEN_PROGRESSION_TRIGGER", "VDSEN_PLAN_ACTIVATION_SYNC", "VDSEN_PLAN_ACTIVATION_STATUS"].includes(o.event)) return null;
     const out = {
       event: o.event,
       requestId: typeof o.requestId === "string" && REQUEST_ID.test(o.requestId) ? o.requestId : null,
       httpStatus: Number.isInteger(o.httpStatus) && o.httpStatus >= 100 && o.httpStatus <= 599 ? o.httpStatus : null,
       errorCategory: ERROR_CATEGORIES.has(o.errorCategory) ? o.errorCategory : null,
     };
-    if (o.event === "VDSEN_PLAN_ACTIVATION_SYNC") return out;
+    if (o.event !== "VDSEN_PROGRESSION_TRIGGER") return out;
     for (const key of ["created", "applied", "consumed"]) out[key] = Number.isSafeInteger(o[key]) && o[key] >= 0 ? o[key] : null;
     const auth = new Set(["MISSING", "NOT_CHECKED", "REJECTED", "VERIFIED"]);
     const outcomes = new Set(["OUT_OF_ALLOWLIST", "AUTH_REJECTED", "RUNTIME_NOT_CONFIGURED", "PROCESSING_FAILED", "REQUEST_REJECTED", "PROCESSED", "DISARMED",

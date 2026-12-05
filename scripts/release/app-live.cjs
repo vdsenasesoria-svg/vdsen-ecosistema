@@ -463,8 +463,16 @@ function verifyExportedTree(sha, destDir, paths) {
   return paths.length;
 }
 
+function completeExportEntries(sha) {
+  return gitBinary('ls-tree', '-r', '-z', sha).toString('utf8').split('\0').filter(Boolean);
+}
+
+function completeExportIdentity(sha) {
+  return { packageTree: git('rev-parse', sha + '^{tree}').trim(), verifiedExportFiles: completeExportEntries(sha).length };
+}
+
 function verifyCompleteExport(sha, destDir) {
-  const entries = gitBinary('ls-tree', '-r', '-z', sha).toString('utf8').split('\0').filter(Boolean);
+  const entries = completeExportEntries(sha);
   const expected = new Map(entries.map(entry => {
     const match = /^100(?:644|755) blob ([a-f0-9]{40})\t([^\r\n]+)$/.exec(entry);
     assert.ok(match, 'Unsupported candidate Git tree entry');
@@ -1319,6 +1327,6 @@ module.exports = {
   verifyPublicBytes, servedSurface, httpServedSurface, NOT_HTTP_SERVED, verifyProductIdentity, readOnlyPreflight, preflight, apply, rollbackApp, releaseResult, preflightSummary, redactUrl, vercelUrl, preflightSummary,
   REQUIRED_PROD_ENV, FORBIDDEN_RUNTIME_VALUES, setOut, getOut,
   observeProduction, decideRecovery,
-  exportCandidateTree, verifyExportedTree, verifyCompleteExport, assertStaged, stageProduction, runVercelCli, diagnosticLines, VERCEL_CLI_VERSION,
+  exportCandidateTree, verifyExportedTree, verifyCompleteExport, completeExportIdentity, assertStaged, stageProduction, runVercelCli, diagnosticLines, VERCEL_CLI_VERSION,
   readEvidence, resolveRollbackArtifactName, assertSameRelease, assertResultRecord, assertCandidateLinkage, recoveryEvidence, recordManualRecovery,
 };

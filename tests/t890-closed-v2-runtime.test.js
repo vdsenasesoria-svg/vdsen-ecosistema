@@ -30,7 +30,10 @@ test('full package identity includes backend code and rejects additional files',
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-recovery-package-test-'));
   try {
     A.exportCandidateTree(runtimeSha, dir);
-    assert.ok(A.verifyCompleteExport(runtimeSha, dir) > A.servedSurface().length);
+    const identity = A.completeExportIdentity(runtimeSha);
+    assert.match(identity.packageTree, /^[a-f0-9]{40}$/);
+    assert.ok(identity.verifiedExportFiles > A.servedSurface().length);
+    assert.equal(A.verifyCompleteExport(runtimeSha, dir), identity.verifiedExportFiles);
     const backend = path.join(dir, 'api', 'autonomous-progression-trigger.js');
     const exact = fs.readFileSync(backend);
     fs.appendFileSync(backend, '\n// modified package');
@@ -41,4 +44,17 @@ test('full package identity includes backend code and rejects additional files',
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('an already claimed STAGE is rejected even after the alias returns to baseline', () => {
+  const { assertPromotionClaims } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
+  const runtimeSha = 'a'.repeat(40);
+  const claim = { id: 456, name: 'closed-v2-promotion-123', expired: false,
+    workflow_run: { id: 789, head_branch: 'codex/client-app-next', head_sha: runtimeSha } };
+  const expected = { stageRunId: '123', runId: '789', artifactId: '456', runtimeSha };
+  assert.doesNotThrow(() => assertPromotionClaims({ total_count: 0, artifacts: [] }));
+  assert.doesNotThrow(() => assertPromotionClaims({ total_count: 1, artifacts: [claim] }, expected));
+  assert.throws(() => assertPromotionClaims({ total_count: 1, artifacts: [claim] }), /RECOVERY_STAGE_ALREADY_CONSUMED/);
+  assert.throws(() => assertPromotionClaims({ total_count: 1, artifacts: [claim] }, { ...expected, runId: '999' }), /RECOVERY_PROMOTION_CLAIM_MISMATCH/);
+  assert.throws(() => assertPromotionClaims({ total_count: 2, artifacts: [claim] }, expected), /RECOVERY_PROMOTION_CLAIMS_UNVERIFIED/);
 });
