@@ -215,3 +215,47 @@ test('computeTrainingPrescriptionHash hashes every training-relevant field indiv
   assert.deepEqual(strippedA, strippedB);
   assert.equal('sts' in strippedA.log_1, false);
 });
+
+test('validateFencedBindingV2 and validateLogMirrors accept omitted empty log maps and reject malformed or mismatched maps', () => {
+  const { validateLogMirrors } = require('../api/_planActivationSync.js');
+  const p = { clientId: 'client', coachId: 'coach', updatedAt: '2026-01-01T00:00:00Z', ...plan() };
+  const win = { schema: contract.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach',
+    planId: 'plan', planVersion: 'training-sha256-v1:' + contract.computeTrainingPrescriptionHash(p), planContentHash: contract.computeTrainingPrescriptionHash(p),
+    pidsHash: w.pidsHash, pidCount: 2, pids, bindingVersion: 2, fenceGeneration: 7, cohortId: 'cohort-01',
+    operationId: 'operation-1', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
+  const baseInput = {
+    now: Date.parse('2026-01-01T12:00:00Z'), window: win, fence: { ...win, enabled: true },
+    client: { coachId: 'coach', activePlanId: 'plan' }, plan: p, planVersion: '100:123456789',
+    release: { enabled: true, bindingVersion: 2, operationId: win.operationId, cohortId: win.cohortId, expiresAt: win.expiresAt, fenceGeneration: 7, clientIds: ['client'] },
+    operation: { schema: 'vdsen-numeric-operations-ledger-v1', status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', coachUid: 'coach', operationId: win.operationId,
+      fenceGeneration: 7, windows: { client: { ...win } },
+      runtimeAttestation: { schema: 'vdsen-v2-runtime-attestation-v1', deploymentId: 'dpl_prod1', productionAliasDeploymentId: 'dpl_prod1',
+        promoted: true, verifiedPublicPaths: 46, runtimeSha: win.runtimeSha, cohortId: win.cohortId, operationId: win.operationId,
+        bindingVersion: 2, fenceGeneration: 7, v2ContractConsistent: true, v2WindowsDigest: 'b'.repeat(64) } },
+  };
+
+  // Both omit exerciseUnits, one omits entries while other has {}
+  const rootOmitted = { planId: 'plan', currentWeek: 1, exerciseHistory: {} };
+  const mesoOmitted = { planId: 'plan', currentWeek: 1, entries: {}, exerciseHistory: {} };
+  assert.deepEqual(contract.validateFencedBindingV2({ ...baseInput, root: rootOmitted, meso: mesoOmitted }), { ok: true });
+  assert.equal(validateLogMirrors('plan', rootOmitted, mesoOmitted), true);
+
+  // Entries with different serverTimestamp (sts) + omitted exerciseUnits
+  const rootSts = { planId: 'plan', currentWeek: 2, entries: { log_1_0_0_s0: { carga: 80, reps: 8, done: true, sts: { seconds: 1, nanoseconds: 10 } } } };
+  const mesoSts = { planId: 'plan', currentWeek: 2, entries: { log_1_0_0_s0: { carga: 80, reps: 8, done: true, sts: { seconds: 1, nanoseconds: 90 } } } };
+  assert.deepEqual(contract.validateFencedBindingV2({ ...baseInput, root: rootSts, meso: mesoSts }), { ok: true });
+  assert.equal(validateLogMirrors('plan', rootSts, mesoSts), true);
+
+  // Negatives: null, array, primitive, or non-empty vs undefined MUST fail closed
+  for (const [badRoot, badMeso] of [
+    [{ ...rootOmitted, exerciseUnits: null }, mesoOmitted],
+    [{ ...rootOmitted, exerciseUnits: [] }, mesoOmitted],
+    [{ ...rootOmitted, exerciseUnits: 'kg' }, mesoOmitted],
+    [{ ...rootOmitted, exerciseUnits: { '0_0': 'lb' } }, mesoOmitted],
+  ]) {
+    const res = contract.validateFencedBindingV2({ ...baseInput, root: badRoot, meso: badMeso });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'LOG_BINDING_MISMATCH');
+    assert.equal(validateLogMirrors('plan', badRoot, badMeso), false);
+  }
+});

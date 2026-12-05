@@ -766,3 +766,90 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass transition while malformed or mismatched fail closed', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-v211-'));
+  const pidA = 'pid-v211-01';
+  const uidFresh = 'clientV211Fresh00001';
+  const planId = 'planV211Fresh01';
+  const rootDoc = {
+    planId,
+    currentWeek: 1,
+    entries: { log_1_0_0_s0: { carga: 50, reps: 10, done: true, sts: { seconds: 10, nanoseconds: 100 } } },
+    exerciseHistory: { [pidA]: { lastLoad: 50 } },
+    // exerciseUnits omitted legitimately by mergeFields when empty
+  };
+  const mesoDoc = {
+    planId,
+    currentWeek: 1,
+    entries: { log_1_0_0_s0: { carga: 50, reps: 10, done: true, sts: { seconds: 10, nanoseconds: 200 } } },
+    exerciseHistory: { [pidA]: { lastLoad: 50 } },
+    // exerciseUnits omitted legitimately by mergeFields when empty
+  };
+  const docs = {
+    [`coaches/${COACH_ID}`]: { autoApplyCanary: { enabled: false, cohorts: { 'cohort-03': { enabled: false, cohortId: 'cohort-03', operationId: 'old-op-03', clientIds: [uidFresh] } } } },
+    'releaseControl/numericPilot_cohort_cohort-03': {
+      schema: C.COHORT_SCHEMA, mode: 'NUMERIC_APPLY', enabled: false, cohortId: 'cohort-03', operationId: 'old-op-03',
+      runtimeSha: 'ba751d1c55cd983a8a94ec1f0750418b38e59959',
+      windows: { [uidFresh]: { uid: uidFresh, planId, pids: [pidA] } },
+    },
+    'releaseControl/autonomousProgression_cohort_cohort-03': { schema: 'vdsen-autonomous-release-v1', enabled: false, cohortId: 'cohort-03', operationId: 'old-op-03', clientIds: [uidFresh] },
+    'releaseControl/numericPilotGlobalLock': { schema: 'vdsen-numeric-global-lock-v1', status: 'IDLE', activeOperationId: null, version: 1, pendingQueue: [] },
+    [`clients/${uidFresh}`]: { coachId: COACH_ID, status: 'active', activePlanId: planId },
+    [`plans/${planId}`]: makePlan(uidFresh, pidA),
+    [`logs/${uidFresh}`]: rootDoc,
+    [`logs/${uidFresh}/mesos/${planId}`]: mesoDoc,
+  };
+  const db = createOfflineFirestoreMirror(docs);
+  const roster = {
+    schema: 'vdsen-commercial-roster-v1', task: 'T876', confirmedAt: '2026-11-24T22:43:46Z', confirmedBy: 'owner', firebaseProject: 'vdsen-ecosistema',
+    activeUids: [uidFresh], inactiveUids: [], activeSet: new Set([uidFresh]), inactiveSet: new Set(),
+  };
+  try {
+    const rep = await executeProtectedV1ToV2Transition({
+      env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '211' },
+      db,
+      coachId: COACH_ID,
+      cohortId: 'cohort-03',
+      operationId: 't890-v211-pass-01',
+      runtimeSha: RUNTIME_SHA,
+      startsAt: STARTS_AT,
+      expiresAt: EXPIRES_AT,
+      allowEmptyLogbookInit: false,
+      commercialRegistry: roster,
+      listSubcollectionDocs: async (col) => col === `logs/${uidFresh}/mesos` ? [{ id: planId, data: structuredClone(mesoDoc) }] : [],
+      custodyDir: tmpDir,
+      skipRollbackCheckForUnitTest: true,
+      clock: () => NOW_MS,
+      encryptFn: makeFakeEncryptFn(),
+      io: {
+        checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_V211Pass01', previousDeploymentId: 'dpl_PrevV211' }),
+        probeCandidate: async ({ deploymentId, windows }) => ({
+          deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+          fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),
+        }),
+        promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
+        revertAlias: async () => {},
+      },
+    });
+    assert.equal(rep.status, 'V1_TO_V2_TRANSITION_PASS');
+    assert.equal(rep.memberCount, 1);
+
+    // Negative: non-empty exerciseUnits on one mirror and undefined on the other (or null) fails closed with LOG_BINDING_MISMATCH
+    const opDoc = db.store.get('releaseControl/numericPilot/operations/t890-v211-pass-01').data;
+    const numDoc = db.store.get('releaseControl/numericPilot_cohort_cohort-03').data;
+    const relDoc = db.store.get('releaseControl/autonomousProgression_cohort_cohort-03').data;
+    for (const badRoot of [{ ...rootDoc, exerciseUnits: { '0_0': 'kg' } }, { ...rootDoc, exerciseUnits: null }]) {
+      const badRes = C.validateFencedBindingV2({
+        now: NOW_MS, window: opDoc.windows[uidFresh], fence: numDoc.windows[uidFresh], release: relDoc, operation: opDoc,
+        client: docs[`clients/${uidFresh}`], plan: docs[`plans/${planId}`], planVersion: '100:000000001',
+        root: badRoot, meso: mesoDoc,
+      });
+      assert.equal(badRes.ok, false);
+      assert.equal(badRes.reason, 'LOG_BINDING_MISMATCH');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

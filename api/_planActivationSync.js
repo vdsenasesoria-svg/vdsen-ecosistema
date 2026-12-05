@@ -704,7 +704,8 @@ function buildRenewalOperationId(cohortId, clientId, planId, pidsHash) {
 function validateLogMirrors(activePlanId, rootLog, mesoLog) {
   if (!activePlanId) return false;
   const validLog = log => log && log.planId === activePlanId && Number.isSafeInteger(log.currentWeek) && log.currentWeek > 0 &&
-    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => log[k] && typeof log[k] === 'object' && !Array.isArray(log[k]));
+    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => C.normalizeLogMap(log[k]) !== null);
+  if (!validLog(rootLog) || !validLog(mesoLog) || rootLog.currentWeek !== mesoLog.currentWeek) return false;
   const comparable = value => {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
     if (typeof value === 'number') return Number.isFinite(value) && !Object.is(value, -0) && (!Number.isInteger(value) || Number.isSafeInteger(value));
@@ -712,9 +713,14 @@ function validateLogMirrors(activePlanId, rootLog, mesoLog) {
     if (!value || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) return false;
     return Object.keys(value).every(key => comparable(value[key]));
   };
-  const relevantFields = ['currentWeek', 'entries', 'exerciseHistory', 'exerciseUnits'];
-  return !!(validLog(rootLog) && validLog(mesoLog) && relevantFields.every(key =>
-    comparable(rootLog[key]) && comparable(mesoLog[key]) && require('node:util').isDeepStrictEqual(rootLog[key], mesoLog[key])));
+  const rootEntries = C.stripEntryServerStamps(C.normalizeLogMap(rootLog.entries));
+  const mesoEntries = C.stripEntryServerStamps(C.normalizeLogMap(mesoLog.entries));
+  const pairs = [
+    [rootEntries, mesoEntries],
+    [C.normalizeLogMap(rootLog.exerciseHistory), C.normalizeLogMap(mesoLog.exerciseHistory)],
+    [C.normalizeLogMap(rootLog.exerciseUnits), C.normalizeLogMap(mesoLog.exerciseUnits)],
+  ];
+  return pairs.every(([a, b]) => comparable(a) && comparable(b) && require('node:util').isDeepStrictEqual(a, b));
 }
 
 function projectScopedV2Candidate(docId, opDoc, clientId) {
@@ -2157,6 +2163,7 @@ defaultHandler.parseAndEvaluatePilotScope = parseAndEvaluatePilotScope;
 defaultHandler.createGitHubAppJwt = createGitHubAppJwt;
 defaultHandler.createGitHubActionsRenewalDispatcher = createGitHubActionsRenewalDispatcher;
 defaultHandler.validateNewPlanForEngine = validateNewPlanForEngine;
+defaultHandler.validateLogMirrors = validateLogMirrors;
 defaultHandler.buildRenewalOperationId = buildRenewalOperationId;
 defaultHandler.validateCommercialRoster = validateCommercialRoster;
 defaultHandler.loadBundledCommercialRoster = loadBundledCommercialRoster;

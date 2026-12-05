@@ -158,6 +158,12 @@ function buildV2Window(input) {
   return windowValid(window, input.now) && livePlanPidsMatch(window, plan) ? window : null;
 }
 
+function normalizeLogMap(v) {
+  if (v === undefined) return {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  return v;
+}
+
 function stripEntryServerStamps(entries) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return entries;
   var out = {};
@@ -197,11 +203,12 @@ function validateFencedBindingV2(input) {
     return { ok: false, reason: 'PLAN_BINDING_MISMATCH' };
   if (root.planId !== w.planId || meso.planId !== w.planId || !Number.isSafeInteger(root.currentWeek) || root.currentWeek < 1 ||
       root.currentWeek !== meso.currentWeek || !['entries', 'exerciseHistory', 'exerciseUnits'].every(function(k) {
-        if (!root[k] || !meso[k] || typeof root[k] !== 'object' || typeof meso[k] !== 'object' ||
-            Array.isArray(root[k]) || Array.isArray(meso[k])) return false;
+        var rMap = normalizeLogMap(root[k]);
+        var mMap = normalizeLogMap(meso[k]);
+        if (!rMap || !mMap) return false;
         return k === 'entries'
-          ? isDeepStrictEqual(stripEntryServerStamps(root.entries), stripEntryServerStamps(meso.entries))
-          : isDeepStrictEqual(root[k], meso[k]);
+          ? isDeepStrictEqual(stripEntryServerStamps(rMap), stripEntryServerStamps(mMap))
+          : isDeepStrictEqual(rMap, mMap);
       })) return { ok: false, reason: 'LOG_BINDING_MISMATCH' };
   var fields = ['bindingVersion', 'fenceGeneration', 'coachId', 'uid', 'planId', 'planVersion', 'planContentHash', 'pidsHash', 'pidCount', 'operationId'];
   if (f.enabled !== true || !windowFieldsMatch(f, w) || fields.some(function(k) { return f[k] !== w[k]; }) ||
@@ -465,6 +472,7 @@ module.exports = {
   computeTrainingPrescriptionHash: computeTrainingPrescriptionHash,
   snapshotVersion: snapshotVersion,
   livePlanPidsMatch: livePlanPidsMatch,
+  normalizeLogMap: normalizeLogMap,
   stripEntryServerStamps: stripEntryServerStamps,
   validateFencedBindingV2: validateFencedBindingV2,
   resolveScopedV2Discovery: resolveScopedV2Discovery,
