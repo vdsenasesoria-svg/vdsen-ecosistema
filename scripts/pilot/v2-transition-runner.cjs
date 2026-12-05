@@ -63,12 +63,14 @@ function fromFsValue(v) {
 }
 
 function isValidLogMirrorPair(activePlanId, root, meso) {
-  const validDoc = (d) => d && d.planId === activePlanId && Number.isSafeInteger(d.currentWeek) && d.currentWeek >= 1 &&
-    ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => d[k] && typeof d[k] === 'object' && !Array.isArray(d[k]));
+  const validDoc = (d) => {
+    if (!d || d.planId !== activePlanId || !Number.isSafeInteger(d.currentWeek) || d.currentWeek < 1) return false;
+    return ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => C.normalizeLogMap(d[k]) !== null);
+  };
+  if (!validDoc(root) || !validDoc(meso) || root.currentWeek !== meso.currentWeek) return false;
   return Boolean(
-    validDoc(root) && validDoc(meso) && root.currentWeek === meso.currentWeek &&
-    isDeepStrictEqual(C.stripEntryServerStamps(root.entries), C.stripEntryServerStamps(meso.entries)) &&
-    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(root[k], meso[k]))
+    isDeepStrictEqual(C.stripEntryServerStamps(C.normalizeLogMap(root.entries)), C.stripEntryServerStamps(C.normalizeLogMap(meso.entries))) &&
+    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k])))
   );
 }
 
