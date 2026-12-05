@@ -36,6 +36,16 @@ on:
         required: false
         default: ''
         type: string
+      inspect_runtime_logs:
+        description: 'Also run read-only redacted Vercel runtime logs and env-key diagnostic'
+        required: false
+        default: false
+        type: boolean
+      deployment_id:
+        description: 'Exact Vercel deployment ID (dpl_...) for read-only runtime-log inspection'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -112,6 +122,11 @@ jobs:
           RECONCILE_CHECK_RUN_ID: ${{ inputs.reconcile_check_run_id }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/pilot/ayrton-preflight-diagnostics.cjs
+      - name: Inspect redacted Vercel runtime logs and production env keys (read-only)
+        if: always() && inputs.inspect_runtime_logs == true
+        env:
+          DIAG_DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        run: node scripts/release/vercel-runtime-log-diag.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -119,5 +134,6 @@ jobs:
           path: |
             release-output/app-diagnostics.json
             release-output/ayrton-preflight-diagnostics.json
+            release-output/vercel-runtime-log-diag.json
           if-no-files-found: warn
           retention-days: 30
