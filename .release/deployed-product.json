@@ -1,6 +1,6 @@
 {
   "schema": "vdsen-deployed-product-v1",
-  "runtime_sha": "0f997ffce48dc7677a3dfcadacbea23ab40e4447",
+  "runtime_sha": "894263192e9656cb398b553f59cd1ead79d37159",
   "note": "Frozen per-file sha256 of the served surface at the DEPLOYED runtime commit. Regenerate only as part of an authorized deploy.",
   "files": {
     "vdsen-cliente.html": "ac5f3cf0ef92992d7d15c8ed89bf2c6f5040e82aa6a57dd9afef7dc89c2b9d93",
