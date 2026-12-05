@@ -98,6 +98,17 @@ function reply(res, code, body, trace, deps) {
   return res.status(code).json(body);
 }
 
+// Fixed, enumerated categories only (never the message, uid, plan or Firestore path). Distinguishes the real failure class instead of one generic bucket.
+var GRPC_CATEGORY = { 3: 'INVALID_ARGUMENT', 4: 'DEADLINE', 5: 'NOT_FOUND', 7: 'PERMISSION_DENIED', 9: 'FAILED_PRECONDITION', 10: 'CONTENTION', 14: 'UNAVAILABLE', 16: 'UNAUTHENTICATED' };
+var STRING_CATEGORY = { aborted: 'CONTENTION', unavailable: 'UNAVAILABLE', 'deadline-exceeded': 'DEADLINE', 'permission-denied': 'PERMISSION_DENIED', 'not-found': 'NOT_FOUND', 'invalid-argument': 'INVALID_ARGUMENT', 'failed-precondition': 'FAILED_PRECONDITION', unauthenticated: 'UNAUTHENTICATED' };
+function errorCategoryOf(e) {
+  var code = e && e.code;
+  if (typeof code === 'number' && GRPC_CATEGORY[code]) return GRPC_CATEGORY[code];
+  if (typeof code === 'string' && STRING_CATEGORY[code]) return STRING_CATEGORY[code];
+  var name = e && e.name;
+  if (name === 'TypeError' || name === 'ReferenceError' || name === 'RangeError') return 'CODE_' + name.replace('Error', '').toUpperCase();
+  return 'PROCESSING';
+}
 function makeHandler(deps) {
   deps = deps || {};
   return async function handler(req, res) {
@@ -213,7 +224,7 @@ function makeHandler(deps) {
     } catch (e) {
       // Deliberately no token, uid, plan or Firestore details in the response.
       var code = e && e.code;
-      trace.errorCategory = code === 10 || code === 'aborted' ? 'CONTENTION' : code === 14 || code === 'unavailable' ? 'UNAVAILABLE' : code === 4 || code === 'deadline-exceeded' ? 'DEADLINE' : 'PROCESSING';
+      trace.errorCategory = errorCategoryOf(e);
       return send(500, { error: 'PROGRESSION_PROCESSING_FAILED' });
     }
   };
