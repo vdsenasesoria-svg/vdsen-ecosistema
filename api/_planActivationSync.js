@@ -964,12 +964,25 @@ function makeHandler(deps) {
     // 5. Idempotency check: if already exact-match & unexpired, no writes needed
     const expiresAt = (relDoc && relDoc.expiresAt) || (numDoc && numDoc.expiresAt) || deps.defaultExpiresAt || null;
     const startsAt = (relDoc && relDoc.startsAt) || (numDoc && numDoc.startsAt) || nowIso.replace(/\.\d{3}Z$/, 'Z');
-    const runtimeSha = (numDoc && numDoc.runtimeSha) || deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || null;
+    const firstV2WinSha = (numDoc && numDoc.bindingVersion === 2 && numDoc.windows && typeof numDoc.windows === 'object')
+      ? (Object.values(numDoc.windows).find(w => w && typeof w.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(w.runtimeSha))?.runtimeSha || null)
+      : null;
+    const runtimeSha = (prevWin && prevWin.bindingVersion === 2 && prevWin.runtimeSha) || firstV2WinSha || (numDoc && numDoc.runtimeSha) || deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || null;
     const unexpired = typeof expiresAt === 'string' && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) > nowMs;
 
     // A fully enabled but structurally inconsistent fence is not a normal
     // plan renewal. Stop before dispatching or mutating any operation.
     const fullyEnabled = relDoc?.enabled === true && numDoc?.enabled === true && ccDoc?.enabled === true && prevWin?.enabled === true;
+    const isV2Binding = prevWin?.bindingVersion === 2;
+    const versionAndShaConsistent = isV2Binding
+      ? (relDoc?.bindingVersion === 2 && numDoc?.bindingVersion === 2 && ccDoc?.bindingVersion === 2 &&
+         Number.isSafeInteger(numDoc?.fenceGeneration) && numDoc.fenceGeneration >= 1 &&
+         relDoc.fenceGeneration === numDoc.fenceGeneration && ccDoc.fenceGeneration === numDoc.fenceGeneration &&
+         prevWin.fenceGeneration === numDoc.fenceGeneration &&
+         prevWin.schema === C.COHORT_SCHEMA_V2 &&
+         typeof prevWin.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(prevWin.runtimeSha))
+      : (typeof numDoc?.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) &&
+         prevWin?.runtimeSha === numDoc.runtimeSha && prevWin?.schema === C.COHORT_SCHEMA);
     const bindingConsistent = !!(
       coachDoc.autoApplyCanary?.enabled === true &&
       relDoc?.cohortId === cohortId && numDoc?.cohortId === cohortId && ccDoc?.cohortId === cohortId && prevWin?.cohortId === cohortId &&
@@ -979,8 +992,7 @@ function makeHandler(deps) {
       relDoc.clientIds.includes(clientId) && ccDoc.clientIds.includes(clientId) &&
       _sameSorted(relDoc.clientIds, ccDoc.clientIds) && new Set(relDoc.clientIds).size === relDoc.clientIds.length &&
       numDoc.expiresAt === expiresAt && ccDoc.expiresAt === expiresAt && prevWin.expiresAt === expiresAt &&
-      typeof numDoc.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(numDoc.runtimeSha) && prevWin.runtimeSha === numDoc.runtimeSha &&
-      prevWin.schema === C.COHORT_SCHEMA && C.windowValid(prevWin, nowMs) &&
+      versionAndShaConsistent && C.windowValid(prevWin, nowMs) &&
       planCheck.pids.every(pid => C.scopeValid(coachDoc.autoApplyCanary, clientId, pid, planDoc, { cohort: true, cohortId }))
     );
     const claimsCurrentPlan = prevWin?.planId === planId && prevWin?.pidsHash === planCheck.pidsHash &&
@@ -1129,8 +1141,8 @@ function makeHandler(deps) {
       : buildRenewalOperationId(cohortId, clientId, planId, planCheck.pidsHash);
     const opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(renewalOpId);
 
-    // Dynamic V2 producer path for SINGLE_COACH_MULTI_CLIENT onboarding/renewal
-    if (dynamicOnboarding === true && typeof deps.createV2Request === 'function') {
+    // Dynamic V2 producer path for SINGLE_COACH_MULTI_CLIENT onboarding/renewal or already-V2 cohorts
+    if ((dynamicOnboarding === true || (numDoc && numDoc.bindingVersion === 2)) && typeof deps.createV2Request === 'function') {
       const existingWinUids = (numDoc && numDoc.windows && typeof numDoc.windows === 'object')
         ? Object.keys(numDoc.windows).filter(u => u && u !== clientId && !roster.inactiveSet.has(u))
         : [];
@@ -2139,6 +2151,7 @@ let _defaultHandler = null;
 function defaultHandler(req, res) {
   if (!_defaultHandler) {
     const fbAdmin = require('./_firebaseAdmin');
+    const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
     _defaultHandler = makeHandler({
       db: fbAdmin.getDb(),
       verifyIdToken: (tok) => fbAdmin.getAuth().verifyIdToken(tok),
@@ -2148,6 +2161,7 @@ function defaultHandler(req, res) {
       pilotScope: process.env.VDSEN_AUTO_COHORT_RENEWAL_PILOT_SCOPE,
       runtimeSha: process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || process.env.VERCEL_GIT_COMMIT_SHA || null,
       dispatchRenewalWorkflow: createGitHubActionsRenewalDispatcher(process.env),
+      createV2Request,
     });
   }
   return _defaultHandler(req, res);
