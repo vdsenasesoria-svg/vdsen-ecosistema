@@ -120,7 +120,7 @@ test('T671 server correlates authentication rejection and disarmed flags without
   assert.notEqual(logs[0].requestId, logs[1].requestId);
 });
 test('T671 processing exceptions are categorized and redacted; later authentic calls are still handled', async () => {
-  for (const [code, category] of [[10, 'CONTENTION'], [14, 'UNAVAILABLE'], [4, 'DEADLINE'], [undefined, 'PROCESSING']]) {
+  for (const [code, category] of [[10, 'CONTENTION'], [14, 'UNAVAILABLE'], [4, 'DEADLINE'], [7, 'PERMISSION_DENIED'], ['permission-denied', 'PERMISSION_DENIED'], [3, 'INVALID_ARGUMENT'], [5, 'NOT_FOUND'], [9, 'FAILED_PRECONDITION'], [16, 'UNAUTHENTICATED'], [undefined, 'PROCESSING']]) {
     const logs = [], db = { runTransaction: async () => { throw Object.assign(Error('private-training-and-token-detail'), { code }); } };
     const handler = trigger.makeHandler({ db, enabled: true, numericApplyEnabled: true, verifyIdToken: async () => ({ uid: 'synthetic-athlete' }), log: line => logs.push(JSON.parse(line)) });
     for (let i = 0; i < 2; i++) {
