@@ -141,7 +141,7 @@ test('finalizeV2RenewalTransaction enforces runtime attestation, prescription st
   assert.equal(db.docs[opPath].renewalStatus, 'RENEWED_VERIFIED');
   assert.deepEqual(db.docs['releaseControl/numericPilotGlobalLock'], { ...lock, status: 'IDLE', activeOperationId: null,
     leaseExpiresAt: null, lastCompletedOperationId: f.input.operationId, lastFinalState: 'RENEWED_VERIFIED',
-    version: 2, releasedAt: db.docs[opPath].finalizedAt, updatedAt: db.docs[opPath].finalizedAt });
+    version: f.input.generation, releasedAt: db.docs[opPath].finalizedAt, updatedAt: db.docs[opPath].finalizedAt });
   assert.deepEqual(db.docs['plans/plan'], beforePlan);
   assert.deepEqual(db.docs['logs/client'], beforeLog);
 

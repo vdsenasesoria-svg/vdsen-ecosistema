@@ -83,7 +83,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'v1-to-v2-transition' && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:

@@ -349,7 +349,13 @@ async function run() {
       assert.equal(c3Op.status, 'RESERVED');
       assert.equal(c3Op.renewalStatus, 'RENEWED_VERIFIED');
       assert.equal(postLock.activeOperationId, null);
-      assert.equal(postLock.status, 'RENEWED_VERIFIED');
+      assert.equal(postLock.status, 'IDLE');
+      assert.equal(postLock.lastFinalState, 'RENEWED_VERIFIED');
+      assert.equal(postLock.lastCompletedOperationId, 't890-emu-cli-cohort-03');
+      assert.equal(postLock.version, c3Op.fenceGeneration);
+      assert.equal(postLock.releasedAt, c3Op.finalizedAt);
+      assert.equal(postLock.leaseExpiresAt, null);
+      assert.deepEqual(postLock.pendingQueue, []);
     } finally {
       fs.rmSync(cliReportDir, { recursive: true, force: true });
     }

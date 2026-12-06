@@ -627,9 +627,9 @@ function validateV2RuntimeAttestation(attestation, expected) {
   return attestation;
 }
 
-function completedV2LockFields(lock, operationId, releasedAt, updatedAt = releasedAt) {
+function completedV2LockFields(operationId, releasedAt, updatedAt = releasedAt) {
   return { activeOperationId: null, status: 'IDLE', lastCompletedOperationId: operationId,
-    lastFinalState: 'RENEWED_VERIFIED', leaseExpiresAt: null, releasedAt, updatedAt, version: lock.version + 1 };
+    lastFinalState: 'RENEWED_VERIFIED', leaseExpiresAt: null, releasedAt, updatedAt };
 }
 
 // Repair only a completed V2 handoff. The original receipt and window authority stay in their documents.
@@ -687,7 +687,7 @@ async function reconcileCompletedV2LockTransaction(db, input) {
     assert.ok(op.deploymentId === evidence.deploymentId && Date.parse(evidence.attestedAt) <= Date.parse(op.finalizedAt) &&
       computeServedCohortDigestV2(ids.map(id => num.windows[id])) === evidence.v2WindowsDigest,
     'V2_LOCK_RECONCILE_ATTESTATION_MISMATCH');
-    const next = completedV2LockFields(lock, operationId, op.finalizedAt, new Date(now).toISOString());
+    const next = { ...completedV2LockFields(operationId, op.finalizedAt, new Date(now).toISOString()), version: generation + 1 };
     tx.set(lockRef, next, { mergeFields: Object.keys(next) });
     return { status: 'RECONCILED', previousVersion: generation, version: next.version };
   });
@@ -749,8 +749,9 @@ async function finalizeV2RenewalTransaction(db, input) {
       finalizedAt,
       updatedAt: finalizedAt,
     });
+    // The next acquisition advances the V2 fence generation. Ordinary release keeps it intact.
     const releasedLock = Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0
-      ? completedV2LockFields(lock, operationId, finalizedAt)
+      ? completedV2LockFields(operationId, finalizedAt)
       : { activeOperationId: null, status: 'RENEWED_VERIFIED', releasedAt: finalizedAt, updatedAt: finalizedAt };
     tx.set(lockRef, { ...lock, ...releasedLock });
     return { status: 'RENEWED_VERIFIED', operationId, cohortId, fenceGeneration: generation, deploymentId: attestation.deploymentId };
