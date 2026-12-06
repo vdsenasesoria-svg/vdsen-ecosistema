@@ -43,6 +43,22 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  if (action === 'reconcile-renewal-dispatch') {
+    assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
+    assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.equal(env.INPUT_RUNTIME, env.GITHUB_SHA, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.match(env.INPUT_OPERATION || '', /^[A-Za-z0-9_-]{8,80}$/, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.match(env.INPUT_RENEWAL_DISPATCH_ID || '', /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.match(env.INPUT_UID || '', /^COHORT:cohort-[0-9]{2}$/, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    assert.equal(env.VDSEN_RENEWAL_DISPATCH_RECONCILIATION_APPROVAL,
+      [env.GITHUB_SHA, env.INPUT_OPERATION, env.INPUT_RENEWAL_DISPATCH_ID].join(':'), 'DISPATCH_RECONCILIATION_NOT_APPROVED');
+    assert.ok(env.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED === 'false' &&
+      env.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED === 'false' && env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'false',
+    'DISPATCH_RECONCILIATION_REQUIRES_OFF');
+    return { authorized: true, action };
+  }
+
   if (action === 'reconcile-v2-lock') {
     assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'V2_LOCK_RECONCILE_DISPATCH_REQUIRED');
     assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');

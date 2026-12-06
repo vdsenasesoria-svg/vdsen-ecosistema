@@ -520,11 +520,11 @@ test('T890-V2.6 Dynamic onboarding (VDSEN_SINGLE_COACH_DYNAMIC_COHORTS) incorpor
     vdsenV2ProtectedRenewalEnabled: true,
     runtimeSha: RUNTIME_SHA,
     defaultExpiresAt: EXPIRES_AT,
-    createV2Request: async (_db, args) => { createdV2Args = args; return { operationId: args.operationId, fenceGeneration: 9 }; },
-    dispatchRenewalWorkflow: async () => ({ ok: true }),
+    createV2Request: async (_db, args) => { createdV2Args = args; return { status: 'REQUESTED', operationId: args.operationId, fenceGeneration: 9 }; },
     clock: () => '2026-12-03T20:00:00Z',
   });
   const rNew = await handlerOn({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: 'clientNewDyn0001', planId: 'planNewDyn0001' } }, makeRes());
+  assert.equal(rNew.statusCode, 202);
   assert.equal(rNew.body.commercialAuthorized, true);
   assert.ok(createdV2Args && createdV2Args.members.some(m => m.uid === 'clientNewDyn0001'));
 
@@ -1091,6 +1091,7 @@ test('T890-V2.13: _planActivationSync recognizes V2 cohort windows idempotently 
     autoRenewalEnabled: true,
     autoRenewalMode: 'general',
     now: () => Date.parse('2026-12-05T02:00:00Z'),
+    runtimeSha: v2Sha,
     createV2Request: async (_db, arg) => {
       v2ReqCalled = true;
       return { status: 'REQUESTED', operationId: arg.operationId, fenceGeneration: 6, coverageStatus: 'PARTIAL' };
@@ -1236,7 +1237,11 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
     runtimeSha: v2Sha,
     clock: () => '2026-12-05T02:00:00Z',
     createV2Request,
-    dispatchRenewalWorkflow: async (args) => { dispatchArgs = args; return { ok: true }; },
+    dispatchRenewalWorkflow: async (args, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      dispatchArgs = args;
+      return { ok: true };
+    },
   });
   let status1 = 0, body1 = null;
   await h1(
@@ -1267,7 +1272,10 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
     runtimeSha: v2Sha,
     clock: () => '2026-12-05T02:00:00Z',
     createV2Request,
-    dispatchRenewalWorkflow: async () => ({ ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' }),
+    dispatchRenewalWorkflow: async (_, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      return { ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' };
+    },
   });
   let status2 = 0, body2 = null;
   await h2(

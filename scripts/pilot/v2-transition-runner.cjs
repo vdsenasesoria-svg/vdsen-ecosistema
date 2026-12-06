@@ -28,6 +28,7 @@ const {
   rollbackV1ToV2TransitionTransaction,
   runProtectedV2RenewWorkflow,
   computeWindowInventoryDigest,
+  retainedV2CoverageMembers,
   versionOf,
 } = require('./renewal-fence-v2.cjs');
 const {
@@ -469,15 +470,13 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
     const releaseMembers = Array.isArray(relDoc.clientIds) ? relDoc.clientIds.slice() : [];
     const cc = coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[cohortId];
     const coachMembers = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice() : [];
-    const v2ScopeMembers = (opDoc.scope && Array.isArray(opDoc.scope.clientIds)) ? opDoc.scope.clientIds.slice() : [];
-    const prunedIds = Array.isArray(opDoc.prunedMissingClientIds) ? opDoc.prunedMissingClientIds.slice() : [];
 
     return {
       expectedDocVersion,
       observedWindowIds,
       releaseMembers,
       coachMembers,
-      v2ScopeMembers: [...v2ScopeMembers, ...prunedIds],
+      v2ScopeMembers: retainedV2CoverageMembers(opDoc, numDoc, observedWindowIds),
     };
   });
 
@@ -550,6 +549,20 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
     observedWindowIds: txSnapshot.observedWindowIds,
     evaluation,
     independentSource,
+  };
+}
+
+async function certifyProtectedV2RenewalCoverage(db, input) {
+  assert.ok(input.env?.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true', 'V2_PROTECTED_WORKFLOW_DISABLED');
+  const custody = await acquireProtectedT890CustodyReceipt(db, input);
+  // Requests without a committed activation keep the legacy requirement for pre-existing EXACT evidence.
+  const verified = input.activation && await verifyAndUpgradeV2CoverageTransaction(db, { ...input,
+    expectedDocVersion: custody.expectedDocVersion, custodyReceipt: custody.custodyReceipt,
+  });
+  return {
+    schema: 'vdsen-exact-coverage-evidence-v1', writerParityVerified: true,
+    ...(verified?.transitionFromV1 ? { transitionMode: 'V1_TO_V2_ATOMIC' } : {}),
+    independentSource: custody.independentSource, custodyReceipt: custody.custodyReceipt,
   };
 }
 
@@ -978,6 +991,7 @@ module.exports = {
   captureCohortLogbookBaselines,
   verifyCohortLogbookPreservation,
   acquireProtectedT890CustodyReceipt,
+  certifyProtectedV2RenewalCoverage,
   createProtectedV2DeploymentAdapters,
   executeProtectedV1ToV2Transition,
   compactV2ShardWindow,

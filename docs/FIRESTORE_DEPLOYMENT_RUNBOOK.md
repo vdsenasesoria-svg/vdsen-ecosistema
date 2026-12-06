@@ -45,6 +45,22 @@ La app nueva funciona con las reglas antiguas; la app antigua NO funciona con la
 - Herramientas de reparación de la app Coach ya no listan clientes ajenos.
 - Registro de coach abierto: una cuenta nueva no obtiene API de pago hasta que se le conceda.
 
+## Reconciliación protegida de despachos de renovación V1 y V2
+
+El intento se registra en `releaseControl/numericPilot/operations/{operationId}/dispatchAttempts/{attemptId}` junto con la reserva del lock. El vencimiento del lease no habilita otro despacho mientras el intento esté pendiente.
+
+| Estado | Comportamiento |
+| --- | --- |
+| `PREPARED` | El POST todavía no está habilitado. La reconciliación puede cerrar el intento en la misma transacción que impide enviar. |
+| `SENDING` o `INDETERMINATE` | Conservar la reserva hasta obtener evidencia. Una consulta vacía, incompleta o fallida no permite reintentar. |
+| `ACCEPTED` | El envío está confirmado. Correlacionar el run y dejar que el mismo ejecutor reclame el intento. |
+| `CLAIMED` | Un solo run autenticado queda ligado al intento y a la generación del lock. |
+| `REJECTED` | Conserva el intento cerrado. Puede haber un nuevo intento si la ventana y las precondiciones siguen vigentes. |
+
+Con autorización A4 específica, usar `vdsen-numeric-pilot.yml` en `codex/client-app-next`, Environment `Production`, con `action=reconcile-renewal-dispatch`, el `runtime_sha` canónico exacto, `operation_id`, `renewal_dispatch_id`, `pilot_uid=COHORT:cohort-NN` y el Coach autorizado. Mantener deshabilitados los switches de activación y renovación. La aprobación temporal es `VDSEN_RENEWAL_DISPATCH_RECONCILIATION_APPROVAL` con `SHA:operation_id:renewal_dispatch_id`. Retirarla al cierre.
+
+Consultar el artefacto `numeric-pilot-evidence-<run>` y su `renewal-dispatch-reconciliation.json`. La evidencia de GitHub vincula el título, workflow, rama, evento, intento y actor de la App. Un rechazo directo confirmado o un paso de renovación expresamente omitido permiten cerrar la reserva con esa evidencia. Si el resultado sigue indeterminado, conservarla y escalar con el UUID del intento y el run si existe. Repetir la reconciliación cuando haya evidencia nueva. Las reservas históricas sin UUID requieren investigación de procedencia. Esta acción no invoca renovaciones ni sustituye a `reconcile-v2-lock`.
+
 ## Validación en staging
 
 Solo con un proyecto de staging explícito y credenciales que lo identifiquen sin ambigüedad. Staging existe y está vacío (0 usuarios). Falta el ensayo: desplegar reglas e índices con `--project staging`, apuntar una copia de la app a `config/firebase-staging.config.json` y ejecutar el smoke con cuentas sintéticas.

@@ -1903,6 +1903,22 @@ async function main() {
   const identity = require('./recovery-probe-identity.cjs');
   const acquireProbeIdentity = (deploymentId) => identity.acquireRecoveryProbeIdentity(env, deploymentId);
 
+  if (cmd === 'reconcile-renewal-dispatch') {
+    require('./numeric-pilot-ops.cjs').invocation(env, cmd);
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'DISPATCH_RECONCILIATION_CONTEXT_INVALID');
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const { reconcileRenewalDispatch } = require('./renewal-dispatch.cjs');
+    const operationId = env.INPUT_OPERATION, attemptId = env.INPUT_RENEWAL_DISPATCH_ID;
+    const result = await reconcileRenewalDispatch(createFirestoreRestTxDb({ projectId, googleToken }), {
+      operationId, attemptId, coachUid: env.INPUT_COACH, cohortId,
+    });
+    const report = { schema: 'vdsen-renewal-dispatch-reconciliation-v1', runtimeSha: env.GITHUB_SHA,
+      operationId, attemptId, ...result };
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'renewal-dispatch-reconciliation.json'), JSON.stringify(report, null, 2) + '\n');
+    console.log(JSON.stringify(report));
+    return;
+  }
   if (cmd === 'reconcile-v2-lock') {
     require('./numeric-pilot-ops.cjs').invocation(env, 'reconcile-v2-lock');
     assert.equal(projectId, 'vdsen-ecosistema', 'V2_LOCK_RECONCILE_PROJECT_MISMATCH');
@@ -2084,10 +2100,37 @@ async function main() {
   }
   if (cmd === 'renew-cohort-op') {
     const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const db = createFirestoreRestTxDb({ projectId, googleToken });
+    if (existingOp?.dispatchAttemptId || env.INPUT_RENEWAL_DISPATCH_ID) {
+      require('./numeric-pilot-ops.cjs').invocation(env, 'renew-cohort');
+      assert.ok(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !env.FIRESTORE_EMULATOR_HOST &&
+        existingOp?.dispatchAttemptId === env.INPUT_RENEWAL_DISPATCH_ID, 'DISPATCH_CLAIM_INVALID');
+      const { transitionRenewalDispatch } = require('./renewal-dispatch.cjs');
+      const claim = await transitionRenewalDispatch(db, {
+        operationId: env.INPUT_OPERATION, attemptId: env.INPUT_RENEWAL_DISPATCH_ID, coachUid: env.INPUT_COACH,
+        cohortId, runtimeSha: env.INPUT_RUNTIME, clientId: env.INPUT_PID, planId: env.INPUT_PLAN,
+      }, { type: 'CLAIM', actor: env.GITHUB_ACTOR, runId: env.GITHUB_RUN_ID });
+      assert.ok(claim.state === 'CLAIMED' && claim.changed, 'DISPATCH_CLAIM_INVALID');
+    }
     if (existingOp && existingOp.bindingVersion === 2) {
-      const { runProtectedV2RenewWorkflow } = require('./renewal-fence-v2.cjs');
-      const { createFirestoreRestTxDb, acquireProtectedT890CustodyReceipt, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
-      const db = createFirestoreRestTxDb({ projectId, googleToken });
+      const { runProtectedV2RenewWorkflow, v2ActivationDispatch, verifyV2ActivationDispatch, failV2ActivationDispatch } = require('./renewal-fence-v2.cjs');
+      const { certifyProtectedV2RenewalCoverage, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
+      const activation = v2ActivationDispatch(existingOp);
+      if (activation) {
+        assert.ok(env.INPUT_OPERATION === activation.operationId && env.INPUT_PID === activation.clientId &&
+          env.INPUT_PLAN === activation.planId && env.INPUT_COACH === activation.coachUid && cohortId === activation.cohortId &&
+          env.INPUT_RUNTIME === activation.runtimeSha && env.INPUT_STARTS === activation.startsAt &&
+          env.INPUT_EXPIRES === activation.expiresAt && env.INPUT_STOP_REASON === activation.renewalMode, 'V2_REQUEST_IDENTITY_CONFLICT');
+        try {
+          await verifyV2ActivationDispatch(db, activation);
+        } catch (err) {
+          const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
+          const errorCode = ERROR_CATEGORIES.has(err.message) ? err.message : 'V2_DISPATCH_CHECK_FAILED';
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+          throw err;
+        }
+      }
       const gen = Number(existingOp.fenceGeneration || 0);
       const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
       const liveId = await A.currentApp(state);
@@ -2098,16 +2141,21 @@ async function main() {
       'V2_RENEWAL_RUNTIME_NOT_LIVE');
       const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken,
         state: { ...state, runtime_sha: existingOp.runtimeSha }, expectedLiveDeployment: liveId });
-      const custody = await acquireProtectedT890CustodyReceipt(db, {
-        coachId: env.INPUT_COACH,
-        cohortId,
-        operationId: env.INPUT_OPERATION,
-        generation: gen,
-        runId: env.GITHUB_RUN_ID || '1',
-        codeSha: existingOp.runtimeSha || env.INPUT_RUNTIME,
-        ageBinary: env.DRIFT_AGE_BINARY || 'age',
-        custodyDir: path.join(reportDir, 'encrypted'),
-      });
+      let coverageEvidence;
+      try {
+        coverageEvidence = await certifyProtectedV2RenewalCoverage(db, {
+          env, activation, coachId: env.INPUT_COACH, cohortId, operationId: env.INPUT_OPERATION, generation: gen,
+          runId: env.GITHUB_RUN_ID || '1', codeSha: existingOp.runtimeSha,
+          ageBinary: env.DRIFT_AGE_BINARY || 'age', custodyDir: path.join(reportDir, 'encrypted'),
+        });
+      } catch (err) {
+        if (activation) {
+          const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
+          const errorCode = ERROR_CATEGORIES.has(err?.message) ? err.message : 'V2_COVERAGE_UNVERIFIED';
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+        }
+        throw err;
+      }
       const repV2 = await runProtectedV2RenewWorkflow({
         env,
         db,
@@ -2115,12 +2163,7 @@ async function main() {
         cohortId,
         operationId: env.INPUT_OPERATION,
         generation: gen,
-        coverageEvidence: {
-          schema: 'vdsen-exact-coverage-evidence-v1',
-          writerParityVerified: true,
-          independentSource: custody.independentSource,
-          custodyReceipt: custody.custodyReceipt,
-        },
+        coverageEvidence,
         buildCandidate: adapters.buildCandidate,
         probeCandidate: (p) => adapters.probeCandidate(p),
         promoteDeployment: adapters.promoteDeployment,
@@ -2909,7 +2952,8 @@ async function executeRenewCohortOperation(opts) {
     const activeLeaseMs = Date.parse(curLock.leaseExpiresAt || '');
     const nowIsoBoot = now();
     const nowMsBoot = Date.parse(nowIsoBoot);
-    if (activeOpId && activeOpId !== operationId && Number.isFinite(activeLeaseMs) && activeLeaseMs > nowMsBoot) {
+    if (activeOpId && activeOpId !== operationId &&
+        (curLock.dispatchPending || (Number.isFinite(activeLeaseMs) && activeLeaseMs > nowMsBoot))) {
       throw new Error('GLOBAL_LOCK_HELD_BY_OTHER:' + activeOpId);
     }
     const resolvedMode = (inputRenewalMode === 'PILOT_RESTRICTED' || inputRenewalMode === 'GENERAL_AUTHORIZED')
