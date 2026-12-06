@@ -43,6 +43,20 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  if (action === 'reconcile-v2-lock') {
+    assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'V2_LOCK_RECONCILE_DISPATCH_REQUIRED');
+    assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
+    assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'V2_LOCK_RECONCILE_CANONICAL_SHA_REQUIRED');
+    assert.equal(env.INPUT_RUNTIME, env.GITHUB_SHA, 'V2_LOCK_RECONCILE_SHA_MISMATCH');
+    assert.match(env.INPUT_OPERATION || '', /^[A-Za-z0-9_-]{8,80}$/, 'V2_LOCK_RECONCILE_OPERATION_INVALID');
+    assert.match(env.INPUT_UID || '', /^COHORT:cohort-\d{2}$/, 'V2_LOCK_RECONCILE_COHORT_REQUIRED');
+    assert.equal(env.VDSEN_V2_LOCK_RECONCILIATION_APPROVAL, env.GITHUB_SHA + ':' + env.INPUT_OPERATION, 'V2_LOCK_RECONCILE_NOT_APPROVED');
+    assert.ok(env.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED === 'false' &&
+      env.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED === 'false' && env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'false',
+    'V2_LOCK_RECONCILE_REQUIRES_OFF');
+    return { authorized: true, action };
+  }
+
   if (action === 'stop' || action === 'restore-off-runtime') {
     // STOP and restore-off-runtime are emergency safety disarm/rollback actions.
     // They do NOT require the activation release switch and are never blocked by job re-runs.

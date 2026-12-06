@@ -627,6 +627,72 @@ function validateV2RuntimeAttestation(attestation, expected) {
   return attestation;
 }
 
+function completedV2LockFields(operationId, releasedAt, updatedAt = releasedAt) {
+  return { activeOperationId: null, status: 'IDLE', lastCompletedOperationId: operationId,
+    lastFinalState: 'RENEWED_VERIFIED', leaseExpiresAt: null, releasedAt, updatedAt };
+}
+
+// Repair only a completed V2 handoff. The original receipt and window authority stay in their documents.
+async function reconcileCompletedV2LockTransaction(db, input) {
+  const { coachId, cohortId, operationId, clock = Date.now } = input;
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''),
+    'V2_LOCK_RECONCILE_SCOPE_INVALID');
+  const lockRef = db.doc('releaseControl/numericPilotGlobalLock');
+  return db.runTransaction(async tx => {
+    const [lock, op, rel, num, coach, legacyRel, legacyNum] = (await Promise.all([
+      tx.get(lockRef), tx.get(db.doc('releaseControl/numericPilot/operations/' + operationId)),
+      tx.get(db.doc('releaseControl/autonomousProgression_cohort_' + cohortId)),
+      tx.get(db.doc('releaseControl/numericPilot_cohort_' + cohortId)), tx.get(db.doc('coaches/' + coachId)),
+      tx.get(db.doc('releaseControl/autonomousProgression')), tx.get(db.doc('releaseControl/numericPilot')),
+    ])).map(data);
+    const generation = op?.fenceGeneration;
+    assert.ok(op && op.schema === 'vdsen-numeric-operations-ledger-v1' && op.bindingVersion === 2 &&
+      op.status === 'RESERVED' && op.renewalStatus === 'RENEWED_VERIFIED' && op.operationId === operationId &&
+      op.coachUid === coachId && op.cohortId === cohortId && Number.isSafeInteger(generation) &&
+      generation >= 1 && generation < Number.MAX_SAFE_INTEGER && /^[a-f0-9]{40}$/.test(op.runtimeSha || ''),
+    'V2_LOCK_RECONCILE_COMPLETION_REQUIRED');
+    assert.ok(lock && lock.schema === 'vdsen-numeric-global-lock-v1' && lock.bindingVersion === 2 &&
+      lock.coachUid === coachId && lock.cohortId === cohortId && lock.activeOperationId === null && Array.isArray(lock.pendingQueue) &&
+      lock.pendingQueue.length === 0 && lock.releasedAt === op.finalizedAt && Number.isFinite(Date.parse(op.finalizedAt)),
+    'V2_LOCK_RECONCILE_LOCK_MISMATCH');
+    if (lock.status === 'IDLE') {
+      assert.ok(lock.version === generation + 1 && lock.lastCompletedOperationId === operationId &&
+        lock.lastFinalState === 'RENEWED_VERIFIED' && lock.leaseExpiresAt === null, 'V2_LOCK_RECONCILE_IDLE_MISMATCH');
+      return { status: 'ALREADY_RECONCILED', previousVersion: generation, version: lock.version };
+    }
+    const now = clock();
+    assert.ok(Number.isFinite(now) && now >= Date.parse(op.finalizedAt) && lock.status === 'RENEWED_VERIFIED' &&
+      lock.version === generation && (lock.leaseExpiresAt === null || Date.parse(lock.leaseExpiresAt) <= now),
+    'V2_LOCK_RECONCILE_NOT_RELEASED');
+    const canary = coach?.autoApplyCanary;
+    const coachCohort = canary?.cohorts?.[cohortId];
+    assert.ok((!legacyRel || legacyRel.enabled === false) && (!legacyNum || legacyNum.enabled === false) &&
+      canary?.enabled === false && Object.values(canary.cohorts || {}).every(f => f?.enabled === false) &&
+      [rel, num, coachCohort].every(f => f?.enabled === false && f.bindingVersion === 2 &&
+        f.cohortId === cohortId && f.operationId === operationId && f.fenceGeneration === generation),
+    'V2_LOCK_RECONCILE_FENCE_MISMATCH');
+    const ids = op.scope?.clientIds;
+    const inventory = num.windowInventory;
+    assert.ok(Array.isArray(ids) && ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      new Set(ids).size === ids.length && ids.every(id => SAFE.test(id || '') && op.windows?.[id] && num.windows?.[id]) &&
+      inventory?.schema === 'vdsen-window-inventory-v1' && inventory.bindingVersion === 2 &&
+      inventory.coachId === coachId && inventory.cohortId === cohortId && inventory.operationId === operationId &&
+      inventory.fenceGeneration === generation && Array.isArray(inventory.windowIds) &&
+      [inventory.windowIds, Object.keys(num.windows), rel.clientIds, coachCohort.clientIds].every(list =>
+        Array.isArray(list) && isDeepStrictEqual(list.slice().sort(), ids.slice().sort())) &&
+      inventory.digest === computeWindowInventoryDigest(inventory, ids), 'V2_LOCK_RECONCILE_INVENTORY_MISMATCH');
+    const windows = ids.map(id => op.windows[id]);
+    const evidence = validateV2RuntimeAttestation(op.runtimeAttestation, { runtimeSha: op.runtimeSha,
+      cohortId, operationId, fenceGeneration: generation, windows });
+    assert.ok(op.deploymentId === evidence.deploymentId && Date.parse(evidence.attestedAt) <= Date.parse(op.finalizedAt) &&
+      computeServedCohortDigestV2(ids.map(id => num.windows[id])) === evidence.v2WindowsDigest,
+    'V2_LOCK_RECONCILE_ATTESTATION_MISMATCH');
+    const next = { ...completedV2LockFields(operationId, op.finalizedAt, new Date(now).toISOString()), version: generation + 1 };
+    tx.set(lockRef, next, { mergeFields: Object.keys(next) });
+    return { status: 'RECONCILED', previousVersion: generation, version: next.version };
+  });
+}
+
 async function finalizeV2RenewalTransaction(db, input) {
   const { coachId, cohortId, operationId, generation, attestation } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
@@ -683,13 +749,11 @@ async function finalizeV2RenewalTransaction(db, input) {
       finalizedAt,
       updatedAt: finalizedAt,
     });
-    tx.set(lockRef, {
-      ...lock,
-      activeOperationId: null,
-      status: 'RENEWED_VERIFIED',
-      releasedAt: finalizedAt,
-      updatedAt: finalizedAt,
-    });
+    // The next acquisition advances the V2 fence generation. Ordinary release keeps it intact.
+    const releasedLock = Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0
+      ? completedV2LockFields(operationId, finalizedAt)
+      : { activeOperationId: null, status: 'RENEWED_VERIFIED', releasedAt: finalizedAt, updatedAt: finalizedAt };
+    tx.set(lockRef, { ...lock, ...releasedLock });
     return { status: 'RENEWED_VERIFIED', operationId, cohortId, fenceGeneration: generation, deploymentId: attestation.deploymentId };
   });
 }
@@ -841,6 +905,7 @@ module.exports = {
   validateAuthoritativeCoverageEvidence,
   computeWindowInventoryDigest,
   finalizeV2RenewalTransaction,
+  reconcileCompletedV2LockTransaction,
   executeV2RenewCohortOperation,
   runProtectedV2RenewWorkflow,
   versionOf,

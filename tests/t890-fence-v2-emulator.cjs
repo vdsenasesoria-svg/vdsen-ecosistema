@@ -160,3 +160,92 @@ test('makeStatusHandler discovers V2 REQUESTED and REARMED operations in real Fi
     await deleteApp(app);
   }
 });
+
+test('reconciles the released V2 lock once and preserves the ledger and fences under concurrency', { timeout: 30000 }, async () => {
+  const projectId = process.env.GCLOUD_PROJECT, host = process.env.FIRESTORE_EMULATOR_HOST;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(host || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId }, 'v2-lock-reconcile-fixture');
+  const db = getFirestore(app);
+  const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const { fixture } = require('./helpers/t890-v2-fence-fixture.js');
+  const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
+  const { computeWindowInventoryDigest, reconcileCompletedV2LockTransaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const f = fixture(), w = f.input.windows[0], generation = w.fenceGeneration;
+  const { coachId, cohortId, operationId } = w;
+  const lockPath = 'releaseControl/numericPilotGlobalLock';
+  const opPath = 'releaseControl/numericPilot/operations/' + operationId;
+  const relPath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
+  const numPath = 'releaseControl/numericPilot_cohort_' + cohortId;
+  const releasedAt = '2026-01-01T13:00:00.000Z';
+  const clock = () => Date.parse('2026-01-01T15:00:00.000Z');
+  const members = [w.uid];
+  const scope = { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation };
+  const fence = { ...scope, enabled: false, clientIds: members };
+  const deploymentId = 'dpl_closedV2Proof';
+  const docs = {
+    ...f.docs,
+    [lockPath]: { schema: 'vdsen-numeric-global-lock-v1', bindingVersion: 2, status: 'RENEWED_VERIFIED',
+      coachUid: coachId, cohortId, version: generation, activeOperationId: null, pendingQueue: [],
+      releasedAt, leaseExpiresAt: '2026-01-01T14:00:00.000Z', historicalMarker: 'keep' },
+    [opPath]: {
+      ...f.docs[opPath], status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', finalizedAt: releasedAt, deploymentId,
+      runtimeAttestation: { schema: 'vdsen-v2-runtime-attestation-v1', deploymentId, productionAliasDeploymentId: deploymentId,
+        promoted: true, verifiedPublicPaths: 46, runtimeSha: w.runtimeSha, cohortId, operationId, bindingVersion: 2,
+        fenceGeneration: generation, v2ContractConsistent: true, windowCount: 1,
+        v2WindowsDigest: computeServedCohortDigestV2([w]), attestedAt: releasedAt },
+    },
+    [relPath]: fence,
+    [numPath]: { ...fence, windows: { [w.uid]: w }, windowInventory: {
+      ...scope, schema: 'vdsen-window-inventory-v1', windowIds: members, digest: computeWindowInventoryDigest(scope, members),
+    } },
+    ['coaches/' + coachId]: { autoApplyCanary: { enabled: false, cohorts: { [cohortId]: fence } } },
+    'releaseControl/numericPilot/operations/legacy-arm': { status: 'RESERVED', appliedRecordKeys: ['historical-record'] },
+  };
+
+  try {
+    const seed = db.batch();
+    for (const [key, value] of Object.entries(docs)) seed.set(db.doc(key), value);
+    await seed.commit();
+    const reconcile = () => reconcileCompletedV2LockTransaction(db, { coachId, cohortId, operationId, clock });
+
+    await db.doc(opPath).update({ 'runtimeAttestation.v2WindowsDigest': 'invalid' });
+    await assert.rejects(reconcile(), /V2_ATTESTATION_DIGEST_MISMATCH/);
+    assert.deepEqual((await db.doc(lockPath).get()).data(), docs[lockPath]);
+    await db.doc(opPath).set(docs[opPath]);
+
+    for (const [change, error] of [
+      [{ pendingQueue: [{ operationId: 'pending-op' }] }, /V2_LOCK_RECONCILE_LOCK_MISMATCH/],
+      [{ leaseExpiresAt: '2026-01-01T16:00:00.000Z' }, /V2_LOCK_RECONCILE_NOT_RELEASED/],
+    ]) {
+      const blocked = { ...docs[lockPath], ...change };
+      await db.doc(lockPath).set(blocked);
+      await assert.rejects(reconcile(), error);
+      assert.deepEqual((await db.doc(lockPath).get()).data(), blocked);
+    }
+    await db.doc(lockPath).set(docs[lockPath]);
+
+    const results = await Promise.all([reconcile(), reconcile()]);
+    assert.deepEqual(results.map(result => result.status).sort(), ['ALREADY_RECONCILED', 'RECONCILED']);
+    const released = (await db.doc(lockPath).get()).data();
+    assert.deepEqual(released, { ...docs[lockPath], status: 'IDLE', version: generation + 1, leaseExpiresAt: null,
+      updatedAt: new Date(clock()).toISOString(), lastCompletedOperationId: operationId, lastFinalState: 'RENEWED_VERIFIED' });
+    await db.doc(lockPath).set(docs[lockPath]);
+    const restDb = createFirestoreRestTxDb({ projectId, emulatorHost: host });
+    const reconcileRest = () => reconcileCompletedV2LockTransaction(restDb, { coachId, cohortId, operationId, clock });
+    assert.equal((await reconcileRest()).status, 'RECONCILED');
+    assert.equal((await reconcileRest()).status, 'ALREADY_RECONCILED');
+    assert.deepEqual((await db.doc(lockPath).get()).data(), released);
+    for (const [key, value] of Object.entries(docs)) {
+      if (key !== lockPath) assert.deepEqual((await db.doc(key).get()).data(), value, key);
+    }
+
+    const contender = { ...released, status: 'REQUESTED', version: generation + 2, activeOperationId: 'other-op' };
+    await db.doc(lockPath).set(contender);
+    await assert.rejects(reconcile(), /V2_LOCK_RECONCILE_LOCK_MISMATCH/);
+    assert.deepEqual((await db.doc(lockPath).get()).data(), contender);
+  } finally {
+    await Promise.all(Object.keys(docs).map(key => db.doc(key).delete()));
+    await deleteApp(app);
+  }
+});

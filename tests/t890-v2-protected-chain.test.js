@@ -134,10 +134,14 @@ test('finalizeV2RenewalTransaction enforces runtime attestation, prescription st
   // Legitimate finalization succeeds and leaves plans/logs untouched
   const beforePlan = structuredClone(db.docs['plans/plan']);
   const beforeLog = structuredClone(db.docs['logs/client']);
+  const lock = db.docs['releaseControl/numericPilotGlobalLock'];
+  lock.pendingQueue = [];
   const res = await finalizeV2RenewalTransaction(db, { ...f.input, attestation: validAtt });
   assert.equal(res.status, 'RENEWED_VERIFIED');
   assert.equal(db.docs[opPath].renewalStatus, 'RENEWED_VERIFIED');
-  assert.equal(db.docs['releaseControl/numericPilotGlobalLock'].activeOperationId, null);
+  assert.deepEqual(db.docs['releaseControl/numericPilotGlobalLock'], { ...lock, status: 'IDLE', activeOperationId: null,
+    leaseExpiresAt: null, lastCompletedOperationId: f.input.operationId, lastFinalState: 'RENEWED_VERIFIED',
+    version: f.input.generation, releasedAt: db.docs[opPath].finalizedAt, updatedAt: db.docs[opPath].finalizedAt });
   assert.deepEqual(db.docs['plans/plan'], beforePlan);
   assert.deepEqual(db.docs['logs/client'], beforeLog);
 
@@ -297,4 +301,22 @@ test('real consumer enforces V2 attestation, populated logs, generation, anti-do
       else process.env[k] = v;
     }
   }
+});
+
+test('reconciling a completed lock requires the exact protected approval and switches OFF', () => {
+  const { invocation } = require('../scripts/pilot/numeric-pilot-ops.cjs');
+  const sha = 'a'.repeat(40), operationId = 'operation-1';
+  const env = {
+    GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'vdsenasesoria-svg/vdsen-ecosistema',
+    GITHUB_REF: 'refs/heads/codex/client-app-next', GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_RUN_ATTEMPT: '1', GITHUB_SHA: sha,
+    INPUT_RUNTIME: sha, INPUT_OPERATION: operationId, INPUT_UID: 'COHORT:cohort-01',
+    VDSEN_V2_LOCK_RECONCILIATION_APPROVAL: sha + ':' + operationId,
+    VDSEN_NUMERIC_PILOT_RELEASE_ENABLED: 'false', VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: 'false',
+    VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'false',
+  };
+  assert.equal(invocation(env, 'reconcile-v2-lock').authorized, true);
+  assert.throws(() => invocation({ ...env, INPUT_OPERATION: 'other-op' }, 'reconcile-v2-lock'), /V2_LOCK_RECONCILE_NOT_APPROVED/);
+  assert.throws(() => invocation({ ...env, INPUT_RUNTIME: 'b'.repeat(40) }, 'reconcile-v2-lock'), /V2_LOCK_RECONCILE_SHA_MISMATCH/);
+  assert.throws(() => invocation({ ...env, VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: 'true' }, 'reconcile-v2-lock'), /V2_LOCK_RECONCILE_REQUIRES_OFF/);
 });
