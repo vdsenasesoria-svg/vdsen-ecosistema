@@ -520,11 +520,11 @@ test('T890-V2.6 Dynamic onboarding (VDSEN_SINGLE_COACH_DYNAMIC_COHORTS) incorpor
     vdsenV2ProtectedRenewalEnabled: true,
     runtimeSha: RUNTIME_SHA,
     defaultExpiresAt: EXPIRES_AT,
-    createV2Request: async (_db, args) => { createdV2Args = args; return { operationId: args.operationId, fenceGeneration: 9 }; },
-    dispatchRenewalWorkflow: async () => ({ ok: true }),
+    createV2Request: async (_db, args) => { createdV2Args = args; return { status: 'REQUESTED', operationId: args.operationId, fenceGeneration: 9 }; },
     clock: () => '2026-12-03T20:00:00Z',
   });
   const rNew = await handlerOn({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { clientId: 'clientNewDyn0001', planId: 'planNewDyn0001' } }, makeRes());
+  assert.equal(rNew.statusCode, 202);
   assert.equal(rNew.body.commercialAuthorized, true);
   assert.ok(createdV2Args && createdV2Args.members.some(m => m.uid === 'clientNewDyn0001'));
 

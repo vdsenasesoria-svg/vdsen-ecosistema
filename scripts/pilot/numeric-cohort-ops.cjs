@@ -2085,9 +2085,24 @@ async function main() {
   if (cmd === 'renew-cohort-op') {
     const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
     if (existingOp && existingOp.bindingVersion === 2) {
-      const { runProtectedV2RenewWorkflow } = require('./renewal-fence-v2.cjs');
+      const { runProtectedV2RenewWorkflow, v2ActivationDispatch, verifyV2ActivationDispatch, failV2ActivationDispatch } = require('./renewal-fence-v2.cjs');
       const { createFirestoreRestTxDb, acquireProtectedT890CustodyReceipt, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
       const db = createFirestoreRestTxDb({ projectId, googleToken });
+      const activation = v2ActivationDispatch(existingOp);
+      if (activation) {
+        assert.ok(env.INPUT_OPERATION === activation.operationId && env.INPUT_PID === activation.clientId &&
+          env.INPUT_PLAN === activation.planId && env.INPUT_COACH === activation.coachUid && cohortId === activation.cohortId &&
+          env.INPUT_RUNTIME === activation.runtimeSha && env.INPUT_STARTS === activation.startsAt &&
+          env.INPUT_EXPIRES === activation.expiresAt && env.INPUT_STOP_REASON === activation.renewalMode, 'V2_REQUEST_IDENTITY_CONFLICT');
+        try {
+          await verifyV2ActivationDispatch(db, activation);
+        } catch (err) {
+          const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
+          const errorCode = ERROR_CATEGORIES.has(err.message) ? err.message : 'V2_DISPATCH_CHECK_FAILED';
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+          throw err;
+        }
+      }
       const gen = Number(existingOp.fenceGeneration || 0);
       const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
       const liveId = await A.currentApp(state);

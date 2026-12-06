@@ -174,20 +174,29 @@ test('T882.2: Credential isolation — Vercel API defaultHandler never reads VER
     if (url.includes('/access_tokens')) return { ok: true, status: 201, json: async () => ({ token: 'ghs_ephemeral' }) };
     return { ok: true, status: 204, json: async () => ({}) };
   });
-  const r = await dispatcher({
+  const payload = {
     operationId: 'T882-OP-0001',
     cohortId: 'cohort-03',
     clientId: 'z82EDPvsCaabfMN3eGAP3rpxeMt1',
     planId: 'plan-test',
     coachUid: 'z82EDPvsCaabfMN3eGAP3rpxeMt1',
     runtimeSha: SHA,
-  });
+  };
+  const r = await dispatcher(payload);
   assert.equal(r.ok, true);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0].body, { repositories: ['vdsen-ecosistema'], permissions: { actions: 'write' } });
   assert.ok(calls[1].url.endsWith('/repos/vdsenasesoria-svg/vdsen-ecosistema/actions/workflows/vdsen-numeric-pilot.yml/dispatches'));
   assert.equal(calls[1].body.ref, 'codex/client-app-next');
   assert.equal(calls[1].body.inputs.action, 'renew-cohort');
+
+  const conflict = await dispatcher(payload, async () => {
+    assert.equal(calls.length, 3);
+    assert.ok(calls[2].url.endsWith('/access_tokens'));
+    return 'ACTIVE_PLAN_MISMATCH';
+  });
+  assert.deepEqual(conflict, { ok: false, errorCode: 'ACTIVE_PLAN_MISMATCH' });
+  assert.equal(calls.length, 3, 'a post-token conflict must suppress the workflow POST');
 });
 
 test('T882.3: Global concurrency serializes simultaneous requests across different cohorts without discarding pending requests + recovers expired lock', async () => {
