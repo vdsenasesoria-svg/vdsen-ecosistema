@@ -126,6 +126,7 @@ test('T671 processing exceptions are categorized and redacted; later authentic c
     for (let i = 0; i < 2; i++) {
       const res = response(); await handler({ method: 'POST', headers: { authorization: 'Bearer synthetic-credential' }, body: { planId: 'synthetic-plan' } }, res);
       assert.equal(res.statusCode, 500); assert.equal(logs.at(-1).errorCategory, category);
+      assert.equal(logs.at(-1).failureStage, 'MATERIALIZATION');
       assert.deepEqual(res.body, { error: 'PROGRESSION_PROCESSING_FAILED' });
       assert.equal(logs.at(-1).requestId, res.headers['x-vdsen-progression-request-id']);
       assert.ok(!JSON.stringify(logs).includes('private-')); assert.ok(!JSON.stringify(logs).includes('synthetic-'));
@@ -184,6 +185,68 @@ test('activation status GET correlates 409 and runtime 500 without logging reque
     assert.deepEqual(logs, [{ event: 'VDSEN_PLAN_ACTIVATION_STATUS', requestId: res.headers['x-vdsen-progression-request-id'],
       httpStatus: failed ? 500 : 409, errorCategory: failed ? 'PERMISSION_DENIED' : 'ACTIVE_PLAN_REQUIRED' }]);
     assert.match(logs[0].requestId, /^[a-f0-9-]{36}$/);
+    const { summarizeRuntimeLogs } = require('../scripts/release/vercel-runtime-log-diag.cjs');
+    const [evidence] = summarizeRuntimeLogs([{ requestPath: '/api/autonomous-progression-trigger?check=plan-activation-status',
+      message: JSON.stringify(logs[0]) }]);
+    assert.deepEqual(evidence.structuredTrigger, logs[0]);
     assert.doesNotMatch(JSON.stringify(logs), /private/);
   }
+});
+
+
+test('activation sync correlates real isolated V2 validation failures without changing public 409 codes', async () => {
+  const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture');
+  const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const { summarizeRuntimeLogs } = require('../scripts/release/vercel-runtime-log-diag.cjs');
+  const cases = [
+    ['V2_REQUEST_CLIENT_INVALID', (docs, uid) => { docs['clients/' + uid].status = 'inactive'; }],
+    ['V2_REQUEST_PLAN_INVALID', docs => { docs['plans/plan'].status = 'suspended'; }],
+    ['V2_REQUEST_WINDOW_INVALID', docs => { docs['plans/plan'].weeks = 0; }],
+    ['PERMISSION_DENIED', null],
+  ];
+  const ids = new Set();
+  const clientId = 'synthetic-client';
+  for (const [category, changeOnTransaction] of cases) {
+    const { docs, input } = fixture();
+    docs['clients/' + clientId] = docs['clients/client'];
+    delete docs['clients/client'];
+    docs['plans/plan'].clientId = clientId;
+    docs['logs/' + clientId] = docs['logs/client'];
+    docs['logs/' + clientId + '/mesos/plan'] = docs['logs/client/mesos/plan'];
+    docs['plans/plan'].updatedAt = '2026-01-01T10:00:00Z';
+    docs['releaseControl/autonomousProgression_cohort_cohort-01'].expiresAt = '2026-01-02T00:00:00Z';
+    delete docs['releaseControl/numericPilotGlobalLock'];
+    // Route reads use a valid snapshot; the V2 transaction sees the simulated dependency failure or divergent record.
+    const transactionalDocs = structuredClone(docs);
+    if (changeOnTransaction) changeOnTransaction(transactionalDocs, clientId);
+    const db = fakeDb(transactionalDocs);
+    const collection = path => ({ doc: id => {
+      const fullPath = path + '/' + id;
+      return { collection: name => collection(fullPath + '/' + name),
+        get: async () => ({ exists: Object.hasOwn(docs, fullPath), data: () => structuredClone(docs[fullPath]) }) };
+    } });
+    if (!changeOnTransaction) db.runTransaction = async () => { throw Object.assign(new Error('private permission detail'), { code: 7 }); };
+    const res = response(), logs = [];
+    const handler = trigger.makeHandler({ db: { ...db, collection }, createV2Request,
+      verifyIdToken: async () => ({ uid: 'coach' }),
+      commercialRoster: { schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema', activeUids: [clientId], inactiveUids: [] },
+      singleCoachDynamicOnboarding: true, autoRenewalEnabled: true, autoRenewalMode: 'general', runtimeSha: 'a'.repeat(40),
+      dispatchRenewalWorkflow: () => assert.fail('A rejected transaction must never dispatch'),
+      clock: () => new Date(input.clock()).toISOString(), log: raw => logs.push(raw),
+    });
+    await handler({ method: 'POST', query: { action: 'plan-activation-sync' },
+      headers: { authorization: 'Bearer private-token', 'x-vdsen-progression-request-id': requestId },
+      body: { clientId, planId: 'plan' } }, res);
+    const [evidence] = summarizeRuntimeLogs([{ requestPath: '/api/autonomous-progression-trigger?action=plan-activation-sync', message: logs[0] }]);
+    assert.equal(res.statusCode, 409, category + ": " + (res.body.errorCode || res.body.error || res.body.status));
+    assert.equal(res.body.errorCode, changeOnTransaction ? 'V2_REQUEST_FAILED' : 'PERMISSION_DENIED');
+    assert.equal(res.body.numericApplyAuthorized, false);
+    assert.equal(evidence.structuredTrigger.errorCategory, category);
+    assert.equal(evidence.structuredTrigger.requestId, res.headers['x-vdsen-progression-request-id']);
+    assert.notEqual(evidence.structuredTrigger.requestId, requestId);
+    ids.add(evidence.structuredTrigger.requestId);
+    assert.doesNotMatch(JSON.stringify(logs), /private-token|private permission detail|clientId|planId|operationId/);
+    assert.deepEqual(db.docs, transactionalDocs);
+  }
+  assert.equal(ids.size, cases.length);
 });

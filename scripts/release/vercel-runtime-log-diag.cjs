@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const G = require('./numeric-guard.cjs');
-const { ERROR_CATEGORIES, REQUEST_ID } = require('../../api/_progressionDiagnostics');
+const { isDiagnosticCategory, PROGRESSION_STAGES, REQUEST_ID } = require('../../api/_progressionDiagnostics');
 
 const DEPLOYMENT_RE = /^dpl_[A-Za-z0-9]+$/;
 const ENV_ALLOWLIST = Object.freeze([
@@ -40,9 +40,10 @@ function structuredTrigger(message) {
       event: o.event,
       requestId: typeof o.requestId === "string" && REQUEST_ID.test(o.requestId) ? o.requestId : null,
       httpStatus: Number.isInteger(o.httpStatus) && o.httpStatus >= 100 && o.httpStatus <= 599 ? o.httpStatus : null,
-      errorCategory: ERROR_CATEGORIES.has(o.errorCategory) ? o.errorCategory : null,
+      errorCategory: isDiagnosticCategory(o.errorCategory) ? o.errorCategory : null,
     };
     if (o.event !== "VDSEN_PROGRESSION_TRIGGER") return out;
+    if (o.httpStatus === 500 && typeof o.failureStage === "string" && Object.hasOwn(PROGRESSION_STAGES, o.failureStage)) out.failureStage = o.failureStage;
     for (const key of ["created", "applied", "consumed"]) out[key] = Number.isSafeInteger(o[key]) && o[key] >= 0 ? o[key] : null;
     const auth = new Set(["MISSING", "NOT_CHECKED", "REJECTED", "VERIFIED"]);
     const outcomes = new Set(["OUT_OF_ALLOWLIST", "AUTH_REJECTED", "RUNTIME_NOT_CONFIGURED", "PROCESSING_FAILED", "REQUEST_REJECTED", "PROCESSED", "DISARMED",

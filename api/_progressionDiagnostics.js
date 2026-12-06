@@ -25,6 +25,15 @@ const ERROR_CATEGORIES = new Set([
   'LOG_EVIDENCE_MISMATCH', 'OPERATION_IDENTITY_INVALID', 'DISCOVERY_INCOMPATIBLE', 'ACTIVATION_STATUS_CONFLICT', 'IDENTITY_MISMATCH',
   'STOP_INCOMPLETE', 'POST_RENEWAL_VERIFY_FAILED', 'RENEWAL_EXECUTION_ERROR',
 ]);
+const V2_REQUEST_DIAGNOSTIC_CATEGORIES = new Set([
+  'V2_REQUEST_CLIENT_INVALID', 'V2_REQUEST_PLAN_INVALID', 'V2_REQUEST_WINDOW_INVALID',
+]);
+const PROGRESSION_STAGES = Object.freeze({
+  MATERIALIZATION: 'MATERIALIZATION', APPLICATION: 'APPLICATION', CONSUMPTION: 'CONSUMPTION',
+});
+function isDiagnosticCategory(code) {
+  return ERROR_CATEGORIES.has(code) || V2_REQUEST_DIAGNOSTIC_CATEGORIES.has(code);
+}
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
@@ -33,7 +42,7 @@ function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
     if (httpStatus === 409 || httpStatus === 500) {
       const code = category || body.errorCode || body.error;
       if (typeof res.setHeader === 'function') res.setHeader('x-vdsen-progression-request-id', requestId);
-      const errorCategory = ERROR_CATEGORIES.has(code) ? code : (httpStatus === 500 ? 'PROCESSING' : event === 'VDSEN_PLAN_ACTIVATION_STATUS' ? 'ACTIVATION_STATUS_CONFLICT' : 'V2_REQUEST_FAILED');
+      const errorCategory = isDiagnosticCategory(code) ? code : (httpStatus === 500 ? 'PROCESSING' : event === 'VDSEN_PLAN_ACTIVATION_STATUS' ? 'ACTIVATION_STATUS_CONFLICT' : 'V2_REQUEST_FAILED');
       try { (log || console.info)(JSON.stringify({ event, requestId, httpStatus, errorCategory })); }
       catch (_) { /* Diagnostics must never change a response. */ }
     }
@@ -41,4 +50,5 @@ function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
   };
 }
 
-module.exports = { errorCategoryOf, ERROR_CATEGORIES, REQUEST_ID, activationReply };
+module.exports = { errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES, PROGRESSION_STAGES,
+  isDiagnosticCategory, REQUEST_ID, activationReply };

@@ -1,5 +1,5 @@
 'use strict';
-const { activationReply, errorCategoryOf, ERROR_CATEGORIES } = require('./_progressionDiagnostics');
+const { activationReply, errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES } = require('./_progressionDiagnostics');
 // T878 — Server-Only Automatic Plan-Activation Engine Sync & Controlled Cohort Renewal.
 // Called automatically by App Coach right after any plan activation (Pegar JSON, import,
 // manual, template, duplicate, AI draft_approved) via POST /api/autonomous-progression-trigger?action=plan-activation-sync.
@@ -1287,6 +1287,8 @@ function makeHandler(deps) {
       } catch (v2Err) {
         const code = errorCategoryOf(v2Err);
         const domainCode = typeof v2Err?.message === 'string' ? v2Err.message.split(':', 1)[0] : null;
+        // Keep the existing public errorCode while distinguishing these validation failures in evidence.
+        const diagnosticCategory = code === 'PROCESSING' && V2_REQUEST_DIAGNOSTIC_CATEGORIES.has(domainCode) ? domainCode : undefined;
         return send(409, {
           schema: 'vdsen-plan-activation-sync-v1',
           bindingVersion: 2,
@@ -1304,7 +1306,7 @@ function makeHandler(deps) {
           pidsHash: planCheck.pidsHash,
           pidCount: planCheck.pidCount,
           errorCode: code !== 'PROCESSING' ? code : (ERROR_CATEGORIES.has(domainCode) ? domainCode : 'V2_REQUEST_FAILED'),
-        });
+        }, diagnosticCategory);
       }
     }
 

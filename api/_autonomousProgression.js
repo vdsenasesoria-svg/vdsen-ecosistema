@@ -14,6 +14,7 @@ var visualCatalog = require('../assets/exercise-visual-catalog.js');
 var effective = require('../assets/progression-effective-prescription.js');
 var eligibility = require('./_clientEligibility.js');
 var numericPilot = require('./_numericPilotContract.js');
+var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
 require('../assets/progression-structural-policy.js');
 
@@ -557,19 +558,29 @@ async function consumePending(db, clientId, planId, clock) {
 async function processProgression(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', writes: 0 };
-  var m = await materialize(input.db, input.clientId, input.planId, input.clock, input);
-  var terminalStatuses = [
-    'PLAN_MISMATCH', 'SOURCE_INVALID', 'OUT_OF_CANARY', 'OUT_OF_ALLOWLIST',
-    'INACTIVE_CLIENT', 'NO_VERIFIABLE_APP_USAGE', 'AWAITING_FIRST_ACTIVITY',
-    'NEW_CLIENT_AWAITING_FIRST_ACTIVITY', 'NEEDS_VERIFIED_ACTIVITY',
-    'NO_TEMPORAL_EVIDENCE', 'SAFETY_HOLD', 'NOT_ELIGIBLE',
-    'READ_FAILED', 'STARTS_READ_FAILED', 'OUT_OF_NUMERIC_PILOT'
-  ];
-  if (terminalStatuses.indexOf(m.status) >= 0 || !input.numericApplyEnabled) return Object.assign({}, m, { applied: [], consumed: [] });
-  var hasPending = !(m.summary && m.summary.counts && m.summary.counts.PENDING === 0);
-  var applied = hasPending ? await applyPending(input.db, input.clientId, input.planId, input.clock) : [];
-  var hasApplied = !(m.summary && m.summary.counts && m.summary.counts.APPLIED === 0) || applied.some(function(a) { return a && a.written; });
-  return Object.assign({}, m, { applied: applied, consumed: hasApplied ? await consumePending(input.db, input.clientId, input.planId, input.clock) : [] });
+  var stage = PROGRESSION_STAGES.MATERIALIZATION;
+  try {
+    var m = await materialize(input.db, input.clientId, input.planId, input.clock, input);
+    var terminalStatuses = [
+      'PLAN_MISMATCH', 'SOURCE_INVALID', 'OUT_OF_CANARY', 'OUT_OF_ALLOWLIST',
+      'INACTIVE_CLIENT', 'NO_VERIFIABLE_APP_USAGE', 'AWAITING_FIRST_ACTIVITY',
+      'NEW_CLIENT_AWAITING_FIRST_ACTIVITY', 'NEEDS_VERIFIED_ACTIVITY',
+      'NO_TEMPORAL_EVIDENCE', 'SAFETY_HOLD', 'NOT_ELIGIBLE',
+      'READ_FAILED', 'STARTS_READ_FAILED', 'OUT_OF_NUMERIC_PILOT'
+    ];
+    if (terminalStatuses.indexOf(m.status) >= 0 || !input.numericApplyEnabled) return Object.assign({}, m, { applied: [], consumed: [] });
+    var hasPending = !(m.summary && m.summary.counts && m.summary.counts.PENDING === 0);
+    stage = PROGRESSION_STAGES.APPLICATION;
+    var applied = hasPending ? await applyPending(input.db, input.clientId, input.planId, input.clock) : [];
+    var hasApplied = !(m.summary && m.summary.counts && m.summary.counts.APPLIED === 0) || applied.some(function(a) { return a && a.written; });
+    stage = PROGRESSION_STAGES.CONSUMPTION;
+    return Object.assign({}, m, { applied: applied, consumed: hasApplied ? await consumePending(input.db, input.clientId, input.planId, input.clock) : [] });
+  } catch (err) {
+    if (typeof input.onStageFailure === 'function') {
+      try { input.onStageFailure(stage); } catch (_) { /* Diagnostics must preserve the original failure. */ }
+    }
+    throw err;
+  }
 }
 
 module.exports = { materialize: materialize, applyPending: applyPending, consumePending: consumePending, releaseGate: _releaseGate, releaseUnexpired: _releaseUnexpired, processProgression: processProgression, eligibility: eligibility };
