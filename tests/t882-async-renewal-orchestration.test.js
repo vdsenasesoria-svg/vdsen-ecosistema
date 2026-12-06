@@ -210,7 +210,11 @@ test('T882.3: Global concurrency serializes simultaneous requests across differe
     autoRenewalMode: 'general',
     runtimeSha: SHA,
     clock: () => NOW_ISO,
-    dispatchRenewalWorkflow: async (p) => { dispatched.push(p); return { ok: true, dispatched: true }; },
+    dispatchRenewalWorkflow: async (p, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      dispatched.push(p);
+      return { ok: true, dispatched: true };
+    },
   });
 
   // Request 1 (cohort-01) acquires global lock and dispatches
@@ -244,7 +248,12 @@ test('T882.3: Global concurrency serializes simultaneous requests across differe
   assert.equal(resInact.statusCode, 200);
   assert.equal(resInact.body.status, 'NOT_COMMERCIALLY_AUTHORIZED');
 
-  // Expired/abandoned lock recovery: expire lock lease and re-invoke cohort-02 -> recovers lock & dispatches!
+  // Once the first worker has claimed its dispatch, the usual expired worker lease recovery still applies.
+  const { transitionRenewalDispatch } = require('../scripts/pilot/renewal-dispatch.cjs');
+  const first = dispatched[0];
+  const claim = await transitionRenewalDispatch(db, { ...first, attemptId: first.dispatchAttemptId },
+    { type: 'CLAIM', actor: 'test-renewal[bot]', runId: '91' }, () => Date.parse(NOW_ISO));
+  assert.equal(claim.state, 'CLAIMED');
   const lock = db.store.get('releaseControl/numericPilotGlobalLock');
   lock.leaseExpiresAt = '2026-11-26T11:00:00Z';
   const op2 = db.store.get('releaseControl/numericPilot/operations/' + res2.body.operationId);
@@ -279,7 +288,11 @@ test('T882.4: Effective STOP fence in Firestore blocks renewals immediately with
     }),
     runtimeSha: SHA,
     clock: () => NOW_ISO,
-    dispatchRenewalWorkflow: async () => { dispatches++; return { ok: true }; },
+    dispatchRenewalWorkflow: async (_, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      dispatches++;
+      return { ok: true };
+    },
   });
 
   // 1. STOP active -> blocked immediately without touching anything
@@ -719,7 +732,7 @@ test('T883-B.4 & B.5 & B.6: Authenticated status polling endpoint enforces Coach
   assert.ok(coachHtml.includes('function _vdsenCheckCohortShards('), 'B6 built-in cohort-shard diagnostic must exist');
 });
 
-test('T883-RO.1 Read-only Vercel Firestore IAM (7 PERMISSION_DENIED) dispatches renew-cohort cleanly without writing', async () => {
+test('T883-RO.1 Read-only Vercel Firestore IAM (7 PERMISSION_DENIED) blocks dispatch without a durable reservation', async () => {
   const db = makeFakeDb(makeMultiCohortDocs());
   db.runTransaction = async () => {
     const err = new Error('7 PERMISSION_DENIED: Missing or insufficient permissions.');
@@ -747,13 +760,12 @@ test('T883-RO.1 Read-only Vercel Firestore IAM (7 PERMISSION_DENIED) dispatches 
   });
   const res = makeRes();
   await handler({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { action: 'plan-activation-sync', clientId: 'client-c1', planId: 'plan-c1-new' } }, res);
-  assert.equal(res.statusCode, 202);
-  assert.equal(res.body.status, 'QUEUED');
-  assert.equal(res.body.workflowDispatched, true);
-  assert.equal(res.body.readOnlyFirestoreMode, true);
-  assert.equal(dispatched.length, 1);
-  assert.equal(dispatched[0].operationId, 'T883-RO-PILOT-20261126');
-  assert.equal(dispatched[0].renewalMode, 'PILOT_RESTRICTED');
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.status, 'AUTHORIZATION_PENDING');
+  assert.equal(res.body.errorCode, 'DISPATCH_RESERVATION_UNAVAILABLE');
+  assert.equal(res.body.numericApplyAuthorized, false);
+  assert.equal(dispatched.length, 0);
+  assert.equal(db.store.has('releaseControl/numericPilot/operations/T883-RO-PILOT-20261126'), false);
 });
 
 test('T883-RO.2 executeRenewCohortOperation bootstraps ledger, lock, and single-use pilotAuth under WIF when Vercel was read-only', async () => {

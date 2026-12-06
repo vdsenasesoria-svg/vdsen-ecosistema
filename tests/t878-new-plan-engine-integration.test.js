@@ -728,6 +728,7 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     let dispatchCount = 0;
     globalThis.fetch = async (url) => {
       const u = String(url);
+      if (u.endsWith('/app')) return { ok: true, json: async () => ({ id: 123456, slug: 'test-renewal' }) };
       if (u.includes('/app/installations/987654/access_tokens')) {
         return { ok: true, status: 201, json: async () => ({ token: 'ghs_short_lived_test' }) };
       }
@@ -754,6 +755,14 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     assert.equal(dispatchCount, 1);
     assert.deepEqual(store.get(lockPath), reservedLock);
     assert.deepEqual(store.get(unknownPath), reservedOp);
+    const expired = new Date(Date.now() - 1000).toISOString();
+    store.set(lockPath, { ...reservedLock, leaseExpiresAt: expired });
+    store.set(unknownPath, { ...reservedOp, leaseExpiresAt: expired });
+    const rExpired = await invokeDefault(activation);
+    assert.equal(rExpired.statusCode, 202);
+    assert.equal(rExpired.payload.alreadyInProgress, true);
+    assert.equal(rExpired.payload.operationId, rUnknown.payload.operationId);
+    assert.equal(dispatchCount, 1);
 
     // Independent fixture for an explicit GitHub rejection.
     store.clear();
@@ -771,13 +780,14 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     let dispatchedBody = null;
     globalThis.fetch = async (url, init = {}) => {
       const u = String(url);
+      if (u.endsWith('/app')) return { ok: true, json: async () => ({ id: 123456, slug: 'test-renewal' }) };
       if (u.includes('/app/installations/987654/access_tokens')) {
         return { ok: true, status: 201, json: async () => ({ token: 'ghs_short_lived_test_2' }) };
       }
       if (u.includes('/actions/workflows/vdsen-numeric-pilot.yml/dispatches')) {
         dispatchCount++;
         dispatchedBody = JSON.parse(init.body);
-        return { ok: true, status: 204, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ workflow_run_id: 4242 }) };
       }
       return { ok: false, status: 404, json: async () => ({}) };
     };
@@ -790,6 +800,9 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     assert.equal(dispatchedBody.ref, 'codex/client-app-next');
     assert.equal(dispatchedBody.inputs.action, 'renew-cohort');
     assert.equal(dispatchedBody.inputs.pilot_uid, 'COHORT:cohort-01');
+    assert.equal(dispatchedBody.inputs.renewal_dispatch_id, store.get(lockPath).dispatchAttemptId);
+    assert.equal(dispatchedBody.return_run_details, true);
+    assert.equal(store.get('releaseControl/numericPilot/operations/' + rQueued.payload.operationId).workflowRunId, '4242');
     assert.equal(store.get('releaseControl/numericPilot_cohort_cohort-02').operationId, 'op-c2-keep', 'Unaffected cohort-02 untouched');
 
     // 6. Repetición mientras está en curso devuelve 202 alreadyInProgress sin despachar duplicado

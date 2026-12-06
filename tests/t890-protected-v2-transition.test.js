@@ -1237,7 +1237,11 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
     runtimeSha: v2Sha,
     clock: () => '2026-12-05T02:00:00Z',
     createV2Request,
-    dispatchRenewalWorkflow: async (args) => { dispatchArgs = args; return { ok: true }; },
+    dispatchRenewalWorkflow: async (args, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      dispatchArgs = args;
+      return { ok: true };
+    },
   });
   let status1 = 0, body1 = null;
   await h1(
@@ -1268,7 +1272,10 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
     runtimeSha: v2Sha,
     clock: () => '2026-12-05T02:00:00Z',
     createV2Request,
-    dispatchRenewalWorkflow: async () => ({ ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' }),
+    dispatchRenewalWorkflow: async (_, guard) => {
+      assert.equal(await guard({ actor: 'test-renewal[bot]' }), null);
+      return { ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' };
+    },
   });
   let status2 = 0, body2 = null;
   await h2(

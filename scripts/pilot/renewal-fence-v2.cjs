@@ -216,7 +216,7 @@ async function failV2ActivationDispatch(db, receipt, errorCode, failedAt) {
   const lockRef = db.doc('releaseControl/numericPilotGlobalLock');
   return db.runTransaction(async tx => {
     const [op, lock] = (await Promise.all([tx.get(opRef), tx.get(lockRef)])).map(data);
-    if (!['REQUESTED', 'VALIDATING'].includes(op?.status) || !isDeepStrictEqual(v2ActivationDispatch(op), receipt) ||
+    if (!['REQUESTED', 'VALIDATING'].includes(op?.status) || op.dispatchPending || !isDeepStrictEqual(v2ActivationDispatch(op), receipt) ||
         lock?.status !== 'REQUESTED' || lock.activeOperationId !== receipt.operationId || lock.version !== receipt.fenceGeneration ||
         lock.coachUid !== receipt.coachUid || lock.cohortId !== receipt.cohortId) return false;
     const dispatchRetryable = V2_RETRYABLE_DISPATCH_FAILURES.has(errorCode) &&
@@ -234,7 +234,7 @@ async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId: requestOperationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
-    prunedMissingClientIds = [], expectedActivation = null,
+    prunedMissingClientIds = [], expectedActivation = null, prepareDispatch = false,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(requestOperationId || '') &&
@@ -286,7 +286,15 @@ async function createV2Request(db, input) {
       existing = data(await tx.get(opRef));
     }
 
-    const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
+    if (expectedActivation && existing?.dispatchPending) {
+      const prior = v2ActivationDispatch(existing);
+      assert.ok(prior?.operationId === operationId && prior.coachUid === coachId && prior.cohortId === cohortId &&
+        prior.clientId === expectedActivation.clientId && prior.planId === expectedActivation.planId &&
+        prior.pidsHash === expectedActivation.pidsHash, 'V2_REQUEST_IDENTITY_CONFLICT');
+      return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration,
+        activationDispatch: prior };
+    }
+    const lockActive = Boolean(lock?.activeOperationId && (lock.dispatchPending || Date.parse(lock.leaseExpiresAt) > now));
     const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
       (generation === undefined || lock.version === generation));
     const lockTerminalHold = Boolean(lock && ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status));
@@ -423,9 +431,19 @@ async function createV2Request(db, input) {
         isDeepStrictEqual(existing.activation, op.activation)), 'V2_REQUEST_IDENTITY_CONFLICT');
       return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
     }
+    let dispatchAttemptId;
+    if (prepareDispatch && expectedActivation && mode === 'REQUESTED') {
+      assert.ok(shouldWriteLock && lockUpdate, 'DISPATCH_RESERVATION_UNAVAILABLE');
+      const { writePreparedRenewalDispatch } = require('./renewal-dispatch.cjs');
+      const attempt = writePreparedRenewalDispatch(db, tx, op, lockUpdate, beforeWrite);
+      dispatchAttemptId = attempt.id;
+      Object.assign(op, attempt.fields);
+      Object.assign(lockUpdate, attempt.fields);
+    }
     if (shouldWriteLock && lockUpdate) tx.set(lockRef, lockUpdate);
     tx.create(opRef, op);
     return { status: mode, operationId, fenceGeneration: effectiveGeneration, coverageStatus: 'PARTIAL',
+      ...(dispatchAttemptId ? { dispatchAttemptId } : {}),
       ...(expectedActivation ? { activationDispatch: v2ActivationDispatch(op) } : {}) };
   });
 }
@@ -447,7 +465,7 @@ async function promoteQueuedV2Request(db, input) {
     assert.ok(op && op.bindingVersion === 2 && op.status === 'QUEUED' && op.coachUid === coachId &&
       op.scope && Array.isArray(op.scope.clientIds) && op.scope.clientIds.length > 0, 'V2_PROMOTE_OP_INVALID');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
-    const lockBusy = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) ||
+    const lockBusy = Boolean(lock && (lock.dispatchPending || ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) ||
       (lock.activeOperationId && lock.activeOperationId !== operationId && Date.parse(lock.leaseExpiresAt) > now)));
     assert.ok(!lockBusy, 'V2_PROMOTE_LOCK_BUSY');
 
@@ -600,7 +618,7 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
     }
 
     if (op.activation || activation) {
-      assert.ok(activation && isDeepStrictEqual(v2ActivationDispatch(op), activation) && lock.status === 'REQUESTED' &&
+      assert.ok(activation && isDeepStrictEqual(v2ActivationDispatch(op), activation) && !op.dispatchPending && lock.status === 'REQUESTED' &&
         lock.coachUid === coachId && lock.cohortId === cohortId, 'V2_REQUEST_IDENTITY_CONFLICT');
       assert.ok(relDoc.enabled === false && numDoc.enabled === false && coachCohort?.enabled === false &&
         relDoc.cohortId === cohortId && numDoc.cohortId === cohortId && observedWindowIds.length > 0, 'V2_FENCES_NOT_CLOSED');

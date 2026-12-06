@@ -7,6 +7,7 @@ const { computeServedCohortDigestV2, makeStatusHandler } = require('../api/_plan
 const { createV2Request, verifyV2ActivationDispatch, runProtectedV2RenewWorkflow,
   computeWindowInventoryDigest, v2ActivationRetryId } = require('../scripts/pilot/renewal-fence-v2.cjs');
 const { certifyProtectedV2RenewalCoverage } = require('../scripts/pilot/v2-transition-runner.cjs');
+const { transitionRenewalDispatch } = require('../scripts/pilot/renewal-dispatch.cjs');
 
 const uid = 'synthetic-athlete', planA = 'plan', planB = 'plan-next';
 const coach = 'synthetic-coach';
@@ -21,7 +22,7 @@ function activateB(docs) {
   docs['logs/' + uid] = { ...docs['logs/' + uid], planId: planB };
 }
 
-function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, configure, dispatchError, servedRuntimeSha,
+function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, afterSend, configure, dispatchError, servedRuntimeSha,
   discoverNewClient = false, pilot = false } = {}) {
   const { docs, input } = fixture();
   docs['clients/' + uid] = docs['clients/client'];
@@ -75,13 +76,14 @@ function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, configure
       if (afterCommit && result.status === 'REQUESTED') afterCommit(db.docs);
       return result;
     },
-    dispatchRenewalWorkflow: async (receipt, guard) => {
+    dispatchRenewalWorkflow: async ({ dispatchAttemptId, ...receipt }, guard) => {
       if (beforeSend) beforeSend(db.docs);
-      const reason = await guard();
+      const reason = await guard({ actor: 'synthetic-renewal[bot]' });
       if (reason) return { ok: false, errorCode: reason };
       sendAttempts++;
       if (dispatchError) return { ok: false, errorCode: dispatchError };
       dispatched.push(receipt);
+      if (afterSend) afterSend();
       return { ok: true };
     },
   });
@@ -106,7 +108,13 @@ function assertCommitted(s, response) {
     op.coachUid, op.cohortId, op.runtimeSha, op.fenceGeneration]);
   assert.equal(response.body.planId, window.planId);
   assert.equal(s.db.docs[lockPath].activeOperationId, sent.operationId);
-  assert.deepEqual(s.db.docs, { ...s.initial, [ledgerPrefix + sent.operationId]: op, [lockPath]: s.db.docs[lockPath] });
+  const attemptPath = ledgerPrefix + sent.operationId + '/dispatchAttempts/' + op.dispatchAttemptId;
+  const attempt = s.db.docs[attemptPath];
+  assert.equal(attempt.state, 'ACCEPTED');
+  assert.equal(attempt.generation, sent.fenceGeneration);
+  assert.equal(s.db.docs[lockPath].dispatchAttemptId, attempt.id);
+  assert.deepEqual(s.db.docs, { ...s.initial, [ledgerPrefix + sent.operationId]: op, [lockPath]: s.db.docs[lockPath],
+    [attemptPath]: attempt });
 }
 
 test('V2 activation and new-client onboarding dispatch only the transaction receipt', async () => {
@@ -212,6 +220,9 @@ for (const hook of ['afterCommit', 'beforeSend']) {
     assert.equal(s.db.docs[lockPath].activeOperationId, null);
     const expected = structuredClone(s.initial);
     activateB(expected);
+    const path = ledgerPrefix + reply.body.operationId + '/dispatchAttempts/' + op.dispatchAttemptId;
+    assert.equal(s.db.docs[path].state, 'REJECTED');
+    expected[path] = s.db.docs[path];
     assert.deepEqual(s.db.docs, { ...expected, [ledgerPrefix + reply.body.operationId]: op, [lockPath]: s.db.docs[lockPath] });
   });
 }
@@ -322,8 +333,35 @@ test('V2 does not offer retry after an ambiguous dispatch exception', async () =
   assert.equal(second.code, 202);
   assert.equal(second.body.alreadyInProgress, true);
   assert.equal(second.body.operationId, first.body.operationId);
+  s.advance(15 * 60000 + 1000);
+  const afterExpiry = await s.request();
+  assert.equal(afterExpiry.code, 202);
+  assert.equal(afterExpiry.body.alreadyInProgress, true);
+  assert.equal(afterExpiry.body.operationId, first.body.operationId);
   assert.deepEqual(s.db.docs, pending);
   assert.equal(s.sendAttempts(), 1);
+});
+
+test('V2 keeps the sending attempt when the POST was accepted but ack persistence fails', async () => {
+  let failAck = false;
+  const s = setup({ afterSend() { failAck = true; }, beforeCommit() {
+    if (!failAck) return;
+    failAck = false;
+    throw new Error('ACK_COMMIT_UNAVAILABLE');
+  } });
+  const first = await s.request();
+  assert.equal(first.code, 502);
+  assert.equal(first.body.retryable, false);
+  const opPath = ledgerPrefix + first.body.operationId;
+  const attemptPath = opPath + '/dispatchAttempts/' + s.db.docs[opPath].dispatchAttemptId;
+  assert.equal(s.db.docs[attemptPath].state, 'SENDING');
+  s.advance(16 * 60000);
+  const pending = structuredClone(s.db.docs);
+  const replay = await s.request();
+  assert.equal(replay.code, 202);
+  assert.equal(replay.body.alreadyInProgress, true);
+  assert.equal(s.sendAttempts(), 1);
+  assert.deepEqual(s.db.docs, pending);
 });
 
 const cohortId = 'cohort-01';
@@ -368,7 +406,16 @@ async function renewalFixture(onboard = false) {
   const input = { activation, coachId: coach, cohortId, operationId: activation.operationId,
     generation: activation.fenceGeneration, clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
     encryptFn: () => ({ ciphertextSha256: 'c'.repeat(64) }) };
+  await claim(s, activation);
   return { ...s, input, opPath };
+}
+
+async function claim(s, activation) {
+  const attemptId = s.db.docs[ledgerPrefix + activation.operationId].dispatchAttemptId;
+  const result = await transitionRenewalDispatch(s.db, { ...activation, attemptId },
+    { type: 'CLAIM', actor: 'synthetic-renewal[bot]', runId: '42' }, s.now);
+  assert.equal(result.state, 'CLAIMED');
+  assert.equal(result.changed, true);
 }
 
 for (const onboard of [false, true]) {
@@ -429,7 +476,9 @@ test('protected V2 rejects inventory version drift between custody and certifica
     if (armed && !conflicted) { conflicted = true; versions[numericPath]++; }
   } });
   assert.equal((await s.request()).code, 202);
-  const [activation] = s.dispatched, before = structuredClone(s.db.docs);
+  const [activation] = s.dispatched;
+  await claim(s, activation);
+  const before = structuredClone(s.db.docs);
   await assert.rejects(certifyProtectedV2RenewalCoverage(s.db, {
     activation, coachId: coach, cohortId, operationId: activation.operationId, generation: activation.fenceGeneration,
     clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
