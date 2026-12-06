@@ -14,8 +14,10 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
   const host = process.env.FIRESTORE_EMULATOR_HOST;
   assert.match(projectId || '', /^demo-/);
   assert.match(host || '', /^127\.0\.0\.1:\d+$/);
-  const firestoreApp = initializeApp({ projectId }, 'closed-v2-runtime-fixture');
-  const db = getFirestore(firestoreApp);
+  // Recovery scans the full fleet. Legacy suites share the emulator's default database.
+  const databaseId = 'closed-v2-runtime-fixture';
+  const firestoreApp = initializeApp({ projectId }, databaseId);
+  const db = getFirestore(firestoreApp, databaseId);
   const state = { production_deployment: 'dpl_baseline', runtime_sha: 'a'.repeat(40) };
   const runtimeSha = 'b'.repeat(40);
   const operationId = 'package-run-01';
@@ -95,7 +97,10 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     const u = new URL(url);
     if (u.hostname === 'firestore.googleapis.com') {
       assert.ok(!options.method || options.method === 'GET', 'recovery must not write Firestore');
-      return fetch('http://' + host + u.pathname + u.search, { headers: { authorization: 'Bearer owner' } });
+      const defaultPath = '/v1/projects/' + projectId + '/databases/(default)/';
+      assert.ok(u.pathname.startsWith(defaultPath), 'unexpected Firestore project or database');
+      const fixturePath = u.pathname.replace('/databases/(default)/', '/databases/' + databaseId + '/');
+      return fetch('http://' + host + fixturePath + u.search, { headers: { authorization: 'Bearer owner' } });
     }
     if (u.pathname.endsWith('/env')) return Response.json({ envs: guardOn ?
       [{ key: 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED', value: 'true', type: 'plain', target: ['production'] }] : [] });

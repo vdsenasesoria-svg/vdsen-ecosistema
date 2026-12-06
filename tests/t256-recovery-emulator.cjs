@@ -162,15 +162,25 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
         if (previousSha === undefined) delete process.env.APP_RUNTIME_SHA;
         else process.env.APP_RUNTIME_SHA = previousSha;
       }
+      let deployAttempts = 0;
       const appAdapter = {
         currentApp, promote:async (_,id)=>moveAlias(id), revertApp:async (_,id)=>moveAlias(id),
         deployment:async()=>providerDeployment, servedSurface:()=>['vdsen-cliente.html'],
         verifyPublicBytes:async()=>['vdsen-cliente.html'], exportCandidateTree:()=>{}, verifyExportedTree:()=>{},
-        runVercelCli:async()=>({code:1,err:'FIXTURE_NUMERIC_PREPARE_FAILURE'}),
+        runVercelCli:async()=>{
+          deployAttempts++;
+          return {code:1,err:'FIXTURE_NUMERIC_PREPARE_FAILURE'};
+        },
       };
       const outFile = path.join(scratch,'numeric-result.json');
       if (mode === 'provenance-fail') {
-        await assert.rejects(ops.prepareFleetRuntime({...opts,outFile,app:appAdapter,runtimeSha:nextSha}), /FIXTURE_NUMERIC_PREPARE_FAILURE/);
+        await assert.rejects(ops.prepareFleetRuntime({...opts,outFile,app:appAdapter,runtimeSha:nextSha}), error => {
+          assert.match(error.message, /^FLEET_DEPLOY_FAILED\b/);
+          assert.doesNotMatch(error.message, /FIXTURE_NUMERIC_PREPARE_FAILURE/);
+          return true;
+        });
+        assert.equal(deployAttempts,1);
+        assert.equal(fs.existsSync(outFile),false);
         assert.equal(liveAlias,target);
       }
       const recovered = await ops.prepareFleetRuntime({...opts,outFile,app:appAdapter,stagedRecoveryId:deploymentId});
