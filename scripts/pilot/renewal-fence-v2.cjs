@@ -25,6 +25,14 @@ function computeWindowInventoryDigest(scope, windowIds) {
   }, Array.isArray(windowIds) ? windowIds : []).digest;
 }
 
+function retainedV2CoverageMembers(op, numDoc, observedIds) {
+  const ids = Array.isArray(op.scope?.clientIds) ? op.scope.clientIds : [];
+  // An activation may add its own client to the already authorized inventory.
+  const retained = op.activation && numDoc?.bindingVersion === 2
+    ? ids.filter(uid => uid !== op.activation.clientId || observedIds.includes(uid)) : ids;
+  return [...retained, ...(Array.isArray(op.prunedMissingClientIds) ? op.prunedMissingClientIds : [])];
+}
+
 function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, opts = {}) {
   const isProdContext = process.env.GCP_PROJECT_ID === 'vdsen-ecosistema' || Boolean(process.env.GOOGLE_ACCESS_TOKEN);
   const allowSimulated = Boolean(opts && opts.allowSimulated === true && !isProdContext);
@@ -82,8 +90,9 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
 
   const invIds = numDoc.windowInventory.windowIds.slice().sort();
 
+  const retainedIds = retainedV2CoverageMembers(op, numDoc, mapIds).sort();
   assert.ok(isDeepStrictEqual(invIds, mapIds) && isDeepStrictEqual(invIds, relIds) &&
-    isDeepStrictEqual(invIds, coachIds) && isDeepStrictEqual(invIds, opIds),
+    isDeepStrictEqual(invIds, coachIds) && isDeepStrictEqual(invIds, retainedIds),
   'V2_COVERAGE_MEMBERSHIP_MISMATCH');
   const expectedDigest = computeWindowInventoryDigest({
     coachId: numDoc.windowInventory.coachId,
@@ -98,6 +107,11 @@ function validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, rel
     operationId: op.operationId,
     fenceGeneration: Number.isSafeInteger(op.fenceGeneration) ? op.fenceGeneration : numDoc.windowInventory.fenceGeneration,
   }, invIds);
+  if (op.activation) {
+    assert.equal(op.coverageWindowsDigest, opDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+    assert.equal(op.coverageVerifiedFromVersion, src.snapshotVersion, 'V2_COVERAGE_VERSION_MISMATCH');
+    assert.equal(op.coverageCustodyDigest, coverageEvidence.custodyReceipt?.ciphertextSha256, 'V2_COVERAGE_CUSTODY_MISMATCH');
+  }
   validateCustodyReceipt(coverageEvidence.custodyReceipt, {
     coachId: op.coachUid,
     cohortId: op.cohortId,
@@ -127,26 +141,44 @@ async function assertV2PilotAuthorization(db, tx, op, now) {
   const activation = op.activation;
   if (activation?.renewalMode !== 'PILOT_RESTRICTED') return;
   const uid = activation.clientId;
-  const consumedAuth = data(await tx.get(db.doc('releaseControl/numericPilot/pilotAuthorizations/' + op.operationId)));
+  const requestId = activation.requestOperationId || op.operationId;
+  const window = op.windows[uid];
+  const consumedAuth = data(await tx.get(db.doc('releaseControl/numericPilot/pilotAuthorizations/' + requestId)));
   const check = parseAndEvaluatePilotScope(activation.pilotScope, { requireScope: true, nowMs: now,
-    clientId: uid, planId: op.windows[uid].planId, cohortId: op.cohortId, requestedOperationId: op.operationId, consumedAuth });
-  assert.ok(check.allowed, 'AUTHORIZATION_BINDING_MISMATCH');
+    clientId: uid, planId: window.planId, cohortId: op.cohortId, requestedOperationId: requestId, consumedAuth });
+  assert.ok(check.allowed && Date.parse(check.scope.startsAt) <= Date.parse(window.startsAt) &&
+    Date.parse(window.expiresAt) <= Date.parse(check.scope.expiresAt), 'AUTHORIZATION_BINDING_MISMATCH');
+}
+
+const V2_RETRYABLE_DISPATCH_FAILURES = new Set([
+  'ACTIVE_PLAN_MISMATCH', 'PLAN_EVIDENCE_MISMATCH',
+  'GITHUB_APP_TOKEN_FAILED', 'GITHUB_APP_TOKEN_MISSING', 'GITHUB_DISPATCH_FAILED',
+]);
+
+function v2ActivationRetryId(previousId) {
+  return 'v2-activation-retry-' + createHash('sha256').update(previousId).digest('hex').slice(0, 40);
+}
+
+function canRetryV2Activation(op) {
+  return op?.bindingVersion === 2 && op.status === 'FAILED' && Boolean(op.activation) &&
+    op.dispatchRetryable === true && V2_RETRYABLE_DISPATCH_FAILURES.has(op.errorCode);
 }
 
 function v2ActivationDispatch(op) {
   if (!op?.activation) return null;
-  const { clientId, planRevision, renewalMode } = op.activation;
+  const { clientId, planRevision, renewalMode, pilotScope } = op.activation;
   const w = op.windows?.[clientId];
   assert.ok(op.bindingVersion === 2 && op.scope?.clientIds?.includes(clientId) && w?.uid === clientId &&
     w.coachId === op.coachUid && w.cohortId === op.cohortId && w.operationId === op.operationId &&
     w.runtimeSha === op.runtimeSha && w.fenceGeneration === op.fenceGeneration, 'V2_REQUEST_IDENTITY_CONFLICT');
   return { operationId: op.operationId, cohortId: op.cohortId, coachUid: op.coachUid, clientId, planId: w.planId,
     planRevision, planContentHash: w.planContentHash, pidsHash: w.pidsHash, pidCount: w.pidCount,
-    runtimeSha: op.runtimeSha, startsAt: w.startsAt, expiresAt: w.expiresAt, renewalMode, fenceGeneration: op.fenceGeneration };
+    runtimeSha: op.runtimeSha, startsAt: w.startsAt, expiresAt: w.expiresAt, renewalMode, pilotScope,
+    fenceGeneration: op.fenceGeneration };
 }
 
 // GitHub dispatch is external to Firestore. Recheck the committed identity at the sender and the protected consumer.
-async function verifyV2ActivationDispatch(db, receipt, clock = Date.now) {
+async function verifyV2ActivationDispatch(db, receipt, clock = Date.now, expectedCoverageVersion) {
   return db.runTransaction(async tx => {
     const now = clock();
     const [op, lock, stop, clientSnap, planSnap] = await Promise.all([
@@ -169,34 +201,43 @@ async function verifyV2ActivationDispatch(db, receipt, clock = Date.now) {
       'PLAN_EVIDENCE_MISMATCH');
     assert.ok(Object.values(op.windows).every(w => C.windowValid(w, now)), 'V2_TIME_EXPIRED');
     await assertV2PilotAuthorization(db, tx, op, now);
+    if (expectedCoverageVersion) {
+      const numSnap = await tx.get(db.doc('releaseControl/numericPilot_cohort_' + receipt.cohortId));
+      assert.ok(op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true &&
+        op.coverageVerifiedFromVersion === expectedCoverageVersion && versionOf(numSnap) === expectedCoverageVersion,
+      'V2_COVERAGE_VERSION_MISMATCH');
+    }
   });
 }
 
 async function failV2ActivationDispatch(db, receipt, errorCode, failedAt) {
-  if (!receipt) return;
+  if (!receipt) return false;
   const opRef = db.doc('releaseControl/numericPilot/operations/' + receipt.operationId);
   const lockRef = db.doc('releaseControl/numericPilotGlobalLock');
   return db.runTransaction(async tx => {
     const [op, lock] = (await Promise.all([tx.get(opRef), tx.get(lockRef)])).map(data);
     if (!['REQUESTED', 'VALIDATING'].includes(op?.status) || !isDeepStrictEqual(v2ActivationDispatch(op), receipt) ||
         lock?.status !== 'REQUESTED' || lock.activeOperationId !== receipt.operationId || lock.version !== receipt.fenceGeneration ||
-        lock.coachUid !== receipt.coachUid || lock.cohortId !== receipt.cohortId) return;
+        lock.coachUid !== receipt.coachUid || lock.cohortId !== receipt.cohortId) return false;
+    const dispatchRetryable = V2_RETRYABLE_DISPATCH_FAILURES.has(errorCode) &&
+      Object.values(op.windows).every(w => C.windowValid(w, Date.parse(failedAt)));
     const history = Array.isArray(op.history) ? op.history.slice(-20) : [];
-    tx.set(opRef, { ...op, status: 'FAILED', errorCode, failedAt, updatedAt: failedAt,
+    tx.set(opRef, { ...op, status: 'FAILED', errorCode, dispatchRetryable, failedAt, updatedAt: failedAt,
       history: history.concat([{ state: 'FAILED', at: failedAt, errorCode }]) });
     tx.set(lockRef, { ...lock, activeOperationId: null, status: 'IDLE', updatedAt: failedAt, leaseExpiresAt: null,
       version: lock.version + 1 });
+    return dispatchRetryable;
   });
 }
 
 async function createV2Request(db, input) {
   const {
-    coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
+    coachId, cohortId, operationId: requestOperationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
     prunedMissingClientIds = [], expectedActivation = null,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
-  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
+  assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(requestOperationId || '') &&
     /^[a-f0-9]{40}$/.test(runtimeSha || ''), 'V2_REQUEST_SCOPE_INVALID');
   if (!acquireLock && !allowQueue) {
     assert.ok(Number.isSafeInteger(generation) && generation > 0, 'V2_REQUEST_SCOPE_INVALID');
@@ -218,20 +259,42 @@ async function createV2Request(db, input) {
   const sortedPrunedIds = prunedMissingClientIds.slice().sort();
   const ref = path => db.doc(path);
   return db.runTransaction(async tx => {
-    const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const now = clock();
+    let operationId = requestOperationId, opRef = ref('releaseControl/numericPilot/operations/' + operationId);
     const lockRef = ref('releaseControl/numericPilotGlobalLock');
     const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
     assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
     const [lockSnap, stopSnap, existingSnap, numSnap] = await Promise.all([
       tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef), tx.get(numRef),
     ]);
-    const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap), curNum = data(numSnap);
+    const lock = data(lockSnap), stop = data(stopSnap), curNum = data(numSnap);
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+
+    let existing = data(existingSnap), previousAttemptId = null;
+    // Each failed record is immutable. A deterministic successor lets concurrent retries converge.
+    while (expectedActivation && canRetryV2Activation(existing)) {
+      const prior = v2ActivationDispatch(existing);
+      assert.ok(prior.operationId === operationId && prior.coachUid === coachId && prior.cohortId === cohortId &&
+        prior.runtimeSha === runtimeSha && prior.clientId === expectedActivation.clientId &&
+        prior.planId === expectedActivation.planId && prior.pidsHash === expectedActivation.pidsHash &&
+        prior.renewalMode === expectedActivation.renewalMode &&
+        (existing.activation.requestOperationId || existing.operationId) === requestOperationId &&
+        existing.activation.previousAttemptId === (previousAttemptId || undefined), 'V2_REQUEST_IDENTITY_CONFLICT');
+      previousAttemptId = operationId;
+      operationId = v2ActivationRetryId(operationId);
+      opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+      existing = data(await tx.get(opRef));
+    }
 
     const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
     const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
       (generation === undefined || lock.version === generation));
     const lockTerminalHold = Boolean(lock && ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status));
+    if (previousAttemptId && !existing) {
+      // Do not strand the retry in the queue or change the successor's lock.
+      assert.ok(!lock?.pendingQueue?.length, 'V2_REQUEST_LOCK_NOT_OWNED');
+      assert.ok(!lockActive && !lockTerminalHold, 'CONCURRENT_RENEWAL_IN_PROGRESS');
+    }
 
     let mode = 'REQUESTED';
     let effectiveGeneration = generation;
@@ -335,6 +398,7 @@ async function createV2Request(db, input) {
     if (expectedActivation) {
       const { clientId, renewalMode, pilotScope } = expectedActivation;
       op.activation = { clientId, planRevision: windows[clientId].planVersion, renewalMode, pilotScope };
+      if (previousAttemptId) Object.assign(op.activation, { requestOperationId, previousAttemptId });
       await assertV2PilotAuthorization(db, tx, op, now);
     }
     const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };
@@ -355,7 +419,8 @@ async function createV2Request(db, input) {
         existing.scope && isDeepStrictEqual(existing.scope.clientIds, ids) &&
         isDeepStrictEqual((existing.prunedMissingClientIds || []).slice().sort(), sortedPrunedIds) &&
         isDeepStrictEqual(existing.windows, compactWindows);
-      assert.ok(same && (!expectedActivation || !existing.activation || isDeepStrictEqual(existing.activation, op.activation)), 'V2_REQUEST_IDENTITY_CONFLICT');
+      assert.ok(same && (!expectedActivation || (!existing.activation && !previousAttemptId) ||
+        isDeepStrictEqual(existing.activation, op.activation)), 'V2_REQUEST_IDENTITY_CONFLICT');
       return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
     }
     if (shouldWriteLock && lockUpdate) tx.set(lockRef, lockUpdate);
@@ -457,7 +522,8 @@ async function promoteQueuedV2Request(db, input) {
 }
 
 async function verifyAndUpgradeV2CoverageTransaction(db, input) {
-  const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, clock = Date.now, allowSimulated = false } = input || {};
+  const { coachId, cohortId, operationId, expectedDocVersion, custodyReceipt, activation, generation,
+    clock = Date.now, allowSimulated = false } = input || {};
   const isProdContext = process.env.GCP_PROJECT_ID === 'vdsen-ecosistema' || Boolean(process.env.GOOGLE_ACCESS_TOKEN);
   const allowSim = Boolean(allowSimulated === true && !isProdContext);
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_COVERAGE_SCOPE_INVALID');
@@ -477,7 +543,9 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
       tx.get(opRef), tx.get(numRef), tx.get(relRef), tx.get(coachRef), tx.get(lockRef), tx.get(stopRef),
     ]);
     const op = data(opSnap), numDoc = data(numSnap), relDoc = data(relSnap), coachDoc = data(coachSnap), lock = data(lockSnap), stop = data(stopSnap);
-    assert.ok(op && op.bindingVersion === 2 && op.status === 'REQUESTED' && op.coachUid === coachId && op.cohortId === cohortId, 'V2_COVERAGE_OP_INVALID');
+    assert.ok(op && op.bindingVersion === 2 && op.status === 'REQUESTED' && op.operationId === operationId &&
+      op.coachUid === coachId && op.cohortId === cohortId && (generation === undefined || op.fenceGeneration === generation),
+    'V2_COVERAGE_OP_INVALID');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === op.fenceGeneration && Date.parse(lock.leaseExpiresAt) > now, 'V2_COVERAGE_LOCK_INVALID');
     assert.ok(numDoc && relDoc && coachDoc, 'INVENTORY_CONTROL_DOCS_MISSING');
@@ -506,7 +574,7 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
       observedWindowIds,
       releaseMembers,
       coachMembers,
-      v2ScopeMembers: [...v2ScopeMembers, ...prunedIds],
+      v2ScopeMembers: retainedV2CoverageMembers(op, numDoc, observedWindowIds),
     });
     assert.equal(evaluation.status, 'EXACT_MATCH_UNATTESTED', 'V2_COVERAGE_MEMBERSHIP_MISMATCH');
 
@@ -529,6 +597,62 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
         fenceGeneration: numDoc.windowInventory.fenceGeneration,
       }, numDoc.windowInventory.windowIds);
       assert.equal(numDoc.windowInventory.digest, existingDigest, 'V2_WINDOW_INVENTORY_DIGEST_INVALID');
+    }
+
+    if (op.activation || activation) {
+      assert.ok(activation && isDeepStrictEqual(v2ActivationDispatch(op), activation) && lock.status === 'REQUESTED' &&
+        lock.coachUid === coachId && lock.cohortId === cohortId, 'V2_REQUEST_IDENTITY_CONFLICT');
+      assert.ok(relDoc.enabled === false && numDoc.enabled === false && coachCohort?.enabled === false &&
+        relDoc.cohortId === cohortId && numDoc.cohortId === cohortId && observedWindowIds.length > 0, 'V2_FENCES_NOT_CLOSED');
+      await assertV2PilotAuthorization(db, tx, op, now);
+      if (!isV1Source) {
+        const inv = numDoc.windowInventory;
+        const previousId = numDoc.operationId;
+        assert.ok(SAFE.test(previousId || '') && previousId !== operationId && inv.coachId === coachId &&
+          inv.bindingVersion === 2 && inv.cohortId === cohortId && inv.operationId === previousId &&
+          inv.fenceGeneration === numDoc.fenceGeneration && op.previousFenceGeneration === numDoc.fenceGeneration &&
+          isDeepStrictEqual(inv.windowIds.slice().sort(), observedWindowIds.slice().sort()) &&
+          [relDoc, coachCohort].every(f => f.bindingVersion === 2 && f.cohortId === cohortId &&
+            f.operationId === previousId && f.fenceGeneration === numDoc.fenceGeneration && f.expiresAt === numDoc.expiresAt),
+        'V2_COVERAGE_RETAINED_IDENTITY_MISMATCH');
+        const previousOp = data(await tx.get(ref('releaseControl/numericPilot/operations/' + previousId)));
+        assert.ok(previousOp?.bindingVersion === 2 && previousOp.operationId === previousId && previousOp.coachUid === coachId &&
+          previousOp.cohortId === cohortId && previousOp.fenceGeneration === numDoc.fenceGeneration &&
+          isDeepStrictEqual(Object.keys(previousOp.windows || {}).sort(), observedWindowIds.slice().sort()) &&
+          observedWindowIds.every(uid => {
+            const retained = numDoc.windows[uid], historical = previousOp.windows[uid];
+            return retained?.uid === uid && retained.coachId === coachId && retained.cohortId === cohortId &&
+              retained.operationId === previousId && retained.fenceGeneration === numDoc.fenceGeneration &&
+              retained.expiresAt === numDoc.expiresAt && C.windowFieldsMatch(retained, historical) &&
+              Array.isArray(retained.pids) && retained.pids.length === retained.pidCount &&
+              C.computePidsHash(retained.pids) === retained.pidsHash;
+          }), 'V2_COVERAGE_RETAINED_IDENTITY_MISMATCH');
+        const pids = [...new Set(observedWindowIds.flatMap(uid => numDoc.windows[uid].pids))].sort();
+        assert.ok(Array.isArray(coachCohort.prescriptionExerciseIds) &&
+          isDeepStrictEqual(coachCohort.prescriptionExerciseIds.slice().sort(), pids), 'V2_COVERAGE_RETAINED_IDENTITY_MISMATCH');
+      }
+      const ids = op.scope.clientIds;
+      assert.ok(isDeepStrictEqual(Object.keys(op.windows).sort(), ids.slice().sort()), 'V2_COVERAGE_MEMBERSHIP_MISMATCH');
+      const release = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: op.fenceGeneration,
+        clientIds: ids, expiresAt: activation.expiresAt };
+      for (const uid of ids) {
+        const window = op.windows[uid];
+        assert.ok(window?.uid === uid && window.runtimeSha === activation.runtimeSha &&
+          window.startsAt === activation.startsAt && window.expiresAt === activation.expiresAt, 'V2_REQUEST_IDENTITY_CONFLICT');
+        const [client, plan, root, meso] = await Promise.all([
+          tx.get(ref('clients/' + uid)), tx.get(ref('plans/' + window.planId)),
+          tx.get(ref('logs/' + uid)), tx.get(ref('logs/' + uid + '/mesos/' + window.planId)),
+        ]);
+        assert.ok(eligibility.isClientStatusValid(data(client)) && eligibility.isPlanStatusValid(data(plan), data(client)) &&
+          (uid !== activation.clientId || versionOf(plan) === activation.planRevision), 'PLAN_EVIDENCE_MISMATCH');
+        const result = C.validateFencedBindingV2({ now, window, fence: { ...window, enabled: true }, release,
+          operation: op, expectedOperationStatus: 'REQUESTED', client: data(client), plan: data(plan),
+          planVersion: versionOf(plan), root: data(root), meso: data(meso) });
+        assert.ok(result.ok, 'V2_REQUEST_BINDING_INVALID:' + (result.reason || 'UNKNOWN'));
+      }
+      const beforeWrite = clock();
+      assert.ok(Date.parse(lock.leaseExpiresAt) > beforeWrite && Object.values(op.windows).every(w => C.windowValid(w, beforeWrite)),
+        'V2_TIME_EXPIRED');
     }
 
     // Never write windowInventory onto a V1 cohort before atomic V2 rearm; doing so would trigger
@@ -594,6 +718,10 @@ async function rearmV2Transaction(db, input) {
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
     await assertV2PilotAuthorization(db, tx, op, now);
+    if (op.activation) {
+      assert.ok(op.exactCoverageVerified === true && op.coverageStatus === 'EXACT' &&
+        versionOf(numSnap) === op.coverageVerifiedFromVersion, 'V2_COVERAGE_VERSION_MISMATCH');
+    }
     let verifiedV2Transition = false;
     let verifiedV1ToV2Transition = false;
     const prunedIds = Array.isArray(op.prunedMissingClientIds) ? op.prunedMissingClientIds.slice().sort() : [];
@@ -886,7 +1014,7 @@ async function executeV2RenewCohortOperation(opts) {
   const activationDispatch = v2ActivationDispatch(op);
 
   try {
-    if (activationDispatch) await verifyV2ActivationDispatch(db, activationDispatch, clock);
+    if (activationDispatch) await verifyV2ActivationDispatch(db, activationDispatch, clock, op.coverageVerifiedFromVersion);
     candidate = await buildCandidate({ operation: op, windows });
     assert.ok(candidate && /^dpl_[A-Za-z0-9]+$/.test(candidate.deploymentId || ''), 'V2_CANDIDATE_INVALID');
     previousDeploymentId = candidate.previousDeploymentId || null;
@@ -896,7 +1024,7 @@ async function executeV2RenewCohortOperation(opts) {
       probe.bindingVersion === 2 && probe.v2ContractConsistent === true && probe.fenceGeneration === generation &&
       probe.v2WindowsDigest === computeServedCohortDigestV2(windows), 'V2_PROBE_ATTESTATION_MISMATCH');
 
-    if (activationDispatch) await verifyV2ActivationDispatch(db, activationDispatch, clock);
+    if (activationDispatch) await verifyV2ActivationDispatch(db, activationDispatch, clock, op.coverageVerifiedFromVersion);
     const promo = await promoteDeployment({ deploymentId: candidate.deploymentId, operationId, cohortId });
     assert.ok(promo && promo.promoted === true && promo.productionAliasDeploymentId === candidate.deploymentId &&
       Number.isInteger(promo.verifiedPublicPaths) && promo.verifiedPublicPaths > 0, 'V2_PROMOTION_UNVERIFIED');
@@ -1001,6 +1129,9 @@ async function rollbackV1ToV2TransitionTransaction(db, input) {
 module.exports = {
   createV2Request,
   v2ActivationDispatch,
+  v2ActivationRetryId,
+  canRetryV2Activation,
+  retainedV2CoverageMembers,
   verifyV2ActivationDispatch,
   failV2ActivationDispatch,
   promoteQueuedV2Request,

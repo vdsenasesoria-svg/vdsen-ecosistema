@@ -609,7 +609,8 @@ function createGitHubActionsRenewalDispatcher(env, fetcher) {
         signal: AbortSignal.timeout(10000),
       });
       if (!dispResp || (dispResp.status !== 204 && !dispResp.ok)) {
-        return { ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' };
+        const unknown = !dispResp || dispResp.status === 408 || dispResp.status >= 500;
+        return { ok: false, errorCode: unknown ? 'GITHUB_DISPATCH_EXCEPTION' : 'GITHUB_DISPATCH_FAILED' };
       }
       return {
         ok: true,
@@ -1182,11 +1183,15 @@ function makeHandler(deps) {
         });
       }
       try {
+        // A retained V2 window keeps its historical SHA. A new renewal targets the runtime serving this request.
+        const renewalRuntimeSha = deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA ||
+          process.env.VERCEL_GIT_COMMIT_SHA;
+        if (!/^[a-f0-9]{40}$/.test(renewalRuntimeSha || '')) throw new Error('V2_REQUEST_IDENTITY_CONFLICT');
         const v2Req = await deps.createV2Request(db, {
           coachId: coachUid,
           cohortId,
           operationId: renewalOpId,
-          runtimeSha,
+          runtimeSha: renewalRuntimeSha,
           startsAt,
           expiresAt,
           acquireLock: true,
@@ -1222,12 +1227,18 @@ function makeHandler(deps) {
             : await deps.dispatchRenewalWorkflow(committed, beforeSend);
           if (!dispRes || dispRes.ok !== true) {
             const errCode = (dispRes && dispRes.errorCode) || 'GITHUB_DISPATCH_FAILED';
+            let retryable = false;
             try {
-              await failV2ActivationDispatch(db, committed, errCode, clock());
+              // GitHub may have accepted a request whose response was lost. Keep its lease and deduplicate.
+              if (errCode !== 'GITHUB_DISPATCH_EXCEPTION') {
+                retryable = await failV2ActivationDispatch(db, committed, errCode, clock());
+              }
             } catch (_) {
               // A cleanup failure cannot authorize dispatch or release another operation's lock.
             }
-            if (V2_DISPATCH_CONFLICTS.has(errCode)) throw new Error(errCode);
+            if (V2_DISPATCH_CONFLICTS.has(errCode)) {
+              throw Object.assign(new Error(errCode), { retryable, operationId: v2Req.operationId });
+            }
             return res.status(502).json({
               schema: 'vdsen-plan-activation-sync-v1',
               bindingVersion: 2,
@@ -1236,7 +1247,7 @@ function makeHandler(deps) {
               commercialAuthorized: true,
               numericApplyAuthorized: false,
               renewed: false,
-              retryable: true,
+              retryable,
               operationId: v2Req.operationId,
               cohortId,
               clientId,
@@ -1285,8 +1296,8 @@ function makeHandler(deps) {
           commercialAuthorized: true,
           numericApplyAuthorized: false,
           renewed: false,
-          retryable: true,
-          operationId: renewalOpId,
+          retryable: v2Err?.retryable ?? ['ACTIVE_PLAN_MISMATCH', 'PLAN_EVIDENCE_MISMATCH', 'CONCURRENT_RENEWAL_IN_PROGRESS'].includes(domainCode),
+          operationId: v2Err?.operationId || renewalOpId,
           cohortId,
           clientId,
           previousPlanId,
@@ -2054,7 +2065,19 @@ function makeStatusHandler(deps) {
       ]);
 
       if (v2RawDocs.length) {
-        const projectedV2 = v2RawDocs.map(row => projectScopedV2Candidate(row.id, row.data, clientId));
+        const { v2ActivationRetryId, canRetryV2Activation } = require('../scripts/pilot/renewal-fence-v2.cjs');
+        const superseded = new Set();
+        for (const { id, data: child } of v2RawDocs) {
+          const previousId = child.activation?.previousAttemptId;
+          const parent = v2ById.get(previousId)?.data;
+          if (canRetryV2Activation(parent) && child.operationId === id && parent.operationId === previousId &&
+              id === v2ActivationRetryId(previousId) && child.cohortId === parent.cohortId &&
+              child.activation.clientId === parent.activation.clientId &&
+              child.activation.requestOperationId === (parent.activation.requestOperationId || previousId)) {
+            superseded.add(previousId);
+          }
+        }
+        const projectedV2 = v2RawDocs.filter(row => !superseded.has(row.id)).map(row => projectScopedV2Candidate(row.id, row.data, clientId));
         if (!resolveV2) {
           const targetsCurrentOrMalformed = v2RawDocs.some(row => {
             const d = row.data;
@@ -2089,7 +2112,7 @@ function makeStatusHandler(deps) {
               renewalStatus: v2Res.renewalStatus || null,
               engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
               numericApplyAuthorized: false,
-              retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+              retryable: canRetryV2Activation(matchedOp),
               cohortId: matchedOp.cohortId || null,
               clientId,
               planId: clientDoc.activePlanId,
@@ -2170,7 +2193,7 @@ function makeStatusHandler(deps) {
           renewalStatus: v2Res.renewalStatus || null,
           engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
           numericApplyAuthorized: false,
-          retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+          retryable: require('../scripts/pilot/renewal-fence-v2.cjs').canRetryV2Activation(opDoc),
           cohortId: opDoc.cohortId || null,
           clientId,
           planId: clientDoc.activePlanId,

@@ -2086,7 +2086,7 @@ async function main() {
     const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
     if (existingOp && existingOp.bindingVersion === 2) {
       const { runProtectedV2RenewWorkflow, v2ActivationDispatch, verifyV2ActivationDispatch, failV2ActivationDispatch } = require('./renewal-fence-v2.cjs');
-      const { createFirestoreRestTxDb, acquireProtectedT890CustodyReceipt, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
+      const { createFirestoreRestTxDb, certifyProtectedV2RenewalCoverage, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
       const db = createFirestoreRestTxDb({ projectId, googleToken });
       const activation = v2ActivationDispatch(existingOp);
       if (activation) {
@@ -2113,16 +2113,21 @@ async function main() {
       'V2_RENEWAL_RUNTIME_NOT_LIVE');
       const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken,
         state: { ...state, runtime_sha: existingOp.runtimeSha }, expectedLiveDeployment: liveId });
-      const custody = await acquireProtectedT890CustodyReceipt(db, {
-        coachId: env.INPUT_COACH,
-        cohortId,
-        operationId: env.INPUT_OPERATION,
-        generation: gen,
-        runId: env.GITHUB_RUN_ID || '1',
-        codeSha: existingOp.runtimeSha || env.INPUT_RUNTIME,
-        ageBinary: env.DRIFT_AGE_BINARY || 'age',
-        custodyDir: path.join(reportDir, 'encrypted'),
-      });
+      let coverageEvidence;
+      try {
+        coverageEvidence = await certifyProtectedV2RenewalCoverage(db, {
+          env, activation, coachId: env.INPUT_COACH, cohortId, operationId: env.INPUT_OPERATION, generation: gen,
+          runId: env.GITHUB_RUN_ID || '1', codeSha: existingOp.runtimeSha,
+          ageBinary: env.DRIFT_AGE_BINARY || 'age', custodyDir: path.join(reportDir, 'encrypted'),
+        });
+      } catch (err) {
+        if (activation) {
+          const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
+          const errorCode = ERROR_CATEGORIES.has(err?.message) ? err.message : 'V2_COVERAGE_UNVERIFIED';
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+        }
+        throw err;
+      }
       const repV2 = await runProtectedV2RenewWorkflow({
         env,
         db,
@@ -2130,12 +2135,7 @@ async function main() {
         cohortId,
         operationId: env.INPUT_OPERATION,
         generation: gen,
-        coverageEvidence: {
-          schema: 'vdsen-exact-coverage-evidence-v1',
-          writerParityVerified: true,
-          independentSource: custody.independentSource,
-          custodyReceipt: custody.custodyReceipt,
-        },
+        coverageEvidence,
         buildCandidate: adapters.buildCandidate,
         probeCandidate: (p) => adapters.probeCandidate(p),
         promoteDeployment: adapters.promoteDeployment,

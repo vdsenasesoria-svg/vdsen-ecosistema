@@ -3,9 +3,13 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture');
 const { makeHandler } = require('../api/autonomous-progression-trigger');
-const { createV2Request, verifyV2ActivationDispatch } = require('../scripts/pilot/renewal-fence-v2.cjs');
+const { computeServedCohortDigestV2, makeStatusHandler } = require('../api/_planActivationSync');
+const { createV2Request, verifyV2ActivationDispatch, runProtectedV2RenewWorkflow,
+  computeWindowInventoryDigest, v2ActivationRetryId } = require('../scripts/pilot/renewal-fence-v2.cjs');
+const { certifyProtectedV2RenewalCoverage } = require('../scripts/pilot/v2-transition-runner.cjs');
 
 const uid = 'synthetic-athlete', planA = 'plan', planB = 'plan-next';
+const coach = 'synthetic-coach';
 const lockPath = 'releaseControl/numericPilotGlobalLock';
 const ledgerPrefix = 'releaseControl/numericPilot/operations/';
 const pilotScope = { schema: 'vdsen-auto-renewal-pilot-scope-v1', uid, planId: planA, cohortId: 'cohort-01',
@@ -17,10 +21,15 @@ function activateB(docs) {
   docs['logs/' + uid] = { ...docs['logs/' + uid], planId: planB };
 }
 
-function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, discoverNewClient = false, pilot = false } = {}) {
+function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, configure, dispatchError, servedRuntimeSha,
+  discoverNewClient = false, pilot = false } = {}) {
   const { docs, input } = fixture();
   docs['clients/' + uid] = docs['clients/client'];
   delete docs['clients/client'];
+  docs['clients/' + uid].coachId = coach;
+  docs['coaches/' + coach] = docs['coaches/coach'];
+  delete docs['coaches/coach'];
+  docs['plans/' + planA].coachId = coach;
   docs['plans/' + planA].clientId = uid;
   docs['plans/' + planA].updatedAt = '2026-01-01T10:00:00Z';
   docs['plans/' + planB] = structuredClone(docs['plans/' + planA]);
@@ -30,6 +39,7 @@ function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, discoverN
   docs['logs/' + uid + '/mesos/historical'] = { planId: 'historical', entries: { previous: { done: true } } };
   docs['releaseControl/autonomousProgression_cohort_cohort-01'].expiresAt = '2026-01-02T00:00:00Z';
   delete docs[lockPath];
+  if (configure) configure(docs, input);
   const initial = structuredClone(docs);
   if (beforeRequest) beforeRequest(initial);
   let aborts = 0;
@@ -42,6 +52,7 @@ function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, discoverN
     }) };
   } });
   const dispatched = [], clock = () => new Date(now).toISOString();
+  let sendAttempts = 0;
   let now = input.clock();
   const handler = makeHandler({
     db: { ...db, collection, async runTransaction(run) {
@@ -53,11 +64,12 @@ function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, discoverN
         }
       }
     } },
-    verifyIdToken: async () => ({ uid: 'coach' }),
+    verifyIdToken: async () => ({ uid: coach }),
     commercialRoster: { schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema',
       activeUids: [discoverNewClient ? 'other-roster-client' : uid], inactiveUids: [] },
-    clock, runtimeSha: input.windows[0].runtimeSha, singleCoachDynamicOnboarding: true,
-    autoRenewalEnabled: true, autoRenewalMode: pilot ? 'pilot' : 'general', pilotScope: pilot ? pilotScope : null, log() {},
+    clock, runtimeSha: servedRuntimeSha || input.windows[0].runtimeSha, singleCoachDynamicOnboarding: true,
+    autoRenewalEnabled: true, autoRenewalMode: pilot ? 'pilot' : 'general',
+    pilotScope: pilot === true ? pilotScope : (pilot || null), log() {},
     createV2Request: async (txDb, args) => {
       const result = await createV2Request(txDb, args);
       if (afterCommit && result.status === 'REQUESTED') afterCommit(db.docs);
@@ -67,11 +79,14 @@ function setup({ beforeRequest, beforeCommit, afterCommit, beforeSend, discoverN
       if (beforeSend) beforeSend(db.docs);
       const reason = await guard();
       if (reason) return { ok: false, errorCode: reason };
+      sendAttempts++;
+      if (dispatchError) return { ok: false, errorCode: dispatchError };
       dispatched.push(receipt);
       return { ok: true };
     },
   });
-  return { initial, db, dispatched, aborts: () => aborts, advance: () => { now += 2000; }, async request() {
+  return { initial, db, dispatched, aborts: () => aborts, sendAttempts: () => sendAttempts, now: () => now,
+    advance: (ms = 2000) => { now += ms; }, async request() {
     const response = { setHeader() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
     await handler({ method: 'POST', query: { action: 'plan-activation-sync' }, headers: { authorization: 'Bearer synthetic' },
       body: { clientId: uid, planId: planA } }, response);
@@ -207,5 +222,219 @@ test('V2 consumer rejects late plan drift even when a dispatch was already accep
   activateB(s.db.docs);
   const before = structuredClone(s.db.docs);
   await assert.rejects(verifyV2ActivationDispatch(s.db, s.dispatched[0], () => fixture().input.clock()), /ACTIVE_PLAN_MISMATCH/);
+  assert.deepEqual(s.db.docs, before);
+});
+
+for (const [name, scope, status] of [
+  ['window starts earlier', { startsAt: '2026-01-01T01:00:00Z' }, 409],
+  ['window ends later', { expiresAt: '2026-01-01T23:59:59Z' }, 409],
+  ['authorization not yet effective', { startsAt: '2026-01-01T12:00:01Z' }, 200],
+  ['authorization elapsed at the exact boundary', { expiresAt: '2026-01-01T12:00:00Z' }, 200],
+]) {
+  test('V2 pilot rejects ' + name + ' without writes or dispatch', async () => {
+    const s = setup({ pilot: { ...pilotScope, ...scope }, configure(docs) {
+      docs['releaseControl/autonomousProgression_cohort_cohort-01'].startsAt = pilotScope.startsAt;
+    } });
+    const r = await s.request();
+    assert.equal(r.code, status);
+    if (status === 409) assert.equal(r.body.errorCode, 'AUTHORIZATION_BINDING_MISMATCH');
+    assert.equal(r.body.retryable, status === 409 ? false : undefined);
+    assert.equal(s.dispatched.length, 0);
+    assert.deepEqual(s.db.docs, s.initial);
+  });
+}
+
+test('V2 pilot accepts equal window boundaries, and a retry remains within the original authorization', async () => {
+  let drift = true;
+  const s = setup({ pilot: true, afterCommit(docs) {
+    if (drift) { drift = false; activateB(docs); }
+  }, configure(docs) {
+    docs['releaseControl/autonomousProgression_cohort_cohort-01'].startsAt = pilotScope.startsAt;
+  } });
+  const first = await s.request(), firstPath = ledgerPrefix + first.body.operationId;
+  assert.equal(first.code, 409);
+  assert.equal(first.body.retryable, true);
+  const failed = structuredClone(s.db.docs[firstPath]);
+  s.db.docs['clients/' + uid].activePlanId = planA;
+  s.db.docs['logs/' + uid].planId = planA;
+  const replies = await Promise.all([s.request(), s.request()]);
+  const sent = replies.find(r => r.body.workflowDispatched);
+  const nextId = v2ActivationRetryId(first.body.operationId);
+  assert.equal(sent?.body.operationId, nextId);
+  assert.ok(replies.every(r => r.code === 202 && r.body.operationId === nextId));
+  assert.equal(s.dispatched.length, 1);
+  assert.equal(s.dispatched[0].startsAt, pilotScope.startsAt);
+  assert.equal(s.dispatched[0].expiresAt, pilotScope.expiresAt);
+  assert.equal(s.db.docs[ledgerPrefix + nextId].activation.requestOperationId, pilotScope.operationId);
+  assert.deepEqual(s.db.docs[firstPath], failed);
+
+  const snap = (id, path) => ({ id, ref: { path }, exists: Object.hasOwn(s.db.docs, path), data: () => s.db.docs[path] });
+  const collection = path => ({
+    doc: id => ({ get: async () => snap(id, path + '/' + id), collection: name => collection(path + '/' + id + '/' + name) }),
+    where: field => ({ limit: () => ({ async get() {
+      const rows = Object.entries(s.db.docs).filter(([key, op]) => key.startsWith(ledgerPrefix) &&
+        field === 'scope.clientIds' && op.scope?.clientIds?.includes(uid));
+      return { size: rows.length, docs: rows.map(([key]) => snap(key.slice(ledgerPrefix.length), key)) };
+    } }) }),
+  });
+  const readStatus = makeStatusHandler({ db: { collection }, verifyIdToken: async () => ({ uid: coach }), clock: s.now });
+  const response = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await readStatus({ method: 'GET', headers: { authorization: 'Bearer synthetic' }, query: { clientId: uid } }, response);
+  assert.equal(response.code, 200);
+  assert.equal(response.body.operationId, nextId);
+  assert.equal(response.body.numericApplyAuthorized, false);
+  assert.deepEqual(s.db.docs[firstPath], failed);
+});
+
+test('V2 retry waits for a successor lock and never writes its record or queue', async () => {
+  let drift = true;
+  const s = setup({ afterCommit(docs) {
+    if (drift) { drift = false; activateB(docs); }
+  } });
+  const first = await s.request();
+  s.db.docs['clients/' + uid].activePlanId = planA;
+  s.db.docs['logs/' + uid].planId = planA;
+  s.db.docs[lockPath] = { ...s.db.docs[lockPath], status: 'REQUESTED', activeOperationId: 'synthetic-successor',
+    leaseExpiresAt: '2026-01-01T12:10:00Z', version: 3 };
+  const locked = structuredClone(s.db.docs);
+  const blocked = await s.request();
+  assert.equal(blocked.code, 409);
+  assert.equal(blocked.body.errorCode, 'CONCURRENT_RENEWAL_IN_PROGRESS');
+  assert.equal(blocked.body.retryable, true);
+  assert.deepEqual(s.db.docs, locked);
+  assert.equal(s.dispatched.length, 0);
+  s.advance(11 * 60000);
+  const next = await s.request();
+  assert.equal(next.code, 202);
+  assert.equal(next.body.operationId, v2ActivationRetryId(first.body.operationId));
+  assert.deepEqual(s.db.docs[ledgerPrefix + first.body.operationId], locked[ledgerPrefix + first.body.operationId]);
+  assert.equal(s.dispatched.length, 1);
+});
+
+test('V2 does not offer retry after an ambiguous dispatch exception', async () => {
+  const s = setup({ dispatchError: 'GITHUB_DISPATCH_EXCEPTION' });
+  const first = await s.request();
+  assert.equal(first.code, 502);
+  assert.equal(first.body.retryable, false);
+  const pending = structuredClone(s.db.docs);
+  assert.equal(pending[lockPath].activeOperationId, first.body.operationId);
+  const second = await s.request();
+  assert.equal(second.code, 202);
+  assert.equal(second.body.alreadyInProgress, true);
+  assert.equal(second.body.operationId, first.body.operationId);
+  assert.deepEqual(s.db.docs, pending);
+  assert.equal(s.sendAttempts(), 1);
+});
+
+const cohortId = 'cohort-01';
+const numericPath = 'releaseControl/numericPilot_cohort_' + cohortId;
+const releasePath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
+const historicalId = 'operation-1';
+
+function configureClosedInventory(docs, input, retainDifferentClient = false) {
+  const retainedUid = retainDifferentClient ? 'synthetic-incumbent' : uid;
+  const retainedPlan = retainDifferentClient ? 'plan-incumbent' : planA;
+  if (retainDifferentClient) {
+    docs['clients/' + retainedUid] = { coachId: coach, activePlanId: retainedPlan };
+    docs['plans/' + retainedPlan] = { ...docs['plans/' + planA], clientId: retainedUid };
+    const log = { ...docs['logs/' + uid], planId: retainedPlan };
+    docs['logs/' + retainedUid] = log;
+    docs['logs/' + retainedUid + '/mesos/' + retainedPlan] = structuredClone(log);
+  }
+  const w = { ...input.windows[0], uid: retainedUid, planId: retainedPlan, coachId: coach };
+  const fence = { enabled: false, bindingVersion: 2, cohortId, operationId: historicalId, fenceGeneration: 1,
+    startsAt: w.startsAt, expiresAt: w.expiresAt, clientIds: [retainedUid] };
+  const inventory = { schema: 'vdsen-window-inventory-v1', ...fence, coachId: coach, windowIds: [retainedUid] };
+  inventory.digest = computeWindowInventoryDigest(inventory, inventory.windowIds);
+  docs[numericPath] = { ...fence, windows: { [retainedUid]: { ...w, enabled: true } }, windowInventory: inventory };
+  docs[releasePath] = fence;
+  docs['coaches/' + coach].autoApplyCanary.cohorts = { [cohortId]: { ...fence, prescriptionExerciseIds: w.pids } };
+  docs[ledgerPrefix + historicalId] = { ...docs[ledgerPrefix + historicalId], coachUid: coach, status: 'RESERVED',
+    renewalStatus: 'RENEWED_VERIFIED', scope: { clientIds: [retainedUid] }, windows: { [retainedUid]: w } };
+  docs[lockPath] = { status: 'IDLE', version: 1, activeOperationId: null, leaseExpiresAt: null, pendingQueue: [] };
+}
+
+async function renewalFixture(onboard = false) {
+  const servedRuntimeSha = 'b'.repeat(40);
+  const s = setup({ configure: (docs, input) => configureClosedInventory(docs, input, onboard),
+    discoverNewClient: onboard, servedRuntimeSha });
+  const r = await s.request();
+  assert.equal(r.code, 202);
+  assert.equal(r.body.workflowDispatched, true);
+  const [activation] = s.dispatched, opPath = ledgerPrefix + activation.operationId;
+  assert.equal(activation.runtimeSha, servedRuntimeSha);
+  assert.notEqual(s.db.docs[numericPath].windows[onboard ? 'synthetic-incumbent' : uid].runtimeSha, servedRuntimeSha);
+  assert.equal(s.db.docs[opPath].coverageStatus, 'PARTIAL');
+  const input = { activation, coachId: coach, cohortId, operationId: activation.operationId,
+    generation: activation.fenceGeneration, clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
+    encryptFn: () => ({ ciphertextSha256: 'c'.repeat(64) }) };
+  return { ...s, input, opPath };
+}
+
+for (const onboard of [false, true]) {
+  test('protected V2 verifies PARTIAL to EXACT before renewal' + (onboard ? ' with an eligible new client' : ''), async () => {
+    const s = await renewalFixture(onboard);
+    const before = structuredClone(s.db.docs);
+    const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
+    const verified = s.db.docs[s.opPath];
+    assert.equal(verified.coverageStatus, 'EXACT');
+    assert.equal(verified.exactCoverageVerified, true);
+    assert.deepEqual(s.db.docs, { ...before, [s.opPath]: verified });
+    let builds = 0, promotions = 0;
+    const rep = await runProtectedV2RenewWorkflow({
+      ...s.input, db: s.db, coverageEvidence,
+      async buildCandidate({ operation, windows }) {
+        assert.equal(operation.coverageStatus, 'EXACT');
+        assert.equal(windows.length, onboard ? 2 : 1);
+        builds++;
+        return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous' };
+      },
+      async probeCandidate({ deploymentId, windows }) {
+        return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
+          v2ContractConsistent: true, fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
+      },
+      async promoteDeployment({ deploymentId }) {
+        promotions++;
+        return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 1 };
+      },
+    });
+    assert.equal(rep.status, 'RENEWED_VERIFIED');
+    assert.equal(builds, 1);
+    assert.equal(promotions, 1);
+    assert.deepEqual(s.db.docs[ledgerPrefix + historicalId], before[ledgerPrefix + historicalId]);
+    for (const path of Object.keys(before).filter(k => /^(logs|clients|plans)\//.test(k))) {
+      assert.deepEqual(s.db.docs[path], before[path]);
+    }
+  });
+}
+
+for (const [name, damage, error] of [
+  ['an orphan retained window', docs => { docs[numericPath].windows.orphan = docs[numericPath].windows[uid]; }, /V2_COVERAGE_MEMBERSHIP_MISMATCH/],
+  ['a divergent retained authorization', docs => { docs[ledgerPrefix + historicalId].windows[uid].expiresAt = '2026-01-01T22:00:00Z'; }, /V2_COVERAGE_RETAINED_IDENTITY_MISMATCH/],
+  ['an incomplete mesocycle mirror', docs => { delete docs['logs/' + uid + '/mesos/' + planA]; }, /V2_REQUEST_BINDING_INVALID/],
+]) {
+  test('protected V2 leaves coverage PARTIAL for ' + name, async () => {
+    const s = await renewalFixture();
+    damage(s.db.docs);
+    const before = structuredClone(s.db.docs);
+    await assert.rejects(certifyProtectedV2RenewalCoverage(s.db, s.input), error);
+    assert.deepEqual(s.db.docs, before);
+    await assert.rejects(runProtectedV2RenewWorkflow({ ...s.input, db: s.db }), /V2_EXACT_COVERAGE_REQUIRED/);
+  });
+}
+
+test('protected V2 rejects inventory version drift between custody and certification', async () => {
+  let armed = false, conflicted = false;
+  const s = setup({ configure: configureClosedInventory, beforeCommit({ versions }) {
+    if (armed && !conflicted) { conflicted = true; versions[numericPath]++; }
+  } });
+  assert.equal((await s.request()).code, 202);
+  const [activation] = s.dispatched, before = structuredClone(s.db.docs);
+  await assert.rejects(certifyProtectedV2RenewalCoverage(s.db, {
+    activation, coachId: coach, cohortId, operationId: activation.operationId, generation: activation.fenceGeneration,
+    clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
+    encryptFn() { armed = true; return { ciphertextSha256: 'c'.repeat(64) }; },
+  }), /ABORTED/);
+  assert.equal(conflicted, true);
   assert.deepEqual(s.db.docs, before);
 });

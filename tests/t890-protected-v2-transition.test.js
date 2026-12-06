@@ -1091,6 +1091,7 @@ test('T890-V2.13: _planActivationSync recognizes V2 cohort windows idempotently 
     autoRenewalEnabled: true,
     autoRenewalMode: 'general',
     now: () => Date.parse('2026-12-05T02:00:00Z'),
+    runtimeSha: v2Sha,
     createV2Request: async (_db, arg) => {
       v2ReqCalled = true;
       return { status: 'REQUESTED', operationId: arg.operationId, fenceGeneration: 6, coverageStatus: 'PARTIAL' };
