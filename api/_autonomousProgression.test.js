@@ -4,11 +4,16 @@ const assert = require('node:assert/strict');
 const executor = require('./_autonomousProgression');
 const trigger = require('./autonomous-progression-trigger');
 
-function fakeDb(seed) {
+function fakeDb(seed, directGet) {
   const docs = new Map(Object.entries(seed || {}));
-  const ref = path => ({ path, collection: name => ref(path + '/' + name), doc: id => ref(path + '/' + id) });
-  const snapshot = r => ({ exists: docs.has(r.path), data: () => structuredClone(docs.get(r.path)) });
-  const tx = { get: async r => snapshot(r), set: (r, value) => docs.set(r.path, Object.assign({}, docs.get(r.path) || {}, structuredClone(value))) };
+  const snapshot = path => ({ exists: docs.has(path), data: () => structuredClone(docs.get(path)) });
+  const ref = path => ({ path, collection: name => ref(path + '/' + name), doc: id => ref(path + '/' + id),
+    get: async () => directGet ? directGet(path) : snapshot(path),
+    orderBy: () => ({ limit: () => ({ path, query: true }) }),
+  });
+  const tx = { get: async r => r.query ? { docs: [...docs.keys()].filter(p => p.startsWith(r.path + '/'))
+    .map(p => ({ id: p.split('/').pop(), ...snapshot(p) })) } : snapshot(r.path),
+    set: (r, value) => docs.set(r.path, Object.assign({}, docs.get(r.path) || {}, structuredClone(value))) };
   return { docs, collection: name => ref(name), runTransaction: async fn => fn(tx) };
 }
 // The release fence expires relative to the EXECUTOR clock, so a fixture that is run with an injected clock must derive expiresAt from that same clock (the real clock
@@ -79,4 +84,50 @@ test('T571 default handler without Firebase Admin configuration fails closed wit
     await trigger({ method: 'GET', headers: {} }, res);
     assert.deepEqual([res.statusCode, res.body], [503, { error: 'RUNTIME_NOT_CONFIGURED' }]);
   } finally { saved.forEach(([k, v]) => { if (v !== undefined) process.env[k] = v; }); }
+});
+
+
+for (const [stage, state, code, category] of [
+  ['APPLICATION', 'PENDING', 7, 'PERMISSION_DENIED'],
+  ['CONSUMPTION', 'APPLIED', 14, 'UNAVAILABLE'],
+]) {
+  test('T570-R trigger reports synthetic ' + stage + ' read failure through the evidence collector', async t => {
+    const now = '2026-01-03T00:00:00.000Z';
+    const s = seed(now), logPath = 'logs/' + s.uid, mesoPath = logPath + '/mesos/' + s.planId;
+    delete s.docs[logPath].entries.progrec_1_2;
+    s.docs[mesoPath].progressionApplications = { example: { planId: s.planId, state } };
+    s.docs[logPath + '/starts/' + s.planId + '_1_0_0'] = {
+      planId: s.planId, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: '2026-01-02T08:00:00Z',
+    };
+    if (stage === 'APPLICATION') {
+      // Exercise the real application pre-read without configuring a runtime window.
+      t.mock.method(require('./_numericPilotContract'), 'runtimeAuthorization', () => ({ uid: s.uid, planId: s.planId }));
+    }
+    const fault = Object.assign(new Error('fixture path and credential'), { code });
+    const reads = [];
+    const db = fakeDb(s.docs, path => { reads.push(path); throw fault; });
+    const before = structuredClone([...db.docs]);
+    const logs = [], res = { headers: {}, setHeader(k, v) { this.headers[k] = v; },
+      status(n) { this.statusCode = n; return this; }, json(payload) { this.body = payload; return this; } };
+    const handler = trigger.makeHandler({ db, enabled: true, numericApplyEnabled: true, clock: () => now,
+      verifyIdToken: async () => ({ uid: s.uid }), log: line => logs.push(line) });
+    await handler({ method: 'POST', headers: { authorization: 'Bearer synthetic-token' }, body: { planId: s.planId } }, res);
+    const { summarizeRuntimeLogs } = require('../scripts/release/vercel-runtime-log-diag.cjs');
+    const [evidence] = summarizeRuntimeLogs([{ requestPath: '/api/autonomous-progression-trigger', message: logs[0] }]);
+    assert.deepEqual([res.statusCode, res.body], [500, { error: 'PROGRESSION_PROCESSING_FAILED' }]);
+    assert.equal(evidence.structuredTrigger.requestId, res.headers['x-vdsen-progression-request-id']);
+    assert.equal(evidence.structuredTrigger.failureStage, stage);
+    assert.equal(evidence.structuredTrigger.errorCategory, category);
+    assert.doesNotMatch(JSON.stringify(logs), /credential|synthetic-token|athlete-1|plan-1/);
+    assert.deepEqual(reads, [mesoPath]);
+    assert.deepEqual([...db.docs], before);
+  });
+}
+
+test('T570-R a failing diagnostic callback preserves the original executor exception', async () => {
+  const err = Object.freeze(new Error('database rejection'));
+  await assert.rejects(executor.processProgression({ enabled: true,
+    db: { runTransaction: async () => { throw err; } },
+    onStageFailure() { throw new Error('diagnostic rejection'); },
+  }), failure => failure === err);
 });

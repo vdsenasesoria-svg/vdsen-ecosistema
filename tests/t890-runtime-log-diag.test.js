@@ -59,3 +59,17 @@ test('collect rejects invalid deployment id and tolerates aborted stream', async
   assert.equal(r.matchedCount, 1);
   assert.equal(r.deployment.readyState, 'READY');
 });
+
+
+test('log collector preserves valid failure stages and UUIDs while dropping injected stages', () => {
+  const requestId = 'b47116ec-8ced-4e09-82f8-7fc56e537ab9';
+  const stages = ['MATERIALIZATION', 'APPLICATION', 'CONSUMPTION', 'constructor', 'private training data'];
+  const out = D.summarizeRuntimeLogs(stages.map(failureStage => ({
+    requestPath: '/api/autonomous-progression-trigger',
+    message: 'function log: ' + JSON.stringify({ event: 'VDSEN_PROGRESSION_TRIGGER', httpStatus: 500,
+      requestId, failureStage, errorCategory: 'PERMISSION_DENIED' }),
+  })));
+  assert.deepEqual(out.map(row => row.structuredTrigger.failureStage), [...stages.slice(0, 3), undefined, undefined]);
+  assert.ok(out.every(row => row.structuredTrigger.requestId === requestId));
+  assert.doesNotMatch(JSON.stringify(out), /constructor|private training data/);
+});

@@ -95,6 +95,7 @@ function reply(res, code, body, trace, deps) {
     outcome: trace.outcome || (code === 401 || code === 403 ? 'AUTH_REJECTED' : code === 503 ? 'RUNTIME_NOT_CONFIGURED' : code >= 500 ? 'PROCESSING_FAILED' : 'REQUEST_REJECTED'),
     created: trace.created || 0, applied: trace.applied || 0, consumed: trace.consumed || 0,
     errorCategory: trace.errorCategory || null };
+  if (trace.failureStage) out.failureStage = trace.failureStage;
   try { (deps.log || console.info)(JSON.stringify(out)); } catch (_) { /* A diagnostic sink failure must not affect the transaction or response. */ }
   return res.status(code).json(body);
 }
@@ -207,7 +208,8 @@ function makeHandler(deps) {
     }
     try {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
-        enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock });
+        enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
+        onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;
       trace.applied = (out.applied || []).filter(function(x) { return x.written === true; }).length;
