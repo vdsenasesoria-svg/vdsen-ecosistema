@@ -215,11 +215,23 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
 
     const renewId = 'FIXTURE-AMBIGUOUS-256';
     const renewPath = 'releaseControl/numericPilot/operations/'+renewId;
-    await db.doc(renewPath).set({operationId:renewId, status:'REQUESTED', cohortId:'cohort-03',
+    const op = {operationId:renewId, status:'REQUESTED', cohortId:'cohort-03',
       clientId:clients[24]._id, coachUid:coachId, planId:clients[24].activePlanId,
-      runtimeSha, startsAt, expiresAt, lockVersion:13, history:[]});
-    await db.doc(lockPath).set({status:'REQUESTED',activeOperationId:renewId,version:13,
-      pendingQueue:[],leaseExpiresAt:expiresAt});
+      runtimeSha, startsAt, expiresAt, renewalMode:'GENERAL_AUTHORIZED', lockVersion:13, history:[]};
+    const lock = {status:'REQUESTED',activeOperationId:renewId,version:13,cohortId:op.cohortId,
+      clientId:op.clientId,planId:op.planId,pendingQueue:[],leaseExpiresAt:expiresAt};
+    const { writePreparedRenewalDispatch, transitionRenewalDispatch } = require('../scripts/pilot/renewal-dispatch.cjs');
+    const attemptId = await db.runTransaction(async tx => {
+      const attempt = writePreparedRenewalDispatch(db, tx, op, lock, Date.now());
+      tx.set(db.doc(renewPath), {...op,...attempt.fields});
+      tx.set(db.doc(lockPath), {...lock,...attempt.fields});
+      return attempt.id;
+    });
+    const dispatchClaim = {attemptId,runId:'256',actor:'synthetic-renewal[bot]'};
+    const request = {...op,attemptId};
+    await transitionRenewalDispatch(db, request, {type:'SEND',actor:dispatchClaim.actor});
+    assert.equal((await transitionRenewalDispatch(db, request, {type:'CLAIM',runId:dispatchClaim.runId,
+      actor:dispatchClaim.actor})).state,'CLAIMED');
     const base = 'https://firestore.googleapis.com/v1/projects/'+projectId+'/databases/(default)/documents';
     let alias = deploymentId;
     const readRaw = async p => {
@@ -232,7 +244,7 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
       project:state.production_project, team:state.vercel_team, runtimeSha,
     });
     const before = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).updateTime.toMillis();
-    const result = await ops.executeRenewCohortOperation({projectId,operationId:renewId,io:{
+    const result = await ops.executeRenewCohortOperation({projectId,operationId:renewId,runId:dispatchClaim.runId,dispatchClaim,io:{
       readDoc:async p=>(await db.doc(p).get()).data()||null,
       writeDoc:(p,data)=>db.doc(p).set(data),
       readVersion:readRaw,

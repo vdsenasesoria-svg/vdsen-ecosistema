@@ -61,6 +61,8 @@ Con autorización A4 específica, usar `vdsen-numeric-pilot.yml` en `codex/clien
 
 Consultar el artefacto `numeric-pilot-evidence-<run>` y su `renewal-dispatch-reconciliation.json`. La evidencia de GitHub vincula el título, workflow, rama, evento, intento y actor de la App. Un rechazo directo confirmado o un paso de renovación expresamente omitido permiten cerrar la reserva con esa evidencia. Si el resultado sigue indeterminado, conservarla y escalar con el UUID del intento y el run si existe. Repetir la reconciliación cuando haya evidencia nueva. Las reservas históricas sin UUID requieren investigación de procedencia. Esta acción no invoca renovaciones ni sustituye a `reconcile-v2-lock`.
 
+Un lease vencido permite recuperar la coordinación de un worker solo si su reclamación `CLAIMED` está vinculada al run y a la generación persistidos. No habilita un segundo envío de esa operación. El ejecutor asíncrono no construye ni promueve a partir de una reserva sin esa reclamación. Para una reserva histórica `REQUESTED` o `QUEUED` sin UUID, conservar operación, historial y lock y escalar a reconciliación protegida con evidencia afirmativa. La acción por UUID no puede cerrar una reserva histórica sin identidad correlacionable. `reconcile-v2-lock` sigue limitado a renovaciones V2 verificadas.
+
 ## Validación en staging
 
 Solo con un proyecto de staging explícito y credenciales que lo identifiquen sin ambigüedad. Staging existe y está vacío (0 usuarios). Falta el ensayo: desplegar reglas e índices con `--project staging`, apuntar una copia de la app a `config/firebase-staging.config.json` y ejecutar el smoke con cuentas sintéticas.

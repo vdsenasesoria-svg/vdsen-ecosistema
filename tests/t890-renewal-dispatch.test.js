@@ -5,6 +5,8 @@ const test = require('node:test');
 const { fakeDb } = require('./helpers/t890-v2-fence-fixture');
 const { writePreparedRenewalDispatch, transitionRenewalDispatch, reconcileRenewalDispatch, runTitle } =
   require('../scripts/pilot/renewal-dispatch.cjs');
+const { isRenewalLockHeld, expiredDispatchNeedsReconciliation, assertClaimedRenewalDispatch } =
+  require('../scripts/pilot/renewal-dispatch.cjs');
 
 const operationId = 'synthetic-renewal', coachUid = 'synthetic-coach', cohortId = 'cohort-01', clientId = 'synthetic-client';
 const planId = 'synthetic-plan', runtimeSha = 'a'.repeat(40), actor = 'test-renewal[bot]';
@@ -62,7 +64,7 @@ async function prepared(version, { rejectWrite } = {}) {
   const attemptPath = opPath + '/dispatchAttempts/' + request.attemptId;
   const clock = () => now;
   const transition = decision => transitionRenewalDispatch(db, request, decision, clock);
-  return { docs: fixture.docs, request, attemptPath, transition, expire() { now += 16 * 60000; },
+  return { db, docs: fixture.docs, request, attemptPath, transition, clock, expire() { now += 16 * 60000; },
     reconcile: read => reconcileRenewalDispatch(db, request, { read, clock }) };
 }
 
@@ -176,4 +178,45 @@ test('prepared attempts can be closed with proof that POST was never authorized'
   assert.equal((await s.reconcile(async () => assert.fail('PREPARED should not query GitHub'))).state, 'REJECTED');
   assert.equal(s.docs[s.attemptPath].evidence, 'POST_NOT_AUTHORIZED');
   assert.equal((await s.transition({ type: 'SEND', actor })).changed, false);
+});
+
+for (const version of [1, 2]) {
+  for (const historical of [true, false]) {
+    for (const expired of [false, true]) {
+      for (const authorized of [false, true]) {
+        test(`dispatch matrix V${version}, ${historical ? 'historical' : 'durable'}, ${expired ? 'expired' : 'live'}, ${authorized ? 'matching' : 'foreign'} run`, async () => {
+          const s = await prepared(version);
+          await s.transition({ type: 'SEND', actor });
+          await s.transition({ type: 'CLAIM', actor, runId: '42' });
+          if (historical) {
+            delete s.docs[opPath].dispatchAttemptId;
+            delete s.docs[lockPath].dispatchAttemptId;
+            delete s.docs[s.attemptPath];
+          }
+          if (expired) s.expire();
+          const before = structuredClone(s.docs);
+          const lock = s.docs[lockPath];
+          const execution = { actor, attemptId: s.request.attemptId, runId: authorized ? '42' : '91' };
+          const check = () => assertClaimedRenewalDispatch(s.docs[opPath], lock, s.docs[s.attemptPath], execution, s.clock());
+          if (!historical && !expired && authorized) assert.doesNotThrow(check);
+          else assert.throws(check, /DISPATCH_CLAIM_(REQUIRED|LEASE_EXPIRED)/);
+          const reconciliationRequired = await s.db.runTransaction(tx => expiredDispatchNeedsReconciliation(s.db, tx, lock, s.clock()));
+          assert.equal(reconciliationRequired, historical && expired);
+          assert.equal(isRenewalLockHeld(lock, s.clock()), historical || !expired);
+          assert.deepEqual(s.docs, before);
+        });
+      }
+    }
+  }
+}
+
+test('a durable-looking expired lock without its attempt cannot be replaced', async () => {
+  const s = await prepared(2);
+  await s.transition({ type: 'SEND', actor });
+  await s.transition({ type: 'CLAIM', actor, runId: '42' });
+  delete s.docs[s.attemptPath];
+  s.expire();
+  const before = structuredClone(s.docs);
+  assert.equal(await s.db.runTransaction(tx => expiredDispatchNeedsReconciliation(s.db, tx, s.docs[lockPath], s.clock())), true);
+  assert.deepEqual(s.docs, before);
 });

@@ -2102,17 +2102,16 @@ async function main() {
     const existingOp = await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + env.INPUT_OPERATION, fetcher);
     const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
     const db = createFirestoreRestTxDb({ projectId, googleToken });
-    if (existingOp?.dispatchAttemptId || env.INPUT_RENEWAL_DISPATCH_ID) {
-      require('./numeric-pilot-ops.cjs').invocation(env, 'renew-cohort');
-      assert.ok(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !env.FIRESTORE_EMULATOR_HOST &&
-        existingOp?.dispatchAttemptId === env.INPUT_RENEWAL_DISPATCH_ID, 'DISPATCH_CLAIM_INVALID');
-      const { transitionRenewalDispatch } = require('./renewal-dispatch.cjs');
-      const claim = await transitionRenewalDispatch(db, {
-        operationId: env.INPUT_OPERATION, attemptId: env.INPUT_RENEWAL_DISPATCH_ID, coachUid: env.INPUT_COACH,
-        cohortId, runtimeSha: env.INPUT_RUNTIME, clientId: env.INPUT_PID, planId: env.INPUT_PLAN,
-      }, { type: 'CLAIM', actor: env.GITHUB_ACTOR, runId: env.GITHUB_RUN_ID });
-      assert.ok(claim.state === 'CLAIMED' && claim.changed, 'DISPATCH_CLAIM_INVALID');
-    }
+    require('./numeric-pilot-ops.cjs').invocation(env, 'renew-cohort');
+    assert.ok(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !env.FIRESTORE_EMULATOR_HOST &&
+      existingOp?.dispatchAttemptId && existingOp.dispatchAttemptId === env.INPUT_RENEWAL_DISPATCH_ID, 'DISPATCH_CLAIM_INVALID');
+    const { transitionRenewalDispatch } = require('./renewal-dispatch.cjs');
+    const dispatchClaim = { attemptId: env.INPUT_RENEWAL_DISPATCH_ID, actor: env.GITHUB_ACTOR, runId: env.GITHUB_RUN_ID };
+    const claim = await transitionRenewalDispatch(db, {
+      operationId: env.INPUT_OPERATION, attemptId: dispatchClaim.attemptId, coachUid: env.INPUT_COACH,
+      cohortId, runtimeSha: env.INPUT_RUNTIME, clientId: env.INPUT_PID, planId: env.INPUT_PLAN,
+    }, { type: 'CLAIM', actor: dispatchClaim.actor, runId: dispatchClaim.runId });
+    assert.ok(claim.state === 'CLAIMED' && claim.changed, 'DISPATCH_CLAIM_INVALID');
     if (existingOp && existingOp.bindingVersion === 2) {
       const { runProtectedV2RenewWorkflow, v2ActivationDispatch, verifyV2ActivationDispatch, failV2ActivationDispatch } = require('./renewal-fence-v2.cjs');
       const { certifyProtectedV2RenewalCoverage, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
@@ -2123,11 +2122,11 @@ async function main() {
           env.INPUT_RUNTIME === activation.runtimeSha && env.INPUT_STARTS === activation.startsAt &&
           env.INPUT_EXPIRES === activation.expiresAt && env.INPUT_STOP_REASON === activation.renewalMode, 'V2_REQUEST_IDENTITY_CONFLICT');
         try {
-          await verifyV2ActivationDispatch(db, activation);
+          await verifyV2ActivationDispatch(db, activation, Date.now, undefined, dispatchClaim);
         } catch (err) {
           const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
           const errorCode = ERROR_CATEGORIES.has(err.message) ? err.message : 'V2_DISPATCH_CHECK_FAILED';
-          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString(), dispatchClaim);
           throw err;
         }
       }
@@ -2144,7 +2143,7 @@ async function main() {
       let coverageEvidence;
       try {
         coverageEvidence = await certifyProtectedV2RenewalCoverage(db, {
-          env, activation, coachId: env.INPUT_COACH, cohortId, operationId: env.INPUT_OPERATION, generation: gen,
+          env, activation, dispatchClaim, coachId: env.INPUT_COACH, cohortId, operationId: env.INPUT_OPERATION, generation: gen,
           runId: env.GITHUB_RUN_ID || '1', codeSha: existingOp.runtimeSha,
           ageBinary: env.DRIFT_AGE_BINARY || 'age', custodyDir: path.join(reportDir, 'encrypted'),
         });
@@ -2152,7 +2151,7 @@ async function main() {
         if (activation) {
           const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
           const errorCode = ERROR_CATEGORIES.has(err?.message) ? err.message : 'V2_COVERAGE_UNVERIFIED';
-          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString());
+          await failV2ActivationDispatch(db, activation, errorCode, new Date().toISOString(), dispatchClaim);
         }
         throw err;
       }
@@ -2164,6 +2163,7 @@ async function main() {
         operationId: env.INPUT_OPERATION,
         generation: gen,
         coverageEvidence,
+        dispatchClaim,
         buildCandidate: adapters.buildCandidate,
         probeCandidate: (p) => adapters.probeCandidate(p),
         promoteDeployment: adapters.promoteDeployment,
@@ -2182,12 +2182,8 @@ async function main() {
       cohortId,
       runtimeSha: env.INPUT_RUNTIME,
       coachId: env.INPUT_COACH,
-      clientId: env.INPUT_PID || '',
-      planId: env.INPUT_PLAN || '',
-      startsAt: env.INPUT_STARTS || '',
-      expiresAt: env.INPUT_EXPIRES || '',
-      renewalMode: env.INPUT_STOP_REASON || '',
       runId: env.GITHUB_RUN_ID || '',
+      dispatchClaim,
       outFile: path.join(reportDir, 'cohort-renew-op-' + (env.INPUT_OPERATION || 'op') + '.json'),
     });
     console.log(JSON.stringify(rep, null, 2));
@@ -2730,12 +2726,8 @@ async function executeRenewCohortOperation(opts) {
     cohortId: inputCohortId,
     runtimeSha: inputRuntimeSha,
     coachId: inputCoachId,
-    clientId: inputClientId = '',
-    planId: inputPlanId = '',
-    startsAt: inputStartsAt = '',
-    expiresAt: inputExpiresAt = '',
-    renewalMode: inputRenewalMode = '',
     runId = '',
+    dispatchClaim,
     outFile,
     io = {},
   } = opts || {};
@@ -2909,7 +2901,6 @@ async function executeRenewCohortOperation(opts) {
     }
     return { rearmed: true, cohortId: cohort.cohortId };
   });
-  const dispatchNextQueued = io.dispatchNextQueued || null;
 
   const opPath = 'releaseControl/numericPilot/operations/' + operationId;
   const lockPath = 'releaseControl/numericPilotGlobalLock';
@@ -2932,90 +2923,7 @@ async function executeRenewCohortOperation(opts) {
   };
 
   let opDoc = await readDoc(opPath);
-  // T883: When Vercel runs with strictly read-only Firestore IAM (roles/datastore.viewer),
-  // GitHub Actions (vdsen-release-bot WIF) bootstraps the persisted ledger, global lock,
-  // and single-use pilotAuthorization atomically after independently validating inputs.
-  if (!opDoc && inputClientId && inputPlanId && inputCohortId && inputCoachId && inputRuntimeSha && inputExpiresAt) {
-    await checkStopFence();
-    const bootLock = injectedDocs ? null : await readVersion(lockPath);
-    const curLock = (injectedDocs ? await readDoc(lockPath) : bootLock && fromFsDoc(bootLock)) ||
-      { version: 0, activeOperationId: null, pendingQueue: [] };
-    assert.ok(!['PROMOTING', 'ROLLBACK_REQUIRED'].includes(curLock.status), 'UNRESOLVED_ROLLBACK');
-    const bootWrites = [];
-    const stageBootWrite = async (path, data, raw) => {
-      if (injectedDocs) return writeDoc(path, data);
-      assert.ok(!raw || raw.updateTime, 'BOOTSTRAP_VERSION_REQUIRED');
-      bootWrites.push({ update: { name: docName(projectId, path), fields: toFsFields(data) },
-        currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false } });
-    };
-    const activeOpId = curLock.activeOperationId || null;
-    const activeLeaseMs = Date.parse(curLock.leaseExpiresAt || '');
-    const nowIsoBoot = now();
-    const nowMsBoot = Date.parse(nowIsoBoot);
-    if (activeOpId && activeOpId !== operationId &&
-        (curLock.dispatchPending || (Number.isFinite(activeLeaseMs) && activeLeaseMs > nowMsBoot))) {
-      throw new Error('GLOBAL_LOCK_HELD_BY_OTHER:' + activeOpId);
-    }
-    const resolvedMode = (inputRenewalMode === 'PILOT_RESTRICTED' || inputRenewalMode === 'GENERAL_AUTHORIZED')
-      ? inputRenewalMode
-      : 'GENERAL_AUTHORIZED';
-    if (resolvedMode === 'PILOT_RESTRICTED') {
-      const pAuthPath = 'releaseControl/numericPilot/pilotAuthorizations/' + operationId;
-      const rawAuth = injectedDocs ? null : await readVersion(pAuthPath);
-      const existingAuth = injectedDocs ? await readDoc(pAuthPath) : rawAuth && fromFsDoc(rawAuth);
-      if (existingAuth && existingAuth.consumed === true) {
-        throw new Error('PILOT_AUTHORIZATION_ALREADY_CONSUMED:' + operationId);
-      }
-      await stageBootWrite(pAuthPath, {
-        schema: 'vdsen-auto-renewal-pilot-scope-v1',
-        operationId,
-        uid: inputClientId,
-        planId: inputPlanId,
-        cohortId: inputCohortId,
-        consumed: true,
-        consumedAt: nowIsoBoot,
-        bootstrappedByWorkflow: true,
-      }, rawAuth);
-    }
-    const nextLockVersion = (Number(curLock.version) || 0) + 1;
-    const leaseExpiresAt = new Date(nowMsBoot + 15 * 60 * 1000).toISOString();
-    opDoc = {
-      schema: 'vdsen-plan-activation-sync-ledger-v1',
-      operationId,
-      renewalMode: resolvedMode,
-      cohortId: inputCohortId,
-      clientId: inputClientId,
-      coachUid: inputCoachId,
-      planId: inputPlanId,
-      runtimeSha: inputRuntimeSha,
-      startsAt: inputStartsAt || nowIsoBoot,
-      expiresAt: inputExpiresAt,
-      status: 'REQUESTED',
-      lockVersion: nextLockVersion,
-      workflowRunId: runId || null,
-      bootstrappedByWorkflow: true,
-      requestedAt: nowIsoBoot,
-      updatedAt: nowIsoBoot,
-      leaseExpiresAt,
-      history: [{ state: 'REQUESTED', at: nowIsoBoot, lockVersion: nextLockVersion, bootstrappedByWorkflow: true }],
-    };
-    await stageBootWrite(opPath, opDoc, null);
-    await stageBootWrite(lockPath, {
-      schema: 'vdsen-numeric-global-lock-v1',
-      activeOperationId: operationId,
-      cohortId: inputCohortId,
-      clientId: inputClientId,
-      planId: inputPlanId,
-      status: 'REQUESTED',
-      acquiredAt: nowIsoBoot,
-      updatedAt: nowIsoBoot,
-      leaseExpiresAt,
-      pendingQueue: Array.isArray(curLock.pendingQueue) ? curLock.pendingQueue.filter(q => q && q.operationId !== operationId) : [],
-      version: nextLockVersion,
-    }, bootLock);
-    if (!injectedDocs) await commitVersion(bootWrites);
-  }
-  assert.ok(opDoc, 'PERSISTED_OPERATION_NOT_FOUND:' + operationId);
+  assert.ok(opDoc, 'DISPATCH_CLAIM_REQUIRED');
   // V2 producer, protected workflow attestation and ledger finalization are
   // not connected yet. Never let a versioned request take the legacy path.
   assert.equal(opDoc.bindingVersion, undefined, 'VERSIONED_RENEWAL_WORKFLOW_NOT_READY');
@@ -3031,30 +2939,26 @@ async function executeRenewCohortOperation(opts) {
   if (inputCoachId && opDoc.coachUid) assert.equal(opDoc.coachUid, inputCoachId, 'OPERATION_REQUESTER_MISMATCH');
   if (inputRuntimeSha && opDoc.runtimeSha) assert.equal(opDoc.runtimeSha, inputRuntimeSha, 'OPERATION_RUNTIME_SHA_MISMATCH');
 
-  // T883-B3: Capture monotonic fencing token (`lockVersion`) and verify active lock ownership + unexpired lease
-  let expectedLockVersion = null;
-  const verifyFencingLock = async (stage) => {
-    const curLock = await readDoc(lockPath);
-    if (!curLock) return; // legacy tests without lock doc
-    assert.equal(curLock.activeOperationId, operationId, 'STALE_LOCK_FENCING_ABORT:ACTIVE_OP_CHANGED_AT_' + stage);
-    if (expectedLockVersion !== null && curLock.version !== undefined) {
-      assert.equal(Number(curLock.version), expectedLockVersion, 'STALE_LOCK_FENCING_ABORT:VERSION_MISMATCH_AT_' + stage);
-    }
-    if (curLock.leaseExpiresAt) {
-      const leaseMs = Date.parse(curLock.leaseExpiresAt);
-      const nowMs = Date.parse(now());
-      assert.ok(Number.isFinite(leaseMs) && leaseMs > nowMs, 'STALE_LOCK_FENCING_ABORT:LEASE_EXPIRED_AT_' + stage);
-    }
-  };
-  const initialLock = await readDoc(lockPath);
-  assert.ok(!initialLock || !['PROMOTING', 'ROLLBACK_REQUIRED'].includes(initialLock.status), 'UNRESOLVED_ROLLBACK');
-  if (initialLock) {
-    expectedLockVersion = Number(opDoc.lockVersion !== undefined ? opDoc.lockVersion : initialLock.version);
-    await verifyFencingLock('VALIDATING');
+  const { claimedRenewalAttemptPath, assertClaimedRenewalDispatch } = require('./renewal-dispatch.cjs');
+  assert.equal(dispatchClaim?.runId, runId, 'DISPATCH_CLAIM_REQUIRED');
+  const dispatchPath = claimedRenewalAttemptPath(operationId, dispatchClaim?.attemptId);
+  const expectedLockVersion = opDoc.lockVersion;
+
+  async function verifyFencingLock(stage, allowExpired = false, observedLock, observedOp) {
+    const [op, lock, attempt] = await Promise.all([
+      observedOp || readDoc(opPath), observedLock || readDoc(lockPath), readDoc(dispatchPath),
+    ]);
+    assert.ok(lock?.activeOperationId === operationId && lock.version === expectedLockVersion,
+      'STALE_LOCK_FENCING_ABORT:' + stage);
+    assertClaimedRenewalDispatch(op, lock, attempt, dispatchClaim, Date.parse(now()), { allowExpired });
+    return lock;
   }
+  const initialLock = await verifyFencingLock('VALIDATING', false, null, opDoc);
+  assert.ok(!['PROMOTING', 'ROLLBACK_REQUIRED'].includes(initialLock.status), 'UNRESOLVED_ROLLBACK');
 
   const history = Array.isArray(opDoc.history) ? opDoc.history.slice(-20) : [];
-  const transition = async (state, extra = {}) => {
+  const transition = async (state, extra = {}, allowExpired = false) => {
+    await verifyFencingLock(state, allowExpired);
     const at = now();
     history.push(Object.assign({ state, at }, extra.errorCode ? { errorCode: extra.errorCode } : {}));
     opDoc = Object.assign({}, opDoc, {
@@ -3077,7 +2981,7 @@ async function executeRenewCohortOperation(opts) {
 
   const releaseGlobalLock = async (finalState) => {
     const raw = injectedDocs ? null : await readOwnedLockVersion('FINALIZE_LOCK', true);
-    const curLock = raw ? fromFsDoc(raw) : ((await readDoc(lockPath)) || {});
+    const curLock = raw ? fromFsDoc(raw) : await verifyFencingLock('FINALIZE_LOCK', true);
     if (curLock.activeOperationId !== operationId ||
         (expectedLockVersion !== null && Number(curLock.version) !== expectedLockVersion)) return null;
     const queue = Array.isArray(curLock.pendingQueue) ? curLock.pendingQueue.slice() : [];
@@ -3100,9 +3004,6 @@ async function executeRenewCohortOperation(opts) {
         updateMask: { fieldPaths }, currentDocument: { updateTime: raw.updateTime } }]);
     }
     else await writeDoc(lockPath, next);
-    if (nextQueued && typeof dispatchNextQueued === 'function') {
-      await dispatchNextQueued(nextQueued).catch(() => {});
-    }
     return nextQueued;
   };
 
@@ -3112,7 +3013,7 @@ async function executeRenewCohortOperation(opts) {
     assert.ok(raw && raw.name && raw.updateTime && lock.activeOperationId === operationId &&
       expectedLockVersion !== null && Number(lock.version) === expectedLockVersion,
     'STALE_LOCK_FENCING_ABORT:' + stage);
-    if (!allowExpired) assert.ok(Date.parse(lock.leaseExpiresAt) > Date.parse(now()), 'LOCK_LEASE_EXPIRED:' + stage);
+    await verifyFencingLock(stage, allowExpired, lock);
     return raw;
   }
 
@@ -3175,6 +3076,7 @@ async function executeRenewCohortOperation(opts) {
     phase = 'DEPLOYING';
     await transition('DEPLOYING');
     const baselineState = io.baselineState || JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
+    await verifyFencingLock('PRE_BUILD');
     const buildRes = await buildDeployment({
       runtimeSha,
       operationId,
@@ -3187,6 +3089,7 @@ async function executeRenewCohortOperation(opts) {
     // 13. VERIFYING_RUNTIME
     phase = 'VERIFYING_RUNTIME';
     await transition('VERIFYING_RUNTIME', { candidateDeploymentId });
+    await verifyFencingLock('PRE_PROBE');
     await verifyCandidate({ deploymentId: candidateDeploymentId, runtimeSha, shardNames: allShardNames });
     const guardAfter = await checkNumericGuardOff();
     G.assertPromotionAllowed({ preflight: guardBefore, fresh: guardAfter });
@@ -3206,6 +3109,7 @@ async function executeRenewCohortOperation(opts) {
     // 14–15. PROMOTING
     phase = 'PROMOTING';
     await transition('PROMOTING');
+    await verifyFencingLock('PROMOTE');
     const promotionResult = await promoteDeployment({ deploymentId: candidateDeploymentId, runtimeSha });
     assert.ok(promotionResult && promotionResult.promoted === true, 'PROMOTION_EVIDENCE_MISSING');
     promoted = true;
@@ -3294,9 +3198,17 @@ async function executeRenewCohortOperation(opts) {
     const errorCode = (err && err.code && err.code !== 'ERR_ASSERTION')
       ? err.code
       : String(err && err.message || 'RENEW_FAILED').split(':')[0].split('\n')[0].trim().slice(0, 64);
+    try {
+      await verifyFencingLock('FAILURE', true);
+    } catch (ownershipError) {
+      if (!/^(STALE_LOCK_FENCING_ABORT|DISPATCH_CLAIM_REQUIRED)/.test(ownershipError.message)) throw ownershipError;
+      return { schema: 'vdsen-renew-cohort-op-v1', operationId, cohortId, errorCode, failedPhase: phase,
+        status: promoted || fencesMutated || phase === 'PROMOTING' ? 'ROLLBACK_REQUIRED' : 'FAILED',
+        rollbackPerformed: false };
+    }
     if (!promoted && !fencesMutated && phase !== 'PROMOTING') {
       // Pre-promotion failure: zero production traffic or fence impact
-      await transition('FAILED', { failedPhase: phase, errorCode, failedAt: now() });
+      await transition('FAILED', { failedPhase: phase, errorCode, failedAt: now() }, true);
       await releaseGlobalLock('FAILED');
       const report = {
         schema: 'vdsen-renew-cohort-op-v1',
@@ -3320,7 +3232,7 @@ async function executeRenewCohortOperation(opts) {
     }
 
     // Post-promotion or re-arm failure: granular rollback without overwriting newer promotions
-    await transition('ROLLBACK_REQUIRED', { failedPhase: phase, errorCode });
+    await transition('ROLLBACK_REQUIRED', { failedPhase: phase, errorCode }, true);
     let aliasRestored = false;
     let fencesRestored = false;
     let rollbackSkippedNewerPromotion = false;
@@ -3330,8 +3242,8 @@ async function executeRenewCohortOperation(opts) {
       if ((promoted || phase === 'PROMOTING') && previousDeploymentId) {
         if (currentLive === candidateDeploymentId) {
           assert.ok(await readDoc(lockPath), 'ROLLBACK_LOCK_REQUIRED');
-          await verifyFencingLock('ROLLBACK');
           assert.equal(await getCurrentAlias(), candidateDeploymentId, 'ROLLBACK_ALIAS_CHANGED');
+          await verifyFencingLock('ROLLBACK', true);
           await revertDeployment(previousDeploymentId);
           aliasRestored = (await getCurrentAlias()) === previousDeploymentId;
         } else if (currentLive === previousDeploymentId) {
@@ -3375,7 +3287,7 @@ async function executeRenewCohortOperation(opts) {
       rollbackSkippedNewerPromotion,
       rollbackError,
       rolledBackAt: now(),
-    });
+    }, true);
     await releaseGlobalLock(finalStatus);
     const report = {
       schema: 'vdsen-renew-cohort-op-v1',

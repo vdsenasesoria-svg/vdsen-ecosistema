@@ -305,8 +305,18 @@ test('V2 retry waits for a successor lock and never writes its record or queue',
   const first = await s.request();
   s.db.docs['clients/' + uid].activePlanId = planA;
   s.db.docs['logs/' + uid].planId = planA;
-  s.db.docs[lockPath] = { ...s.db.docs[lockPath], status: 'REQUESTED', activeOperationId: 'synthetic-successor',
-    leaseExpiresAt: '2026-01-01T12:10:00Z', version: 3 };
+  const successorId = 'synthetic-successor', attemptId = '00000000-0000-4000-8000-000000000001';
+  const previous = s.db.docs[ledgerPrefix + first.body.operationId];
+  const window = previous.windows[uid], runId = '87', actor = 'synthetic-renewal[bot]';
+  s.db.docs[ledgerPrefix + successorId] = { ...previous, operationId: successorId, status: 'REQUESTED',
+    fenceGeneration: 3, dispatchAttemptId: attemptId, dispatchPending: false, workflowRunId: runId };
+  s.db.docs[ledgerPrefix + successorId + '/dispatchAttempts/' + attemptId] = {
+    schema: 'vdsen-renewal-dispatch-v1', id: attemptId, state: 'CLAIMED', actor, runId, version: 2, generation: 3,
+    operationId: successorId, coachUid: coach, cohortId: window.cohortId, clientId: uid, planId: window.planId,
+    runtimeSha: previous.runtimeSha, mode: 'GENERAL_AUTHORIZED', startsAt: window.startsAt, expiresAt: window.expiresAt,
+  };
+  s.db.docs[lockPath] = { ...s.db.docs[lockPath], status: 'REQUESTED', activeOperationId: successorId,
+    dispatchAttemptId: attemptId, dispatchPending: false, leaseExpiresAt: '2026-01-01T12:10:00Z', version: 3 };
   const locked = structuredClone(s.db.docs);
   const blocked = await s.request();
   assert.equal(blocked.code, 409);
@@ -364,6 +374,21 @@ test('V2 keeps the sending attempt when the POST was accepted but ack persistenc
   assert.deepEqual(s.db.docs, pending);
 });
 
+test('V2 protects an expired historical lock against another activation', async () => {
+  const priorId = 'historical-v2-operation';
+  const s = setup({ configure(docs) {
+    docs[ledgerPrefix + priorId] = { bindingVersion: 2, operationId: priorId, status: 'REQUESTED', fenceGeneration: 7 };
+    docs[lockPath] = { bindingVersion: 2, activeOperationId: priorId, status: 'REQUESTED', version: 7,
+      leaseExpiresAt: '2026-01-01T11:59:59Z', pendingQueue: [] };
+  } });
+  const reply = await s.request();
+  assert.equal(reply.code, 409);
+  assert.equal(reply.body.errorCode, 'DISPATCH_RECONCILIATION_REQUIRED');
+  assert.equal(reply.body.retryable, false);
+  assert.equal(s.sendAttempts(), 0);
+  assert.deepEqual(s.db.docs, s.initial);
+});
+
 const cohortId = 'cohort-01';
 const numericPath = 'releaseControl/numericPilot_cohort_' + cohortId;
 const releasePath = 'releaseControl/autonomousProgression_cohort_' + cohortId;
@@ -406,16 +431,18 @@ async function renewalFixture(onboard = false) {
   const input = { activation, coachId: coach, cohortId, operationId: activation.operationId,
     generation: activation.fenceGeneration, clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
     encryptFn: () => ({ ciphertextSha256: 'c'.repeat(64) }) };
-  await claim(s, activation);
+  input.dispatchClaim = await claim(s, activation);
   return { ...s, input, opPath };
 }
 
 async function claim(s, activation) {
   const attemptId = s.db.docs[ledgerPrefix + activation.operationId].dispatchAttemptId;
+  const execution = { attemptId, actor: 'synthetic-renewal[bot]', runId: '42' };
   const result = await transitionRenewalDispatch(s.db, { ...activation, attemptId },
-    { type: 'CLAIM', actor: 'synthetic-renewal[bot]', runId: '42' }, s.now);
+    { type: 'CLAIM', actor: execution.actor, runId: execution.runId }, s.now);
   assert.equal(result.state, 'CLAIMED');
   assert.equal(result.changed, true);
+  return execution;
 }
 
 for (const onboard of [false, true]) {
@@ -455,6 +482,45 @@ for (const onboard of [false, true]) {
   });
 }
 
+test('a foreign V2 run cannot build or release already certified coverage', async () => {
+  const s = await renewalFixture();
+  const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
+  const before = structuredClone(s.db.docs);
+  await assert.rejects(runProtectedV2RenewWorkflow({
+    ...s.input, dispatchClaim: { ...s.input.dispatchClaim, runId: '123' }, db: s.db, coverageEvidence,
+    buildCandidate: () => assert.fail('A foreign run cannot build'),
+  }), /DISPATCH_CLAIM_REQUIRED/);
+  assert.deepEqual(s.db.docs, before);
+});
+
+test('V2 reserves promotion against takeover and releases only after affirmative rollback evidence', async () => {
+  for (const verified of [false, true]) {
+    const s = await renewalFixture();
+    const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
+    await assert.rejects(runProtectedV2RenewWorkflow({
+      ...s.input, db: s.db, coverageEvidence,
+      async buildCandidate() { return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous' }; },
+      async probeCandidate({ deploymentId, windows }) {
+        return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
+          v2ContractConsistent: true, fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
+      },
+      async promoteDeployment() {
+        assert.equal(s.db.docs[lockPath].status, 'PROMOTING');
+        s.advance(16 * 60000);
+        throw new Error('SYNTHETIC_PROMOTION_TIMEOUT');
+      },
+      async revertAlias() {
+        return { skipped: true, liveId: verified ? 'dpl_previous' : 'dpl_foreign' };
+      },
+    }), /SYNTHETIC_PROMOTION_TIMEOUT/);
+    const lock = s.db.docs[lockPath];
+    assert.equal(lock.status, verified ? 'IDLE' : 'ROLLBACK_REQUIRED');
+    assert.equal(lock.activeOperationId, verified ? null : s.input.operationId);
+    assert.equal(lock.version, s.input.generation + (verified ? 1 : 0));
+    assert.equal(s.db.docs[s.opPath].status, verified ? 'ROLLED_BACK_VERIFIED' : 'ROLLBACK_REQUIRED');
+  }
+});
+
 for (const [name, damage, error] of [
   ['an orphan retained window', docs => { docs[numericPath].windows.orphan = docs[numericPath].windows[uid]; }, /V2_COVERAGE_MEMBERSHIP_MISMATCH/],
   ['a divergent retained authorization', docs => { docs[ledgerPrefix + historicalId].windows[uid].expiresAt = '2026-01-01T22:00:00Z'; }, /V2_COVERAGE_RETAINED_IDENTITY_MISMATCH/],
@@ -477,10 +543,10 @@ test('protected V2 rejects inventory version drift between custody and certifica
   } });
   assert.equal((await s.request()).code, 202);
   const [activation] = s.dispatched;
-  await claim(s, activation);
+  const dispatchClaim = await claim(s, activation);
   const before = structuredClone(s.db.docs);
   await assert.rejects(certifyProtectedV2RenewalCoverage(s.db, {
-    activation, coachId: coach, cohortId, operationId: activation.operationId, generation: activation.fenceGeneration,
+    activation, dispatchClaim, coachId: coach, cohortId, operationId: activation.operationId, generation: activation.fenceGeneration,
     clock: s.now, env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true' },
     encryptFn() { armed = true; return { ciphertextSha256: 'c'.repeat(64) }; },
   }), /ABORTED/);

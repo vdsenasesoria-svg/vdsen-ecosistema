@@ -27,6 +27,26 @@ const SHA = 'b57e8291bc1b258beec9cbd55824b7c87b80e4d1';
 const NOW_ISO = '2026-11-26T12:00:00Z';
 const EXP_ISO = '2026-12-24T05:15:00Z';
 
+function seedClaimedV1(store, operationId, runId = '999001') {
+  const opPath = 'releaseControl/numericPilot/operations/' + operationId;
+  const lockPath = 'releaseControl/numericPilotGlobalLock';
+  const { randomUUID } = crypto;
+  const attemptId = randomUUID(), actor = 'test-renewal[bot]';
+  const op = store.get(opPath), lock = store.get(lockPath);
+  const mode = op.renewalMode || 'GENERAL_AUTHORIZED';
+  const leaseExpiresAt = lock.leaseExpiresAt || EXP_ISO;
+  store.set(opPath, { ...op, renewalMode: mode, lockVersion: lock.version, workflowRunId: runId, leaseExpiresAt,
+    dispatchAttemptId: attemptId, dispatchPending: false });
+  store.set(lockPath, { status: 'QUEUED', ...lock, cohortId: op.cohortId, clientId: op.clientId, planId: op.planId,
+    leaseExpiresAt, dispatchAttemptId: attemptId, dispatchPending: false });
+  store.set(opPath + '/dispatchAttempts/' + attemptId, {
+    schema: 'vdsen-renewal-dispatch-v1', id: attemptId, state: 'CLAIMED', actor, runId, version: 1, generation: lock.version,
+    operationId, coachUid: op.coachUid, cohortId: op.cohortId, clientId: op.clientId, planId: op.planId,
+    runtimeSha: op.runtimeSha, mode, startsAt: op.startsAt, expiresAt: op.expiresAt,
+  });
+  return { runId, dispatchClaim: { attemptId, actor, runId } };
+}
+
 function makeFakeDb(docs = {}) {
   const store = new Map(Object.entries(docs));
   const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -170,7 +190,8 @@ test('T882.2: Credential isolation — Vercel API defaultHandler never reads VER
     VDSEN_GH_RENEWAL_APP_INSTALLATION_ID: '202',
     VDSEN_GH_RENEWAL_APP_PRIVATE_KEY: privateKey,
   }, async (url, init) => {
-    calls.push({ url, method: init.method, body: JSON.parse(init.body) });
+    calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/app')) return { ok: true, status: 200, json: async () => ({ id: 101, slug: 'test-renewal' }) };
     if (url.includes('/access_tokens')) return { ok: true, status: 201, json: async () => ({ token: 'ghs_ephemeral' }) };
     return { ok: true, status: 204, json: async () => ({}) };
   });
@@ -181,22 +202,29 @@ test('T882.2: Credential isolation — Vercel API defaultHandler never reads VER
     planId: 'plan-test',
     coachUid: 'z82EDPvsCaabfMN3eGAP3rpxeMt1',
     runtimeSha: SHA,
+    dispatchAttemptId: crypto.randomUUID(),
   };
-  const r = await dispatcher(payload);
+  assert.deepEqual(await dispatcher(payload), { ok: false, errorCode: 'DISPATCH_RESERVATION_UNAVAILABLE' });
+  assert.equal(calls.length, 0);
+  const r = await dispatcher(payload, async ({ actor }) => {
+    assert.equal(actor, 'test-renewal[bot]');
+    return null;
+  });
   assert.equal(r.ok, true);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0].body, { repositories: ['vdsen-ecosistema'], permissions: { actions: 'write' } });
-  assert.ok(calls[1].url.endsWith('/repos/vdsenasesoria-svg/vdsen-ecosistema/actions/workflows/vdsen-numeric-pilot.yml/dispatches'));
-  assert.equal(calls[1].body.ref, 'codex/client-app-next');
-  assert.equal(calls[1].body.inputs.action, 'renew-cohort');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[1].body, { repositories: ['vdsen-ecosistema'], permissions: { actions: 'write' } });
+  assert.ok(calls[2].url.endsWith('/repos/vdsenasesoria-svg/vdsen-ecosistema/actions/workflows/vdsen-numeric-pilot.yml/dispatches'));
+  assert.equal(calls[2].body.ref, 'codex/client-app-next');
+  assert.equal(calls[2].body.inputs.action, 'renew-cohort');
+  assert.equal(calls[2].body.inputs.renewal_dispatch_id, payload.dispatchAttemptId);
 
   const conflict = await dispatcher(payload, async () => {
-    assert.equal(calls.length, 3);
-    assert.ok(calls[2].url.endsWith('/access_tokens'));
+    assert.equal(calls.length, 5);
+    assert.ok(calls[4].url.endsWith('/access_tokens'));
     return 'ACTIVE_PLAN_MISMATCH';
   });
   assert.deepEqual(conflict, { ok: false, errorCode: 'ACTIVE_PLAN_MISMATCH' });
-  assert.equal(calls.length, 3, 'a post-token conflict must suppress the workflow POST');
+  assert.equal(calls.length, 5, 'a post-token conflict must suppress the workflow POST');
 });
 
 test('T882.3: Global concurrency serializes simultaneous requests across different cohorts without discarding pending requests + recovers expired lock', async () => {
@@ -321,7 +349,7 @@ test('T882.4: Effective STOP fence in Firestore blocks renewals immediately with
   assert.equal(dispatches, 1);
 });
 
-test('T882.5: executeRenewCohortOperation — happy path preserves 5 shard slots, unaffected cohorts, updates ledger & dispatches next queued op', async () => {
+test('T882.5: executeRenewCohortOperation preserves five shards and the next queued operation', async () => {
   const store = new Map(Object.entries(makeMultiCohortDocs()));
   store.set('releaseControl/numericPilot/operations/T882-OP-HAPPY', {
     operationId: 'T882-OP-HAPPY', cohortId: 'cohort-01', clientId: 'client-c1', coachUid: 'coach-1',
@@ -332,10 +360,9 @@ test('T882.5: executeRenewCohortOperation — happy path preserves 5 shard slots
     pendingQueue: [{ operationId: 'T882-OP-NEXT', cohortId: 'cohort-02', clientId: 'client-c2', planId: 'plan-c2-new' }],
   });
   let liveAlias = 'dpl_prev_live';
-  let nextDispatched = null;
   const rep = await cohortOps.executeRenewCohortOperation({
     operationId: 'T882-OP-HAPPY',
-    runId: '999001',
+    ...seedClaimedV1(store, 'T882-OP-HAPPY'),
     io: {
       readDoc: async (p) => store.has(p) ? JSON.parse(JSON.stringify(store.get(p))) : null,
       writeDoc: async (p, d) => { store.set(p, JSON.parse(JSON.stringify(d))); },
@@ -350,7 +377,6 @@ test('T882.5: executeRenewCohortOperation — happy path preserves 5 shard slots
       },
       verifyCandidate: async () => ({ verified: true }),
       promoteDeployment: async ({ deploymentId }) => { liveAlias = deploymentId; return { promoted: true, deploymentId, verifiedPublicPaths: 46 }; },
-      dispatchNextQueued: async (q) => { nextDispatched = q; },
     },
   });
   assert.equal(rep.status, 'RENEWED_VERIFIED');
@@ -364,7 +390,8 @@ test('T882.5: executeRenewCohortOperation — happy path preserves 5 shard slots
   assert.deepEqual(rep.unaffectedCohortIds, ['cohort-02', 'cohort-03']);
   assert.equal(store.get('releaseControl/numericPilot_cohort_cohort-02').windows['client-c2'].planId, 'plan-c2-old', 'cohort-02 untouched');
   assert.equal(store.get('releaseControl/numericPilotGlobalLock').activeOperationId, null);
-  assert.equal(nextDispatched.operationId, 'T882-OP-NEXT');
+  assert.equal(rep.nextQueuedOperationId, 'T882-OP-NEXT');
+  assert.equal(store.get('releaseControl/numericPilotGlobalLock').pendingQueue[0].operationId, 'T882-OP-NEXT');
 });
 
 test('T882.6: executeRenewCohortOperation — granular rollback on build fail, plan change during deploy, alias change, STOP during renewal, and re-arm fail (never reverts newer promotion)', async () => {
@@ -376,6 +403,7 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
     });
     store.set('releaseControl/numericPilotGlobalLock', { activeOperationId: 'T882-OP-FAIL', version: 1,
       leaseExpiresAt: '2026-11-26T13:00:00Z', pendingQueue: [{operationId:'T882-OP-NEXT'}] });
+    const execution = seedClaimedV1(store, 'T882-OP-FAIL');
     let liveAlias = 'dpl_prev_live';
     let revertedTo = null;
     const baseIo = {
@@ -393,6 +421,7 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
     };
     const rep = await cohortOps.executeRenewCohortOperation({
       operationId: 'T882-OP-FAIL',
+      ...execution,
       io: Object.assign(baseIo, overrides(store, () => liveAlias, (v) => { liveAlias = v; })),
     });
     return { rep, store, getAlias: () => liveAlias, getRevertedTo: () => revertedTo };
@@ -656,6 +685,7 @@ test('T883-B.1 & B.3: Stale lock fencing token (expired lease / higher version) 
   let promotedCalled = false;
   const repStale = await cohortOps.executeRenewCohortOperation({
     operationId: 'T883-OP-STALE',
+    ...seedClaimedV1(store2, 'T883-OP-STALE'),
     io: {
       now: () => NOW_ISO,
       readDoc: async (p) => store2.has(p) ? JSON.parse(JSON.stringify(store2.get(p))) : null,
@@ -768,38 +798,66 @@ test('T883-RO.1 Read-only Vercel Firestore IAM (7 PERMISSION_DENIED) blocks disp
   assert.equal(db.store.has('releaseControl/numericPilot/operations/T883-RO-PILOT-20261126'), false);
 });
 
-test('T883-RO.2 executeRenewCohortOperation bootstraps ledger, lock, and single-use pilotAuth under WIF when Vercel was read-only', async () => {
+test('T883-RO.2 the worker cannot bootstrap without a durable claim', async () => {
   const store = new Map(Object.entries(makeMultiCohortDocs()));
-  let liveAlias = 'dpl_prev_ro';
-  const res = await cohortOps.executeRenewCohortOperation({
-    operationId: 'T883-RO-PILOT-20261126',
-    cohortId: 'cohort-01',
-    runtimeSha: SHA,
-    coachId: 'coach-1',
-    clientId: 'client-c1',
-    planId: 'plan-c1-new',
-    startsAt: '2026-11-26T00:00:00Z',
-    expiresAt: EXP_ISO,
-    renewalMode: 'PILOT_RESTRICTED',
-    runId: '99887766',
+  const before = structuredClone(store);
+  await assert.rejects(cohortOps.executeRenewCohortOperation({
+    operationId: 'T883-RO-PILOT-20261126', cohortId: 'cohort-01', runtimeSha: SHA,
+    coachId: 'coach-1', clientId: 'client-c1', planId: 'plan-c1-new', expiresAt: EXP_ISO, runId: '99887766',
     io: {
-      now: () => NOW_ISO,
-      readDoc: async (p) => store.has(p) ? JSON.parse(JSON.stringify(store.get(p))) : null,
-      writeDoc: async (p, d) => { store.set(p, JSON.parse(JSON.stringify(d))); },
-      checkNumericGuardOff: async () => makeDisarmedGuardEvidence(),
-      baselineState: { production_deployment: 'dpl_off_base' },
-      currentApp: async () => liveAlias,
-      loadLiveRoster: async () => makeManifestWithFiveShards('client-c1', 'plan-c1-new', 'cohort-01'),
-      buildDeployment: async () => ({ deploymentId: 'dpl_new_ro', url: 'x.vercel.app', readyState: 'READY' }),
-      verifyCandidate: async () => ({ verified: true }),
-      promoteDeployment: async ({ deploymentId }) => { liveAlias = deploymentId; return { promoted: true, verifiedPublicPaths: 46 }; },
-      rearmCohortFences: async () => ({ rearmed: true }),
+      readDoc: async p => store.get(p) || null,
+      writeDoc: async () => assert.fail('The worker cannot write without a claim'),
+      buildDeployment: async () => assert.fail('The worker cannot build without a claim'),
     },
+  }), /DISPATCH_CLAIM_REQUIRED/);
+  assert.deepEqual(store, before);
+});
+
+test('V1 expired historical reservation blocks another client before writes and dispatch', async () => {
+  const db = makeFakeDb(makeMultiCohortDocs());
+  const lockPath = 'releaseControl/numericPilotGlobalLock', operationId = 'historical-v1-operation';
+  db.store.set(lockPath, { activeOperationId: operationId, status: 'REQUESTED', version: 7,
+    leaseExpiresAt: '2026-11-26T11:00:00Z', pendingQueue: [] });
+  db.store.set('releaseControl/numericPilot/operations/' + operationId, {
+    operationId, status: 'REQUESTED', lockVersion: 7, history: [{ state: 'REQUESTED' }],
   });
-  assert.equal(res.status, 'RENEWED_VERIFIED');
-  assert.equal(store.get('releaseControl/numericPilot/pilotAuthorizations/T883-RO-PILOT-20261126').consumed, true);
-  assert.equal(store.get('releaseControl/numericPilot/operations/T883-RO-PILOT-20261126').bootstrappedByWorkflow, true);
-  assert.equal(store.get('releaseControl/numericPilotGlobalLock').activeOperationId, null);
+  const before = structuredClone(db.store);
+  const handler = makeHandler({ db, verifyIdToken: async () => ({ uid: 'coach-1' }),
+    runtimeSha: SHA, clock: () => NOW_ISO, autoRenewalEnabled: true, autoRenewalMode: 'general',
+    commercialRoster: { schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema',
+      activeUids: ['client-c2'], inactiveUids: [] },
+    dispatchRenewalWorkflow: () => assert.fail('An expired historical reservation cannot enable a POST'), log() {},
+  });
+  const response = makeRes();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer synthetic' },
+    body: { clientId: 'client-c2', planId: 'plan-c2-new' } }, response);
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.body.errorCode, 'DISPATCH_RECONCILIATION_REQUIRED');
+  assert.deepEqual(db.store, before);
+});
+
+test('V1 executor rejects a refreshed unclaimed attempt and a different run before effects', async () => {
+  const operationId = 'synthetic-v1-claimed';
+  const opPath = 'releaseControl/numericPilot/operations/' + operationId;
+  const lockPath = 'releaseControl/numericPilotGlobalLock';
+  for (const state of ['SENDING', 'CLAIMED']) {
+    const store = new Map(Object.entries(makeMultiCohortDocs()));
+    store.set(opPath, { operationId, cohortId: 'cohort-01', clientId: 'client-c1', coachUid: 'coach-1', planId: 'plan-c1-new',
+      runtimeSha: SHA, startsAt: NOW_ISO, expiresAt: EXP_ISO, status: 'REQUESTED', history: [] });
+    store.set(lockPath, { activeOperationId: operationId, status: 'REQUESTED', version: 7, pendingQueue: [] });
+    const { dispatchClaim } = seedClaimedV1(store, operationId);
+    const path = opPath + '/dispatchAttempts/' + dispatchClaim.attemptId;
+    store.get(path).state = state;
+    const runId = state === 'SENDING' ? dispatchClaim.runId : '87';
+    const before = structuredClone(store);
+    await assert.rejects(cohortOps.executeRenewCohortOperation({
+      operationId, runId, dispatchClaim: { ...dispatchClaim, runId },
+      io: { now: () => NOW_ISO, readDoc: async p => store.get(p) || null,
+        writeDoc: () => assert.fail('No ledger writes without the matching claim'),
+        buildDeployment: () => assert.fail('No build without the matching claim') },
+    }), /DISPATCH_CLAIM_REQUIRED/);
+    assert.deepEqual(store, before);
+  }
 });
 
 test('T883-A: renewal fails closed and rolls back when promotion lacks effective-deployment surface evidence', async () => {
@@ -812,6 +870,7 @@ test('T883-A: renewal fails closed and rolls back when promotion lacks effective
   let liveAlias = 'dpl_previous_effective';
   const rep = await cohortOps.executeRenewCohortOperation({
     operationId: 'T883-PROVENANCE',
+    ...seedClaimedV1(store, 'T883-PROVENANCE'),
     io: {
       readDoc: async (p) => store.has(p) ? JSON.parse(JSON.stringify(store.get(p))) : null,
       writeDoc: async (p, d) => { store.set(p, JSON.parse(JSON.stringify(d))); },

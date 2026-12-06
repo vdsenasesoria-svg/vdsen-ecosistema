@@ -18,6 +18,7 @@ const activeStates = ['REQUESTED', 'QUEUED', 'VALIDATING'];
 const pendingStates = ['PREPARED', 'SENDING', 'INDETERMINATE', 'ACCEPTED'];
 const data = snap => snap?.exists === true ? snap.data() : null;
 const runTitle = id => 'Renewal dispatch ' + id;
+const isRenewalDispatchId = id => typeof id === 'string' && UUID.test(id);
 
 function attemptRef(db, operationId, attemptId) {
   assert.ok(SAFE_ID.test(operationId || '') && UUID.test(attemptId || ''), 'DISPATCH_IDENTITY_INVALID');
@@ -49,6 +50,50 @@ function holdsLock(op, lock, expected) {
 
 function ownsAttempt(op, lock, attempt) {
   return holdsLock(op, lock, attempt) && op.dispatchAttemptId === attempt.id && lock.dispatchAttemptId === attempt.id;
+}
+
+function isUnresolvedHistoricalDispatch(lock) {
+  return Boolean(lock?.activeOperationId && !UUID.test(lock.dispatchAttemptId || '') &&
+    ['REQUESTED', 'QUEUED'].includes(lock.status));
+}
+
+function isRenewalLockHeld(lock, now) {
+  return Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) ||
+    (lock.activeOperationId && (lock.dispatchPending || isUnresolvedHistoricalDispatch(lock) ||
+      Date.parse(lock.leaseExpiresAt) > now))));
+}
+
+function claimedRenewalAttemptPath(operationId, attemptId) {
+  assert.ok(SAFE_ID.test(operationId || '') && UUID.test(attemptId || ''), 'DISPATCH_CLAIM_REQUIRED');
+  return OPERATIONS + operationId + '/dispatchAttempts/' + attemptId;
+}
+
+function assertClaimedRenewalDispatch(op, lock, attempt, execution, now, { allowExpired = false } = {}) {
+  assert.ok(attempt?.schema === 'vdsen-renewal-dispatch-v1' && attempt.state === 'CLAIMED' &&
+    UUID.test(execution?.attemptId || '') && attempt.id === execution.attemptId &&
+    RUN_ID.test(execution.runId || '') && attempt.runId === execution.runId && op?.workflowRunId === execution.runId &&
+    BOT.test(execution.actor || '') && attempt.actor === execution.actor &&
+    op.dispatchPending === false && lock?.dispatchPending === false && ownsAttempt(op, lock, attempt),
+  'DISPATCH_CLAIM_REQUIRED');
+  if (!allowExpired) assert.ok(Date.parse(lock.leaseExpiresAt) > now, 'DISPATCH_CLAIM_LEASE_EXPIRED');
+}
+
+async function expiredDispatchNeedsReconciliation(db, tx, lock, now) {
+  if (!lock?.activeOperationId || lock.dispatchPending || Date.parse(lock.leaseExpiresAt) > now) return false;
+  if (isUnresolvedHistoricalDispatch(lock)) return true;
+  if (!lock.dispatchAttemptId) return false;
+  if (!UUID.test(lock.dispatchAttemptId) || !SAFE_ID.test(lock.activeOperationId)) return true;
+  const [op, attempt] = (await Promise.all([
+    tx.get(db.doc(OPERATIONS + lock.activeOperationId)), tx.get(attemptRef(db, lock.activeOperationId, lock.dispatchAttemptId)),
+  ])).map(data);
+  try {
+    assertClaimedRenewalDispatch(op, lock, attempt,
+      { attemptId: lock.dispatchAttemptId, actor: attempt?.actor, runId: attempt?.runId }, now, { allowExpired: true });
+    return false;
+  } catch (err) {
+    if (err.message !== 'DISPATCH_CLAIM_REQUIRED') throw err;
+    return true;
+  }
 }
 
 function writePreparedRenewalDispatch(db, tx, op, lock, now) {
@@ -200,4 +245,6 @@ async function reconcileRenewalDispatch(db, request, { read = readGitHub, clock 
   return transitionRenewalDispatch(db, request, decision, clock);
 }
 
-module.exports = { writePreparedRenewalDispatch, transitionRenewalDispatch, reconcileRenewalDispatch, runTitle };
+module.exports = { writePreparedRenewalDispatch, transitionRenewalDispatch, reconcileRenewalDispatch, runTitle,
+  isRenewalDispatchId, isUnresolvedHistoricalDispatch, isRenewalLockHeld, expiredDispatchNeedsReconciliation,
+  claimedRenewalAttemptPath, assertClaimedRenewalDispatch };
