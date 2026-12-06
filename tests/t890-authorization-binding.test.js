@@ -16,10 +16,20 @@ function setup() {
     ['releaseControl/autonomousProgression_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-00001', expiresAt: expiry, clientIds: [uid] },
     ['releaseControl/numericPilot_cohort_' + cohort]: { enabled: true, cohortId: cohort, operationId: 'op-00001', expiresAt: expiry, runtimeSha: sha, windows: { [uid]: win } },
   };
-  const reads = [], writes = [];
-  const db = { collection: name => ({ doc: id => ({ get: async () => {
-    const key = name + '/' + id; reads.push(key); return { exists: !!data[key], data: () => data[key] };
-  }, set: async () => { writes.push('set'); } }) }) };
+  const reads = [], writes = [], subcollections = [];
+  const collection = path => ({ doc: id => {
+    const key = path + '/' + id;
+    return {
+      get: async () => { reads.push(key); return { exists: !!data[key], data: () => data[key] }; },
+      set: async () => { writes.push(key); },
+      collection: name => {
+        const child = key + '/' + name;
+        subcollections.push(child);
+        return collection(child);
+      },
+    };
+  } });
+  const db = { collection };
   const h = handler.makeHandler({ db, verifyIdToken: async () => ({ uid: coach }),
     commercialRoster: { schema: 'vdsen-commercial-roster-v1', activeUids: [uid], inactiveUids: [], confirmedBy: 'owner' },
     clock: () => '2026-01-01T00:00:00Z', autoRenewalEnabled: true });
@@ -29,7 +39,7 @@ function setup() {
       { setHeader() {}, status(v) { code = v; return this; }, json(v) { body = v; return this; } });
     return { code, body };
   }
-  return { data, reads, writes, invoke, uid, coach, cohort };
+  return { data, reads, writes, subcollections, invoke, uid, coach, cohort };
 }
 
 test('fully bound individual window may report verified; guard state remains separate', async () => {
@@ -76,8 +86,13 @@ test('non-boolean enabled flags fail closed without writes or dispatch', async (
 test('a boolean false remains a valid disabled fence', async () => {
   const f = setup();
   f.data['releaseControl/numericPilot_cohort_' + f.cohort].windows[f.uid].enabled = false;
-  // This narrow mock deliberately has no operation-ledger subcollection. Reaching
-  // it shows the disabled flag passed type validation and took the renewal path.
-  await assert.rejects(f.invoke(), /collection is not a function/);
+  const r = await f.invoke();
+  assert.equal(r.code, 503);
+  assert.equal(r.body.status, 'RENEWAL_BLOCKED_NO_SHARD_SYNC');
+  assert.equal(r.body.errorCode, 'RUNTIME_SHARD_SYNC_UNAVAILABLE');
+  assert.equal(r.body.commercialAuthorized, true);
+  assert.equal(r.body.numericApplyAuthorized, false);
+  assert.equal(r.body.renewed, false);
+  assert.deepEqual(f.subcollections, ['releaseControl/numericPilot/operations']);
   assert.equal(f.writes.length, 0);
 });

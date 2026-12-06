@@ -632,6 +632,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     }
     const s = readState();
     const previousDeploymentId = await A.currentApp(s);
+    if (opts.expectedLiveDeployment) assert.equal(previousDeploymentId, opts.expectedLiveDeployment, 'V2_RENEWAL_ALIAS_CHANGED');
     const extraOpenWindows = [];
     if (db && typeof db.doc === 'function') {
       for (let i = 1; i <= 10; i++) {
@@ -703,6 +704,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
       return opts.io.promoteDeployment({ deploymentId, operationId, cohortId });
     }
     const s = readState();
+    if (opts.expectedLiveDeployment) assert.equal(await A.currentApp(s), opts.expectedLiveDeployment, 'V2_RENEWAL_ALIAS_CHANGED');
     await A.promote(s, deploymentId);
     const verifiedPaths = await A.verifyPublicBytes(s, s.runtime_sha, A.servedSurface());
     assert.equal(await A.currentApp(s), deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');

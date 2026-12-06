@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const G = require('./numeric-guard.cjs');
+const { ERROR_CATEGORIES, REQUEST_ID } = require('../../api/_progressionDiagnostics');
 
 const DEPLOYMENT_RE = /^dpl_[A-Za-z0-9]+$/;
 const ENV_ALLOWLIST = Object.freeze([
@@ -30,29 +31,52 @@ function redactLogLine(text) {
 }
 
 function structuredTrigger(message) {
-  const m = /\{[^{}]*"event"\s*:\s*"VDSEN_PROGRESSION_TRIGGER"[^{}]*\}/.exec(String(message || ''));
+  const m = /\{[^{}]*"event"\s*:\s*"VDSEN_(?:PROGRESSION_TRIGGER|PLAN_ACTIVATION_SYNC|PLAN_ACTIVATION_STATUS)"[^{}]*\}/.exec(String(message || ""));
   if (!m) return null;
   try {
     const o = JSON.parse(m[0]);
-    return { event: o.event, httpStatus: o.httpStatus, authentication: o.authentication, processingEnabled: o.processingEnabled,
-      numericApplyEnabled: o.numericApplyEnabled, outcome: o.outcome, created: o.created, applied: o.applied,
-      consumed: o.consumed, errorCategory: o.errorCategory };
+    if (!["VDSEN_PROGRESSION_TRIGGER", "VDSEN_PLAN_ACTIVATION_SYNC", "VDSEN_PLAN_ACTIVATION_STATUS"].includes(o.event)) return null;
+    const out = {
+      event: o.event,
+      requestId: typeof o.requestId === "string" && REQUEST_ID.test(o.requestId) ? o.requestId : null,
+      httpStatus: Number.isInteger(o.httpStatus) && o.httpStatus >= 100 && o.httpStatus <= 599 ? o.httpStatus : null,
+      errorCategory: ERROR_CATEGORIES.has(o.errorCategory) ? o.errorCategory : null,
+    };
+    if (o.event !== "VDSEN_PROGRESSION_TRIGGER") return out;
+    for (const key of ["created", "applied", "consumed"]) out[key] = Number.isSafeInteger(o[key]) && o[key] >= 0 ? o[key] : null;
+    const auth = new Set(["MISSING", "NOT_CHECKED", "REJECTED", "VERIFIED"]);
+    const outcomes = new Set(["OUT_OF_ALLOWLIST", "AUTH_REJECTED", "RUNTIME_NOT_CONFIGURED", "PROCESSING_FAILED", "REQUEST_REJECTED", "PROCESSED", "DISARMED",
+      "MATERIALIZED", "NO_CHANGE", "PLAN_MISMATCH", "SOURCE_INVALID", "OUT_OF_CANARY", "INACTIVE_CLIENT", "NO_VERIFIABLE_APP_USAGE",
+      "AWAITING_FIRST_ACTIVITY", "NEW_CLIENT_AWAITING_FIRST_ACTIVITY", "NEEDS_VERIFIED_ACTIVITY", "NO_TEMPORAL_EVIDENCE", "SAFETY_HOLD",
+      "NOT_ELIGIBLE", "READ_FAILED", "STARTS_READ_FAILED", "OUT_OF_NUMERIC_PILOT"]);
+    out.authentication = auth.has(o.authentication) ? o.authentication : null;
+    out.outcome = outcomes.has(o.outcome) ? o.outcome : null;
+    for (const key of ["processingEnabled", "numericApplyEnabled"]) out[key] = typeof o[key] === "boolean" ? o[key] : null;
+    return out;
   } catch (_) { return null; }
 }
 
-function pathOnly(p) { return String(p || '').split('?')[0]; }
+const TRIGGER_PATH = "/api/autonomous-progression-trigger";
+const ACTIVATION_PATH = "/api/plan-activation-sync";
+const METHODS = new Set(["GET", "POST", "OPTIONS", "HEAD", "PUT", "PATCH", "DELETE"]);
+const SOURCES = new Set(["function", "daemon", "edge", "static", "middleware"]);
+const LEVELS = new Set(["debug", "info", "warning", "error", "fatal"]);
 
 function summarizeRuntimeLogs(entries) {
   const out = [];
   for (const e of entries || []) {
-    if (!e || typeof e !== 'object') continue;
-    const rp = pathOnly(e.requestPath);
+    if (!e || typeof e !== "object") continue;
+    const rp = String(e.requestPath || "").split("?")[0];
+    const targetRoute = rp === TRIGGER_PATH || rp === ACTIVATION_PATH;
     const status = Number(e.responseStatusCode);
-    if (!(rp.includes('/api/autonomous-progression-trigger') || e.level === 'error' || status >= 500)) continue;
     const trig = structuredTrigger(e.message);
-    out.push({ timestampInMs: e.timestampInMs || null, level: e.level || null, source: e.source || null,
-      requestMethod: e.requestMethod || null, requestPath: redactLogLine(rp), responseStatusCode: Number.isFinite(status) ? status : null,
-      structuredTrigger: trig, redactedMessage: trig ? null : redactLogLine(e.message) });
+    if (!trig && !targetRoute && e.level !== "error" && !(status >= 500)) continue;
+    const legacyCode = trig ? null : String(e.message || "").match(/\b[A-Z][A-Z_]+\b/g)?.find(code => PRESERVED_CODES.has(code));
+    out.push({ timestampInMs: Number.isSafeInteger(e.timestampInMs) ? e.timestampInMs : null,
+      level: LEVELS.has(e.level) ? e.level : null, source: SOURCES.has(e.source) ? e.source : null,
+      requestMethod: METHODS.has(e.requestMethod) ? e.requestMethod : null, requestPath: targetRoute ? rp : null,
+      responseStatusCode: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+      structuredTrigger: trig, redactedMessage: legacyCode || null });
   }
   return out.slice(-MAX_MATCHES);
 }

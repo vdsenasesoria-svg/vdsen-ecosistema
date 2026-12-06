@@ -35,6 +35,14 @@ on:
         description: Explicit pilot UID or fleet selector, including FLEET:RECOVERY-STAGE and FLEET:RECOVERY-PROMOTE.
         default: 'z82EDPvsCaabfMN3eGAP3rpxeMt1'
         type: string
+      recover_closed_v2:
+        description: Prepare or promote the approved runtime with closed V2 cohorts and deployment Numeric Apply OFF.
+        type: boolean
+        default: false
+      recovery_stage_run_id:
+        description: Official successful closed V2 stage run ID, required for promotion.
+        type: string
+        default: ''
       plan_id:
         description: Explicit authorized planId (yoQVsI7drVJbcHOg4sZQ)
         default: 'yoQVsI7drVJbcHOg4sZQ'
@@ -99,6 +107,9 @@ jobs:
       INPUT_ACTION: ${{ inputs.action }}
       INPUT_OPERATION: ${{ inputs.operation_id }}
       INPUT_RUNTIME: ${{ inputs.runtime_sha }}
+      INPUT_RECOVER_CLOSED_V2: ${{ inputs.recover_closed_v2 }}
+      INPUT_RECOVERY_STAGE_RUN_ID: ${{ inputs.recovery_stage_run_id }}
+      VDSEN_V2_RECOVERY_APPROVED_SHA: ${{ vars.VDSEN_V2_RECOVERY_APPROVED_SHA }}
       INPUT_DEPLOYMENT: ${{ inputs.deployment_id }}
       INPUT_UID: ${{ inputs.pilot_uid }}
       INPUT_PLAN: ${{ inputs.plan_id }}
@@ -199,10 +210,26 @@ jobs:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: node scripts/pilot/numeric-cohort-ops.cjs audit-fleet
 
+      - name: Verify closed V2 STAGE and reserve its promotion
+        if: inputs.recover_closed_v2 && inputs.pilot_uid == 'FLEET:RECOVERY-PROMOTE'
+        run: node -e "require('./scripts/pilot/closed-v2-recovery-evidence.cjs').preparePromotionClaim(process.env)"
+
+      # vdsen-production serializes the lookup and publication of the one-time claim.
+      - name: Record closed V2 promotion claim
+        id: recovery-claim
+        if: inputs.recover_closed_v2 && inputs.pilot_uid == 'FLEET:RECOVERY-PROMOTE'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: closed-v2-promotion-${{ inputs.recovery_stage_run_id }}
+          path: ${{ runner.temp }}/closed-v2-promotion.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Prepare deployment-scoped multi-cohort fleet runtime (fences closed, project Numeric Guard OFF)
         if: inputs.action == 'prepare-runtime' && startsWith(inputs.pilot_uid, 'FLEET:')
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          RECOVERY_PROMOTION_CLAIM_ID: ${{ steps.recovery-claim.outputs.artifact-id }}
         run: node scripts/pilot/numeric-cohort-ops.cjs prepare-fleet-runtime
 
       - name: Per-cohort preflight verification (GO required)

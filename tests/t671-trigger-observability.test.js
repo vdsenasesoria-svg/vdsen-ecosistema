@@ -120,7 +120,7 @@ test('T671 server correlates authentication rejection and disarmed flags without
   assert.notEqual(logs[0].requestId, logs[1].requestId);
 });
 test('T671 processing exceptions are categorized and redacted; later authentic calls are still handled', async () => {
-  for (const [code, category] of [[10, 'CONTENTION'], [14, 'UNAVAILABLE'], [4, 'DEADLINE'], [7, 'PERMISSION_DENIED'], ['permission-denied', 'PERMISSION_DENIED'], [3, 'INVALID_ARGUMENT'], [5, 'NOT_FOUND'], [9, 'FAILED_PRECONDITION'], [16, 'UNAUTHENTICATED'], [undefined, 'PROCESSING']]) {
+  for (const [code, category] of [[10, 'CONTENTION'], [14, 'UNAVAILABLE'], [4, 'DEADLINE'], [7, 'PERMISSION_DENIED'], ['permission-denied', 'PERMISSION_DENIED'], [3, 'INVALID_ARGUMENT'], [5, 'NOT_FOUND'], [9, 'FAILED_PRECONDITION'], [16, 'UNAUTHENTICATED'], ['constructor', 'PROCESSING'], ['__proto__', 'PROCESSING'], [undefined, 'PROCESSING']]) {
     const logs = [], db = { runTransaction: async () => { throw Object.assign(Error('private-training-and-token-detail'), { code }); } };
     const handler = trigger.makeHandler({ db, enabled: true, numericApplyEnabled: true, verifyIdToken: async () => ({ uid: 'synthetic-athlete' }), log: line => logs.push(JSON.parse(line)) });
     for (let i = 0; i < 2; i++) {
@@ -137,4 +137,53 @@ test('T671 diagnostic sink failure does not alter the closed gate or response', 
   await trigger.makeHandler({ verifyIdToken: async () => ({ uid: 'synthetic-athlete' }), log: () => { throw Error('sink failed'); } })(
     { method: 'POST', headers: { authorization: 'Bearer synthetic-credential' }, body: { planId: 'synthetic-plan' } }, res);
   assert.equal(res.statusCode, 202); assert.equal(res.body.status, 'DISARMED');
+});
+
+test('activation 500 and 409 correlate only server-generated request IDs and fixed categories', async () => {
+  const events = [];
+  for (const failure of [true, false]) {
+    const res = response();
+    const doc = (data) => ({ get: async () => ({ exists: true, data: () => data }) });
+    const docs = {
+      coaches: { uid: 'private-coach' },
+      clients: { coachId: 'private-coach', activePlanId: 'private-other-plan' },
+      plans: { coachId: 'private-coach', clientId: 'private-client' },
+    };
+    const db = { collection: name => ({ doc: () => {
+      if (failure) throw Object.assign(Error('private details'), { code: 7 });
+      return doc(docs[name]);
+    } }) };
+    await trigger.makeHandler({ db, verifyIdToken: async () => ({ uid: 'private-coach' }),
+      commercialRoster: { schema: 'vdsen-commercial-roster-v1', firebaseProject: 'vdsen-ecosistema', activeUids: ['private-client'], inactiveUids: [] },
+      log: line => events.push(JSON.parse(line)),
+    })({ method: 'POST', headers: { authorization: 'Bearer private-token', 'x-vdsen-progression-request-id': 'private-header' },
+      query: { action: 'plan-activation-sync' }, body: { clientId: 'private-client', planId: 'private-requested-plan' } }, res);
+    assert.deepEqual(events.at(-1), { event: 'VDSEN_PLAN_ACTIVATION_SYNC',
+      requestId: res.headers['x-vdsen-progression-request-id'], httpStatus: failure ? 500 : 409,
+      errorCategory: failure ? 'PERMISSION_DENIED' : 'ACTIVE_PLAN_MISMATCH' });
+    assert.match(events.at(-1).requestId, /^[a-f0-9-]{36}$/);
+  }
+  assert.notEqual(events[0].requestId, events[1].requestId);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});
+
+test('activation status GET correlates 409 and runtime 500 without logging request data', async () => {
+  for (const failed of [false, true]) {
+    const res = response();
+    const logs = [];
+    const handler = trigger.makeHandler({
+      verifyIdToken: async () => ({ uid: 'private-coach' }),
+      db: { collection: () => ({ doc: () => ({ collection: () => ({}), get: async () => {
+        if (failed) throw Object.assign(new Error('private exception'), { code: 7 });
+        return { exists: true, data: () => ({ coachId: 'private-coach' }) };
+      } }) }) },
+      log: line => logs.push(JSON.parse(line)),
+    });
+    await handler({ method: 'GET', query: { check: 'plan-activation-status', clientId: 'private-client' },
+      headers: { authorization: 'Bearer private-token' } }, res);
+    assert.deepEqual(logs, [{ event: 'VDSEN_PLAN_ACTIVATION_STATUS', requestId: res.headers['x-vdsen-progression-request-id'],
+      httpStatus: failed ? 500 : 409, errorCategory: failed ? 'PERMISSION_DENIED' : 'ACTIVE_PLAN_REQUIRED' }]);
+    assert.match(logs[0].requestId, /^[a-f0-9-]{36}$/);
+    assert.doesNotMatch(JSON.stringify(logs), /private/);
+  }
 });

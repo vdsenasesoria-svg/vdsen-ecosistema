@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
@@ -226,6 +227,7 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
       pids,
       pidCount: pids.length,
       pidsHash,
+      ...(opts.includePlanContentHash ? { planContentHash: C.computeTrainingPrescriptionHash(plan) } : {}),
     });
   }
 
@@ -382,7 +384,10 @@ async function loadLiveRoster(projectId, token, opts = {}) {
   const planIds = [...new Set(clients.map(c => c.activePlanId).filter(Boolean))];
   for (const pid of planIds) {
     const p = await fsGet(projectId, token, 'plans/' + pid, fetcher);
-    if (p) plansById[pid] = p;
+    if (p) {
+      const { _id, ...plan } = p; // REST document identity is outside the prescription hash.
+      plansById[pid] = plan;
+    }
   }
   return buildCohortsFromRoster(clients, plansById, Object.assign({}, opts, { commercialRegistry }));
 }
@@ -458,7 +463,9 @@ async function attestRecoveryShards(deployment, expectedShards, runtimeSha, idTo
   assert.ok(typeof idToken === 'string' && /^\S+$/.test(idToken), 'RECOVERY_PROBE_AUTH_UNAVAILABLE');
   assert.ok(/^[a-z0-9-]+\.vercel\.app$/i.test(deployment.url || '') &&
     deployment.url.toLowerCase() !== EXPECTED_ALIAS, 'RECOVERY_PROBE_DEPLOYMENT_HOST_INVALID');
-  const { computeServedCohortDigest } = require('../../api/_planActivationSync.js');
+  const { computeServedCohortDigest, computeServedCohortDigestV2, computeServedShardSetDigest } = require('../../api/_planActivationSync.js');
+  const shardSetDigest = opts.requireClosedRuntime ? computeServedShardSetDigest(Object.fromEntries(
+    expectedShards.map(shard => [shard.name, JSON.stringify(shard.windows)]))) : null;
   const windows = expectedShards.flatMap(shard => shard.windows);
   const ids = [...new Set(windows.map(window => window.cohortId))];
   const headers = { authorization: 'Bearer ' + idToken };
@@ -580,10 +587,16 @@ async function attestRecoveryShards(deployment, expectedShards, runtimeSha, idTo
     if (parsed.runtimeSha !== runtimeSha) fail('RECOVERY_PROBE_RUNTIME_SHA_MISMATCH');
     if (parsed.windowCount !== expected.length) fail('RECOVERY_PROBE_WINDOW_COUNT_MISMATCH');
     if (parsed.windowsDigest !== expectedDigest) fail('RECOVERY_PROBE_DIGEST_MISMATCH');
+    if (expected.some(window => window.schema === C.COHORT_SCHEMA_V2) &&
+        (parsed.bindingVersion !== 2 || parsed.v2ContractConsistent !== true ||
+         parsed.v2WindowsDigest !== computeServedCohortDigestV2(expected))) fail('RECOVERY_PROBE_V2_DIGEST_MISMATCH');
+    if (opts.requireClosedRuntime && (parsed.numericRuntimeOff !== true || parsed.automaticRenewalOff !== true)) fail('RECOVERY_PROBE_RUNTIME_NOT_OFF');
+    if (shardSetDigest && parsed.shardSetDigest !== shardSetDigest) fail('RECOVERY_PROBE_SHARD_SET_DIGEST_MISMATCH');
     attestedCohorts.push({
       cohortId,
       windowCount: parsed.windowCount,
       windowsDigest: parsed.windowsDigest,
+      ...(shardSetDigest ? { shardSetDigest } : {}),
     });
   }
   return attestedCohorts;
@@ -614,6 +627,11 @@ async function verifyFleetDeploymentLive(vercelToken, deploymentId, expectedSha,
     assert.ok(_sameSortedArray(actualShardNames, expectedShards.map(shard => shard.name)), 'RECOVERY_SHARD_SET_MISMATCH');
     if (stagedSeal) assert.ok(d.meta.vdsenRecoverySeal === stagedSeal.digest, 'RECOVERY_SEAL_MISMATCH');
     const effectiveProbeOpts = Object.assign({}, probeOpts || {});
+    if (effectiveProbeOpts.requireClosedRuntime) {
+      assert.ok(!envNames.some(name => ['VDSEN_PILOT_WINDOW', 'VDSEN_NUMERIC_PILOT_WINDOW', 'VDSEN_NUMERIC_COHORT_WINDOWS'].includes(name)),
+        'RECOVERY_UNEXPECTED_LEGACY_WINDOW');
+      if (stagedSeal) assert.equal(d.meta.vdsenPilotOperation, stagedSeal.closedOperation, 'RECOVERY_STAGE_OPERATION_MISMATCH');
+    }
     if (effectiveProbeOpts.protectionBypassSecret === undefined && effectiveProbeOpts.skipProjectBypassLookup !== true) {
       const bypass = await readVercelAutomationBypass(vercelToken, fetcher);
       effectiveProbeOpts.protectionBypassSecret = bypass.secret;
@@ -681,9 +699,10 @@ function recoverySealCandidates(state, runtimeSha, approvedRecoverySha) {
   return [...new Set(bases)];
 }
 
-function sealRecoveryShards(manifest, baselineDeployment, runtimeSha, expiresAt, coachId) {
+function sealRecoveryShards(manifest, baselineDeployment, runtimeSha, expiresAt, coachId, closedOperation) {
   return createHash('sha256').update(JSON.stringify({
     baselineDeployment, runtimeSha, expiresAt, coachId,
+    ...(closedOperation ? { closedOperation } : {}),
     shards: manifest.cohorts.flatMap(co => co.envShards),
   })).digest('hex');
 }
@@ -701,11 +720,81 @@ function validateRecoveryScope(manifest, co, fences, runtimeSha, expiresAt, now)
   assert.equal(v.expiresAt, expiresAt, 'RECOVERY_EXPIRY_CHANGED');
 }
 
+// Preserve the closed authorization byte-for-byte in its V2 shard projection.
+// Old windows retain their original runtime, generation and expiry.
+function projectClosedV2Fleet(eligible, cohorts, coachId) {
+  const { computeWindowInventoryDigest } = require('./renewal-fence-v2.cjs');
+  const { buildV2CohortEnvShards } = require('./v2-transition-runner.cjs');
+  const byUid = new Map(eligible.map(client => [client.uid, client]));
+  const covered = new Set();
+  const windows = [];
+  for (const { cohortId, fences } of cohorts) {
+    const { releaseFence, numericFence, coachCanaryCohort, coachCanaryEnabled } = fences;
+    assert.ok(releaseFence?.enabled === false && numericFence?.enabled === false &&
+      coachCanaryCohort?.enabled === false && !coachCanaryEnabled, 'RECOVERY_V2_FENCES_NOT_CLOSED');
+    const result = _verifyV2CohortAuthorizationExact(cohortId, fences, byUid, null, null, computeWindowInventoryDigest, { closed: true });
+    assert.ok(result.mismatches.length === 0 && result.outOfRosterClients.length === 0, 'RECOVERY_V2_AUTHORIZATION_DRIFT');
+    for (const uid of result.clientIds) {
+      const w = numericFence.windows[uid];
+      const client = byUid.get(uid);
+      assert.ok(!covered.has(uid) && w.uid === uid && w.coachId === coachId && client.coachId === coachId &&
+        w.mode === 'NUMERIC_APPLY' && w.planContentHash === client.planContentHash &&
+        Number.isFinite(Date.parse(w.startsAt)) && Date.parse(w.startsAt) < Date.parse(w.expiresAt),
+      'RECOVERY_V2_AUTHORIZATION_DRIFT');
+      covered.add(uid);
+      windows.push(w);
+    }
+  }
+  assert.ok(covered.size > 0 && covered.size === byUid.size, 'RECOVERY_V2_COVERAGE_INCOMPLETE');
+  return buildV2CohortEnvShards(windows).map(({ name, json }) => ({ name, windows: JSON.parse(json) }));
+}
+
+async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher) {
+  const [discovery, releaseControl, numericPilot, coach] = await Promise.all([
+    discoverOpenCohortIds(projectId, token, coachId, fetcher),
+    fsGet(projectId, token, 'releaseControl/autonomousProgression', fetcher),
+    fsGet(projectId, token, 'releaseControl/numericPilot', fetcher),
+    fsGet(projectId, token, 'coaches/' + coachId, fetcher),
+  ]);
+  require('./numeric-runtime-prep.cjs').assertAllFencesClosed({ releaseControl, numericPilot, coach });
+  assert.ok(coach && coach.autoApplyCanary?.enabled === false && discovery.complete &&
+    discovery.cohortIds.every(id => /^cohort-\d{2}$/.test(id)), 'RECOVERY_V2_DISCOVERY_INCOMPLETE');
+  const cohorts = await Promise.all(discovery.cohortIds.map(async cohortId => ({
+    cohortId, fences: await fetchCohortFences(projectId, token, cohortId, coachId, fetcher),
+  })));
+  return projectClosedV2Fleet(eligible, cohorts, coachId);
+}
+
+async function verifyClosedRecoveryBaseline(s, app, token, fetcher) {
+  const baseline = { runtimeSha: s.runtime_sha, deployment: s.production_deployment,
+    officialReleaseRun: String(s.app_release?.source_release_run || '') };
+  assert.equal(s.numeric_apply_enabled, false, 'RECOVERY_OFF_BASELINE_REQUIRED');
+  const B = require('./off-baseline.cjs');
+  B.download(s, baseline);
+  B.load(s, baseline, await vget(token, '/v13/deployments/' + encodeURIComponent(baseline.deployment), fetcher));
+  await app.verifyPublicBytes(s, s.runtime_sha, app.servedSurface());
+}
+
+const REPO = 'vdsenasesoria-svg/vdsen-ecosistema';
+function readGitHub(args) {
+  return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+}
+
+function verifyClosedRecoveryCI(runtimeSha) {
+  const runs = readGitHub(['api', 'repos/' + REPO + '/actions/workflows/vdsen-release-check.yml/runs?' +
+    new URLSearchParams({ head_sha: runtimeSha, branch: 'codex/client-app-next', event: 'push', status: 'success' })]);
+  assert.ok(runs.workflow_runs?.some(run => run.head_sha === runtimeSha && run.head_branch === 'codex/client-app-next' &&
+    run.repository?.full_name === REPO && run.path === '.github/workflows/vdsen-release-check.yml' &&
+    run.event === 'push' && run.conclusion === 'success'), 'RECOVERY_CANONICAL_CI_NOT_VERIFIED');
+}
+
 async function prepareFleetRuntime(opts) {
   const { projectId, googleToken, vercelToken, runtimeSha, operationId, startsAt, expiresAt, coachId, outFile,
     stageOnly = false, expectedDeploymentId = '', stagedRecoveryId = '', approvedRecoverySha = '',
+    recoverClosedV2: closedV2 = false, recoveryStageRunId = '',
     fetcher = globalThis.fetch, app = A } = opts;
   let probeIdToken = null;
+  let packageIdentity = null;
   if (stageOnly || stagedRecoveryId) {
     assert.equal(typeof opts.acquireProbeIdentity, 'function', 'RECOVERY_PROBE_AUTH_UNAVAILABLE');
     opts.validateProbeContext?.();
@@ -720,37 +809,69 @@ async function prepareFleetRuntime(opts) {
   const baselineDeployment = s.production_deployment;
   const expectedLive = stageOnly ? expectedDeploymentId : baselineDeployment;
   if (stagedRecoveryId) assert.match(stagedRecoveryId, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
-  if (stageOnly) {
-    assert.match(expectedLive, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
-    assert.notEqual(expectedLive, baselineDeployment, 'RECOVERY_STAGE_REQUIRES_ACTIVE_FLEET');
-  }
+  if (stageOnly) assert.match(expectedLive, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
   assert.equal(await app.currentApp(s), expectedLive, 'LIVE_ALIAS_NOT_ON_BASELINE');
+  const promoteCandidate = stagedRecoveryId ? await app.deployment(s, stagedRecoveryId) : null;
+  assert.ok(!stageOnly || closedV2 || expectedLive !== baselineDeployment, 'RECOVERY_STAGE_REQUIRES_ACTIVE_FLEET');
+  assert.ok(!promoteCandidate || (promoteCandidate.meta?.vdsenRecoveryMode === 'CLOSED_V2') === closedV2, 'RECOVERY_V2_MODE_MISMATCH');
+  if (closedV2) {
+    assert.ok((stageOnly || stagedRecoveryId) && expectedLive === baselineDeployment, 'RECOVERY_V2_OFF_ALIAS_REQUIRED');
+    assert.match(approvedRecoverySha, /^[a-f0-9]{40}$/, 'RECOVERY_CANONICAL_SHA_REQUIRED');
+    assert.equal(runtimeSha, approvedRecoverySha, 'RECOVERY_CANONICAL_SHA_MISMATCH');
+    assert.match(operationId, /^[A-Za-z0-9_-]{8,60}$/, 'RECOVERY_OPERATION_ID_INVALID');
+    app.verifyProductIdentity(runtimeSha);
+    packageIdentity = app.completeExportIdentity(runtimeSha);
+    assert.ok(/^[a-f0-9]{40}$/.test(packageIdentity.packageTree || '') &&
+      Number.isSafeInteger(packageIdentity.verifiedExportFiles) && packageIdentity.verifiedExportFiles > 0,
+    'RECOVERY_PACKAGE_IDENTITY_UNAVAILABLE');
+    (opts.verifyClosedCI || verifyClosedRecoveryCI)(runtimeSha);
+    await (opts.verifyClosedBaseline || verifyClosedRecoveryBaseline)(s, app, vercelToken, fetcher);
+  }
 
   // Verify project-level Numeric Guard is OFF
-  const envBefore = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false', fetcher);
-  const offBefore = G.evaluateProductionEnv(envBefore.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID });
+  const readGuard = async () => {
+    const response = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false', fetcher);
+    assert.ok(!closedV2 || (Array.isArray(response.envs) && !response.pagination?.next), 'RECOVERY_ENV_LIST_INCOMPLETE');
+    return G.evaluateProductionEnv(response.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID });
+  };
+  const offBefore = await readGuard();
   assert.equal(offBefore.status, 'DISARMED', 'PROJECT_NUMERIC_GUARD_NOT_DISARMED');
 
   // Load live roster and build isolated cohorts (<= 10 clients each)
-  const manifest = await loadLiveRoster(projectId, googleToken, {
+  const loadRoster = () => loadLiveRoster(projectId, googleToken, {
     runtimeSha, operationId, startsAt, expiresAt, fetcher, commercialRosterPath: opts.commercialRosterPath,
+    commercialRegistry: opts.commercialRegistry, includePlanContentHash: closedV2,
   });
+  const manifest = await loadRoster();
   assert.ok(manifest.cohortCount >= 1 && manifest.cohortCount <= 20, 'INVALID_COHORT_COUNT_' + manifest.cohortCount);
-  const allShardNames = manifest.cohorts.flatMap(co => co.envVarNames);
-  const expectedShards = stageOnly || stagedRecoveryId ? manifest.cohorts.flatMap(co => co.envShards) : null;
-  let digest = stageOnly ? sealRecoveryShards(manifest, baselineDeployment, runtimeSha, expiresAt, coachId) : null;
+  const eligible = manifest.cohorts.flatMap(co => co.clients);
+  const readClosed = roster => readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher);
+  const expectedShards = closedV2 ? await readClosed(eligible) : (stageOnly || stagedRecoveryId ? manifest.cohorts.flatMap(co => co.envShards) : null);
+  const allShardNames = expectedShards ? expectedShards.map(shard => shard.name) : manifest.cohorts.flatMap(co => co.envVarNames);
+  const probeOpts = closedV2 ? { requireClosedRuntime: true } : null;
+  const closedSeal = shards => sealRecoveryShards({ cohorts: [{ envShards: shards }] }, baselineDeployment, runtimeSha, null, coachId, operationId);
+  let digest = closedV2 ? closedSeal(expectedShards) : (stageOnly ? sealRecoveryShards(manifest, baselineDeployment, runtimeSha, expiresAt, coachId) : null);
   const assertRecoveryIdle = async () => {
     const lock = await fsGet(projectId, googleToken, 'releaseControl/numericPilotGlobalLock', fetcher);
     assert.ok(lock && lock.status === 'IDLE' && !lock.activeOperationId &&
       Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0, 'RECOVERY_LOCK_NOT_IDLE');
   };
   if (expectedShards) await assertRecoveryIdle();
-  if (stageOnly) {
+  if (stageOnly && !closedV2) {
     await verifyFleetDeploymentLive(vercelToken, expectedLive, s.runtime_sha, allShardNames, fetcher);
   }
 
+  if (!closedV2) {
+    const discovery = await discoverOpenCohortIds(projectId, googleToken, coachId, fetcher);
+    assert.ok(discovery.complete, 'RECOVERY_COHORT_DISCOVERY_INCOMPLETE');
+    for (const cohortId of discovery.cohortIds) {
+      const { numericFence } = await fetchCohortFences(projectId, googleToken, cohortId, coachId, fetcher);
+      assert.ok(numericFence?.bindingVersion !== 2 && !numericFence?.windowInventory, 'RECOVERY_V2_REQUIRES_CLOSED_MODE');
+    }
+  }
+
   // Confirm all cohort fences are CLOSED before promotion
-  for (const co of manifest.cohorts) {
+  for (const co of closedV2 ? [] : manifest.cohorts) {
     const f = await fetchCohortFences(projectId, googleToken, co.cohortId, coachId, fetcher);
     if (stageOnly) {
       validateRecoveryScope(manifest, co, f, s.runtime_sha, expiresAt, Date.now());
@@ -769,22 +890,31 @@ async function prepareFleetRuntime(opts) {
   let reusedCandidate = false;
   if (stagedRecoveryId) {
     probeIdToken = await opts.acquireProbeIdentity(stagedId);
-    staged = await app.deployment(s, stagedId);
-    digest = recoverySealCandidates(s, runtimeSha, approvedRecoverySha)
+    staged = promoteCandidate;
+    if (!closedV2) digest = recoverySealCandidates(s, runtimeSha, approvedRecoverySha)
       .map(base => sealRecoveryShards(manifest, base, runtimeSha, expiresAt, coachId))
       .find(seal => seal === staged.meta?.vdsenRecoverySeal);
-    assert.ok(digest, 'RECOVERY_SEAL_MISMATCH');
-    for (const co of manifest.cohorts) {
+    assert.ok(digest && digest === staged.meta?.vdsenRecoverySeal, 'RECOVERY_SEAL_MISMATCH');
+    if (closedV2) {
+      const evidence = (opts.readClosedStageEvidence || require('./closed-v2-recovery-evidence.cjs').readStageEvidence)(recoveryStageRunId, runtimeSha);
+      assert.ok(evidence?.schema === 'vdsen-fleet-recovery-stage-v1' && evidence.recoveryMode === 'CLOSED_V2' &&
+        evidence.status === 'STAGED_NOT_PROMOTED' && evidence.stagedId === stagedId && evidence.digest === digest &&
+        evidence.operationId === operationId && evidence.runtimeSha === runtimeSha && evidence.baselineDeployment === baselineDeployment &&
+        evidence.packageTree === packageIdentity.packageTree && evidence.verifiedExportFiles === packageIdentity.verifiedExportFiles,
+      'RECOVERY_STAGE_EVIDENCE_MISMATCH');
+    }
+    for (const co of closedV2 ? [] : manifest.cohorts) {
       assert.ok(co.compactWindows.every(w => C.windowValid(w, Date.now())), 'RECOVERY_WINDOW_INVALID');
       assert.ok(!await fsGet(projectId, googleToken, 'releaseControl/numericPilot/operations/' + co.operationId, fetcher),
         'RECOVERY_OPERATION_ALREADY_USED');
     }
-    await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, { expectedLive, digest }, expectedShards, probeIdToken);
+    await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, { expectedLive, digest, closedOperation: closedV2 ? operationId : undefined }, expectedShards, probeIdToken, probeOpts);
   } else {
     const reusable = stageOnly
       ? await findReusableRecoveryCandidate(vercelToken, runtimeSha, digest, expectedLive, allShardNames, fetcher)
       : null;
     if (reusable) {
+      assert.ok(!closedV2, 'RECOVERY_V2_STAGE_ALREADY_EXISTS');
       staged = reusable;
       stagedId = reusable.id || reusable.uid;
       reusedCandidate = true;
@@ -793,12 +923,14 @@ async function prepareFleetRuntime(opts) {
       const dest = path.resolve(tmpRoot, 'vdsen-fleet-' + (process.env.GITHUB_RUN_ID || Date.now()));
       app.exportCandidateTree(runtimeSha, dest);
       app.verifyExportedTree(runtimeSha, dest, app.servedSurface());
+      if (closedV2) assert.equal(app.verifyCompleteExport(runtimeSha, dest), packageIdentity.verifiedExportFiles, 'RECOVERY_EXPORT_COUNT_MISMATCH');
 
+      const enabled = closedV2 ? 'false' : 'true';
       const args = [
         'deploy', '--prod', '--skip-domain', '--yes',
-        '-e', 'AUTONOMOUS_PROGRESSION_ENABLED=true',
-        '-e', 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED=true',
-        '-e', 'VDSEN_NUMERIC_PILOT_ENABLED=true',
+        '-e', 'AUTONOMOUS_PROGRESSION_ENABLED=' + enabled,
+        '-e', 'AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED=' + enabled,
+        '-e', 'VDSEN_NUMERIC_PILOT_ENABLED=' + enabled,
         '-e', 'VDSEN_NUMERIC_PILOT_RUNTIME_SHA=' + runtimeSha,
         '-m', 'githubCommitSha=' + runtimeSha,
         '-m', 'vdsenPilotOperation=' + operationId,
@@ -806,14 +938,14 @@ async function prepareFleetRuntime(opts) {
         '-m', 'vdsenBaselineDeployment=' + baselineDeployment,
       ];
       if (stageOnly) args.push('-m', 'vdsenRecoverySeal=' + digest);
-      for (const co of manifest.cohorts) {
-        for (const sh of co.envShards) {
-          args.push('-e', sh.name + '=' + JSON.stringify(sh.windows));
-        }
+      if (closedV2) args.push('-m', 'vdsenRecoveryMode=CLOSED_V2',
+        '-e', 'VDSEN_AUTO_COHORT_RENEWAL_ENABLED=false', '-e', 'VDSEN_AUTO_COHORT_RENEWAL_MODE=disabled');
+      for (const sh of expectedShards || manifest.cohorts.flatMap(co => co.envShards)) {
+        args.push('-e', sh.name + '=' + JSON.stringify(sh.windows));
       }
 
       const r = await app.runVercelCli(args, dest, { VERCEL_ORG_ID: DEFAULT_TEAM_ID, VERCEL_PROJECT_ID: DEFAULT_PROJECT_ID });
-      assert.equal(r.code, 0, 'FLEET_DEPLOY_FAILED: ' + String(r.err || r.out).slice(0, 400));
+      assert.equal(r.code, 0, 'FLEET_DEPLOY_FAILED');
       const match = (String(r.out) + '\n' + String(r.err)).match(/https:\/\/([A-Za-z0-9.-]+\.vercel\.app)/);
       assert.ok(match, 'FLEET_DEPLOY_URL_MISSING');
       staged = await app.deployment(s, match[1]);
@@ -822,15 +954,23 @@ async function prepareFleetRuntime(opts) {
   }
 
   // Confirm project Numeric Guard stayed DISARMED
-  const envAfter = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false', fetcher);
-  const offAfter = G.evaluateProductionEnv(envAfter.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID });
-  G.assertPromotionAllowed({ preflight: offBefore, fresh: offAfter });
+  const verifyGuard = async () => G.assertPromotionAllowed({ preflight: offBefore, fresh: await readGuard() });
+  await verifyGuard();
 
+  const verifyClosedSnapshot = async () => {
+    if (!closedV2) return;
+    await assertRecoveryIdle();
+    const freshRoster = await loadRoster();
+    assert.equal(closedSeal(await readClosed(freshRoster.cohorts.flatMap(co => co.clients))), digest, 'RECOVERY_V2_SHARDS_CHANGED');
+    await assertRecoveryIdle();
+  };
   if (stageOnly) {
+    assert.ok(!closedV2 || staged.meta?.vdsenRecoveryMode === 'CLOSED_V2', 'RECOVERY_V2_MODE_MISMATCH');
+    await verifyClosedSnapshot();
     probeIdToken = await opts.acquireProbeIdentity(stagedId);
     let live;
     try {
-      live = await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, { expectedLive, digest }, expectedShards, probeIdToken);
+      live = await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, { expectedLive, digest, closedOperation: closedV2 ? operationId : undefined }, expectedShards, probeIdToken, probeOpts);
     } catch (err) {
       const failReport = {
         schema: 'vdsen-fleet-recovery-stage-v1',
@@ -862,6 +1002,7 @@ async function prepareFleetRuntime(opts) {
       schema: 'vdsen-fleet-recovery-stage-v1', status: 'STAGED_NOT_PROMOTED',
       expectedLive, baselineDeployment, stagedId, stagedHost: staged && staged.url ? staged.url : null,
       reusedCandidate, runtimeSha, operationId, startsAt, expiresAt,
+      ...(closedV2 ? { recoveryMode: 'CLOSED_V2', ...packageIdentity } : {}),
       digest, clientCount: manifest.eligibleCount, pidCount: manifest.totalEligiblePids, shardCount: allShardNames.length,
       attestedCohorts: live.attestedCohorts || [],
     };
@@ -872,18 +1013,28 @@ async function prepareFleetRuntime(opts) {
     return report;
   }
 
-  if (stagedRecoveryId) await assertRecoveryIdle();
+  if (stagedRecoveryId && !closedV2) await assertRecoveryIdle();
+  if (closedV2) {
+    assert.equal(typeof opts.verifyClosedPromotionClaim, 'function', 'RECOVERY_PROMOTION_CLAIM_REQUIRED');
+    await opts.verifyClosedPromotionClaim();
+    await verifyClosedSnapshot();
+    await verifyGuard();
+  }
   assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ALIAS_CHANGED_BEFORE_PROMOTION');
   try {
     await app.promote(s, stagedId);
     const verifiedPaths = await app.verifyPublicBytes(s, runtimeSha, app.servedSurface());
-    const att = await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, null, expectedShards, probeIdToken);
+    const att = await verifyFleetDeploymentLive(vercelToken, stagedId, runtimeSha, allShardNames, fetcher, null, expectedShards, probeIdToken, probeOpts);
+    await verifyClosedSnapshot();
+    if (closedV2) await verifyGuard();
+    assert.equal(await app.currentApp(s), stagedId, 'FLEET_ALIAS_CHANGED_AFTER_ATTESTATION');
     const report = {
       schema: 'vdsen-fleet-runtime-prep-v1',
       status: 'FLEET_RUNTIME_READY_FENCES_CLOSED',
       operationId,
       runtimeSha,
       baselineDeployment,
+      ...(closedV2 ? { recoveryMode: 'CLOSED_V2', ...packageIdentity, recoveryStageRunId } : {}),
       fleetDeployment: stagedId,
       fleetUrl: staged.url,
       verifiedPublicPaths: verifiedPaths.length,
@@ -898,7 +1049,7 @@ async function prepareFleetRuntime(opts) {
         totalEligiblePids: manifest.totalEligiblePids,
         cohortCount: manifest.cohortCount,
       },
-      cohorts: manifest.cohorts.map(co => ({
+      cohorts: closedV2 ? att.attestedCohorts : manifest.cohorts.map(co => ({
         cohortId: co.cohortId,
         envVarName: co.envVarName,
         envVarNames: co.envVarNames,
@@ -915,12 +1066,33 @@ async function prepareFleetRuntime(opts) {
     return report;
   } catch (err) {
     const live = await app.currentApp(s).catch(() => null);
-    if (live === stagedId) {
-      await app.revertApp(s, baselineDeployment);
-      assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ROLLBACK_ALIAS_MISMATCH');
-    } else if (live !== baselineDeployment) {
-      throw new Error('FLEET_ROLLBACK_REQUIRED_ALIAS_UNVERIFIED', { cause: err });
+    let rollbackStatus = 'ROLLBACK_ALIAS_UNVERIFIED';
+    let verifiedPublicPaths = 0;
+    try {
+      if (live === stagedId) await app.revertApp(s, baselineDeployment);
+      else assert.equal(live, baselineDeployment, 'FLEET_ROLLBACK_REQUIRED_ALIAS_UNVERIFIED');
+      if (live === stagedId || closedV2) {
+        assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ROLLBACK_ALIAS_MISMATCH');
+        if (closedV2) {
+          rollbackStatus = 'ROLLBACK_BYTES_UNVERIFIED';
+          verifiedPublicPaths = (await app.verifyPublicBytes(s, s.runtime_sha, app.servedSurface())).length;
+          assert.ok(verifiedPublicPaths > 0, 'FLEET_ROLLBACK_BYTES_UNVERIFIED');
+          rollbackStatus = 'ROLLBACK_ALIAS_UNVERIFIED';
+          assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ROLLBACK_ALIAS_MISMATCH');
+          rollbackStatus = 'ROLLBACK_VERIFIED';
+        }
+      }
+    } catch (rollbackError) {
+      if (!closedV2) throw rollbackError;
+    } finally {
+      if (closedV2 && outFile) {
+        const record = { schema: 'vdsen-fleet-runtime-prep-v1', status: rollbackStatus, recoveryStageRunId, operationId,
+          runtimeSha, fleetDeployment: stagedId, baselineDeployment, baselineSha: s.runtime_sha, verifiedPublicPaths };
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        fs.writeFileSync(outFile, JSON.stringify(record, null, 2) + '\n');
+      }
     }
+    if (closedV2 && rollbackStatus !== 'ROLLBACK_VERIFIED') throw new Error(rollbackStatus, { cause: err });
     throw err;
   }
 }
@@ -1254,7 +1426,7 @@ function _verifyCohortAuthorizationExact(co, f, activeSet, expectedRuntimeSha) {
   };
 }
 
-function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest) {
+function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest, { closed = false } = {}) {
   const mismatches = [];
   const outOfRoster = new Set();
   const rel = f.releaseFence;
@@ -1264,10 +1436,10 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
   const numEnabled = !!(num && num.enabled === true);
   const ccEnabled = !!(cc && cc.enabled === true);
 
-  if (!relEnabled) mismatches.push('RELEASE_FENCE_DISABLED');
-  if (!numEnabled) mismatches.push('NUMERIC_FENCE_DISABLED');
-  if (!ccEnabled) mismatches.push('COACH_COHORT_DISABLED');
-  if (!f.coachCanaryEnabled) mismatches.push('COACH_CANARY_DISABLED');
+  if (!closed && !relEnabled) mismatches.push('RELEASE_FENCE_DISABLED');
+  if (!closed && !numEnabled) mismatches.push('NUMERIC_FENCE_DISABLED');
+  if (!closed && !ccEnabled) mismatches.push('COACH_COHORT_DISABLED');
+  if (!closed && !f.coachCanaryEnabled) mismatches.push('COACH_CANARY_DISABLED');
 
   const winMap = (num && num.windows && typeof num.windows === 'object' && !Array.isArray(num.windows)) ? num.windows : {};
   const winKeys = Object.keys(winMap);
@@ -1292,7 +1464,7 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
   const expAt = (rel && rel.expiresAt) || null;
   if (!opId || !rel || rel.operationId !== opId || !cc || cc.operationId !== opId) mismatches.push('OPERATION_ID_MISMATCH');
   if (!expAt || !num || num.expiresAt !== expAt || !cc || cc.expiresAt !== expAt) mismatches.push('EXPIRES_AT_MISMATCH');
-  if (expAt && (!Number.isFinite(Date.parse(expAt)) || Date.parse(expAt) <= Date.now())) mismatches.push('WINDOW_EXPIRED');
+  if (expAt && (!Number.isFinite(Date.parse(expAt)) || (!closed && Date.parse(expAt) <= Date.now()))) mismatches.push('WINDOW_EXPIRED');
 
   if (winKeys.length < 1 || winKeys.length > MAX_COHORT_CLIENTS) mismatches.push('V2_WINDOW_COUNT_INVALID');
   if (new Set(relIds).size !== relIds.length || !_sameSortedArray(relIds, winKeys)) mismatches.push('RELEASE_CLIENT_IDS_MISMATCH');
@@ -1346,7 +1518,7 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
   }
 
   const cohortAllPids = [...new Set(matchedClients.flatMap(c => c.pids || []))];
-  if (ccEnabled && !_sameSortedArray(cc.prescriptionExerciseIds, cohortAllPids)) mismatches.push('COACH_PIDS_MISMATCH');
+  if ((ccEnabled || closed) && !_sameSortedArray(cc.prescriptionExerciseIds, cohortAllPids)) mismatches.push('COACH_PIDS_MISMATCH');
 
   return {
     cohortId,
@@ -1745,6 +1917,8 @@ async function main() {
       coachId: env.INPUT_COACH, outFile: path.join(reportDir, 'fleet-runtime-prep.json'),
       stageOnly: uidInput === 'FLEET:RECOVERY-STAGE', expectedDeploymentId: env.INPUT_DEPLOYMENT,
       stagedRecoveryId: uidInput === 'FLEET:RECOVERY-PROMOTE' ? env.INPUT_DEPLOYMENT : '',
+      recoverClosedV2: env.INPUT_RECOVER_CLOSED_V2 === 'true', recoveryStageRunId: env.INPUT_RECOVERY_STAGE_RUN_ID,
+      verifyClosedPromotionClaim: () => require('./closed-v2-recovery-evidence.cjs').verifyPromotionClaim(env),
       acquireProbeIdentity,
       validateProbeContext: () => identity.recoveryProbeRequest(env),
       approvedRecoverySha: env.GITHUB_SHA,
@@ -1890,7 +2064,15 @@ async function main() {
       const { createFirestoreRestTxDb, acquireProtectedT890CustodyReceipt, createProtectedV2DeploymentAdapters } = require('./v2-transition-runner.cjs');
       const db = createFirestoreRestTxDb({ projectId, googleToken });
       const gen = Number(existingOp.fenceGeneration || 0);
-      const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken });
+      const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
+      const liveId = await A.currentApp(state);
+      const live = await A.deployment(state, liveId);
+      assert.ok((live.id || live.uid) === liveId && live.projectId === DEFAULT_PROJECT_ID &&
+        (live.teamId || live.ownerId) === DEFAULT_TEAM_ID && live.target === 'production' && live.readyState === 'READY' &&
+        /^[a-f0-9]{40}$/.test(existingOp.runtimeSha || '') && live.meta?.githubCommitSha === existingOp.runtimeSha,
+      'V2_RENEWAL_RUNTIME_NOT_LIVE');
+      const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken,
+        state: { ...state, runtime_sha: existingOp.runtimeSha }, expectedLiveDeployment: liveId });
       const custody = await acquireProtectedT890CustodyReceipt(db, {
         coachId: env.INPUT_COACH,
         cohortId,
@@ -3208,6 +3390,7 @@ module.exports = {
   loadLiveRoster,
   discoverOpenCohortIds,
   prepareFleetRuntime,
+  projectClosedV2Fleet,
   validateRecoveryScope,
   verifyFleetDeploymentLive,
   attestRecoveryShards,

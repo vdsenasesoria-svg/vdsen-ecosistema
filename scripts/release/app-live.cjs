@@ -463,6 +463,34 @@ function verifyExportedTree(sha, destDir, paths) {
   return paths.length;
 }
 
+function completeExportEntries(sha) {
+  return gitBinary('ls-tree', '-r', '-z', sha).toString('utf8').split('\0').filter(Boolean);
+}
+
+function completeExportIdentity(sha) {
+  return { packageTree: git('rev-parse', sha + '^{tree}').trim(), verifiedExportFiles: completeExportEntries(sha).length };
+}
+
+function verifyCompleteExport(sha, destDir) {
+  const entries = completeExportEntries(sha);
+  const expected = new Map(entries.map(entry => {
+    const match = /^100(?:644|755) blob ([a-f0-9]{40})\t([^\r\n]+)$/.exec(entry);
+    assert.ok(match, 'Unsupported candidate Git tree entry');
+    return [match[2], match[1]];
+  }));
+  const actual = fs.readdirSync(destDir, { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory());
+  assert.equal(actual.length, expected.size, 'Candidate export file count differs');
+  for (const entry of actual) {
+    assert.ok(entry.isFile(), 'Candidate export must contain regular files');
+    const file = path.join(entry.parentPath, entry.name);
+    const relative = path.relative(destDir, file).split(path.sep).join('/');
+    const bytes = fs.readFileSync(file);
+    const oid = require('node:crypto').createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+    assert.equal(oid, expected.get(relative), 'Candidate export blob differs: ' + relative);
+  }
+  return expected.size;
+}
+
 // A staged deployment must be a PRODUCTION deployment that is not yet serving. `current` is the
 // deployment the production alias resolves to right now.
 function assertStaged(d, { project, team, current }) {
@@ -1299,6 +1327,6 @@ module.exports = {
   verifyPublicBytes, servedSurface, httpServedSurface, NOT_HTTP_SERVED, verifyProductIdentity, readOnlyPreflight, preflight, apply, rollbackApp, releaseResult, preflightSummary, redactUrl, vercelUrl, preflightSummary,
   REQUIRED_PROD_ENV, FORBIDDEN_RUNTIME_VALUES, setOut, getOut,
   observeProduction, decideRecovery,
-  exportCandidateTree, verifyExportedTree, assertStaged, stageProduction, runVercelCli, diagnosticLines, VERCEL_CLI_VERSION,
+  exportCandidateTree, verifyExportedTree, verifyCompleteExport, completeExportIdentity, assertStaged, stageProduction, runVercelCli, diagnosticLines, VERCEL_CLI_VERSION,
   readEvidence, resolveRollbackArtifactName, assertSameRelease, assertResultRecord, assertCandidateLinkage, recoveryEvidence, recordManualRecovery,
 };

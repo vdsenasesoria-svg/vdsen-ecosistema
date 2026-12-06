@@ -3,6 +3,7 @@
 var executor = require('./_autonomousProgression');
 var sweepLib = require('./_autonomousProgressionSweep');
 var planSyncLib = require('./_planActivationSync');
+var { errorCategoryOf } = require('./_progressionDiagnostics');
 var randomUUID = require('node:crypto').randomUUID;
 var PILOT_UID_HASH = 'fb6c056b17d798c07d06878a857c359aa70828ea44debb1bcab5eb644701fe12';
 var GH_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
@@ -99,16 +100,6 @@ function reply(res, code, body, trace, deps) {
 }
 
 // Fixed, enumerated categories only (never the message, uid, plan or Firestore path). Distinguishes the real failure class instead of one generic bucket.
-var GRPC_CATEGORY = { 3: 'INVALID_ARGUMENT', 4: 'DEADLINE', 5: 'NOT_FOUND', 7: 'PERMISSION_DENIED', 9: 'FAILED_PRECONDITION', 10: 'CONTENTION', 14: 'UNAVAILABLE', 16: 'UNAUTHENTICATED' };
-var STRING_CATEGORY = { aborted: 'CONTENTION', unavailable: 'UNAVAILABLE', 'deadline-exceeded': 'DEADLINE', 'permission-denied': 'PERMISSION_DENIED', 'not-found': 'NOT_FOUND', 'invalid-argument': 'INVALID_ARGUMENT', 'failed-precondition': 'FAILED_PRECONDITION', unauthenticated: 'UNAUTHENTICATED' };
-function errorCategoryOf(e) {
-  var code = e && e.code;
-  if (typeof code === 'number' && GRPC_CATEGORY[code]) return GRPC_CATEGORY[code];
-  if (typeof code === 'string' && STRING_CATEGORY[code]) return STRING_CATEGORY[code];
-  var name = e && e.name;
-  if (name === 'TypeError' || name === 'ReferenceError' || name === 'RangeError') return 'CODE_' + name.replace('Error', '').toUpperCase();
-  return 'PROCESSING';
-}
 function makeHandler(deps) {
   deps = deps || {};
   return async function handler(req, res) {
@@ -169,10 +160,10 @@ function makeHandler(deps) {
         try { await deps.verifyIdToken(csToken[1]); } catch (_) { return res.status(401).json({ error: 'AUTH_INVALID' }); }
       }
       if (!/^cohort-\d{2}$/.test(cid)) return res.status(400).json({ error: 'COHORT_ID_INVALID' });
-      return res.status(200).json(planSyncLib.buildServedCohortProbePayload(deps.runtimeEnv || process.env, cid));
+      return res.status(200).json(planSyncLib.buildServedCohortProbePayload(deps.runtimeEnv || process.env, cid, req.query.auth === 'workflow-oidc'));
     }
     if (req.method === 'GET' && req.query && req.query.check === 'plan-activation-status') {
-      return planSyncLib.makeStatusHandler({ db: deps.db, verifyIdToken: deps.verifyIdToken, clock: deps.clock })(req, res);
+      return planSyncLib.makeStatusHandler({ db: deps.db, verifyIdToken: deps.verifyIdToken, clock: deps.clock, log: deps.log })(req, res);
     }
     if (req.method === 'GET' && (deps.pilotWindow !== undefined || deps.numericPilotWindow !== undefined)) return res.status(403).json({ error: 'PILOT_CRON_DISABLED' });
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,
@@ -194,6 +185,7 @@ function makeHandler(deps) {
         dispatchRenewalWorkflow: deps.dispatchRenewalWorkflow,
         syncCohortRuntimeEnv: deps.syncCohortRuntimeEnv,
         createV2Request: deps.createV2Request,
+        log: deps.log,
       })(req, res);
     }
     var header = req.headers && req.headers.authorization;
@@ -223,7 +215,6 @@ function makeHandler(deps) {
       return send(out.status === 'DISARMED' ? 202 : 200, { status: out.status, created: out.created || [], applied: out.applied || [], consumed: out.consumed || [] });
     } catch (e) {
       // Deliberately no token, uid, plan or Firestore details in the response.
-      var code = e && e.code;
       trace.errorCategory = errorCategoryOf(e);
       return send(500, { error: 'PROGRESSION_PROCESSING_FAILED' });
     }
