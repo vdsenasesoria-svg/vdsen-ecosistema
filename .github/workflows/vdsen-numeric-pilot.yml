@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: Operational action to perform (preflight-check | prepare-runtime | arm-fences | stop | restore-off-runtime | audit-status | renew-cohort)
+        description: Protected operational action to perform.
         default: 'preflight-check'
         type: choice
         options:
@@ -15,10 +15,11 @@ on:
           - audit-status
           - diagnose-scoped-drift
           - renew-cohort
+          - reconcile-v2-lock
           - v1-to-v2-transition
           - initialize-empty-logbooks
       operation_id:
-        description: Unique approved numeric operation ID (8-80 chars)
+        description: Approved operation ID (8-80 chars). For reconcile-v2-lock, use the ID of the completed V2 renewal.
         required: true
         type: string
       runtime_sha:
@@ -82,7 +83,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || (inputs.action == 'v1-to-v2-transition' && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'v1-to-v2-transition' && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:
@@ -100,6 +101,7 @@ jobs:
       VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: ${{ vars.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED }}
       VDSEN_NUMERIC_PILOT_STOP_ENABLED: ${{ vars.VDSEN_NUMERIC_PILOT_STOP_ENABLED }}
       VDSEN_V2_PROTECTED_RENEWAL_ENABLED: ${{ vars.VDSEN_V2_PROTECTED_RENEWAL_ENABLED || 'false' }}
+      VDSEN_V2_LOCK_RECONCILIATION_APPROVAL: ${{ vars.VDSEN_V2_LOCK_RECONCILIATION_APPROVAL }}
       INPUT_ALLOW_EMPTY_LOGBOOK_INIT: ${{ inputs.allow_empty_logbook_init }}
       GCP_PROJECT_ID: vdsen-ecosistema
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -231,6 +233,12 @@ jobs:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
           RECOVERY_PROMOTION_CLAIM_ID: ${{ steps.recovery-claim.outputs.artifact-id }}
         run: node scripts/pilot/numeric-cohort-ops.cjs prepare-fleet-runtime
+
+      - name: Reconcile the released lock of an attested V2 renewal
+        if: inputs.action == 'reconcile-v2-lock'
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs reconcile-v2-lock
 
       - name: Per-cohort preflight verification (GO required)
         if: inputs.action == 'preflight-check' && startsWith(inputs.pilot_uid, 'COHORT:')

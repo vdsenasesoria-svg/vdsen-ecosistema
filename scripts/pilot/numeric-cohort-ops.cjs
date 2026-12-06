@@ -1903,6 +1903,31 @@ async function main() {
   const identity = require('./recovery-probe-identity.cjs');
   const acquireProbeIdentity = (deploymentId) => identity.acquireRecoveryProbeIdentity(env, deploymentId);
 
+  if (cmd === 'reconcile-v2-lock') {
+    require('./numeric-pilot-ops.cjs').invocation(env, 'reconcile-v2-lock');
+    assert.equal(projectId, 'vdsen-ecosistema', 'V2_LOCK_RECONCILE_PROJECT_MISMATCH');
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'V2_LOCK_RECONCILE_PROTECTED_CONTEXT_REQUIRED');
+    verifyClosedRecoveryCI(env.GITHUB_SHA);
+    const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
+    assert.equal(await A.currentApp(state), state.production_deployment, 'V2_LOCK_RECONCILE_OFF_ALIAS_REQUIRED');
+    await verifyClosedRecoveryBaseline(state, A, vercelToken, globalThis.fetch);
+    const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
+    assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'RECOVERY_ENV_LIST_INCOMPLETE');
+    assert.equal(G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status,
+      'DISARMED', 'PROJECT_NUMERIC_GUARD_NOT_DISARMED');
+    assert.equal(await A.currentApp(state), state.production_deployment, 'V2_LOCK_RECONCILE_OFF_ALIAS_REQUIRED');
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const { reconcileCompletedV2LockTransaction } = require('./renewal-fence-v2.cjs');
+    const result = await reconcileCompletedV2LockTransaction(createFirestoreRestTxDb({ projectId, googleToken }), {
+      coachId: env.INPUT_COACH, cohortId, operationId: env.INPUT_OPERATION,
+    });
+    const evidence = { schema: 'vdsen-v2-completed-lock-reconciliation-v1', runtimeSha: env.GITHUB_SHA,
+      baselineDeployment: state.production_deployment, ...result };
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'v2-lock-reconciliation.json'), JSON.stringify(evidence, null, 2) + '\n');
+    console.log(JSON.stringify(evidence));
+    return;
+  }
   if (cmd === 'audit-fleet') {
     const rep = await auditFleet({ projectId, googleToken, coachId: env.INPUT_COACH, outFile: path.join(reportDir, 'fleet-audit.json') });
     console.log(JSON.stringify(rep, null, 2));
@@ -3413,7 +3438,13 @@ module.exports = {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error('COHORT_OPS_ERROR:', err && err.message ? err.message : String(err));
+    const message = err?.message || String(err);
+    if (process.argv[2] === 'reconcile-v2-lock') {
+      const code = /^(?:V2_LOCK_RECONCILE_|V2_ATTESTATION_|RECOVERY_|PROJECT_NUMERIC_GUARD_|FS_)[A-Z0-9_]+(?=[:\s]|$)/.exec(message)?.[0];
+      console.error('COHORT_OPS_ERROR:', code || 'V2_LOCK_RECONCILE_FAILED');
+    } else {
+      console.error('COHORT_OPS_ERROR:', message);
+    }
     process.exit(1);
   });
 }
