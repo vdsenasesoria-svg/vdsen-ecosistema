@@ -17,6 +17,22 @@ function fakeDb(initial, beforeCommit) {
     return result;
   } };
 }
+function claimedV2Fixture(window, candidateDeploymentId = 'dpl_prod123') {
+  const { operationId, cohortId, coachId: coachUid, fenceGeneration: generation, runtimeSha } = window;
+  const dispatchClaim = { attemptId: '00000000-0000-4000-8000-000000000001', runId: '123', actor: 'synthetic-coach' };
+  const path = 'releaseControl/numericPilot/operations/' + operationId + '/dispatchAttempts/' + dispatchClaim.attemptId;
+  const attempt = { schema: 'vdsen-renewal-dispatch-v1', id: dispatchClaim.attemptId,
+    operationId, cohortId, coachUid, runtimeSha, generation, version: 2, state: 'CLAIMED',
+    mode: 'PROTECTED_V1_TO_V2', runId: dispatchClaim.runId, actor: dispatchClaim.actor };
+  const dispatch = { dispatchAttemptId: dispatchClaim.attemptId, dispatchPending: false };
+  const lock = { ...dispatch, bindingVersion: 2, activeOperationId: operationId, version: generation,
+    coachUid, cohortId, status: 'PROMOTING', leaseExpiresAt: '2026-01-01T18:00:00Z' };
+  const op = { ...dispatch, dispatchSource: attempt.mode, workflowRunId: attempt.runId,
+    promotion: { schema: 'vdsen-v2-renewal-promotion-v1', state: 'PROMOTED', operationId, cohortId, coachUid, generation,
+      attemptId: dispatchClaim.attemptId, candidateDeploymentId } };
+  return { dispatchClaim, path, attempt, lock, op };
+}
+
 function fixture() {
   const plan = { coachId: 'coach', clientId: 'client', days: [{ exercises: [{ prescriptionExerciseId: 'pid1' }] }] };
   const w = { schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', uid: 'client', coachId: 'coach', cohortId: 'cohort-01',
@@ -32,7 +48,11 @@ function fixture() {
     'releaseControl/numericPilot/operations/operation-1': { schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING', bindingVersion: 2,
       operationId: w.operationId, coachUid: 'coach', cohortId: w.cohortId, runtimeSha: w.runtimeSha, fenceGeneration: 1,
       scope: { clientIds: ['client'] }, windows: { client: w } } };
+  const claim = claimedV2Fixture(w);
+  Object.assign(docs['releaseControl/numericPilot/operations/operation-1'], claim.op);
+  docs['releaseControl/numericPilotGlobalLock'] = claim.lock;
+  docs[claim.path] = claim.attempt;
   return { docs, input: { coachId: 'coach', cohortId: w.cohortId, operationId: w.operationId,
-    generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') } };
+    generation: 1, windows: [w], dispatchClaim: claim.dispatchClaim, clock: () => Date.parse('2026-01-01T12:00:00Z') } };
 }
-module.exports = { fixture, fakeDb };
+module.exports = { fixture, fakeDb, claimedV2Fixture };

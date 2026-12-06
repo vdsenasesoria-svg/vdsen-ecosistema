@@ -1,6 +1,14 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+function directWorkflowEnv(runId) {
+  const repo = 'vdsenasesoria-svg/vdsen-ecosistema';
+  const ref = 'refs/heads/codex/client-app-next';
+  return { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repo,
+    GITHUB_REF: ref, GITHUB_WORKFLOW_REF: repo + '/.github/workflows/vdsen-numeric-pilot.yml@' + ref,
+    INPUT_ACTION: 'v1-to-v2-transition', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_ACTOR: 'synthetic-coach', GITHUB_RUN_ID: runId };
+}
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -157,6 +165,130 @@ function makeCohortMirror(extra = {}) {
     return out;
   };
   return { db, listSubcollectionDocs };
+}
+
+for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment', 'unverified rollback', 'failure after rearm']) {
+  test('T890 durable direct promotion - ' + scenario, async () => {
+    const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+    const fixture = makeCohortMirror();
+    const { db } = fixture;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-durable-promotion-'));
+    const cohortId = 'cohort-02', operationId = 'synthetic-direct-promotion';
+    const opPath = 'releaseControl/numericPilot/operations/' + operationId;
+    const lockPath = 'releaseControl/numericPilotGlobalLock';
+    const numPath = 'releaseControl/numericPilot_cohort_' + cohortId;
+    const doc = path => db.store.get(path)?.data;
+    const beforeFence = structuredClone(doc(numPath));
+    const beforeLogs = Object.fromEntries([...db.store].filter(([key]) => key.startsWith('logs/'))
+      .map(([key, val]) => [key, structuredClone(val.data)]));
+    const previous = 'dpl_baselineOFF', candidate = 'dpl_syntheticV2';
+    let now = NOW_MS, alias = previous, builds = 0, promotions = 0, rollbacks = 0;
+    const input = { env: directWorkflowEnv('123'), ...fixture, coachId: COACH_ID,
+      cohortId, operationId, runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT,
+      allowEmptyLogbookInit: true, commercialRegistry: makeRoster(), custodyDir: dir, encryptFn: makeFakeEncryptFn(),
+      skipRollbackCheckForUnitTest: true, clock: () => now,
+      io: {
+        checkNumericGuardDisarmed: async () => {
+          if (scenario === 'failure after rearm' && doc(opPath)?.renewalStatus === 'REARMED_UNVERIFIED') {
+            throw new Error('SYNTHETIC_FINAL_GUARD');
+          }
+          return { status: 'DISARMED' };
+        },
+        buildCandidate: async () => {
+          builds++;
+          const op = doc(opPath);
+          const attempt = doc(opPath + '/dispatchAttempts/' + op.dispatchAttemptId);
+          assert.equal(attempt.state, 'CLAIMED');
+          assert.equal(attempt.runId, '123');
+          assert.equal(op.fenceGeneration, doc(lockPath).version);
+          return { deploymentId: candidate, previousDeploymentId: previous, previousRuntimeSha: 'b'.repeat(40) };
+        },
+        probeCandidate: async ({ deploymentId, windows }) => {
+          if (scenario === 'expired lease') now += 16 * 60000;
+          return { deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+            fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows) };
+        },
+        promoteDeployment: async ({ verifyWorker }) => {
+          await verifyWorker();
+          promotions++;
+          const op = doc(opPath);
+          assert.equal(op.status, 'PROMOTING');
+          assert.equal(doc(lockPath).status, 'PROMOTING');
+          assert.equal(op.promotion.candidateDeploymentId, candidate);
+          assert.equal(op.promotion.previousDeploymentId, previous);
+          assert.equal(op.promotion.previousRuntimeSha, 'b'.repeat(40));
+          assert.equal(op.promotion.attemptId, op.dispatchAttemptId);
+          if (scenario !== 'unverified rollback') alias = candidate;
+          if (scenario !== 'failure after rearm') throw new Error('SYNTHETIC_PROMOTION_ACK_LOST');
+          return { promoted: true, productionAliasDeploymentId: candidate, verifiedPublicPaths: 1 };
+        },
+        revertAlias: async ({ verifyRollbackWorker, previousDeploymentId, candidateDeploymentId }) => {
+          await verifyRollbackWorker();
+          rollbacks++;
+          if (scenario === 'unverified rollback') return { skipped: true, liveId: previous };
+          assert.equal(alias, candidateDeploymentId);
+          alias = previousDeploymentId;
+          return { restored: true, deploymentId: alias };
+        },
+      } };
+    try {
+      if (scenario === 'missing claim') {
+        await assert.rejects(executeProtectedV1ToV2Transition({ ...input, env: { ...input.env, GITHUB_RUN_ID: '' } }),
+          /V2_DIRECT_WORKFLOW_REQUIRED/);
+        assert.equal(doc(opPath), undefined);
+        const transact = db.runTransaction;
+        db.runTransaction = async fn => {
+          const op = doc(opPath);
+          if (op?.coverageStatus === 'EXACT' && !op.executionStartedAt) db.store.delete(opPath + '/dispatchAttempts/' + op.dispatchAttemptId);
+          return transact(fn);
+        };
+        await assert.rejects(executeProtectedV1ToV2Transition(input), /DISPATCH_CLAIM_REQUIRED/);
+        assert.equal(doc(lockPath).activeOperationId, operationId);
+        assert.equal(builds, 0);
+        assert.equal(promotions, 0);
+        return;
+      }
+
+      const expected = scenario === 'expired lease' ? /DISPATCH_CLAIM_LEASE_EXPIRED/ :
+        scenario === 'failure after rearm' ? /SYNTHETIC_FINAL_GUARD/ : /SYNTHETIC_PROMOTION_ACK_LOST/;
+      await assert.rejects(executeProtectedV1ToV2Transition(input), expected);
+      assert.equal(builds, 1);
+      if (scenario === 'expired lease') {
+        assert.equal(promotions, 0);
+        assert.equal(rollbacks, 0);
+        assert.equal(doc(opPath).status, 'FAILED');
+        assert.equal(doc(opPath).promotion, undefined);
+      } else {
+        assert.equal(promotions, 1);
+        assert.equal(rollbacks, 1);
+        assert.equal(doc(opPath).status, scenario === 'unverified rollback' ? 'ROLLBACK_REQUIRED' : 'ROLLED_BACK_VERIFIED');
+      }
+      assert.deepEqual(doc(numPath), beforeFence);
+      assert.equal(alias, previous);
+      for (const [key, original] of Object.entries(beforeLogs)) assert.deepEqual(doc(key), original);
+
+      if (scenario === 'unverified rollback') {
+        now += 16 * 60000;
+        const beforeLock = structuredClone(doc(lockPath));
+        await assert.rejects(createV2Request(db, { ...input, operationId: 'synthetic-successor',
+          acquireLock: true, members: [{ uid: UID_RICH }] }), /V2_REQUEST_LOCK_NOT_OWNED/);
+        assert.deepEqual(doc(lockPath), beforeLock);
+        assert.equal(doc('releaseControl/numericPilot/operations/synthetic-successor'), undefined);
+        const recovery = { ...input, env: directWorkflowEnv('124'), readGitHub: async () => ({
+          id: 123, path: '.github/workflows/vdsen-numeric-pilot.yml', head_branch: 'codex/client-app-next',
+          event: 'workflow_dispatch', run_attempt: 1, repository: { full_name: input.env.GITHUB_REPOSITORY },
+          actor: { login: input.env.GITHUB_ACTOR }, status: 'in_progress',
+        }), io: { revertAlias: () => assert.fail('Unverified recovery worker cannot roll back') } };
+        await assert.rejects(executeProtectedV1ToV2Transition(recovery), /V2_ROLLBACK_RUN_UNVERIFIED/);
+        assert.deepEqual(doc(lockPath), beforeLock);
+      } else {
+        assert.equal(doc(lockPath).status, 'IDLE');
+        assert.equal(doc(lockPath).activeOperationId, null);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 }
 
 test('T890-V2.1 Workflow & switch VDSEN_V2_PROTECTED_RENEWAL_ENABLED defaults OFF and fails closed on missing/invalid values', () => {
@@ -370,7 +502,7 @@ test('T890-V2.4 Custody T890 rejects orphan windows, incomplete coverage, and si
 
 test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion failure, partial recovery, logbook integrity, and Numeric Guard ON', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-t890-exec-'));
-  const baseEnv = { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '777' };
+  const baseEnv = directWorkflowEnv('777');
   const roster = makeRoster();
 
   try {
@@ -397,7 +529,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
         custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
         io: {
           checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-          buildCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', previousDeploymentId: 'dpl_Prev01' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', previousDeploymentId: 'dpl_Prev01', previousRuntimeSha: 'b'.repeat(40) }),
           probeCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: false, fenceGeneration: 5, v2WindowsDigest: 'bad' }),
           promoteDeployment: async () => assert.fail('must not promote on probe failure'),
         },
@@ -418,7 +550,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
         custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
         io: {
           checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-          buildCandidate: async () => ({ deploymentId: 'dpl_V2Partial01', previousDeploymentId: 'dpl_PrevOff001' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_V2Partial01', previousDeploymentId: 'dpl_PrevOff001', previousRuntimeSha: 'b'.repeat(40) }),
           probeCandidate: async ({ deploymentId, windows }) => ({
             deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
             fenceGeneration: windows[0].fenceGeneration,
@@ -431,7 +563,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
             });
             return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
           },
-          revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; revertedTo = previousDeploymentId; },
+          revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; revertedTo = previousDeploymentId; return { restored: true, deploymentId: alias }; },
         },
       }),
       /V2_INACTIVE_CLIENT_OR_PLAN/
@@ -706,7 +838,7 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-v210-'));
   try {
     const rep = await executeProtectedV1ToV2Transition({
-      env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '210' },
+      env: directWorkflowEnv('210'),
       db,
       coachId: COACH_ID,
       cohortId: 'cohort-01',
@@ -723,7 +855,7 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
       clock: () => NOW_MS,
       io: {
         checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-        buildCandidate: async () => ({ deploymentId: 'dpl_V210Pass01', previousDeploymentId: 'dpl_PrevV210' }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_V210Pass01', previousDeploymentId: 'dpl_PrevV210', previousRuntimeSha: 'b'.repeat(40) }),
         probeCandidate: async ({ deploymentId, windows }) => ({
           deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
           fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),
@@ -807,7 +939,7 @@ test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass 
   };
   try {
     const rep = await executeProtectedV1ToV2Transition({
-      env: { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '211' },
+      env: directWorkflowEnv('211'),
       db,
       coachId: COACH_ID,
       cohortId: 'cohort-03',
@@ -824,7 +956,7 @@ test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass 
       encryptFn: makeFakeEncryptFn(),
       io: {
         checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-        buildCandidate: async () => ({ deploymentId: 'dpl_V211Pass01', previousDeploymentId: 'dpl_PrevV211' }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_V211Pass01', previousDeploymentId: 'dpl_PrevV211', previousRuntimeSha: 'b'.repeat(40) }),
         probeCandidate: async ({ deploymentId, windows }) => ({
           deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
           fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),

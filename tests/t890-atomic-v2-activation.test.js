@@ -461,7 +461,7 @@ for (const onboard of [false, true]) {
         assert.equal(operation.coverageStatus, 'EXACT');
         assert.equal(windows.length, onboard ? 2 : 1);
         builds++;
-        return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous' };
+        return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous', previousRuntimeSha: 'b'.repeat(40) };
       },
       async probeCandidate({ deploymentId, windows }) {
         return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
@@ -499,7 +499,7 @@ test('V2 reserves promotion against takeover and releases only after affirmative
     const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
     await assert.rejects(runProtectedV2RenewWorkflow({
       ...s.input, db: s.db, coverageEvidence,
-      async buildCandidate() { return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous' }; },
+      async buildCandidate() { return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous', previousRuntimeSha: 'b'.repeat(40) }; },
       async probeCandidate({ deploymentId, windows }) {
         return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
           v2ContractConsistent: true, fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
@@ -510,7 +510,7 @@ test('V2 reserves promotion against takeover and releases only after affirmative
         throw new Error('SYNTHETIC_PROMOTION_TIMEOUT');
       },
       async revertAlias() {
-        return { skipped: true, liveId: verified ? 'dpl_previous' : 'dpl_foreign' };
+        return verified ? { restored: true, deploymentId: 'dpl_previous' } : { skipped: true, liveId: 'dpl_foreign' };
       },
     }), /SYNTHETIC_PROMOTION_TIMEOUT/);
     const lock = s.db.docs[lockPath];

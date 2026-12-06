@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../api/_numericPilotContract.js');
 const { rearmV2Transaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
-const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture.js');
+const { fixture, fakeDb, claimedV2Fixture } = require('./helpers/t890-v2-fence-fixture.js');
 
 test('pre-rearm V2 fixture can be discovered only when its request already carries scoped membership', () => {
   const f = fixture(), op = f.docs['releaseControl/numericPilot/operations/operation-1'];
@@ -161,8 +161,11 @@ test('makeStatusHandler integrates real createV2Request and rearmV2Transaction v
     assert.equal(reqRes.body.numericApplyAuthorized, false);
   }
 
-  db.docs[opPath].status = 'REARMING';
-  await rearmV2Transaction(db, { ...f.input, windows: [w1, w2] });
+  const claim = claimedV2Fixture(w1);
+  Object.assign(db.docs[opPath], claim.op, { status: 'REARMING' });
+  db.docs[claim.path] = claim.attempt;
+  db.docs['releaseControl/numericPilotGlobalLock'] = claim.lock;
+  await rearmV2Transaction(db, { ...f.input, windows: [w1, w2], dispatchClaim: claim.dispatchClaim });
   const rearmRes = await call({ clientId: 'client2' });
   assert.equal(rearmRes.code, 200);
   assert.equal(rearmRes.body.status, 'RESERVED');

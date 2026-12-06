@@ -10,6 +10,8 @@ const WORKFLOW = 'vdsen-numeric-pilot.yml';
 const WORKFLOW_PATH = '.github/workflows/' + WORKFLOW;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const ACTOR = /^[a-z0-9][a-z0-9-]{0,79}(?:\[bot\])?$/i;
+const DIRECT_V2 = 'PROTECTED_V1_TO_V2';
 const BOT = /^[a-z0-9-]{1,80}\[bot\]$/i;
 const RUN_ID = /^[1-9]\d*$/;
 const LOCK_PATH = 'releaseControl/numericPilotGlobalLock';
@@ -27,6 +29,10 @@ function attemptRef(db, operationId, attemptId) {
 
 function binding(op) {
   const v2 = op?.bindingVersion === 2;
+  if (v2 && op.dispatchSource === DIRECT_V2) {
+    return { operationId: op.operationId, generation: op.fenceGeneration, coachUid: op.coachUid,
+      cohortId: op.cohortId, runtimeSha: op.runtimeSha, mode: DIRECT_V2, version: 2 };
+  }
   const clientId = v2 ? op.activation?.clientId : op?.clientId;
   const window = v2 && op.windows?.[clientId];
   return {
@@ -72,10 +78,46 @@ function assertClaimedRenewalDispatch(op, lock, attempt, execution, now, { allow
   assert.ok(attempt?.schema === 'vdsen-renewal-dispatch-v1' && attempt.state === 'CLAIMED' &&
     UUID.test(execution?.attemptId || '') && attempt.id === execution.attemptId &&
     RUN_ID.test(execution.runId || '') && attempt.runId === execution.runId && op?.workflowRunId === execution.runId &&
-    BOT.test(execution.actor || '') && attempt.actor === execution.actor &&
+    (attempt.mode === DIRECT_V2 ? ACTOR : BOT).test(execution.actor || '') && attempt.actor === execution.actor &&
     op.dispatchPending === false && lock?.dispatchPending === false && ownsAttempt(op, lock, attempt),
   'DISPATCH_CLAIM_REQUIRED');
   if (!allowExpired) assert.ok(Date.parse(lock.leaseExpiresAt) > now, 'DISPATCH_CLAIM_LEASE_EXPIRED');
+}
+
+function protectedV2Run(env) {
+  assert.ok(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === REPO &&
+    env.GITHUB_REF === 'refs/heads/' + BRANCH && env.GITHUB_WORKFLOW_REF === REPO + '/' + WORKFLOW_PATH + '@' + env.GITHUB_REF &&
+    env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
+    env.INPUT_ACTION === 'v1-to-v2-transition' && RUN_ID.test(env.GITHUB_RUN_ID || '') && ACTOR.test(env.GITHUB_ACTOR || ''),
+  'V2_DIRECT_WORKFLOW_REQUIRED');
+  return { runId: env.GITHUB_RUN_ID, actor: env.GITHUB_ACTOR };
+}
+
+function writeClaimedDirectV2Dispatch(db, tx, op, lock, execution, now) {
+  assert.ok(op.bindingVersion === 2 && op.status === 'REQUESTED' && lock.status === 'REQUESTED' &&
+    !op.dispatchAttemptId && !lock.dispatchPending && Date.parse(lock.leaseExpiresAt) > now &&
+    RUN_ID.test(execution.runId || '') && ACTOR.test(execution.actor || ''), 'DISPATCH_CLAIM_INVALID');
+  op.dispatchSource = DIRECT_V2;
+  const expected = binding(op);
+  assert.ok(holdsLock(op, lock, expected), 'DISPATCH_CLAIM_INVALID');
+  const id = randomUUID();
+  const { runId, actor } = execution;
+  const at = new Date(now).toISOString();
+  tx.create(attemptRef(db, op.operationId, id), { schema: 'vdsen-renewal-dispatch-v1', id, ...expected,
+    state: 'CLAIMED', runId, actor, createdAt: at, updatedAt: at });
+  const fields = { dispatchAttemptId: id, dispatchPending: false };
+  Object.assign(op, fields, { workflowRunId: runId });
+  Object.assign(lock, fields);
+  return { attemptId: id, runId, actor };
+}
+
+async function verifyCompletedDirectV2Run(worker, read = readGitHub) {
+  assert.ok(RUN_ID.test(worker?.runId || '') && ACTOR.test(worker?.actor || ''), 'V2_ROLLBACK_RUN_UNVERIFIED');
+  const run = await read('runs/' + worker.runId + '/attempts/1');
+  assert.ok(String(run.id) === worker.runId && run.repository?.full_name === REPO &&
+    [WORKFLOW_PATH, WORKFLOW_PATH + '@' + BRANCH, WORKFLOW_PATH + '@refs/heads/' + BRANCH].includes(run.path) &&
+    run.head_branch === BRANCH && run.event === 'workflow_dispatch' && run.run_attempt === 1 &&
+    run.actor?.login === worker.actor && run.status === 'completed', 'V2_ROLLBACK_RUN_UNVERIFIED');
 }
 
 async function expiredDispatchNeedsReconciliation(db, tx, lock, now) {
@@ -247,4 +289,4 @@ async function reconcileRenewalDispatch(db, request, { read = readGitHub, clock 
 
 module.exports = { writePreparedRenewalDispatch, transitionRenewalDispatch, reconcileRenewalDispatch, runTitle,
   isRenewalDispatchId, isUnresolvedHistoricalDispatch, isRenewalLockHeld, expiredDispatchNeedsReconciliation,
-  claimedRenewalAttemptPath, assertClaimedRenewalDispatch };
+  claimedRenewalAttemptPath, assertClaimedRenewalDispatch, DIRECT_V2, protectedV2Run, writeClaimedDirectV2Dispatch, verifyCompletedDirectV2Run };

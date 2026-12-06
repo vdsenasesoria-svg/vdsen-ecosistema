@@ -9,6 +9,14 @@
 //   5. Partial failure recovery (`revertAlias` + `closeFences` + V1 restoration + logbook intact)
 
 const assert = require('node:assert/strict');
+function directWorkflowEnv(runId) {
+  const repo = 'vdsenasesoria-svg/vdsen-ecosistema';
+  const ref = 'refs/heads/codex/client-app-next';
+  return { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repo,
+    GITHUB_REF: ref, GITHUB_WORKFLOW_REF: repo + '/.github/workflows/vdsen-numeric-pilot.yml@' + ref,
+    INPUT_ACTION: 'v1-to-v2-transition', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_ACTOR: 'synthetic-coach', GITHUB_RUN_ID: runId };
+}
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -126,7 +134,7 @@ async function run() {
   const nowMs = Date.now();
   const startsAt = new Date(nowMs - 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const expiresAt = new Date(nowMs + 12 * 3600000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const env = { VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true', GITHUB_RUN_ID: '888' };
+  const env = directWorkflowEnv('888');
 
   try {
     // 1. Full atomic V1 -> V2 transition on cohort-02 including virgin logbook init via REST Tx DB
@@ -149,7 +157,7 @@ async function run() {
       clock: () => nowMs,
       io: {
         checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-        buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Pass001', previousDeploymentId: alias }),
+        buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Pass001', previousDeploymentId: alias, previousRuntimeSha: 'b'.repeat(40) }),
         probeCandidate: async ({ deploymentId, windows }) => ({
           deploymentId,
           runtimeSha: RUNTIME_SHA,
@@ -219,7 +227,7 @@ async function run() {
         clock: () => nowMs,
         io: {
           checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
-          buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Fail001', previousDeploymentId: 'dpl_PrevOffC1' }),
+          buildCandidate: async () => ({ deploymentId: 'dpl_EmuV2Fail001', previousDeploymentId: 'dpl_PrevOffC1', previousRuntimeSha: 'b'.repeat(40) }),
           probeCandidate: async ({ deploymentId, windows }) => ({
             deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
             fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: computeServedCohortDigestV2(windows),
@@ -229,7 +237,7 @@ async function run() {
             await adminDb.doc(`clients/${UID_RICH}`).set({ coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
             return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
           },
-          revertAlias: async ({ previousDeploymentId }) => { aliasC1 = previousDeploymentId; },
+          revertAlias: async ({ previousDeploymentId }) => { aliasC1 = previousDeploymentId; return { restored: true, deploymentId: aliasC1 }; },
         },
       }),
       /V2_INACTIVE_CLIENT_OR_PLAN/
@@ -297,16 +305,13 @@ async function run() {
       const shardMetaPath = path.join(cliReportDir, 'shard-meta.json');
       const preloadPath = path.join(__dirname, 'helpers', 'v2-cli-external-adapters-mock.cjs');
       const cliPath = path.join(__dirname, '..', 'scripts', 'pilot', 'numeric-cohort-ops.cjs');
-      const cliRes = spawnSync(process.execPath, ['-r', preloadPath, cliPath, 'v1-to-v2-transition'], {
-        cwd: path.join(__dirname, '..'),
-        env: {
+      const cliEnv = {
           ...process.env,
+          ...directWorkflowEnv('99999999'),
           NODE_OPTIONS: '',
           GCP_PROJECT_ID: PROJECT_ID,
           GOOGLE_ACCESS_TOKEN: 'owner',
           VERCEL_TOKEN: 'mock-vercel-tok',
-          GITHUB_RUN_ID: '99999999',
-          INPUT_ACTION: 'v1-to-v2-transition',
           INPUT_OPERATION: 't890-emu-cli-cohort-03',
           INPUT_RUNTIME: RUNTIME_SHA,
           INPUT_UID: 'COHORT:cohort-03',
@@ -317,9 +322,70 @@ async function run() {
           VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'true',
           REPORT_DIR: cliReportDir,
           REPRO_META_OUT: shardMetaPath,
-        },
-        encoding: 'utf8',
+      };
+      const runCli = extra => spawnSync(process.execPath, ['-r', preloadPath, cliPath, 'v1-to-v2-transition'], {
+        cwd: path.join(__dirname, '..'), env: { ...cliEnv, ...extra }, encoding: 'utf8',
       });
+      // Stop the actual CLI after its Vercel boundary moved the alias and
+      // before the adapter can acknowledge or the executor can catch it.
+      const aliasFile = path.join(cliReportDir, 'alias-after-runner-exit.txt');
+      const interrupted = 't890-emu-cli-ack-lost';
+      const lost = runCli({ INPUT_OPERATION: interrupted, REPRO_INTERRUPT_AFTER_ALIAS: aliasFile });
+      assert.equal(lost.status, 93, lost.stderr);
+      let strandedAlias = fs.readFileSync(aliasFile, 'utf8');
+      assert.equal(strandedAlias, 'dpl_StagedRepro001');
+      const interruptedRef = adminDb.doc('releaseControl/numericPilot/operations/' + interrupted);
+      const pending = (await interruptedRef.get()).data();
+      assert.equal(pending.status, 'PROMOTING');
+      assert.equal(pending.promotion.candidateDeploymentId, strandedAlias);
+      assert.equal(pending.promotion.worker.runId, '99999999');
+      assert.equal((await adminDb.doc('releaseControl/numericPilotGlobalLock').get()).data().status, 'PROMOTING');
+
+      const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+      await assert.rejects(createV2Request(txDb, {
+        coachId: COACH_ID, cohortId: 'cohort-03', operationId: 't890-emu-successor',
+        runtimeSha: RUNTIME_SHA, startsAt, expiresAt, clock: () => nowMs + 20 * 60000,
+        acquireLock: true, members: [{ uid: cliUids[0] }],
+      }), /V2_REQUEST_LOCK_NOT_OWNED/);
+
+      let rollbacks = 0, enteredRollback, allowRollback;
+      const observedRollback = new Promise(resolve => { enteredRollback = resolve; });
+      const resumeRollback = new Promise(resolve => { allowRollback = resolve; });
+      const recover = (runId = '100000000') => executeProtectedV1ToV2Transition({
+        env: directWorkflowEnv(runId), db: txDb, coachId: COACH_ID, cohortId: 'cohort-03',
+        operationId: interrupted, runtimeSha: RUNTIME_SHA, clock: () => nowMs,
+        readGitHub: async route => {
+          const competing = runId !== '100000000';
+          assert.equal(route, competing ? 'runs/100000000/attempts/1' : 'runs/99999999/attempts/1');
+          return { id: competing ? 100000000 : 99999999, path: '.github/workflows/vdsen-numeric-pilot.yml',
+            head_branch: 'codex/client-app-next', event: 'workflow_dispatch', run_attempt: 1,
+            repository: { full_name: cliEnv.GITHUB_REPOSITORY }, actor: { login: cliEnv.GITHUB_ACTOR },
+            status: competing ? 'in_progress' : 'completed' };
+        },
+        io: { revertAlias: async ({ previousDeploymentId, candidateDeploymentId, verifyRollbackWorker }) => {
+          await verifyRollbackWorker();
+          assert.equal(strandedAlias, candidateDeploymentId);
+          enteredRollback();
+          await resumeRollback;
+          strandedAlias = previousDeploymentId;
+          rollbacks++;
+          return { restored: true, deploymentId: strandedAlias };
+        } },
+      });
+      const firstRecovery = recover();
+      await Promise.race([observedRollback, firstRecovery]);
+      try {
+        await assert.rejects(recover('100000001'), /V2_ROLLBACK_RUN_UNVERIFIED/);
+      } finally {
+        allowRollback();
+      }
+      assert.equal((await firstRecovery).status, 'ROLLED_BACK_VERIFIED');
+      assert.equal((await recover()).status, 'ROLLED_BACK_VERIFIED');
+      assert.equal(rollbacks, 1);
+      assert.equal(strandedAlias, pending.promotion.previousDeploymentId);
+      assert.equal((await interruptedRef.get()).data().status, 'ROLLED_BACK_VERIFIED');
+
+      const cliRes = runCli({ GITHUB_RUN_ID: '100000002' });
       assert.equal(cliRes.status, 0, `CLI exited ${cliRes.status}: ${cliRes.stderr}`);
       assert.equal(/circular dependency/i.test(String(cliRes.stderr || '')), false, cliRes.stderr);
 

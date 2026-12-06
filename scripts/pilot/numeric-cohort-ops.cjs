@@ -2095,7 +2095,11 @@ async function main() {
       outFile: path.join(reportDir, 'v1-to-v2-transition-' + cohortId + '.json'),
     });
     console.log(JSON.stringify(rep, null, 2));
-    if (rep.status !== 'V1_TO_V2_TRANSITION_PASS') process.exitCode = 1;
+    if (rep.status === 'ROLLED_BACK_VERIFIED' || rep.status === 'ROLLBACK_REQUIRED') {
+      fs.mkdirSync(reportDir, { recursive: true });
+      fs.writeFileSync(path.join(reportDir, 'v1-to-v2-transition-' + cohortId + '.json'), JSON.stringify(rep, null, 2) + '\n');
+    }
+    if (!['V1_TO_V2_TRANSITION_PASS', 'ROLLED_BACK_VERIFIED'].includes(rep.status)) process.exitCode = 1;
     return;
   }
   if (cmd === 'renew-cohort-op') {
@@ -2168,7 +2172,7 @@ async function main() {
         probeCandidate: (p) => adapters.probeCandidate(p),
         promoteDeployment: adapters.promoteDeployment,
         revertAlias: adapters.revertAlias,
-        closeFences: (c) => adapters.closeFences({ ...c, coachId: env.INPUT_COACH }),
+        verifyBeforeFinalize: adapters.checkNumericGuardDisarmed,
       });
       console.log(JSON.stringify(repV2, null, 2));
       if (repV2.status !== 'RENEWED_VERIFIED') process.exitCode = 1;

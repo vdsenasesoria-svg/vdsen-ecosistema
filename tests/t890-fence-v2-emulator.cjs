@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const C = require('../api/_numericPilotContract.js');
+const { claimedV2Fixture } = require('./helpers/t890-v2-fence-fixture.js');
 const { rearmV2Transaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
 
 test('V2 synthetic rearm and concurrent plan change serialize in Firestore emulator', { timeout: 30000 }, async () => {
@@ -24,16 +25,19 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
       planId: 'v2-plan', planVersion: 'training-sha256-v1:' + C.computeTrainingPrescriptionHash(plan), planContentHash: C.computeTrainingPrescriptionHash(plan), pids: ['pid1'],
       pidsHash: C.computePidsHash(['pid1']), pidCount: 1, bindingVersion: 2, fenceGeneration: 1,
       operationId: 'v2-operation', runtimeSha: 'a'.repeat(40), startsAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-02T00:00:00Z' };
+    const claim = claimedV2Fixture(w);
+    paths.push(claim.path);
     await Promise.all([
       db.doc('clients/v2-client').set({ coachId: 'v2-coach', activePlanId: 'v2-plan' }),
       db.doc('logs/v2-client').set(log), db.doc('logs/v2-client/mesos/v2-plan').set(log),
       db.doc('coaches/v2-coach').set({ autoApplyCanary: { enabled: false } }),
       db.doc('releaseControl/autonomousProgression_cohort_cohort-01').set({ enabled: false, cohortId: 'cohort-01' }),
       db.doc('releaseControl/numericPilot_cohort_cohort-01').set({ enabled: false, cohortId: 'cohort-01' }),
-      db.doc('releaseControl/numericPilotGlobalLock').set({ activeOperationId: w.operationId, version: 1, leaseExpiresAt: '2026-01-01T18:00:00Z' }),
+      db.doc('releaseControl/numericPilotGlobalLock').set(claim.lock),
+      db.doc(claim.path).set(claim.attempt),
       db.doc('releaseControl/numericPilot/operations/v2-operation').set({ schema: 'vdsen-numeric-operations-ledger-v1', status: 'REARMING', bindingVersion: 2,
         operationId: w.operationId, coachUid: w.coachId, cohortId: w.cohortId, runtimeSha: w.runtimeSha, fenceGeneration: 1,
-        scope: { clientIds: [w.uid] }, windows: { [w.uid]: w } }),
+        scope: { clientIds: [w.uid] }, windows: { [w.uid]: w }, ...claim.op }),
     ]);
     let observed, release, attempts = 0;
     const sawRead = new Promise(resolve => { observed = resolve; });
@@ -45,7 +49,7 @@ test('V2 synthetic rearm and concurrent plan change serialize in Firestore emula
         return snap; }, set: (ref, value, opts) => tx.set(ref, value, opts) });
     }) };
     const input = { coachId: w.coachId, cohortId: w.cohortId, operationId: w.operationId,
-      generation: 1, windows: [w], clock: () => Date.parse('2026-01-01T12:00:00Z') };
+      generation: 1, windows: [w], dispatchClaim: claim.dispatchClaim, clock: () => Date.parse('2026-01-01T12:00:00Z') };
     const operation = rearmV2Transaction(wrapped, input);
     await sawRead;
     const update = planRef.update({ days: [{ exercises: [{ prescriptionExerciseId: 'pid2' }] }] });
@@ -113,10 +117,16 @@ test('makeStatusHandler discovers V2 REQUESTED and REARMED operations in real Fi
     assert.equal(r1.body.numericApplyAuthorized, false);
 
     const opSnap = await db.doc('releaseControl/numericPilot/operations/v2-emu-op').get();
-    await db.doc('releaseControl/numericPilot/operations/v2-emu-op').update({ status: 'REARMING' });
+    const claim = claimedV2Fixture(opSnap.data().windows['v2-emu-client'], 'dpl_emu123');
+    paths.push(claim.path);
+    await Promise.all([
+      db.doc(claim.path).set(claim.attempt),
+      db.doc('releaseControl/numericPilotGlobalLock').set(claim.lock),
+      opSnap.ref.update({ status: 'REARMING', ...claim.op }),
+    ]);
     await rearmV2Transaction(db, {
       coachId: 'v2-emu-coach', cohortId: 'cohort-01', operationId: 'v2-emu-op', generation: 1,
-      windows: [opSnap.data().windows['v2-emu-client']], clock,
+      windows: [opSnap.data().windows['v2-emu-client']], dispatchClaim: claim.dispatchClaim, clock,
     });
     const r2 = await call({ clientId: 'v2-emu-client' });
     assert.equal(r2.code, 200);
@@ -145,7 +155,7 @@ test('makeStatusHandler discovers V2 REQUESTED and REARMED operations in real Fi
       attestedAt: '2026-01-01T12:05:00Z',
     };
     const fin = await finalizeV2RenewalTransaction(db, {
-      coachId: 'v2-emu-coach', cohortId: 'cohort-01', operationId: 'v2-emu-op', generation: 1, attestation: att, clock,
+      coachId: 'v2-emu-coach', cohortId: 'cohort-01', operationId: 'v2-emu-op', generation: 1, attestation: att, dispatchClaim: claim.dispatchClaim, clock,
     });
     assert.equal(fin.status, 'RENEWED_VERIFIED');
     assert.equal((await db.doc('releaseControl/numericPilotGlobalLock').get()).data().activeOperationId, null);

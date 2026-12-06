@@ -156,6 +156,8 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
   }), /V2_PROTECTED_WORKFLOW_DISABLED/);
 
   f.docs[opPath].status = 'REQUESTED';
+  delete f.docs[opPath].promotion;
+  f.docs['releaseControl/numericPilotGlobalLock'].status = 'REQUESTED';
   f.docs[opPath].coverageStatus = 'PARTIAL';
   f.docs[opPath].exactCoverageVerified = false;
   const dbPartial = fakeDb(f.docs);
@@ -192,11 +194,11 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
     },
   };
   const dbRollback = fakeDb(f.docs);
-  let reverted = false, closed = false;
+  let reverted = false;
   await assert.rejects(executeV2RenewCohortOperation({
     db: dbRollback, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
-    clock: f.input.clock, v2ProtectedWorkflowEnabled: true, coverageEvidence,
-    buildCandidate: async () => ({ deploymentId: 'dpl_cand1', previousDeploymentId: 'dpl_prev0' }),
+    clock: f.input.clock, dispatchClaim: f.input.dispatchClaim, v2ProtectedWorkflowEnabled: true, coverageEvidence,
+    buildCandidate: async () => ({ deploymentId: 'dpl_cand1', previousDeploymentId: 'dpl_prev0', previousRuntimeSha: 'b'.repeat(40) }),
     probeCandidate: async ({ deploymentId, windows }) => ({
       deploymentId, runtimeSha: f.input.windows[0].runtimeSha, bindingVersion: 2,
       v2ContractConsistent: true, fenceGeneration: 1, v2WindowsDigest: computeServedCohortDigestV2(windows),
@@ -209,11 +211,10 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
       };
       return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 };
     },
-    revertAlias: async () => { reverted = true; },
-    closeFences: async () => { closed = true; },
+    revertAlias: async () => { reverted = true; return { restored: true, deploymentId: 'dpl_prev0' }; },
   }), /PLAN_BINDING_MISMATCH/);
   assert.equal(reverted, true);
-  assert.equal(closed, true);
+  assert.equal(dbRollback.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false);
   assert.equal(dbRollback.docs[opPath].status, 'ROLLED_BACK_VERIFIED');
 });
 

@@ -23,6 +23,8 @@ const STAGED_HOST = 'vdsen-staged-repro.vercel.app';
 const STAGED_DEPLOYMENT_ID = 'dpl_StagedRepro001';
 const capturedShardsEnv = {};
 const origFetch = globalThis.fetch;
+const previousDeployment = 'dpl_PrevProd001';
+let alias = previousDeployment;
 
 globalThis.fetch = async (url, init) => {
   const s = String(url);
@@ -37,6 +39,16 @@ globalThis.fetch = async (url, init) => {
         ],
       }),
     };
+  }
+  if (s.startsWith('https://api.vercel.com/v10/projects/') && s.includes('/promote/')) {
+    assert.equal(init.method, 'POST');
+    assert.equal(alias, previousDeployment, 'DUPLICATE_PROMOTION');
+    alias = STAGED_DEPLOYMENT_ID;
+    if (process.env.REPRO_INTERRUPT_AFTER_ALIAS) {
+      fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, alias);
+      process.exit(93);
+    }
+    return { ok: true, status: 200 };
   }
   if (s.startsWith('https://api.vercel.com/v13/deployments/')) {
     return {
@@ -64,11 +76,15 @@ globalThis.fetch = async (url, init) => {
     }, cohortId);
     return { ok: true, status: 200, json: async () => payload };
   }
+  assert.ok(!s.startsWith('https://api.vercel.com/'), 'UNEXPECTED_VERCEL_ENDPOINT');
   return origFetch(url, init);
 };
 
-A.currentApp = async () => 'dpl_PrevProd001';
-A.deployment = async (_s, id) => ({
+A.currentApp = async () => alias;
+A.awaitApp = async (_s, target) => alias === target;
+A.deployment = async (s, id) => ({
+  projectId: s.production_project,
+  teamId: s.vercel_team,
   id: id === STAGED_HOST ? STAGED_DEPLOYMENT_ID : id,
   url: STAGED_HOST,
   readyState: 'READY',
@@ -100,9 +116,9 @@ A.runVercelCli = async (args) => {
   }
   return { code: 0, out: `https://${STAGED_HOST}\n`, err: '' };
 };
-A.promote = async () => { A.currentApp = async () => STAGED_DEPLOYMENT_ID; };
+A.promote = async () => { assert.fail('Legacy promotion path must not be used'); };
 A.verifyPublicBytes = async () => new Array(46).fill('ok');
-A.revertApp = async (_s, target) => { A.currentApp = async () => target; return target; };
+A.revertApp = async (_s, target) => { alias = target; return target; };
 
 RB.verifyReviewedRollback = async () => ({ status: 'PASS', deployment: 'dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP' });
 probeId.acquireRecoveryProbeIdentity = async () => 'mock-oidc-jwt-token';
