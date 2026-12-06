@@ -1566,7 +1566,9 @@ function makeHandler(deps) {
       });
       if (!dispRes || dispRes.ok !== true) {
         const errCode = (dispRes && dispRes.errorCode) || 'GITHUB_DISPATCH_FAILED';
-        if (!readOnlyFirestoreMode) {
+        const uncertainDispatch = errCode === 'GITHUB_DISPATCH_EXCEPTION';
+        // A lost acknowledgment may still have started the workflow. Keep the reservation for deduplication.
+        if (!readOnlyFirestoreMode && !uncertainDispatch) {
           await db.runTransaction(async (tx) => {
             const [curOpSnap, curLockSnap] = await Promise.all([tx.get(opRef), tx.get(globalLockRef)]);
             const curOp = _data(curOpSnap) || {};
@@ -1602,7 +1604,7 @@ function makeHandler(deps) {
           commercialAuthorized: true,
           numericApplyAuthorized: false,
           renewed: false,
-          retryable: true,
+          retryable: !uncertainDispatch,
           operationId: renewalOpId,
           cohortId,
           clientId,

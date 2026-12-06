@@ -716,27 +716,55 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     assert.equal(rNoSync.payload.errorCode, 'RUNTIME_SHARD_SYNC_UNAVAILABLE');
     assert.equal(store.get('releaseControl/numericPilot_cohort_cohort-01').enabled, true, 'Missing orchestrator must fail closed BEFORE touching cohort-01');
 
-    // 4. T882 Option 1: GitHub App configurada -> fallo de dispatch devuelve 502 retryable y libera el lock global
+    // 4. Ante un acuse ambiguo, conservar la reserva y deduplicar. Solo un rechazo confirmado admite reintento.
     const { privateKey } = require('node:crypto').generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
     process.env.VDSEN_GH_RENEWAL_APP_ID = '123456';
     process.env.VDSEN_GH_RENEWAL_APP_INSTALLATION_ID = '987654';
     process.env.VDSEN_GH_RENEWAL_APP_PRIVATE_KEY = privateKey;
+    const beforeDispatch = new Map(store);
+    const activation = { action: 'plan-activation-sync', clientId: ACTIVE_UID, planId: 'plan-new-json-1' };
+    const lockPath = 'releaseControl/numericPilotGlobalLock';
+    let dispatchStatus = 500;
+    let dispatchCount = 0;
     globalThis.fetch = async (url) => {
       const u = String(url);
       if (u.includes('/app/installations/987654/access_tokens')) {
         return { ok: true, status: 201, json: async () => ({ token: 'ghs_short_lived_test' }) };
       }
       if (u.includes('/actions/workflows/vdsen-numeric-pilot.yml/dispatches')) {
-        return { ok: false, status: 500, json: async () => ({ message: 'dispatch failed' }) };
+        dispatchCount++;
+        return { ok: false, status: dispatchStatus, json: async () => ({ message: 'dispatch failed' }) };
       }
       return { ok: false, status: 404, json: async () => ({}) };
     };
-    const rFail = await invokeDefault({ action: 'plan-activation-sync', clientId: ACTIVE_UID, planId: 'plan-new-json-1' });
+    const rUnknown = await invokeDefault(activation);
+    assert.equal(rUnknown.statusCode, 502);
+    assert.equal(rUnknown.payload.status, 'FAILED');
+    assert.equal(rUnknown.payload.errorCode, 'GITHUB_DISPATCH_EXCEPTION');
+    assert.equal(rUnknown.payload.retryable, false);
+    const unknownPath = 'releaseControl/numericPilot/operations/' + rUnknown.payload.operationId;
+    const reservedLock = clone(store.get(lockPath));
+    const reservedOp = clone(store.get(unknownPath));
+    assert.equal(reservedLock.activeOperationId, rUnknown.payload.operationId);
+    assert.equal(reservedOp.status, 'REQUESTED');
+    const rUnknownDup = await invokeDefault(activation);
+    assert.equal(rUnknownDup.statusCode, 202);
+    assert.equal(rUnknownDup.payload.alreadyInProgress, true);
+    assert.equal(rUnknownDup.payload.operationId, rUnknown.payload.operationId);
+    assert.equal(dispatchCount, 1);
+    assert.deepEqual(store.get(lockPath), reservedLock);
+    assert.deepEqual(store.get(unknownPath), reservedOp);
+
+    // Independent fixture for an explicit GitHub rejection.
+    store.clear();
+    for (const [key, value] of beforeDispatch) store.set(key, value);
+    dispatchStatus = 422;
+    const rFail = await invokeDefault(activation);
     assert.equal(rFail.statusCode, 502);
     assert.equal(rFail.payload.status, 'FAILED');
     assert.equal(rFail.payload.errorCode, 'GITHUB_DISPATCH_FAILED');
     assert.equal(rFail.payload.retryable, true);
-    assert.equal(store.get('releaseControl/numericPilotGlobalLock').activeOperationId, null, 'Failed dispatch must release global lock');
+    assert.equal(store.get(lockPath).activeOperationId, null, 'Confirmed rejection must release the owned global lock');
     assert.equal(store.get('releaseControl/numericPilot_cohort_cohort-02').operationId, 'op-c2-keep', 'Unaffected cohort-02 untouched');
 
     // 5. T882 Option 1: Reintento exitoso despacha renew-cohort en GitHub Actions y devuelve 202 QUEUED (nunca declara activo antes de verificar)
@@ -747,12 +775,13 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
         return { ok: true, status: 201, json: async () => ({ token: 'ghs_short_lived_test_2' }) };
       }
       if (u.includes('/actions/workflows/vdsen-numeric-pilot.yml/dispatches')) {
+        dispatchCount++;
         dispatchedBody = JSON.parse(init.body);
         return { ok: true, status: 204, json: async () => ({}) };
       }
       return { ok: false, status: 404, json: async () => ({}) };
     };
-    const rQueued = await invokeDefault({ action: 'plan-activation-sync', clientId: ACTIVE_UID, planId: 'plan-new-json-1' });
+    const rQueued = await invokeDefault(activation);
     assert.equal(rQueued.statusCode, 202, JSON.stringify(rQueued.payload));
     assert.equal(rQueued.payload.status, 'QUEUED');
     assert.equal(rQueued.payload.engineState, 'AUTHORIZATION_PREPARING');
@@ -764,9 +793,10 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
     assert.equal(store.get('releaseControl/numericPilot_cohort_cohort-02').operationId, 'op-c2-keep', 'Unaffected cohort-02 untouched');
 
     // 6. Repetición mientras está en curso devuelve 202 alreadyInProgress sin despachar duplicado
-    const rDup = await invokeDefault({ action: 'plan-activation-sync', clientId: ACTIVE_UID, planId: 'plan-new-json-1' });
+    const rDup = await invokeDefault(activation);
     assert.equal(rDup.statusCode, 202);
     assert.equal(rDup.payload.alreadyInProgress, true);
+    assert.equal(dispatchCount, 3);
   } finally {
     if (savedEnv.__restoreLoad) savedEnv.__restoreLoad();
     globalThis.fetch = origFetch;
