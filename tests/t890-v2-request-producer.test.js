@@ -2,11 +2,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../api/_numericPilotContract.js');
-const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+const { assertV2DispatchClaim, createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
 const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture.js');
-const opPath = 'releaseControl/numericPilot/operations/operation-1';
+const ledgerPath = 'releaseControl/numericPilot/operations/';
+const opPath = ledgerPath + 'operation-1';
+const lockPath = 'releaseControl/numericPilotGlobalLock';
 function requestFixture(beforeCommit) {
-  const f = fixture(), w = f.input.windows[0]; delete f.docs[opPath];
+  const f = fixture(), w = f.input.windows[0];
+  delete f.docs[opPath];
+  // The shared rearm fixture also seeds a separate Firestore subcollection document.
+  delete f.docs[opPath + '/dispatchAttempts/' + f.input.dispatchClaim.attemptId];
+  f.docs[lockPath] = { activeOperationId: w.operationId, version: w.fenceGeneration,
+    leaseExpiresAt: f.docs[lockPath].leaseExpiresAt };
   return { db: fakeDb(f.docs, beforeCommit), input: { coachId: w.coachId, cohortId: w.cohortId,
     operationId: w.operationId, generation: w.fenceGeneration, runtimeSha: w.runtimeSha,
     startsAt: w.startsAt, expiresAt: w.expiresAt, clock: f.input.clock, members: [{ uid: w.uid, pids: w.pids }] } };
@@ -41,11 +48,58 @@ test('plan change between request validation and commit aborts without an operat
   const { db, input } = requestFixture(async ({ versions }) => { versions['plans/plan']++; });
   await assert.rejects(createV2Request(db, input), /ABORTED/); assert.equal(db.docs[opPath], undefined);
 });
-test('two simultaneous attempts for the same operation cannot create two ledgers', async () => {
-  let arrived = 0, release; const barrier = new Promise(resolve => { release = resolve; });
-  const { db, input } = requestFixture(async () => { if (++arrived === 2) release(); await barrier; });
-  const result = await Promise.allSettled([createV2Request(db, input), createV2Request(db, input)]);
-  assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
-  assert.equal(result.filter(r => r.status === 'rejected').length, 1);
-  assert.equal(Object.keys(db.docs).filter(k => k.startsWith('releaseControl/numericPilot/operations/')).length, 1);
+test('two simultaneous attempts for the same operation cannot create two ledgers', async t => {
+  for (const direct of [false, true]) {
+    await t.test(direct ? 'direct runs persist one executor claim and advance the lock once' : 'existing reservation keeps its generation', async () => {
+      let arrived = 0, release;
+      const barrier = new Promise(resolve => { release = resolve; });
+      const { db, input } = requestFixture(async () => { if (++arrived === 2) release(); await barrier; });
+      const initialLock = direct ? { status: 'IDLE', version: 8, activeOperationId: null, pendingQueue: [] } : db.docs[lockPath];
+      db.docs[lockPath] = initialLock;
+      const requests = ['123', '124'].map(runId => direct ? { ...input, acquireLock: true, generation: undefined,
+        directExecution: { actor: 'synthetic-coach', runId } } : input);
+
+      const result = await Promise.allSettled(requests.map(request => createV2Request(db, request)));
+      const accepted = result.filter(r => r.status === 'fulfilled');
+      const rejected = result.filter(r => r.status === 'rejected');
+      assert.equal(accepted.length, 1);
+      assert.equal(rejected.length, 1);
+      assert.match(rejected[0].reason.message, /^ABORTED$/);
+      assert.equal(accepted[0].value.status, 'REQUESTED');
+
+      const op = db.docs[opPath], lock = db.docs[lockPath];
+      const generation = initialLock.version + Number(direct);
+      assert.equal(accepted[0].value.fenceGeneration, generation);
+      assert.equal(op.fenceGeneration, generation);
+      assert.equal(lock.version, generation);
+      assert.equal(lock.activeOperationId, input.operationId);
+      const documents = Object.keys(db.docs).filter(key => key.startsWith(ledgerPath));
+      if (direct) {
+        const winner = result.findIndex(r => r.status === 'fulfilled');
+        const claim = accepted[0].value.dispatchClaim;
+        assert.deepEqual(claim, { attemptId: op.dispatchAttemptId, ...requests[winner].directExecution });
+        const attemptPath = opPath + '/dispatchAttempts/' + claim.attemptId;
+        assert.deepEqual(documents.sort(), [opPath, attemptPath]);
+        const attempt = db.docs[attemptPath];
+        assert.equal(attempt.state, 'CLAIMED');
+        assert.equal(attempt.runId, claim.runId);
+        assert.equal(op.workflowRunId, claim.runId);
+        assert.equal(attempt.generation, generation);
+        assert.equal(lock.dispatchAttemptId, claim.attemptId);
+        assert.equal(op.dispatchPending, false);
+        assert.equal(lock.dispatchPending, false);
+        await db.runTransaction(tx => assertV2DispatchClaim(db, tx, op, lock, claim, input.clock()));
+        const losingRun = requests[1 - winner];
+        await assert.rejects(db.runTransaction(tx => assertV2DispatchClaim(db, tx, op, lock,
+          { ...claim, ...losingRun.directExecution }, input.clock())), /DISPATCH_CLAIM_REQUIRED/);
+        const committed = structuredClone(db.docs);
+        const retry = await createV2Request(db, losingRun);
+        assert.deepEqual(retry, { status: 'ALREADY_EXISTS', operationId: input.operationId, fenceGeneration: generation });
+        assert.deepEqual(db.docs, committed);
+      } else {
+        assert.deepEqual(documents, [opPath]);
+        assert.deepEqual(lock, initialLock);
+      }
+    });
+  }
 });
