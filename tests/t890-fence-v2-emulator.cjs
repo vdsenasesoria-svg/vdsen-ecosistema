@@ -735,3 +735,119 @@ test('operational rehearsal runs the trusted lifecycle from a Coach commit with 
   assert.equal((await db.doc(paths.global).get()).data().enabled, false);
   assert.deepEqual(external, []);
 });
+
+test('closed cohort migration and later-generation rollback preserve historical records and STOP', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  // This rehearsal inspects the entire fleet. Use a separate emulator namespace
+  // so intentionally open cohorts from earlier canonical suites are not its fixtures.
+  const app = initializeApp({ projectId: projectId + '-migration' }, 'fictional-closed-cohort-migration');
+  const db = getFirestore(app);
+  const { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
+    verifyClosedBeforeIncompatibleSoftwareRehearsal } = require('../scripts/pilot/operational-source-migration.cjs');
+  const { paths, cohortId } = require('./helpers/operational-shadow.cjs');
+  const { seed, runtime, coachId, lockPath } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), iso = ms => new Date(ms).toISOString();
+  const docs = seed(now);
+  const previous = structuredClone(docs[paths.num]);
+  delete previous.operationalSource;
+  docs[paths.num] = previous;
+  docs[paths.global].enabled = false;
+  docs[paths.stop] = { enabled: false, stopped: true };
+  const migrationId = 'synthetic-cohort-migration';
+  const prefix = 'releaseControl/numericPilot/';
+  const grantPath = prefix + 'operationalMigrationAuthorizations/' + migrationId;
+  const receiptPath = prefix + 'operationalMigrationReceipts/' + migrationId;
+  const identity = { migrationId, coachId, cohortId, operationId: previous.operationId,
+    generation: previous.fenceGeneration, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId };
+  const rollbackId = 'synthetic-cohort-rollback';
+  const rollbackGrant = prefix + 'operationalMigrationAuthorizations/' + rollbackId;
+  const rollbackLedger = prefix + 'operations/' + rollbackId;
+  const siblingFence = 'releaseControl/numericPilot_cohort_cohort-02';
+  const cleanup = [...Object.keys(docs), receiptPath, grantPath, rollbackGrant, rollbackLedger, siblingFence];
+  t.after(async () => {
+    await Promise.all(cleanup.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, doc] of Object.entries(docs)) batch.set(db.doc(path), doc);
+  await batch.commit();
+  const migrate = createClosedCohortMigrationRehearsal({ db, clock: () => now,
+    verifyIdToken: async token => ({ uid: token === 'synthetic-coach-token' ? coachId : 'another-coach' }) });
+  const payload = { ...identity, idToken: 'synthetic-coach-token' };
+  await assert.rejects(migrate(payload), /MIGRATION_AUTHORIZATION_INVALID/);
+  assert.equal((await db.doc(receiptPath).get()).exists, false);
+  await db.doc(grantPath).create({ schema: 'vdsen-operational-migration-approval-v1', identity, status: 'APPROVED',
+    approvedBy: 'synthetic-independent-approval', revoked: false, startsAt: iso(now - 1000), expiresAt: iso(now + 60000) });
+  await assert.rejects(migrate({ ...payload, idToken: 'foreign-token' }), /MIGRATION_ACTOR_INVALID/);
+  const incompatible = [
+    [paths.stop, { stopped: false }, /MIGRATION_FLEET_NOT_CLOSED/],
+    [paths.rel, { enabled: true }, /MIGRATION_COHORT_NOT_CLOSED/],
+    [paths.op, { coverageStatus: 'PARTIAL' }, /MIGRATION_COVERAGE_UNVERIFIED/],
+    [paths.runtime, { deploymentId: 'dpl_AnotherDemo' }, /MIGRATION_RUNTIME_INCOMPATIBLE/],
+    [paths.client, { activePlanId: 'replaced-plan' }, /MIGRATION_PLAN_IDENTITY_INVALID/],
+  ];
+  for (const [path, fields, code] of incompatible) {
+    await db.doc(path).update(fields);
+    await assert.rejects(migrate(payload), code);
+    assert.equal((await db.doc(receiptPath).get()).exists, false);
+    assert.deepEqual((await db.doc(paths.num).get()).data(), previous);
+    await db.doc(path).set(docs[path]);
+  }
+
+  const unchanged = [...Object.keys(docs).filter(p => p !== paths.num), grantPath];
+  const before = await db.getAll(...unchanged.map(path => db.doc(path)));
+  const outcomes = await Promise.all([migrate(payload), migrate(payload)]);
+  assert.deepEqual(outcomes.map(x => x.status).sort(), ['ALREADY_MIGRATED', 'MIGRATED_CLOSED']);
+  const result = (await db.doc(paths.num).get()).data();
+  assert.deepEqual(result, { ...previous, operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 } });
+  assert.deepEqual((await db.doc(receiptPath).get()).data().identity, identity);
+  const after = await db.getAll(...unchanged.map(path => db.doc(path)));
+  for (let i = 0; i < unchanged.length; i++) {
+    assert.deepEqual(after[i].data(), before[i].data());
+    assert.deepEqual(after[i].updateTime, before[i].updateTime);
+  }
+  assert.deepEqual((await db.doc(lockPath).get()).data(), docs[lockPath]);
+
+  const rollback = createClosedCohortRollbackRehearsal({ db, clock: () => now,
+    verifyIdToken: async token => ({ uid: token === 'synthetic-coach-token' ? coachId : 'another-coach' }) });
+  const rollbackIdentity = { migrationId, rollbackId, coachId, cohortId, generation: previous.fenceGeneration };
+  const rollbackPayload = { ...rollbackIdentity, idToken: 'synthetic-coach-token' };
+  await assert.rejects(rollback(rollbackPayload), /MIGRATION_ROLLBACK_AUTHORIZATION_INVALID/);
+  await db.doc(rollbackGrant).create({ schema: 'vdsen-operational-migration-rollback-v1', identity: rollbackIdentity,
+    status: 'APPROVED', revoked: false, approvedBy: 'synthetic-independent-approval',
+    startsAt: iso(now - 1000), expiresAt: iso(now + 60000) });
+  const history = [paths.root, paths.meso, paths.oldMeso, paths.op, paths.reserve, paths.authorizations, receiptPath,
+    grantPath, rollbackGrant, paths.client, paths.plan, paths.stop, paths.global, paths.runtime];
+  const immutable = await db.getAll(...history.map(path => db.doc(path)));
+  const restorations = await Promise.all([rollback(rollbackPayload), rollback(rollbackPayload)]);
+  assert.deepEqual(restorations.map(r => r.status).sort(), ['ALREADY_ROLLED_BACK', 'ROLLED_BACK_CLOSED']);
+  const generation = docs[lockPath].version + 1;
+  assert.ok(restorations.every(r => r.generation === generation));
+  const [nextNumeric, nextRelease, nextCoach, nextLock] =
+    (await db.getAll(...[paths.num, paths.rel, paths.coach, lockPath].map(path => db.doc(path)))).map(s => s.data());
+  for (const scope of [nextNumeric, nextRelease, nextCoach.autoApplyCanary.cohorts[cohortId]]) {
+    assert.equal(scope.enabled, false);
+    assert.equal(scope.fenceGeneration, generation);
+    assert.equal(scope.operationId, rollbackId);
+  }
+  assert.deepEqual(nextNumeric.operationalSource, result.operationalSource);
+  assert.ok(Object.values(nextNumeric.windows).every(window => window.enabled === false && window.fenceGeneration === generation));
+  assert.deepEqual(nextLock, { ...docs[lockPath], version: generation, updatedAt: iso(now) });
+  const restoredLedger = (await db.doc(rollbackLedger).get()).data();
+  assert.equal(restoredLedger.operationalRollback.restoredFromOperationId, previous.operationId);
+  assert.deepEqual(await verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), {
+    status: 'CLOSED_FOR_INCOMPATIBLE_READER_REHEARSAL', cohortCount: 1, lockVersion: generation,
+  });
+  await db.doc(paths.rel).update({ enabled: true });
+  await assert.rejects(verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), /MIGRATION_COHORT_NOT_CLOSED/);
+  await db.doc(paths.rel).set(nextRelease);
+  await db.doc(siblingFence).create({ cohortId: 'cohort-02', enabled: true });
+  await assert.rejects(verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), /MIGRATION_COHORT_NOT_CLOSED/);
+  const preserved = await db.getAll(...history.map(path => db.doc(path)));
+  for (let i = 0; i < history.length; i++) {
+    assert.deepEqual(preserved[i].data(), immutable[i].data());
+    assert.deepEqual(preserved[i].updateTime, immutable[i].updateTime);
+  }
+});
