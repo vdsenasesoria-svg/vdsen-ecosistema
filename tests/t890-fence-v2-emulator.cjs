@@ -249,3 +249,82 @@ test('reconciles the released V2 lock once and preserves the ledger and fences u
     await deleteApp(app);
   }
 });
+
+test('dynamic operational shadow reads real Firestore snapshots and all executor write paths veto a marked cohort',
+  { timeout: 30000 }, async t => {
+    const projectId = process.env.GCLOUD_PROJECT;
+    assert.match(projectId || '', /^demo-/);
+    assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+    const app = initializeApp({ projectId }, 'fictional-operational-shadow');
+    const db = getFirestore(app);
+    const executor = require('../api/_autonomousProgression.js');
+    const { fixture, paths, uid, planId, plan } = require('./helpers/operational-shadow.cjs');
+    const planRef = db.doc(paths.plan);
+    const cleanup = Object.values(paths).map(path => db.doc(path));
+    const oldEnv = new Map();
+    t.after(async () => {
+      for (const [key, original] of oldEnv) {
+        if (original === undefined) delete process.env[key];
+        else process.env[key] = original;
+      }
+      await Promise.all(cleanup.map(ref => ref.delete()));
+      await deleteApp(app);
+    });
+    await planRef.set(plan);
+    const now = Date.now();
+    const s = fixture(now, C.snapshotVersion(await planRef.get()));
+    const batch = db.batch();
+    for (const [path, data] of Object.entries(s.docs)) if (path !== paths.plan) batch.set(db.doc(path), data);
+    await batch.commit();
+    const compare = (overrides = {}) => db.runTransaction(tx =>
+      C.readOperationalShadow(db, tx, { ...s.input, ...overrides }), { readOnly: true });
+    assert.deepEqual(await compare(), { comparison: 'MATCH_ELIGIBLE', dynamic: 'ELIGIBLE', legacy: 'ELIGIBLE' });
+    assert.equal((await compare({ coachId: 'wrong-owner' })).dynamic, 'CLIENT_IDENTITY_INVALID');
+    assert.equal((await compare({ pid: 'wrong-pid' })).dynamic, 'PID_NOT_AUTHORIZED');
+    assert.equal((await compare({ clock: () => Date.parse(s.window.expiresAt) })).dynamic, 'WINDOW_INVALID_OR_EXPIRED');
+    for (const [path, patch, expected] of [
+      [paths.client, { activePlanId: 'shadow-replaced' }, 'PLAN_REPLACED'],
+      [paths.rel, { fenceGeneration: s.window.fenceGeneration - 1 }, 'GENERATION_MISMATCH'],
+      [paths.op, { coverageStatus: 'PARTIAL' }, 'COVERAGE_NOT_EXACT'],
+      [paths.runtime, { deploymentId: 'dpl_Incompatible' }, 'RUNTIME_INCOMPATIBLE'],
+      [paths.stop, { enabled: false, stopped: true }, 'STOP_OR_CONTROL_MISSING'],
+      [paths.num, { windows: { [uid]: { ...s.docs[paths.num].windows[uid], enabled: false, revokedAt: 'synthetic' } } },
+        'FENCE_CLOSED_OR_REVOKED'],
+      [paths.other, { windows: { [uid]: {} } }, 'MEMBERSHIP_AMBIGUOUS'],
+    ]) {
+      const ref = db.doc(path);
+      await ref.set(patch, { merge: true });
+      assert.equal((await compare()).dynamic, expected);
+      if (s.docs[path]) await ref.set(s.docs[path]);
+      else await ref.delete();
+    }
+
+    const clock = () => new Date(now).toISOString();
+    const logs = [];
+    const before = await db.getAll(...cleanup);
+    const shadow = await executor.processProgression({ db, clientId: uid, planId, clock, enabled: false,
+      operationalShadow: { legacyEnv: s.input.legacyEnv, runtime: s.input.runtime, log: raw => logs.push(JSON.parse(raw)) } });
+    assert.deepEqual(shadow, { status: 'DISARMED', writes: 0 });
+    assert.equal(logs[0].comparison, 'MATCH_ELIGIBLE');
+
+    // Give the legacy shard every synthetic runtime prerequisite. Even with
+    // observation disabled, the marked cohort must veto all three writers.
+    for (const key of [...Object.keys(s.input.legacyEnv), 'CRON_SECRET']) oldEnv.set(key, process.env[key]);
+    Object.assign(process.env, s.input.legacyEnv);
+    delete process.env.CRON_SECRET;
+    assert.deepEqual(await executor.materialize(db, uid, planId, clock), { status: 'OUT_OF_NUMERIC_PILOT' });
+    for (const write of [executor.applyPending, executor.consumePending]) {
+      const attempts = await write(db, uid, planId, clock);
+      assert.equal(attempts.length, 1);
+      assert.equal(attempts[0].written, false);
+      assert.equal(attempts[0].reason, 'NUMERIC_PILOT_NOT_AUTHORIZED');
+    }
+    // Even the non-numeric legacy lane is fenced by persisted membership.
+    for (const key of Object.keys(s.input.legacyEnv)) delete process.env[key];
+    assert.deepEqual(await executor.materialize(db, uid, planId, clock), { status: 'OUT_OF_NUMERIC_PILOT' });
+    const after = await db.getAll(...cleanup);
+    for (const [i, snapshot] of after.entries()) {
+      assert.deepEqual(snapshot.data(), before[i].data(), snapshot.ref.path);
+      assert.deepEqual(snapshot.updateTime, before[i].updateTime, snapshot.ref.path);
+    }
+  });

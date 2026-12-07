@@ -138,7 +138,8 @@ async function runSweep(input) {
         db: input.db, clientId: target.clientId, planId: target.client.activePlanId,
         enabled: true, numericApplyEnabled: input.numericApplyEnabled === true, clock: input.clock,
         enforceActiveEligibility: true,
-        starts: target.starts
+        starts: target.starts,
+        operationalShadow: input.operationalShadow
       });
       resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
     } catch (_) {
@@ -173,7 +174,7 @@ function makeHandler(deps) {
       catch (_) { return res.status(502).json({ firestore: 'READ_FAILED' }); }
     }
     try {
-      var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true });
+      var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow });
       return res.status(out.status === 'DISARMED' ? 202 : 200).json({ status: out.status, processed: out.processed });
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
@@ -186,7 +187,8 @@ async function defaultHandler(req, res) {
   var app = admin.getAdminApp(), firebaseAdmin = require('firebase-admin');
   return makeHandler({ db: firebaseAdmin.firestore(app), cronSecret: process.env.CRON_SECRET,
     enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true',
-    numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true' })(req, res);
+    numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true',
+    operationalShadow: executor.operationalShadowOptions(process.env) })(req, res);
 }
 
 module.exports = defaultHandler;
