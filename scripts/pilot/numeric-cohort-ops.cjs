@@ -749,7 +749,7 @@ function projectClosedV2Fleet(eligible, cohorts, coachId) {
   return buildV2CohortEnvShards(windows).map(({ name, json }) => ({ name, windows: JSON.parse(json) }));
 }
 
-async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher) {
+async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, { legacyReader = false } = {}) {
   const [discovery, releaseControl, numericPilot, coach] = await Promise.all([
     discoverOpenCohortIds(projectId, token, coachId, fetcher),
     fsGet(projectId, token, 'releaseControl/autonomousProgression', fetcher),
@@ -762,7 +762,26 @@ async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher) 
   const cohorts = await Promise.all(discovery.cohortIds.map(async cohortId => ({
     cohortId, fences: await fetchCohortFences(projectId, token, cohortId, coachId, fetcher),
   })));
+  if (legacyReader) assert.ok(cohorts.every(({ fences }) => fences.numericFence &&
+    !Object.hasOwn(fences.numericFence, 'operationalSource')), 'RECOVERY_BASELINE_READER_INCOMPATIBLE');
   return projectClosedV2Fleet(eligible, cohorts, coachId);
+}
+
+function assertProtectedRecoveryTarget(deployment, state, proof) {
+  const { PROTECTED_RECOVERY_BASELINE: expected } = require('./closed-v2-recovery-evidence.cjs');
+  assert.ok(proof?.status === 'VERIFIED_CLOSED_V2_PROVENANCE' && proof.runId === expected.runId &&
+    proof.runtimeSha === expected.runtimeSha && proof.packageTree === expected.packageTree &&
+    proof.deployment === expected.deployment && proof.seal === expected.seal, 'RECOVERY_BASELINE_PROVENANCE_UNVERIFIED');
+  assert.ok(state.production_project === DEFAULT_PROJECT_ID && state.vercel_team === DEFAULT_TEAM_ID &&
+    state.numeric_apply_enabled === false && state.production_deployment === expected.previousDeployment,
+  'RECOVERY_BASELINE_STATE_MISMATCH');
+  assert.ok((deployment?.id || deployment?.uid) === expected.deployment && deployment.projectId === state.production_project &&
+    (deployment.teamId || deployment.ownerId) === state.vercel_team && deployment.readyState === 'READY' &&
+    deployment.target === 'production' && deployment.meta?.githubCommitSha === expected.runtimeSha &&
+    deployment.meta?.vdsenRecoveryMode === 'CLOSED_V2' && deployment.meta?.vdsenBaselineDeployment === expected.previousDeployment &&
+    deployment.meta?.vdsenPilotOperation === expected.operationId && deployment.meta?.vdsenRecoverySeal === expected.seal,
+  'RECOVERY_BASELINE_TARGET_MISMATCH');
+  return { deployment: expected.deployment, runtimeSha: expected.runtimeSha, provenanceRun: expected.runId };
 }
 
 async function verifyClosedRecoveryBaseline(s, app, token, fetcher) {
@@ -806,11 +825,16 @@ async function prepareFleetRuntime(opts) {
   } else if (!stagedRecoveryId) {
     assert.equal(s.runtime_sha, runtimeSha, 'BASELINE_SHA_MISMATCH');
   }
-  const baselineDeployment = s.production_deployment;
+  const recovery = require('./closed-v2-recovery-evidence.cjs');
+  const observedAlias = await app.currentApp(s);
+  const recognized = closedV2 && observedAlias === recovery.PROTECTED_RECOVERY_BASELINE.deployment;
+  const baselineDeployment = recognized ? observedAlias : s.production_deployment;
+  const baselineSha = recognized ? recovery.PROTECTED_RECOVERY_BASELINE.runtimeSha : s.runtime_sha;
   const expectedLive = stageOnly ? expectedDeploymentId : baselineDeployment;
   if (stagedRecoveryId) assert.match(stagedRecoveryId, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
   if (stageOnly) assert.match(expectedLive, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
-  assert.equal(await app.currentApp(s), expectedLive, 'LIVE_ALIAS_NOT_ON_BASELINE');
+  assert.equal(observedAlias, expectedLive, 'LIVE_ALIAS_NOT_ON_BASELINE');
+  let baselineProof;
   const promoteCandidate = stagedRecoveryId ? await app.deployment(s, stagedRecoveryId) : null;
   assert.ok(!stageOnly || closedV2 || expectedLive !== baselineDeployment, 'RECOVERY_STAGE_REQUIRES_ACTIVE_FLEET');
   assert.ok(!promoteCandidate || (promoteCandidate.meta?.vdsenRecoveryMode === 'CLOSED_V2') === closedV2, 'RECOVERY_V2_MODE_MISMATCH');
@@ -825,7 +849,14 @@ async function prepareFleetRuntime(opts) {
       Number.isSafeInteger(packageIdentity.verifiedExportFiles) && packageIdentity.verifiedExportFiles > 0,
     'RECOVERY_PACKAGE_IDENTITY_UNAVAILABLE');
     (opts.verifyClosedCI || verifyClosedRecoveryCI)(runtimeSha);
-    await (opts.verifyClosedBaseline || verifyClosedRecoveryBaseline)(s, app, vercelToken, fetcher);
+    if (recognized) {
+      baselineProof = (opts.readProtectedRecoveryBaseline || recovery.readProtectedRecoveryBaseline)();
+      assertProtectedRecoveryTarget(await app.deployment(s, baselineDeployment), s, baselineProof);
+      assert.ok((await app.verifyPublicBytes(s, baselineSha, app.servedSurface())).length > 0, 'RECOVERY_BASELINE_BYTES_UNVERIFIED');
+      assert.equal(await app.currentApp(s), baselineDeployment, 'LIVE_ALIAS_NOT_ON_BASELINE');
+    } else {
+      await (opts.verifyClosedBaseline || verifyClosedRecoveryBaseline)(s, app, vercelToken, fetcher);
+    }
   }
 
   // Verify project-level Numeric Guard is OFF
@@ -845,10 +876,26 @@ async function prepareFleetRuntime(opts) {
   const manifest = await loadRoster();
   assert.ok(manifest.cohortCount >= 1 && manifest.cohortCount <= 20, 'INVALID_COHORT_COUNT_' + manifest.cohortCount);
   const eligible = manifest.cohorts.flatMap(co => co.clients);
-  const readClosed = roster => readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher);
+  const readClosed = roster => readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher, { legacyReader: recognized });
   const expectedShards = closedV2 ? await readClosed(eligible) : (stageOnly || stagedRecoveryId ? manifest.cohorts.flatMap(co => co.envShards) : null);
   const allShardNames = expectedShards ? expectedShards.map(shard => shard.name) : manifest.cohorts.flatMap(co => co.envVarNames);
   const probeOpts = closedV2 ? { requireClosedRuntime: true } : null;
+  const attestBaseline = async () => {
+    if (!recognized) return;
+    const target = await app.deployment(s, baselineDeployment);
+    assertProtectedRecoveryTarget(target, s, baselineProof);
+    const [token, bypass] = await Promise.all([
+      opts.acquireProbeIdentity(baselineDeployment), readVercelAutomationBypass(vercelToken, fetcher),
+    ]);
+    const attested = await attestRecoveryShards(target, expectedShards, baselineSha, token, fetcher, {
+      ...probeOpts, protectionBypassSecret: bypass.secret, ssoProtectionType: bypass.ssoProtectionType,
+    });
+    assert.deepEqual(attested, baselineProof.attestedCohorts, 'RECOVERY_BASELINE_SHARD_ATTESTATION_CHANGED');
+  };
+  if (recognized) {
+    await attestBaseline();
+    assert.equal(await app.currentApp(s), baselineDeployment, 'LIVE_ALIAS_NOT_ON_BASELINE');
+  }
   const closedSeal = shards => sealRecoveryShards({ cohorts: [{ envShards: shards }] }, baselineDeployment, runtimeSha, null, coachId, operationId);
   let digest = closedV2 ? closedSeal(expectedShards) : (stageOnly ? sealRecoveryShards(manifest, baselineDeployment, runtimeSha, expiresAt, coachId) : null);
   const assertRecoveryIdle = async () => {
@@ -1069,14 +1116,22 @@ async function prepareFleetRuntime(opts) {
     let rollbackStatus = 'ROLLBACK_ALIAS_UNVERIFIED';
     let verifiedPublicPaths = 0;
     try {
-      if (live === stagedId) await app.revertApp(s, baselineDeployment);
-      else assert.equal(live, baselineDeployment, 'FLEET_ROLLBACK_REQUIRED_ALIAS_UNVERIFIED');
+      if (live === stagedId) {
+        if (recognized) {
+          await verifyClosedSnapshot();
+          await verifyGuard();
+          await attestBaseline();
+          assert.equal(await app.currentApp(s), stagedId, 'FLEET_ROLLBACK_REQUIRED_ALIAS_UNVERIFIED');
+        }
+        await app.revertApp(s, baselineDeployment);
+      } else assert.equal(live, baselineDeployment, 'FLEET_ROLLBACK_REQUIRED_ALIAS_UNVERIFIED');
       if (live === stagedId || closedV2) {
         assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ROLLBACK_ALIAS_MISMATCH');
         if (closedV2) {
           rollbackStatus = 'ROLLBACK_BYTES_UNVERIFIED';
-          verifiedPublicPaths = (await app.verifyPublicBytes(s, s.runtime_sha, app.servedSurface())).length;
+          verifiedPublicPaths = (await app.verifyPublicBytes(s, baselineSha, app.servedSurface())).length;
           assert.ok(verifiedPublicPaths > 0, 'FLEET_ROLLBACK_BYTES_UNVERIFIED');
+          if (recognized) await attestBaseline();
           rollbackStatus = 'ROLLBACK_ALIAS_UNVERIFIED';
           assert.equal(await app.currentApp(s), baselineDeployment, 'FLEET_ROLLBACK_ALIAS_MISMATCH');
           rollbackStatus = 'ROLLBACK_VERIFIED';
@@ -1087,7 +1142,7 @@ async function prepareFleetRuntime(opts) {
     } finally {
       if (closedV2 && outFile) {
         const record = { schema: 'vdsen-fleet-runtime-prep-v1', status: rollbackStatus, recoveryStageRunId, operationId,
-          runtimeSha, fleetDeployment: stagedId, baselineDeployment, baselineSha: s.runtime_sha, verifiedPublicPaths };
+          runtimeSha, fleetDeployment: stagedId, baselineDeployment, baselineSha, verifiedPublicPaths };
         fs.mkdirSync(path.dirname(outFile), { recursive: true });
         fs.writeFileSync(outFile, JSON.stringify(record, null, 2) + '\n');
       }
@@ -3420,6 +3475,7 @@ module.exports = {
   validateRecoveryScope,
   verifyFleetDeploymentLive,
   attestRecoveryShards,
+  assertProtectedRecoveryTarget,
   readVercelAutomationBypass,
   findReusableRecoveryCandidate,
   recoverySealBaseline,

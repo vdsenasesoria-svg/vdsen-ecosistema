@@ -136,7 +136,7 @@ function verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree }) {
     isDeepStrictEqual(cohorts, att.attestedCohorts) && isDeepStrictEqual(cohorts, report.cohorts) &&
     stage.clientCount === 24 && report.rosterSummary?.eligibleCount === 24 && report.rosterSummary.cohortCount === 3 &&
     stage.pidCount === 803 && report.rosterSummary.totalEligiblePids === 803, 'RECOVERY_BASELINE_SHARDS_MISMATCH');
-  return { status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...expected };
+  return { status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...expected, attestedCohorts: structuredClone(cohorts) };
 }
 
 function readProtectedRecoveryBaseline() {
