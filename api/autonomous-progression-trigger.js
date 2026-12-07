@@ -168,7 +168,8 @@ function makeHandler(deps) {
     }
     if (req.method === 'GET' && (deps.pilotWindow !== undefined || deps.numericPilotWindow !== undefined)) return res.status(403).json({ error: 'PILOT_CRON_DISABLED' });
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,
-      numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow })(req, res);
+      numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
+      operationalRehearsal: deps.operationalRehearsal, clock: deps.clock })(req, res);
     var trace = { requestId: randomUUID(), authentication: 'NOT_CHECKED' };
     var send = function(code, body) { return reply(res, code, body, trace, deps); };
     if (req.method !== 'POST') return send(405, { error: 'METHOD_NOT_ALLOWED' });
@@ -210,7 +211,7 @@ function makeHandler(deps) {
     try {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
-        operationalShadow: deps.operationalShadow,
+        operationalShadow: deps.operationalShadow, operationalRehearsal: deps.operationalRehearsal,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;

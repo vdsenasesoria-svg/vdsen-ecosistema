@@ -13,7 +13,32 @@ const GRANTS = PREFIX + 'operationalAuthorizations/';
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const data = snap => snap?.exists === true ? snap.data() : null;
 
-function assertOperationalPolicy(snapshot, { coachId, cohortId, approvedBy, windows, now }) {
+function enrollmentCohort(policy, uid) {
+  const matches = Object.entries(policy?.cohorts || {}).filter(([, scope]) =>
+    Array.isArray(scope?.enrollmentClientIds) && scope.enrollmentClientIds.includes(uid));
+  assert.ok(matches.length === 1 && /^cohort-(0[1-9]|10)$/.test(matches[0][0]) &&
+    matches[0][1].enabled === true && matches[0][1].enrollmentClientIds.filter(id => id === uid).length === 1,
+  'OPERATIONAL_ENROLLMENT_NOT_AUTHORIZED');
+  return matches[0][0];
+}
+
+function evaluateOperationalCoverage({ scope, snapshotVersion, members, releaseMembers, coachMembers, request }) {
+  const newcomer = request.operationalEnrollment;
+  const candidate = request.scope?.clientIds;
+  assert.ok(Array.isArray(candidate) && new Set(candidate).size === candidate.length && candidate.length <= C.COHORT_MAX_CLIENTS,
+    'OPERATIONAL_COVERAGE_MEMBERS_MISMATCH');
+  if (newcomer !== undefined) assert.ok(newcomer === request.operationalActivation?.clientId &&
+    !members.includes(newcomer) && candidate.includes(newcomer), 'OPERATIONAL_ENROLLMENT_COVERAGE_MISMATCH');
+  const preceding = newcomer === undefined ? candidate : candidate.filter(uid => uid !== newcomer);
+  const proof = evaluateIndependentWindowInventory({ scope, independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS',
+    snapshotVersion, acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
+    observedWindowIds: members, releaseMembers, coachMembers, v2ScopeMembers: preceding });
+  if (proof.status === 'EXACT_MATCH_UNATTESTED' && newcomer !== undefined)
+    return { ...proof, proposal: proposeInventory(scope, [...proof.proposal.windowIds, newcomer]) };
+  return proof;
+}
+
+function assertOperationalPolicy(snapshot, { coachId, cohortId, approvedBy, windows, now, newcomer }) {
   const policy = data(snapshot);
   const scope = policy?.cohorts && Object.hasOwn(policy.cohorts, cohortId) ? policy.cohorts[cohortId] : null;
   assert.ok(C.snapshotVersion(snapshot) && policy?.schema === 'vdsen-operational-policy-v1' &&
@@ -27,6 +52,7 @@ function assertOperationalPolicy(snapshot, { coachId, cohortId, approvedBy, wind
     windows.every(window => scope.clientIds.includes(window.uid) && C.windowValid(window, now) &&
       Date.parse(policy.startsAt) <= Date.parse(window.startsAt) && Date.parse(window.expiresAt) <= Date.parse(policy.expiresAt)),
   'OPERATIONAL_STANDING_POLICY_DENIED');
+  if (newcomer !== undefined) assert.equal(enrollmentCohort(policy, newcomer), cohortId, 'OPERATIONAL_ENROLLMENT_NOT_AUTHORIZED');
   return { approvedBy: policy.approvedBy, revision: C.snapshotVersion(snapshot) };
 }
 
@@ -71,7 +97,7 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
           w.fenceGeneration === request.fenceGeneration && w.runtimeSha === identity.runtimeSha &&
           typeof w.uid === 'string' && ID.test(w.uid) && typeof w.planId === 'string' && ID.test(w.planId)) &&
         windows.some(w => w.uid === request.operationalActivation.clientId), 'OPERATIONAL_GRANT_WINDOWS_INVALID');
-      const { approvedBy, revision } = assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now });
+      const { approvedBy, revision } = assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now, newcomer: request.operationalEnrollment });
       assert.equal(request.operationalPolicyRevision, revision, 'OPERATIONAL_GRANT_POLICY_CHANGED');
       const members = await Promise.all(windows.map(async window => {
         const [client, plan] = await Promise.all([
@@ -90,7 +116,7 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
       }));
       const commitTime = clock();
       assert.ok(Number.isFinite(commitTime) && Date.parse(reservation.leaseExpiresAt) > commitTime, 'OPERATIONAL_GRANT_RESERVATION_EXPIRED');
-      assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now: commitTime, approvedBy });
+      assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now: commitTime, approvedBy, newcomer: request.operationalEnrollment });
       const startsAt = windows.reduce((min, w) => Date.parse(w.startsAt) < Date.parse(min) ? w.startsAt : min, windows[0].startsAt);
       const expiresAt = windows.reduce((max, w) => Date.parse(w.expiresAt) > Date.parse(max) ? w.expiresAt : max, windows[0].expiresAt);
       const grant = { schema: 'vdsen-operational-authorization-v1', bindingVersion: 2, status: 'APPROVED', revoked: false,
@@ -162,12 +188,9 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
         release?.operationId === numeric.operationId && coachScope?.operationId === numeric.operationId &&
         release?.fenceGeneration === numeric.fenceGeneration && coachScope?.fenceGeneration === numeric.fenceGeneration,
       'OPERATIONAL_COVERAGE_SOURCE_UNVERIFIED');
-      const actual = evaluateIndependentWindowInventory({
+      const actual = evaluateOperationalCoverage({
         scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: request.fenceGeneration },
-        independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: sourceRevision,
-          acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
-        observedWindowIds: members, releaseMembers: release.clientIds, coachMembers: coachScope.clientIds,
-        v2ScopeMembers: request.scope?.clientIds,
+        snapshotVersion: sourceRevision, members, releaseMembers: release.clientIds, coachMembers: coachScope.clientIds, request,
       });
       const candidateIds = Object.keys(request.windows || {}).sort();
       const approvedIds = Object.keys(authorization.members || {}).sort();
@@ -177,10 +200,11 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
       assert.ok(Number.isFinite(beforeWrite) && Date.parse(reservation.leaseExpiresAt) > beforeWrite,
         'OPERATIONAL_COVERAGE_RESERVATION_EXPIRED');
       assertOperationalPolicy(policy, { coachId, cohortId, approvedBy: authorization.approvedBy,
-        windows: Object.values(request.windows), now: beforeWrite });
+        windows: Object.values(request.windows), now: beforeWrite, newcomer: request.operationalEnrollment });
       const proof = { schema: 'vdsen-operational-coverage-v1', source: 'FIRESTORE_TRANSACTION_MAP_KEYS',
         sourceRevision, sourceInventoryDigest: sourceInventory.digest, predecessorOperationId: numeric.operationId,
-        policyRevision: authorization.policyRevision, inventoryDigest: actual.proposal.digest };
+        policyRevision: authorization.policyRevision, inventoryDigest: actual.proposal.digest,
+        ...(request.operationalEnrollment === undefined ? {} : { enrolledClientId: request.operationalEnrollment }) };
       if (request.operationalCoverage) {
         assert.deepEqual(request.operationalCoverage, proof, 'OPERATIONAL_COVERAGE_IDENTITY_CONFLICT');
         return { status: 'ALREADY_CERTIFIED', operationId };
@@ -192,4 +216,5 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
   };
 }
 
-module.exports = { assertOperationalPolicy, createOperationalGrantIssuer, createOperationalCoverageVerifier, POLICY };
+module.exports = { assertOperationalPolicy, createOperationalGrantIssuer, createOperationalCoverageVerifier,
+  enrollmentCohort, evaluateOperationalCoverage, POLICY };

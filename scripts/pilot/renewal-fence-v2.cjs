@@ -17,6 +17,7 @@ const versionOf = C.snapshotVersion;
 const sortedUnique = ids => Array.isArray(ids) && new Set(ids).size === ids.length ? ids.slice().sort() : null;
 const { OPERATIONAL_RENEWAL, operationalReservationHeld } = C;
 const markedOperational = fence => fence != null && Object.hasOwn(fence, 'operationalSource');
+const OPERATION_PATH = 'releaseControl/numericPilot/operations/';
 
 function computeWindowInventoryDigest(scope, windowIds) {
   return proposeInventory({
@@ -136,8 +137,10 @@ function operationalActivationIdentity(input) {
 
 // This ID represents one committed plan revision. The device clock and the
 // HTTP attempt are deliberately outside the identity.
-function operationForActivation(coachId, cohortId, activation) {
-  const digest = createHash('sha256').update(JSON.stringify([OPERATIONAL_RENEWAL, coachId, cohortId, activation])).digest('hex');
+function operationForActivation(coachId, cohortId, activation, retiredOperationId) {
+  const identity = [OPERATIONAL_RENEWAL, coachId, cohortId, activation];
+  if (retiredOperationId !== undefined) identity.push(retiredOperationId);
+  const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
   return 'v2-activation-' + digest;
 }
 
@@ -179,7 +182,7 @@ async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
-    prunedMissingClientIds = [], operationalRenewal = false, expectedOperationalActivation, runtimeDeploymentId,
+    prunedMissingClientIds = [], operationalRenewal = false, expectedOperationalActivation, runtimeDeploymentId, enrollmentOnly = false,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -199,22 +202,61 @@ async function createV2Request(db, input) {
   assert.ok(!activation || (operationalRenewal && ids.includes(activation.clientId) &&
     operationId === operationForActivation(coachId, cohortId, activation) &&
     Number.isSafeInteger(leaseMs) && leaseMs > 0 && leaseMs <= 15 * 60000), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
-  const activationScope = { coachId, cohortId, runtimeSha, runtimeDeploymentId };
+  assert.ok(!enrollmentOnly || activation, 'OPERATIONAL_ENROLLMENT_IDENTITY_INVALID');
+  const newcomer = enrollmentOnly ? activation.clientId : undefined;
+  const activationScope = { coachId, cohortId, runtimeSha, runtimeDeploymentId, newcomer };
   assert.ok(Array.isArray(prunedMissingClientIds) && prunedMissingClientIds.every(id => SAFE.test(id || '') && !ids.includes(id)) &&
     new Set(prunedMissingClientIds).size === prunedMissingClientIds.length, 'V2_REQUEST_PRUNED_INVALID');
   const sortedPrunedIds = prunedMissingClientIds.slice().sort();
   const ref = path => db.doc(path);
+  const activationId = operationId;
   return db.runTransaction(async tx => {
-    const now = clock(), opRef = ref('releaseControl/numericPilot/operations/' + operationId);
+    const now = clock();
     const lockRef = ref('releaseControl/numericPilotGlobalLock');
     const numRef = ref('releaseControl/numericPilot_cohort_' + cohortId);
+    const retryRef = activation ? ref(OPERATION_PATH + activationId + '/operationalRetry/current') : null;
     assert.ok(Number.isFinite(now), 'V2_CLOCK_INVALID');
-    const [lockSnap, stopSnap, existingSnap, numSnap] = await Promise.all([
-      tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(opRef), tx.get(numRef),
+    const [lockSnap, stopSnap, numSnap, retrySnap] = await Promise.all([
+      tx.get(lockRef), tx.get(ref('releaseControl/autoCohortRenewalControl')), tx.get(numRef),
+      retryRef ? tx.get(retryRef) : null,
     ]);
-    const lock = data(lockSnap), stop = data(stopSnap), existing = data(existingSnap), curNum = data(numSnap);
+    const lock = data(lockSnap), stop = data(stopSnap), curNum = data(numSnap), retry = data(retrySnap);
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
 
+    let currentOperationId = activationId;
+    if (retry) {
+      assert.ok(retry.schema === 'vdsen-operational-activation-retry-v1' && retry.activationId === activationId &&
+        /^v2-activation-[a-f0-9]{64}$/.test(retry.retiredOperationId || '') &&
+        retry.operationId === operationForActivation(coachId, cohortId, activation, retry.retiredOperationId),
+      'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+      currentOperationId = retry.operationId;
+    }
+    let opRef = ref(OPERATION_PATH + currentOperationId);
+    let existing = data(await tx.get(opRef));
+    assert.ok(!retry || (existing?.retiredOperationId === retry.retiredOperationId &&
+      existing.fenceGeneration === retry.fenceGeneration), 'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+    let retiredOperationId;
+    if (activation && existing?.status === 'INVALIDATED_BEFORE_COMMIT') {
+      const retirement = existing.operationalRetirement;
+      assert.ok(existing.schema === 'vdsen-numeric-operations-ledger-v1' && existing.renewalSource === OPERATIONAL_RENEWAL &&
+        existing.coachUid === coachId && existing.cohortId === cohortId && existing.operationId === currentOperationId &&
+        Number.isSafeInteger(existing.fenceGeneration) && existing.fenceGeneration > 0 &&
+        Number.isSafeInteger(lock?.version) && lock.version >= existing.fenceGeneration &&
+        existing.bindingVersion === 2 && existing.scope?.enabled === false &&
+        !['operationalReceipt', 'runtimeAttestation', 'dispatchAttempt', 'dispatchAttemptId', 'dispatchState', 'promotionIntent']
+          .some(field => Object.hasOwn(existing, field)) &&
+        isDeepStrictEqual(existing.operationalActivation, activation) &&
+        isDeepStrictEqual(retirement?.identity, { bindingVersion: 2, coachId, cohortId, operationId: currentOperationId,
+          fenceGeneration: existing.fenceGeneration }) && Number.isFinite(Date.parse(retirement.retiredAt)) &&
+        ['GENERATION_ADVANCED', 'MEMBERSHIP_CHANGED', 'PLAN_CHANGED', 'AUTHORIZATION_CHANGED'].includes(retirement.reason),
+      'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+      retiredOperationId = currentOperationId;
+      currentOperationId = operationForActivation(coachId, cohortId, activation, retiredOperationId);
+      opRef = ref(OPERATION_PATH + currentOperationId);
+      assert.equal((await tx.get(opRef)).exists, false, 'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+      existing = null;
+    }
+    const operationId = currentOperationId;
     const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
     const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
       (generation === undefined || lock.version === generation));
@@ -231,8 +273,10 @@ async function createV2Request(db, input) {
           lock.status === 'REQUESTED' && existing.status === 'REQUESTED' && !existing.dispatchAttempt &&
           existing.runtimeAttestation === undefined && Number.isFinite(Date.parse(lock.leaseExpiresAt)),
         'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+        const windows = Object.values(existing.windows || {});
+        const currentPolicy = await readActivationPolicy(db, tx, activationScope, windows, now);
+        assert.equal(existing.operationalPolicyRevision, currentPolicy, 'OPERATIONAL_GRANT_POLICY_CHANGED');
         if (!lockOwnedBySelf) {
-          const windows = Object.values(existing.windows || {});
           assert.ok(stop?.enabled === true && stop.stopped === false && Array.isArray(lock.pendingQueue) &&
             lock.pendingQueue.length === 0 && lock.version > curNum?.fenceGeneration &&
             existing.previousFenceGeneration === curNum?.fenceGeneration &&
@@ -240,8 +284,6 @@ async function createV2Request(db, input) {
             Date.parse(lock.leaseExpiresAt) <= now && windows.length === ids.length &&
             windows.every(w => ids.includes(w?.uid) && w.operationId === operationId && w.fenceGeneration === lock.version),
           'V2_OPERATIONAL_ACTIVATION_NOT_RESUMABLE');
-          const currentPolicy = await readActivationPolicy(db, tx, activationScope, windows, now);
-          assert.equal(existing.operationalPolicyRevision, currentPolicy, 'OPERATIONAL_GRANT_POLICY_CHANGED');
           const refreshedAt = clock();
           const until = Math.min(refreshedAt + leaseMs, ...windows.map(w => Date.parse(w.expiresAt)));
           assert.ok(Number.isFinite(refreshedAt) && until > refreshedAt &&
@@ -341,6 +383,35 @@ async function createV2Request(db, input) {
       const mSnap = await tx.get(ref('clients/' + missingUid));
       assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
     }
+    if (newcomer !== undefined) {
+      const preceding = Object.keys(curNum.windows || {});
+      assert.ok(preceding.length > 0 && !preceding.includes(newcomer) &&
+        isDeepStrictEqual(sortedUnique([...preceding, newcomer]), sortedUnique(ids)), 'OPERATIONAL_ENROLLMENT_INVENTORY_MISMATCH');
+      const { evaluateOperationalCoverage } = require('./operational-authorization.cjs');
+      const [coach, release] = (await Promise.all([
+        tx.get(ref('coaches/' + coachId)), tx.get(ref('releaseControl/autonomousProgression_cohort_' + cohortId)),
+      ])).map(data);
+      const coachScope = coach?.autoApplyCanary?.cohorts?.[cohortId], source = curNum.windowInventory;
+      assert.ok(source?.schema === 'vdsen-window-inventory-v1' && source.coachId === coachId &&
+        [source, release, coachScope].every(fence => fence?.bindingVersion === 2 && fence.cohortId === cohortId &&
+          fence.fenceGeneration === curNum.fenceGeneration && fence.operationId === curNum.operationId) &&
+        isDeepStrictEqual(sortedUnique(source.windowIds), sortedUnique(preceding)) &&
+        source.digest === computeWindowInventoryDigest(source, preceding), 'OPERATIONAL_ENROLLMENT_INVENTORY_MISMATCH');
+      const exact = evaluateOperationalCoverage({ scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: effectiveGeneration },
+        snapshotVersion: versionOf(numSnap), members: preceding, releaseMembers: release.clientIds, coachMembers: coachScope.clientIds,
+        request: { operationalEnrollment: newcomer, operationalActivation: activation, scope: { clientIds: ids } } });
+      assert.equal(exact.status, 'EXACT_MATCH_UNATTESTED', 'OPERATIONAL_ENROLLMENT_INVENTORY_MISMATCH');
+      const cohorts = Array.from({ length: 10 }, (_, i) => 'cohort-' + String(i + 1).padStart(2, '0'));
+      const fences = await Promise.all(cohorts.filter(id => id !== cohortId).map(async id => {
+        const [num, rel] = (await Promise.all([
+          tx.get(ref('releaseControl/numericPilot_cohort_' + id)), tx.get(ref('releaseControl/autonomousProgression_cohort_' + id)),
+        ])).map(data);
+        return [num, rel, coach?.autoApplyCanary?.cohorts?.[id]];
+      }));
+      assert.ok(!fences.flat().some(fence => (fence?.windows && Object.hasOwn(fence.windows, newcomer)) ||
+        [fence?.clientIds, fence?.windowInventory?.windowIds].some(list => Array.isArray(list) && list.includes(newcomer))),
+      'OPERATIONAL_ENROLLMENT_MEMBERSHIP_AMBIGUOUS');
+    }
     const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
     const policyRevision = activation
       ? await readActivationPolicy(db, tx, activationScope, Object.values(compactWindows), now)
@@ -361,7 +432,13 @@ async function createV2Request(db, input) {
       ...(sortedPrunedIds.length > 0 ? { prunedMissingClientIds: sortedPrunedIds } : {}),
       windows: compactWindows,
       ...(operationalRenewal ? { renewalSource: OPERATIONAL_RENEWAL } : {}),
-      ...(activation ? { operationalActivation: activation, operationalPolicyRevision: policyRevision } : {}),
+      ...(newcomer === undefined ? {} : { operationalEnrollment: newcomer }),
+      ...(retiredOperationId === undefined ? {} : { retiredOperationId }),
+      ...(activation ? { operationalActivation: activation, operationalPolicyRevision: policyRevision,
+        operationalReservationBasis: { schema: 'vdsen-firestore-reservation-basis-v1',
+          planRevisions: Object.fromEntries(ids.map(id => [id, windows[id].planVersion])),
+          predecessorMembers: Object.keys(curNum.windows || {}).sort(),
+        } } : {}),
       ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
     };
     const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };
@@ -388,6 +465,8 @@ async function createV2Request(db, input) {
     }
     if (shouldWriteLock && lockUpdate) tx.set(lockRef, lockUpdate);
     tx.create(opRef, op);
+    if (retiredOperationId !== undefined) tx.set(retryRef, { schema: 'vdsen-operational-activation-retry-v1',
+      activationId, operationId, retiredOperationId, fenceGeneration: effectiveGeneration });
     return { status: mode, operationId, fenceGeneration: effectiveGeneration, coverageStatus: 'PARTIAL' };
   });
 }

@@ -29,6 +29,25 @@ function mk(route, extra) {
 const journalKeys = (h) => { try { return Object.keys(JSON.parse(h.ls.vdsen_assign_journal_v1 || '{}')); } catch (e) { return ['<corrupt>']; } };
 
 for (const route of ROUTES) {
+  test(`A2 [${route.name}] asks for authorization only after the exact plan commit`, async () => {
+    const h = mk(route);
+    const calls = [];
+    h.ctx._syncPlanEngineAfterActivation = async (clientId, planId) => {
+      assert.equal(h.st.data['clients/' + clientId].activePlanId, planId);
+      assert.equal(h.st.data['plans/' + planId].clientId, clientId);
+      calls.push({ clientId, planId, committed: h.st.log.commits });
+      return { status: 'AUTHORIZATION_PENDING', engineState: 'AUTHORIZATION_PENDING', numericApplyAuthorized: false };
+    };
+    await route.run(h);
+    const id = h.st.data['clients/cl1'].activePlanId;
+    assert.notEqual(id, 'p0');
+    assert.deepEqual(calls, [{ clientId: 'cl1', planId: id, committed: 1 }]);
+    assert.equal(journalKeys(h).length, 1, 'pending authorization retains the exact attempt for safe retry');
+    assert.equal(newPlans(h).length, 1);
+    assert.equal(backups(h).length, 1);
+    assert.ok(h.toasts.every(item => !/(?:motor|integraci[o\u00f3]n) (?:integrado|completada)/i.test(item.m)));
+  });
+
   test(`T591C-1 [${route.name}] replacing the active plan is ONE atomic commit: new plan + pointer + backup + historical retirement, nothing deleted`, async () => {
     const h = mk(route); await route.run(h);
     const np = newPlans(h); assert.equal(np.length, 1, 'exactly one new plan'); const id = np[0].split('/')[1], clientId = 'cl1';

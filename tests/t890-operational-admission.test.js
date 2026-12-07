@@ -215,3 +215,141 @@ test('expired operational reservations with changed policy, successor or STOP re
     assert.deepEqual(db.docs, before, reason);
   }
 });
+
+
+async function retirementFixture() {
+  const { createOperationalReservationRetirer } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const db = fakeDb(seedPrepared());
+  const old = await requestOperationalActivation(db, await request(db));
+  const input = { coachId, cohortId, operationId: old.operationId, generation: old.fenceGeneration, idToken: 'coach-token' };
+  const retire = createOperationalReservationRetirer({ db, enabled: true, clock: () => now,
+    verifyIdToken: async token => ({ uid: token === 'coach-token' ? coachId : 'other-coach' }) });
+  return { db, retire, input };
+}
+
+test('retires its invalidated plan revision and leaves a later reservation and original evidence intact', async () => {
+  const { put, grantPath } = require('./helpers/operational-writer.cjs');
+  const { createOperationalGrantIssuer } = require('../scripts/pilot/operational-authorization.cjs');
+  const { db, retire, input } = await retirementFixture();
+  const op = operationPath(input.operationId);
+  const issue = createOperationalGrantIssuer({ db, enabled: true, clock: () => now, verifyIdToken: async () => ({ uid: coachId }) });
+  await issue(input);
+  const authorization = structuredClone(db.docs[grantPath(input.operationId)]);
+  await put(db, paths.plan, { ...db.docs[paths.plan], updatedAt: iso(now + 100) });
+  const before = structuredClone(db.docs);
+  assert.deepEqual(await retire(input), { status: 'RETIRED', reason: 'PLAN_CHANGED' });
+  assert.deepEqual(db.docs[op], { ...before[op], status: 'INVALIDATED_BEFORE_COMMIT',
+    operationalRetirement: db.docs[op].operationalRetirement });
+  assert.deepEqual(db.docs[grantPath(input.operationId)], authorization);
+  for (const path of Object.keys(before).filter(path => path !== op && path !== lockPath)) assert.deepEqual(db.docs[path], before[path]);
+  assert.equal(db.docs[lockPath].status, 'IDLE');
+  assert.equal(db.docs[lockPath].version, input.generation);
+  const next = await requestOperationalActivation(db, await request(db));
+  assert.ok(next.fenceGeneration > input.generation);
+  assert.notEqual(next.operationId, input.operationId);
+  const after = structuredClone(db.docs);
+  assert.deepEqual(await retire(input), { status: 'ALREADY_RETIRED', reason: 'PLAN_CHANGED' });
+  assert.deepEqual(db.docs, after);
+});
+
+test('retires changed authorization, verified membership and generation', async () => {
+  const { put } = require('./helpers/operational-writer.cjs');
+  const { proposeInventory } = require('../scripts/pilot/window-inventory-proposal.cjs');
+  for (const reason of ['AUTHORIZATION_CHANGED', 'MEMBERSHIP_CHANGED', 'GENERATION_ADVANCED']) {
+    const { db, retire, input } = await retirementFixture();
+    if (reason === 'AUTHORIZATION_CHANGED') {
+      await put(db, policyPath, { ...db.docs[policyPath], revoked: true });
+    } else {
+      const num = db.docs[paths.num], rel = db.docs[paths.rel], coach = db.docs[paths.coach];
+      const scope = coach.autoApplyCanary.cohorts[cohortId];
+      const members = reason === 'MEMBERSHIP_CHANGED' ? [uid, 'new-cohort-member'].sort() : [uid];
+      const generation = reason === 'GENERATION_ADVANCED' ? num.fenceGeneration + 1 : num.fenceGeneration;
+      const binding = { ...num.windowInventory, fenceGeneration: generation };
+      const inventory = { ...proposeInventory(binding, members), schema: 'vdsen-window-inventory-v1' };
+      await put(db, paths.num, { ...num, fenceGeneration: generation, windowInventory: inventory,
+        windows: Object.fromEntries(members.map(id => [id, { ...num.windows[uid], uid: id }])) });
+      await put(db, paths.rel, { ...rel, fenceGeneration: generation, clientIds: members });
+      await put(db, paths.coach, { ...coach, autoApplyCanary: { ...coach.autoApplyCanary,
+        cohorts: { [cohortId]: { ...scope, fenceGeneration: generation, clientIds: members } } } });
+    }
+    const original = structuredClone(db.docs);
+    assert.deepEqual(await retire(input), { status: 'RETIRED', reason });
+    for (const path of Object.keys(original).filter(path => path !== operationPath(input.operationId) && path !== lockPath))
+      assert.deepEqual(db.docs[path], original[path], reason);
+  }
+});
+
+test('a retired authorization can be followed by one authorized retry of the same plan revision', async () => {
+  const { put } = require('./helpers/operational-writer.cjs');
+  const { db, retire, input } = await retirementFixture();
+  const scope = await request(db);
+  await put(db, policyPath, { ...profile, revoked: true });
+  assert.equal((await retire(input)).status, 'RETIRED');
+  const retired = structuredClone(db.docs[operationPath(input.operationId)]);
+  const withoutAuthorization = structuredClone(db.docs);
+  await assert.rejects(requestOperationalActivation(db, scope), /OPERATIONAL_STANDING_POLICY_DENIED/);
+  assert.deepEqual(db.docs, withoutAuthorization);
+  await put(db, policyPath, profile);
+  const next = await requestOperationalActivation(db, scope);
+  assert.equal(next.status, 'REQUESTED');
+  assert.ok(next.fenceGeneration > input.generation);
+  assert.notEqual(next.operationId, input.operationId);
+  assert.equal(db.docs[lockPath].activeOperationId, next.operationId);
+  assert.deepEqual(await requestOperationalActivation(db, scope), { status: 'ALREADY_EXISTS',
+    operationId: next.operationId, fenceGeneration: next.fenceGeneration });
+  assert.equal((await retire(input)).status, 'ALREADY_RETIRED');
+  assert.equal(db.docs[lockPath].activeOperationId, next.operationId);
+  assert.deepEqual(db.docs[operationPath(input.operationId)], retired);
+});
+
+test('expiry and indeterminate attempts never release a reservation', async () => {
+  const { put } = require('./helpers/operational-writer.cjs');
+  const { db, retire, input } = await retirementFixture();
+  const lock = db.docs[lockPath], opPath = operationPath(input.operationId), op = db.docs[opPath];
+  await put(db, lockPath, { ...lock, leaseExpiresAt: iso(now - 1000) });
+  const unknown = structuredClone(db.docs);
+  assert.deepEqual(await retire(input), { status: 'NO_INVALIDATION_EVIDENCE' });
+  assert.deepEqual(db.docs, unknown);
+  await put(db, policyPath, { ...db.docs[policyPath], revoked: true });
+  for (const unsafe of [{ ...op, dispatchAttemptId: 'attempt-id' }, { ...op, operationalReservationBasis: null },
+    { ...op, runtimeAttestation: { accepted: true } }]) {
+    await put(db, opPath, unsafe);
+    const preserved = structuredClone(db.docs);
+    await assert.rejects(retire(input), /OPERATIONAL_RETIREMENT_INDETERMINATE/);
+    assert.deepEqual(db.docs, preserved);
+  }
+  await put(db, opPath, op);
+  await put(db, lockPath, { ...lock, activeOperationId: 'another-operation', version: input.generation + 1 });
+  const successor = structuredClone(db.docs);
+  await assert.rejects(retire(input), /OPERATIONAL_RETIREMENT_LOCK_NOT_OWNED/);
+  await assert.rejects(retire({ ...input, idToken: 'wrong' }), /OPERATIONAL_RETIREMENT_ACTOR_INVALID/);
+  assert.deepEqual(db.docs, successor);
+});
+
+
+test('independent enrollment refuses a full cohort before reserving the lock', async () => {
+  const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const docs = seedPrepared();
+  const newcomer = 'fictional-new-member';
+  docs[policyPath] = { ...profile, cohorts: { [cohortId]: { enabled: true, clientIds: [uid, newcomer], enrollmentClientIds: [newcomer] } } };
+  docs[paths.num].windows = Object.fromEntries(Array.from({ length: C.COHORT_MAX_CLIENTS }, (_, i) =>
+    ['existing-member-' + i, { uid: 'existing-member-' + i }]));
+  const db = fakeDb(docs);
+  const coordinate = createOperationalActivationCoordinator({ db, enabled: true, runtime, clock: () => now,
+    verifyIdToken: async () => ({ uid: coachId }) });
+  const frozen = structuredClone(db.docs);
+  await assert.rejects(coordinate({ idToken: 'coach-token', coachId, activation: { clientId: newcomer }, enrollmentOnly: true }),
+    /OPERATIONAL_ENROLLMENT_CAPACITY/);
+  assert.deepEqual(db.docs, frozen);
+});
+
+
+test('effective rehearsal refuses a production project before any Firestore read', async () => {
+  const executor = require('../api/_autonomousProgression.js');
+  const db = { projectId: 'vdsen-ecosistema', collection() { throw new Error('PRODUCTION_READ'); } };
+  const rehearsal = { runtime };
+  const input = { db, clientId: uid, planId, enabled: true, numericApplyEnabled: true, operationalRehearsal: rehearsal };
+  assert.equal((await executor.processProgression(input)).status, 'OUT_OF_NUMERIC_PILOT');
+  assert.deepEqual(await executor.applyPending(db, uid, planId, undefined, rehearsal), []);
+  assert.deepEqual(await executor.consumePending(db, uid, planId, undefined, rehearsal), []);
+});
