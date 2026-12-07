@@ -406,8 +406,8 @@ test('closed cohort migration and later-generation rollback preserve historical 
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId }, 'fictional-closed-cohort-migration');
   const db = getFirestore(app);
-  const { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal } =
-    require('../scripts/pilot/operational-source-migration.cjs');
+  const { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
+    verifyClosedBeforeIncompatibleSoftwareRehearsal } = require('../scripts/pilot/operational-source-migration.cjs');
   const { paths, cohortId } = require('./helpers/operational-shadow.cjs');
   const { seed, runtime, coachId, lockPath } = require('./helpers/operational-writer.cjs');
   const now = Date.now(), iso = ms => new Date(ms).toISOString();
@@ -498,6 +498,12 @@ test('closed cohort migration and later-generation rollback preserve historical 
   assert.deepEqual(nextLock, { ...docs[lockPath], version: generation, updatedAt: iso(now) });
   const restoredLedger = (await db.doc(rollbackLedger).get()).data();
   assert.equal(restoredLedger.operationalRollback.restoredFromOperationId, previous.operationId);
+  assert.deepEqual(await verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), {
+    status: 'CLOSED_FOR_INCOMPATIBLE_READER_REHEARSAL', cohortCount: 1, lockVersion: generation,
+  });
+  await db.doc(paths.rel).update({ enabled: true });
+  await assert.rejects(verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), /MIGRATION_COHORT_NOT_CLOSED/);
+  await db.doc(paths.rel).set(nextRelease);
   const preserved = await db.getAll(...history.map(path => db.doc(path)));
   for (let i = 0; i < history.length; i++) {
     assert.deepEqual(preserved[i].data(), immutable[i].data());

@@ -219,4 +219,41 @@ function createClosedCohortRollbackRehearsal({ db, verifyIdToken, clock = Date.n
   };
 }
 
-module.exports = { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal };
+// Read-only proof for the rehearsal. This does not select or restore software.
+async function verifyClosedBeforeIncompatibleSoftwareRehearsal(db, candidateReaderVersion) {
+  assertEmulator(db);
+  assert.ok(Number.isSafeInteger(candidateReaderVersion) && candidateReaderVersion >= 0 &&
+    candidateReaderVersion !== SOURCE.readerVersion, 'MIGRATION_INCOMPATIBLE_READER_EXPECTED');
+  return db.runTransaction(async tx => {
+    const [lock, stop, global] = (await Promise.all([
+      tx.get(db.doc(ROOT + 'numericPilotGlobalLock')), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')),
+      tx.get(db.doc(ROOT + 'autonomousProgression')),
+    ])).map(data);
+    assert.ok(closedFleet(stop, global, lock, 0), 'MIGRATION_FLEET_NOT_CLOSED');
+    const numeric = (await Promise.all(
+      COHORTS.map(id => tx.get(db.doc(ROOT + 'numericPilot_cohort_' + id))),
+    )).map(data);
+    assert.ok(numeric.every(doc => !doc || doc.enabled === false), 'MIGRATION_COHORT_NOT_CLOSED');
+    const marked = numeric.filter(doc => doc && Object.hasOwn(doc, 'operationalSource'));
+    assert.ok(marked.length > 0, 'MIGRATION_CLOSURE_SCOPE_MISSING');
+    for (const cohort of marked) {
+      const { cohortId, windowInventory, windows } = cohort;
+      assert.ok(COHORTS.includes(cohortId) && cohort === numeric[COHORTS.indexOf(cohortId)] &&
+        typeof windowInventory?.coachId === 'string' && ID.test(windowInventory.coachId) &&
+        Number.isSafeInteger(cohort.fenceGeneration) && cohort.fenceGeneration > 0 && cohort.fenceGeneration <= lock.version &&
+        isDeepStrictEqual(cohort.operationalSource, SOURCE) && closedBinding(cohort, cohort) &&
+        Object.keys(windows || {}).length > 0 && Object.values(windows).every(w => w?.enabled === false),
+      'MIGRATION_COHORT_NOT_CLOSED');
+      const [release, coach] = (await Promise.all([
+        tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId)),
+        tx.get(db.doc('coaches/' + windowInventory.coachId)),
+      ])).map(data);
+      assert.ok(release?.schema === 'vdsen-autonomous-release-v1' && closedBinding(release, cohort) &&
+        closedBinding(coach?.autoApplyCanary?.cohorts?.[cohortId], cohort), 'MIGRATION_COHORT_NOT_CLOSED');
+    }
+    return { status: 'CLOSED_FOR_INCOMPATIBLE_READER_REHEARSAL', cohortCount: marked.length, lockVersion: lock.version };
+  }, { readOnly: true });
+}
+
+module.exports = { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
+  verifyClosedBeforeIncompatibleSoftwareRehearsal };
