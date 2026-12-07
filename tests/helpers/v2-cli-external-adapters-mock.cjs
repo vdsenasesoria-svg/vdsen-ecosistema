@@ -23,6 +23,10 @@ const STAGED_HOST = 'vdsen-staged-repro.vercel.app';
 const STAGED_DEPLOYMENT_ID = 'dpl_StagedRepro001';
 const capturedShardsEnv = {};
 const origFetch = globalThis.fetch;
+const previousDeployment = 'dpl_PrevProd001';
+let alias = previousDeployment;
+let job = null;
+const state = JSON.parse(fs.readFileSync(path.join(repoRoot, '.release', 'vdsen-client.json'), 'utf8'));
 
 globalThis.fetch = async (url, init) => {
   const s = String(url);
@@ -38,21 +42,32 @@ globalThis.fetch = async (url, init) => {
       }),
     };
   }
-  if (s.startsWith('https://api.vercel.com/v13/deployments/')) {
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        id: STAGED_DEPLOYMENT_ID,
-        url: STAGED_HOST,
-        readyState: 'READY',
-        target: 'production',
-        meta: { githubCommitSha: RUNTIME_SHA },
-      }),
-    };
+  if (s.startsWith('https://api.vercel.com/v10/projects/') && s.includes('/promote/')) {
+    assert.equal(init.method, 'POST');
+    assert.equal(alias, previousDeployment, 'DUPLICATE_PROMOTION');
+    job = { jobId: 'synthetic-cli-promote', type: 'promote', fromDeploymentId: alias,
+      toDeploymentId: STAGED_DEPLOYMENT_ID, requestedAt: Date.now(), jobStatus: 'succeeded' };
+    alias = STAGED_DEPLOYMENT_ID;
+    return { ok: true, status: 201 };
   }
-  if (s.startsWith('https://api.vercel.com/v9/projects/') || s.includes('/protection-bypass')) {
+  if (s.startsWith('https://api.vercel.com/v13/deployments/')) {
+    const id = new URL(s).pathname.split('/').pop();
+    return { ok: true, status: 200, json: async () => ({
+      id, projectId: state.production_project, teamId: state.vercel_team,
+      url: STAGED_HOST, readyState: 'READY', target: 'production', meta: { githubCommitSha: RUNTIME_SHA },
+    }) };
+  }
+  if (s.startsWith('https://api.vercel.com/v4/aliases/')) {
+    return { ok: true, status: 200, json: async () => ({ alias: new URL(state.production_origin).hostname, deployment: { id: alias }, projectId: state.production_project }) };
+  }
+  if (s.includes('/protection-bypass')) {
     return { ok: true, status: 200, json: async () => ({ protectionBypass: {} }) };
+  }
+  if (s.startsWith('https://api.vercel.com/v9/projects/')) {
+    assert.equal(new URL(s).searchParams.get('rollbackInfo'), 'true');
+    assert.equal(new URL(s).searchParams.get('teamId'), state.vercel_team);
+    return { ok: true, status: 200, json: async () => ({ id: state.production_project,
+      accountId: state.vercel_team, lastAliasRequest: job }) };
   }
   if (s.startsWith(`https://${STAGED_HOST}/api/autonomous-progression-trigger`)) {
     const u = new URL(s);
@@ -64,11 +79,35 @@ globalThis.fetch = async (url, init) => {
     }, cohortId);
     return { ok: true, status: 200, json: async () => payload };
   }
+  assert.ok(!s.startsWith('https://api.vercel.com/'), 'UNEXPECTED_VERCEL_ENDPOINT');
   return origFetch(url, init);
 };
 
-A.currentApp = async () => 'dpl_PrevProd001';
-A.deployment = async (_s, id) => ({
+// Synthetic provider capability used only inside the emulator subprocess.
+const promotion = require(path.join(repoRoot, 'scripts/pilot/renewal-promotion.cjs'));
+const createHttpProvider = promotion.createVercelRenewalProvider;
+promotion.createVercelRenewalProvider = (...args) => {
+  const adapter = createHttpProvider(...args);
+  return {
+    ...adapter,
+    async post(type, deploymentId) {
+      const response = await adapter.post(type, deploymentId);
+      return { ...response, jobId: job.jobId };
+    },
+    async readJobById(jobId) {
+      if (process.env.REPRO_INTERRUPT_AFTER_ALIAS) {
+        fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, JSON.stringify({ alias, job }));
+        process.exit(93);
+      }
+      return job?.jobId === jobId ? job : null;
+    },
+  };
+};
+
+A.currentApp = async () => alias;
+A.deployment = async (s, id) => ({
+  projectId: s.production_project,
+  teamId: s.vercel_team,
   id: id === STAGED_HOST ? STAGED_DEPLOYMENT_ID : id,
   url: STAGED_HOST,
   readyState: 'READY',
@@ -100,9 +139,9 @@ A.runVercelCli = async (args) => {
   }
   return { code: 0, out: `https://${STAGED_HOST}\n`, err: '' };
 };
-A.promote = async () => { A.currentApp = async () => STAGED_DEPLOYMENT_ID; };
+A.promote = async () => { assert.fail('Legacy promotion path must not be used'); };
 A.verifyPublicBytes = async () => new Array(46).fill('ok');
-A.revertApp = async (_s, target) => { A.currentApp = async () => target; return target; };
+A.revertApp = async (_s, target) => { alias = target; return target; };
 
 RB.verifyReviewedRollback = async () => ({ status: 'PASS', deployment: 'dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP' });
 probeId.acquireRecoveryProbeIdentity = async () => 'mock-oidc-jwt-token';

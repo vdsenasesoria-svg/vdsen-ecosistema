@@ -9,7 +9,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const { executeRenewCohortOperation } = require('../scripts/pilot/numeric-cohort-ops.cjs');
-const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture.js');
+const { fixture, fakeDb, claimedV2Fixture } = require('./helpers/t890-v2-fence-fixture.js');
 
 test('rearmV2Transaction maintains atomic windowInventory parity alongside windows', async () => {
   const f = fixture();
@@ -213,17 +213,20 @@ test('rearmV2Transaction allows verified V2->V2 generation transition and reject
     pids: ['pid-2'], fenceGeneration: 2, operationId: 'operation-2',
     runtimeSha: 'a'.repeat(40), startsAt: '2026-12-03T00:00:00Z', expiresAt: '2026-12-09T00:00:00Z', now: now2,
   });
+  const claim = claimedV2Fixture(win2);
+  db.docs[claim.path] = claim.attempt;
   db.docs['releaseControl/numericPilot/operations/operation-2'] = {
+    ...claim.op,
     schema: 'vdsen-numeric-operations-ledger-v1',
     bindingVersion: 2, status: 'REARMING', operationId: 'operation-2', coachUid: 'coach', cohortId: 'cohort-01',
     runtimeSha: 'a'.repeat(40), fenceGeneration: 2, previousFenceGeneration: 1, scope: { clientIds: ['client'] }, windows: { client: win2 },
   };
   db.docs['releaseControl/numericPilotGlobalLock'] = {
-    activeOperationId: 'operation-2', version: 2, leaseExpiresAt: '2099-01-01T00:00:00Z',
+    ...claim.lock, leaseExpiresAt: '2099-01-01T00:00:00Z',
   };
 
   await rearmV2Transaction(db, {
-    coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-2', generation: 2, windows: [win2], clock: () => now2,
+    coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-2', generation: 2, windows: [win2], dispatchClaim: claim.dispatchClaim, clock: () => now2,
   });
   const gen2Num = db.docs['releaseControl/numericPilot_cohort_cohort-01'];
   assert.equal(gen2Num.fenceGeneration, 2);

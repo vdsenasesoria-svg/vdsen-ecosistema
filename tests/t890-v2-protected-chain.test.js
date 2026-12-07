@@ -1,4 +1,5 @@
 'use strict';
+const { aliasProvider } = require('./helpers/renewal-alias-provider.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../api/_numericPilotContract.js');
@@ -156,6 +157,8 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
   }), /V2_PROTECTED_WORKFLOW_DISABLED/);
 
   f.docs[opPath].status = 'REQUESTED';
+  delete f.docs[opPath].promotion;
+  f.docs['releaseControl/numericPilotGlobalLock'].status = 'REQUESTED';
   f.docs[opPath].coverageStatus = 'PARTIAL';
   f.docs[opPath].exactCoverageVerified = false;
   const dbPartial = fakeDb(f.docs);
@@ -192,28 +195,29 @@ test('executeV2RenewCohortOperation blocks PARTIAL, bare EXACT, disabled workflo
     },
   };
   const dbRollback = fakeDb(f.docs);
-  let reverted = false, closed = false;
-  await assert.rejects(executeV2RenewCohortOperation({
-    db: dbRollback, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
-    clock: f.input.clock, v2ProtectedWorkflowEnabled: true, coverageEvidence,
-    buildCandidate: async () => ({ deploymentId: 'dpl_cand1', previousDeploymentId: 'dpl_prev0' }),
-    probeCandidate: async ({ deploymentId, windows }) => ({
-      deploymentId, runtimeSha: f.input.windows[0].runtimeSha, bindingVersion: 2,
-      v2ContractConsistent: true, fenceGeneration: 1, v2WindowsDigest: computeServedCohortDigestV2(windows),
-    }),
-    promoteDeployment: async ({ deploymentId }) => {
+  let reverted = false, alias = 'dpl_prev0';
+  const provider = aliasProvider({ clock: f.input.clock, getAlias: () => alias, setAlias: id => { alias = id; },
+    onPromote: async ({ deploymentId }) => {
+      alias = deploymentId;
       dbRollback.docs['releaseControl/numericPilot_cohort_cohort-01'].windows = {};
       dbRollback.docs['plans/plan'] = {
         coachId: 'coach', clientId: 'client',
         days: [{ exercises: [{ prescriptionExerciseId: 'pid1', sets: [{ repsTarget: 15 }] }] }],
       };
-      return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 };
     },
-    revertAlias: async () => { reverted = true; },
-    closeFences: async () => { closed = true; },
+    onRollback: async ({ previousDeploymentId }) => { reverted = true; alias = previousDeploymentId; },
+  });
+  await assert.rejects(executeV2RenewCohortOperation({
+    db: dbRollback, coachId: 'coach', cohortId: 'cohort-01', operationId: 'operation-1', generation: 1,
+    clock: f.input.clock, dispatchClaim: f.input.dispatchClaim, v2ProtectedWorkflowEnabled: true, coverageEvidence, provider, verifyPromotion: provider.verifyPromotion,
+    buildCandidate: async () => ({ deploymentId: 'dpl_cand1', previousDeploymentId: 'dpl_prev0', previousRuntimeSha: 'b'.repeat(40) }),
+    probeCandidate: async ({ deploymentId, windows }) => ({
+      deploymentId, runtimeSha: f.input.windows[0].runtimeSha, bindingVersion: 2,
+      v2ContractConsistent: true, fenceGeneration: 1, v2WindowsDigest: computeServedCohortDigestV2(windows),
+    }),
   }), /PLAN_BINDING_MISMATCH/);
   assert.equal(reverted, true);
-  assert.equal(closed, true);
+  assert.equal(dbRollback.docs['releaseControl/numericPilot_cohort_cohort-01'].enabled, false);
   assert.equal(dbRollback.docs[opPath].status, 'ROLLED_BACK_VERIFIED');
 });
 

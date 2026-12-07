@@ -17,6 +17,8 @@ const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
 const { verifyReviewedRollback } = require('../release/rollback-readiness.cjs');
 const { encryptReport, RECIPIENT, FINGERPRINT } = require('./drift-custody.cjs');
+const { protectedRenewalRun, DIRECT_V2 } = require('./renewal-dispatch.cjs');
+const { createVercelRenewalProvider } = require('./renewal-promotion.cjs');
 const { acquireRecoveryProbeIdentity } = require('./recovery-probe-identity.cjs');
 const {
   evaluateIndependentWindowInventory,
@@ -25,9 +27,11 @@ const {
 const {
   createV2Request,
   verifyAndUpgradeV2CoverageTransaction,
-  rollbackV1ToV2TransitionTransaction,
+  emptyV2Logbook,
+  assertV2DispatchClaim,
   runProtectedV2RenewWorkflow,
   computeWindowInventoryDigest,
+  retainedV2CoverageMembers,
   versionOf,
 } = require('./renewal-fence-v2.cjs');
 const {
@@ -349,14 +353,7 @@ async function initializeEmptyLogbooksTransaction(db, input) {
         throw new Error('LOGBOOK_HISTORY_EXISTS_REFUSING_EMPTY_INIT');
       }
 
-      const emptyPayload = {
-        planId: activePlanId,
-        currentWeek: 1,
-        entries: {},
-        exerciseHistory: {},
-        exerciseUnits: {},
-        updatedAt: clock(),
-      };
+      const emptyPayload = emptyV2Logbook(activePlanId, clock());
       tx.create(rootRef, emptyPayload);
       tx.create(mesoRef, emptyPayload);
       return { uidSuffix: uid.slice(-4), status: 'INITIALIZED_EMPTY_WEEK1', initialized: true, pidCount: pids.length };
@@ -439,6 +436,7 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
     operationId,
     generation,
     runId,
+    dispatchClaim,
     codeSha,
     ageBinary = process.env.DRIFT_AGE_BINARY || 'age',
     custodyDir = path.resolve(process.env.REPORT_DIR || 'release-output/numeric-pilot', 'encrypted'),
@@ -463,21 +461,24 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
     const opDoc = opSnap && opSnap.exists ? opSnap.data() : null;
     const expectedDocVersion = versionOf(numSnap);
     assert.ok(numDoc && relDoc && coachDoc && opDoc, 'CUSTODY_TX_DOCS_MISSING');
+    if (opDoc.dispatchSource === DIRECT_V2) {
+      const lock = await tx.get(db.doc('releaseControl/numericPilotGlobalLock'));
+      assert.ok(opDoc.status === 'REQUESTED' && lock.exists && lock.data()?.status === 'REQUESTED', 'V2_COVERAGE_LOCK_INVALID');
+      await assertV2DispatchClaim(db, tx, opDoc, lock.data(), dispatchClaim, clock());
+    }
     assert.ok(typeof expectedDocVersion === 'string' && /^\d+:\d{9}$/.test(expectedDocVersion), 'CUSTODY_SNAPSHOT_VERSION_MISSING');
 
     const observedWindowIds = Object.keys((numDoc.windows && typeof numDoc.windows === 'object') ? numDoc.windows : {}).sort();
     const releaseMembers = Array.isArray(relDoc.clientIds) ? relDoc.clientIds.slice() : [];
     const cc = coachDoc.autoApplyCanary && coachDoc.autoApplyCanary.cohorts && coachDoc.autoApplyCanary.cohorts[cohortId];
     const coachMembers = (cc && Array.isArray(cc.clientIds)) ? cc.clientIds.slice() : [];
-    const v2ScopeMembers = (opDoc.scope && Array.isArray(opDoc.scope.clientIds)) ? opDoc.scope.clientIds.slice() : [];
-    const prunedIds = Array.isArray(opDoc.prunedMissingClientIds) ? opDoc.prunedMissingClientIds.slice() : [];
 
     return {
       expectedDocVersion,
       observedWindowIds,
       releaseMembers,
       coachMembers,
-      v2ScopeMembers: [...v2ScopeMembers, ...prunedIds],
+      v2ScopeMembers: retainedV2CoverageMembers(opDoc, numDoc, observedWindowIds),
     };
   });
 
@@ -553,6 +554,20 @@ async function acquireProtectedT890CustodyReceipt(db, input) {
   };
 }
 
+async function certifyProtectedV2RenewalCoverage(db, input) {
+  assert.ok(input.env?.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true', 'V2_PROTECTED_WORKFLOW_DISABLED');
+  const custody = await acquireProtectedT890CustodyReceipt(db, input);
+  // Requests without a committed activation keep the legacy requirement for pre-existing EXACT evidence.
+  const verified = input.activation && await verifyAndUpgradeV2CoverageTransaction(db, { ...input,
+    expectedDocVersion: custody.expectedDocVersion, custodyReceipt: custody.custodyReceipt,
+  });
+  return {
+    schema: 'vdsen-exact-coverage-evidence-v1', writerParityVerified: true,
+    ...(verified?.transitionFromV1 ? { transitionMode: 'V1_TO_V2_ATOMIC' } : {}),
+    independentSource: custody.independentSource, custodyReceipt: custody.custodyReceipt,
+  };
+}
+
 // ── Real Vercel / OIDC Deployment Adapters for V2 Transitions ──────────────────────────────────
 function compactV2ShardWindow(w) {
   assert.ok(w && typeof w === 'object' && !Array.isArray(w), 'V2_SHARD_WINDOW_INVALID');
@@ -625,13 +640,16 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     return guard;
   }
 
-  async function buildCandidate({ operation, windows }) {
+  const provider = opts.provider || createVercelRenewalProvider(readState(), vercelToken, fetcher);
+
+  async function buildCandidate({ operation, windows, verifyWorker }) {
     await checkNumericGuardDisarmed();
     if (opts.io && typeof opts.io.buildCandidate === 'function') {
       return opts.io.buildCandidate({ operation, windows });
     }
     const s = readState();
     const previousDeploymentId = await A.currentApp(s);
+    const previousRuntimeSha = await provider.rollbackIdentity(previousDeploymentId);
     if (opts.expectedLiveDeployment) assert.equal(previousDeploymentId, opts.expectedLiveDeployment, 'V2_RENEWAL_ALIAS_CHANGED');
     const extraOpenWindows = [];
     if (db && typeof db.doc === 'function') {
@@ -648,6 +666,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     const shards = buildV2CohortEnvShards(windows, extraOpenWindows);
     const tmpRoot = path.resolve(env.RUNNER_TEMP || require('node:os').tmpdir());
     const dest = path.resolve(tmpRoot, `vdsen-v2-${operation.cohortId}-${Date.now()}`);
+    await verifyWorker();
     A.exportCandidateTree(operation.runtimeSha, dest);
     A.verifyExportedTree(operation.runtimeSha, dest, A.servedSurface());
     const args = [
@@ -661,13 +680,14 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
       '-m', `vdsenCohortId=${operation.cohortId}`,
     ];
     for (const sh of shards) args.push('-e', `${sh.name}=${sh.json}`);
+    await verifyWorker();
     const r = await A.runVercelCli(args, dest, { VERCEL_ORG_ID: DEFAULT_TEAM_ID, VERCEL_PROJECT_ID: DEFAULT_PROJECT_ID });
     assert.equal(r.code, 0, 'V2_STAGE_DEPLOY_FAILED: ' + A.diagnosticLines(r.out, r.err));
     const match = (`${r.out}\n${r.err}`).match(/https:\/\/([A-Za-z0-9.-]+\.vercel\.app)/);
     assert.ok(match, 'V2_STAGE_URL_MISSING');
     const staged = await A.deployment(s, match[1]);
     await checkNumericGuardDisarmed();
-    return { deploymentId: staged.id || staged.uid, deploymentUrl: staged.url || match[1], previousDeploymentId };
+    return { deploymentId: staged.id || staged.uid, deploymentUrl: staged.url || match[1], previousDeploymentId, previousRuntimeSha };
   }
 
   async function probeCandidate({ deploymentId, deploymentUrl, cohortId, windows }) {
@@ -698,71 +718,15 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     return parsed;
   }
 
-  async function promoteDeployment({ deploymentId, operationId, cohortId }) {
-    await checkNumericGuardDisarmed();
-    if (opts.io && typeof opts.io.promoteDeployment === 'function') {
-      return opts.io.promoteDeployment({ deploymentId, operationId, cohortId });
-    }
+  async function verifyPromotion({ deploymentId, operationId, cohortId, runtimeSha }) {
+    if (opts.io?.verifyPromotion) return opts.io.verifyPromotion({ deploymentId, operationId, cohortId, runtimeSha });
     const s = readState();
-    if (opts.expectedLiveDeployment) assert.equal(await A.currentApp(s), opts.expectedLiveDeployment, 'V2_RENEWAL_ALIAS_CHANGED');
-    await A.promote(s, deploymentId);
-    const verifiedPaths = await A.verifyPublicBytes(s, s.runtime_sha, A.servedSurface());
-    assert.equal(await A.currentApp(s), deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');
+    const verifiedPaths = await A.verifyPublicBytes(s, runtimeSha, A.servedSurface());
     await checkNumericGuardDisarmed();
     return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: verifiedPaths.length };
   }
 
-  async function revertAlias({ previousDeploymentId, candidateDeploymentId }) {
-    if (opts.io && typeof opts.io.revertAlias === 'function') {
-      return opts.io.revertAlias({ previousDeploymentId, candidateDeploymentId });
-    }
-    const s = readState();
-    const liveId = await A.currentApp(s);
-    if (liveId !== candidateDeploymentId) return { skipped: true, liveId };
-    const target = previousDeploymentId || A.SAFE_OFF_BASELINE.deployment;
-    await A.revertApp(s, target);
-    assert.equal(await A.currentApp(s), target, 'V2_REVERT_ALIAS_MISMATCH');
-    return { restored: true, deploymentId: target };
-  }
-
-  async function closeFences({ cohortId, coachId, preSnapshot }) {
-    if (opts.io && typeof opts.io.closeFences === 'function') {
-      return opts.io.closeFences({ cohortId, coachId, preSnapshot });
-    }
-    assert.ok(db && typeof db.runTransaction === 'function', 'V2_CLOSE_FENCES_DB_REQUIRED');
-    if (preSnapshot && preSnapshot.numDoc && preSnapshot.relDoc && preSnapshot.coachCohort) {
-      const curNum = await db.doc(`releaseControl/numericPilot_cohort_${cohortId}`).get();
-      const curVer = versionOf(curNum);
-      if (curVer) {
-        return rollbackV1ToV2TransitionTransaction(db, {
-          coachId,
-          cohortId,
-          expectedDocVersion: curVer,
-          previousV1NumDoc: preSnapshot.numDoc,
-          previousV1RelDoc: preSnapshot.relDoc,
-          previousV1CoachCohort: preSnapshot.coachCohort,
-        });
-      }
-    }
-    return db.runTransaction(async (tx) => {
-      const numRef = db.doc(`releaseControl/numericPilot_cohort_${cohortId}`);
-      const relRef = db.doc(`releaseControl/autonomousProgression_cohort_${cohortId}`);
-      const coachRef = db.doc(`coaches/${coachId}`);
-      const [numSnap, relSnap, coachSnap] = await Promise.all([tx.get(numRef), tx.get(relRef), tx.get(coachRef)]);
-      if (numSnap.exists) tx.set(numRef, { enabled: false }, { merge: true });
-      if (relSnap.exists) tx.set(relRef, { enabled: false }, { merge: true });
-      if (coachSnap.exists) {
-        const coach = coachSnap.data() || {};
-        const auto = coach.autoApplyCanary || {};
-        const cohorts = Object.assign({}, auto.cohorts || {});
-        if (cohorts[cohortId]) cohorts[cohortId] = Object.assign({}, cohorts[cohortId], { enabled: false });
-        tx.set(coachRef, { autoApplyCanary: Object.assign({}, auto, { cohorts }) }, { merge: true });
-      }
-      return { closed: true, cohortId };
-    });
-  }
-
-  return { checkNumericGuardDisarmed, buildCandidate, probeCandidate, promoteDeployment, revertAlias, closeFences };
+  return { checkNumericGuardDisarmed, buildCandidate, probeCandidate, provider, verifyPromotion };
 }
 
 // ── End-to-End Protected V1->V2 Transition Orchestrator ────────────────────────────────────────
@@ -797,7 +761,12 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
   assert.ok(/^[A-Za-z0-9_-]{8,80}$/.test(operationId || ''), 'V2_TRANSITION_OP_INVALID');
   assert.match(runtimeSha || '', /^[a-f0-9]{40}$/, 'V2_TRANSITION_RUNTIME_SHA_INVALID');
 
-  const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken: opts.vercelToken || env.VERCEL_TOKEN, state: opts.state, fetcher: opts.fetcher, io: opts.io });
+  const directExecution = protectedRenewalRun(env);
+  assert.equal(runId, directExecution.runId, 'V2_DIRECT_WORKFLOW_REQUIRED');
+  const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken: opts.vercelToken || env.VERCEL_TOKEN, state: opts.state, fetcher: opts.fetcher, io: opts.io, provider: opts.provider });
+  const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
+  const existing = await opRef.get();
+  assert.ok(!existing.exists, 'RENEWAL_PROMOTION_USE_PROTECTED_RECONCILIATION');
   const numericGuardBefore = await adapters.checkNumericGuardDisarmed();
   if (typeof verifyRollback === 'function') {
     const rb = await verifyRollback();
@@ -820,12 +789,6 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
   assert.ok(preNumDoc && preRelDoc && preCoachDoc, 'V2_TRANSITION_COHORT_DOCS_MISSING');
   assert.ok(preNumDoc.enabled === false && preRelDoc.enabled === false, 'V2_TRANSITION_REQUIRES_CLOSED_FENCES');
   assert.ok(!preNumDoc.bindingVersion || preNumDoc.bindingVersion === 1, 'V2_TRANSITION_ALREADY_V2');
-  const preSnapshot = {
-    numDoc: preNumDoc,
-    relDoc: preRelDoc,
-    coachCohort: (preCoachDoc.autoApplyCanary && preCoachDoc.autoApplyCanary.cohorts && preCoachDoc.autoApplyCanary.cohorts[cohortId]) || {},
-  };
-
   const rawMemberIds = Array.isArray(preRelDoc.clientIds) ? preRelDoc.clientIds.slice() : [];
   assert.ok(rawMemberIds.length >= 1 && rawMemberIds.length <= C.COHORT_MAX_CLIENTS, 'V2_TRANSITION_MEMBERS_INVALID');
 
@@ -856,32 +819,36 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
   assert.ok(memberIds.length >= 1, 'V2_TRANSITION_NO_ACTIVE_MEMBERS');
 
   const baselinesBefore = await captureCohortLogbookBaselines(db, memberPlanMap, { listSubcollectionDocs });
-  let emptyInitResult = null;
-  if (allowEmptyLogbookInit) {
-    const virginUids = memberIds.filter(uid => baselinesBefore[uid] && baselinesBefore[uid].rootLog.exists === false && baselinesBefore[uid].historicalMesos.length === 0);
-    if (virginUids.length > 0) {
-      emptyInitResult = await initializeEmptyLogbooksTransaction(db, {
-        coachId, cohortId, clientIds: virginUids, expectedPlanIdsByUid: memberPlanMap,
-        commercialRosterPath, commercialRegistry: roster, listSubcollectionDocs, clock,
-      });
-    }
-  }
-  const baselinesAfterInit = await captureCohortLogbookBaselines(db, memberPlanMap, { listSubcollectionDocs });
-  verifyCohortLogbookPreservation(baselinesBefore, baselinesAfterInit);
+  const virginLogbooks = allowEmptyLogbookInit ? Object.fromEntries(memberIds
+    .filter(uid => baselinesBefore[uid]?.rootLog.exists === false && baselinesBefore[uid].historicalMesos.length === 0)
+    .map(uid => [uid, memberPlanMap[uid]])) : {};
 
   const req = await createV2Request(db, {
-    coachId, cohortId, operationId, members, prunedMissingClientIds, runtimeSha, startsAt, expiresAt, acquireLock: true, clock,
+    coachId, cohortId, operationId, members, prunedMissingClientIds, runtimeSha, startsAt, expiresAt, acquireLock: true,
+    directExecution, virginLogbooks, clock,
   });
+  assert.ok(req.dispatchClaim, 'DISPATCH_CLAIM_REQUIRED');
+  const initialized = new Set(req.initializedLogbookUids);
+  const outcomes = members.filter(({ uid }) => Object.hasOwn(virginLogbooks, uid)).map(({ uid, pids }) => ({
+    uidSuffix: uid.slice(-4), status: initialized.has(uid) ? 'INITIALIZED_EMPTY_WEEK1' : 'ALREADY_INITIALIZED_INTACT',
+    initialized: initialized.has(uid), pidCount: pids.length,
+  }));
+  const emptyInitResult = outcomes.length === 0 ? null : { schema: 'vdsen-empty-logbook-init-v1', cohortId,
+    checkedCount: outcomes.length, initializedCount: initialized.size, alreadyIntactCount: outcomes.length - initialized.size, outcomes };
+  const baselinesAfterInit = await captureCohortLogbookBaselines(db, memberPlanMap, { listSubcollectionDocs });
+  verifyCohortLogbookPreservation(baselinesBefore, baselinesAfterInit);
   const generation = req.fenceGeneration;
 
   const custody = await acquireProtectedT890CustodyReceipt(db, {
-    coachId, cohortId, operationId, generation, runId, codeSha: runtimeSha, ageBinary, custodyDir, encryptFn, clock,
+    coachId, cohortId, operationId, generation, runId, dispatchClaim: req.dispatchClaim,
+    codeSha: runtimeSha, ageBinary, custodyDir, encryptFn, clock,
   });
 
   await verifyAndUpgradeV2CoverageTransaction(db, {
     coachId,
     cohortId,
     operationId,
+    dispatchClaim: req.dispatchClaim,
     expectedDocVersion: custody.expectedDocVersion,
     custodyReceipt: custody.custodyReceipt,
     independentSource: custody.independentSource,
@@ -907,11 +874,12 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
       operationId,
       generation,
       coverageEvidence,
+      dispatchClaim: req.dispatchClaim,
       buildCandidate: adapters.buildCandidate,
       probeCandidate: (p) => adapters.probeCandidate(p),
-      promoteDeployment: adapters.promoteDeployment,
-      revertAlias: adapters.revertAlias,
-      closeFences: (c) => adapters.closeFences({ ...c, coachId, preSnapshot }),
+      provider: adapters.provider,
+      verifyPromotion: adapters.verifyPromotion,
+      verifyBeforeFinalize: adapters.checkNumericGuardDisarmed,
       clock,
     });
   } catch (err) {
@@ -978,6 +946,7 @@ module.exports = {
   captureCohortLogbookBaselines,
   verifyCohortLogbookPreservation,
   acquireProtectedT890CustodyReceipt,
+  certifyProtectedV2RenewalCoverage,
   createProtectedV2DeploymentAdapters,
   executeProtectedV1ToV2Transition,
   compactV2ShardWindow,

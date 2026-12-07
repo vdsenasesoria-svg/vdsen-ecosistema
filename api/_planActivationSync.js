@@ -358,6 +358,8 @@ function createVercelCohortShardSyncer(env, fetcher) {
 const PILOT_SCOPE_SCHEMA = 'vdsen-auto-renewal-pilot-scope-v1';
 const PILOT_SCOPE_MAX_DURATION_MS = 168 * 3600 * 1000;
 const GLOBAL_LOCK_LEASE_MS = 15 * 60 * 1000;
+const V2_DISPATCH_CONFLICTS = new Set(['ACTIVE_PLAN_MISMATCH', 'PLAN_EVIDENCE_MISMATCH', 'AUTHORIZATION_BINDING_MISMATCH',
+  'V2_REQUEST_IDENTITY_CONFLICT', 'V2_STOP_ACTIVE', 'V2_TIME_EXPIRED']);
 const GITHUB_OWNER = 'vdsenasesoria-svg';
 const GITHUB_REPO = 'vdsen-ecosistema';
 const GITHUB_REF = 'codex/client-app-next';
@@ -541,8 +543,9 @@ function createGitHubActionsRenewalDispatcher(env, fetcher) {
   const privateKey = rawKey.replace(/\\n/g, '\n');
   const doFetch = fetcher || globalThis.fetch;
   if (typeof doFetch !== 'function') return null;
+  const { isRenewalDispatchId } = require('../scripts/pilot/renewal-dispatch.cjs');
 
-  return async function dispatchRenewalWorkflow(payload) {
+  return async function dispatchRenewalWorkflow(payload, beforeSend) {
     try {
       if (!payload || !payload.operationId || !payload.cohortId || !payload.clientId || !payload.planId || !payload.coachUid || !payload.runtimeSha) {
         return { ok: false, errorCode: 'DISPATCH_PAYLOAD_INVALID' };
@@ -550,7 +553,19 @@ function createGitHubActionsRenewalDispatcher(env, fetcher) {
       if (!/^cohort-\d{2}$/.test(payload.cohortId) || !/^[0-9a-f]{40}$/.test(payload.runtimeSha)) {
         return { ok: false, errorCode: 'DISPATCH_PAYLOAD_INVALID' };
       }
+      if (!isRenewalDispatchId(payload.dispatchAttemptId) || typeof beforeSend !== 'function') {
+        return { ok: false, errorCode: 'DISPATCH_RESERVATION_UNAVAILABLE' };
+      }
       const jwt = createGitHubAppJwt(appId, privateKey);
+      const app = await doFetch('https://api.github.com/app', {
+        headers: { Authorization: 'Bearer ' + jwt, Accept: 'application/vnd.github+json' },
+        redirect: 'error', signal: AbortSignal.timeout(10000),
+      });
+      const info = app?.ok ? await app.json() : null;
+      if (String(info?.id) !== appId || !/^[a-z0-9-]{1,80}$/i.test(info?.slug || '')) {
+        return { ok: false, errorCode: 'GITHUB_APP_TOKEN_FAILED' };
+      }
+      const actor = info.slug + '[bot]';
       const tokResp = await doFetch(
         'https://api.github.com/app/installations/' + encodeURIComponent(installationId) + '/access_tokens',
         {
@@ -576,18 +591,23 @@ function createGitHubActionsRenewalDispatcher(env, fetcher) {
       if (!instToken) {
         return { ok: false, errorCode: 'GITHUB_APP_TOKEN_MISSING' };
       }
+      // Token acquisition is asynchronous. Recheck before sending an activation dispatch.
+      const conflict = await beforeSend({ actor });
+      if (conflict) return { ok: false, errorCode: conflict };
       const dispatchUrl = 'https://api.github.com/repos/' + GITHUB_OWNER + '/' + GITHUB_REPO +
         '/actions/workflows/' + GITHUB_WORKFLOW_FILE + '/dispatches';
       const dispResp = await doFetch(dispatchUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           Authorization: 'Bearer ' + instToken,
           Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
+          'X-GitHub-Api-Version': '2026-03-10',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           ref: GITHUB_REF,
+          return_run_details: true,
           inputs: {
             action: 'renew-cohort',
             operation_id: payload.operationId,
@@ -599,24 +619,60 @@ function createGitHubActionsRenewalDispatcher(env, fetcher) {
             starts_at: payload.startsAt || '',
             expires_at: payload.expiresAt || '',
             stop_reason: payload.renewalMode || '',
+            renewal_dispatch_id: payload.dispatchAttemptId,
           },
         }),
         signal: AbortSignal.timeout(10000),
       });
       if (!dispResp || (dispResp.status !== 204 && !dispResp.ok)) {
-        return { ok: false, errorCode: 'GITHUB_DISPATCH_FAILED' };
+        const unknown = !dispResp || ![400, 401, 403, 404, 405, 410, 422].includes(dispResp.status);
+        return { ok: false, errorCode: unknown ? 'GITHUB_DISPATCH_EXCEPTION' : 'GITHUB_DISPATCH_FAILED' };
       }
+      const details = dispResp.status !== 204 ? await dispResp.json().catch(() => null) : null;
+      const runId = String(details?.workflow_run_id || '');
       return {
         ok: true,
         dispatched: true,
         workflow: GITHUB_WORKFLOW_FILE,
         ref: GITHUB_REF,
         operationId: payload.operationId,
+        ...(/^[1-9][0-9]*$/.test(runId) ? { runId } : {}),
       };
     } catch (_) {
       return { ok: false, errorCode: 'GITHUB_DISPATCH_EXCEPTION' };
     }
   };
+}
+
+async function sendCommittedRenewal(db, payload, attemptId, dispatch, clock, verify) {
+  const { transitionRenewalDispatch } = require('../scripts/pilot/renewal-dispatch.cjs');
+  const { operationId, coachUid } = payload;
+  const now = () => Date.parse(clock());
+  const request = { operationId, coachUid, attemptId };
+  let result;
+  try {
+    const earlyConflict = verify && await verify();
+    if (earlyConflict) result = { ok: false, errorCode: earlyConflict };
+    else result = await dispatch({ ...payload, dispatchAttemptId: attemptId }, async ({ actor } = {}) => {
+      const conflict = verify && await verify();
+      if (conflict) return conflict;
+      if (!actor) return 'GITHUB_DISPATCH_EXCEPTION';
+      const sent = await transitionRenewalDispatch(db, request, { type: 'SEND', actor }, now);
+      return sent.changed ? null : 'GITHUB_DISPATCH_EXCEPTION';
+    });
+  } catch (_) {
+    result = { ok: false, errorCode: 'GITHUB_DISPATCH_EXCEPTION' };
+  }
+  const errorCode = result?.errorCode || 'GITHUB_DISPATCH_EXCEPTION';
+  const decision = result?.ok ? { type: 'ACCEPT', runId: result.runId }
+    : errorCode === 'GITHUB_DISPATCH_EXCEPTION' ? { type: 'INDETERMINATE' } : { type: 'REJECT', errorCode };
+  try {
+    const settled = await transitionRenewalDispatch(db, request, decision, now);
+    return { ...result, errorCode, retryable: settled.retryable === true };
+  } catch (_) {
+    // PREPARED/SENDING was committed before transmission. Ack persistence failure cannot authorize a resend.
+    return { ok: false, errorCode: 'GITHUB_DISPATCH_EXCEPTION', retryable: false };
+  }
 }
 
 function validateNewPlanForEngine(plan) {
@@ -975,7 +1031,8 @@ function makeHandler(deps) {
 
     // 5. Idempotency check: if already exact-match & unexpired, no writes needed
     const expiresAt = (relDoc && relDoc.expiresAt) || (numDoc && numDoc.expiresAt) || deps.defaultExpiresAt || null;
-    const startsAt = (relDoc && relDoc.startsAt) || (numDoc && numDoc.startsAt) || nowIso.replace(/\.\d{3}Z$/, 'Z');
+    const configuredStartsAt = relDoc?.startsAt || numDoc?.startsAt;
+    const startsAt = configuredStartsAt || nowIso.replace(/\.\d{3}Z$/, 'Z');
     const firstV2WinSha = (numDoc && numDoc.bindingVersion === 2 && numDoc.windows && typeof numDoc.windows === 'object')
       ? (Object.values(numDoc.windows).find(w => w && typeof w.runtimeSha === 'string' && /^[0-9a-f]{40}$/.test(w.runtimeSha))?.runtimeSha || null)
       : null;
@@ -1176,69 +1233,54 @@ function makeHandler(deps) {
         });
       }
       try {
+        // A retained V2 window keeps its historical SHA. A new renewal targets the runtime serving this request.
+        const renewalRuntimeSha = deps.runtimeSha || process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA ||
+          process.env.VERCEL_GIT_COMMIT_SHA;
+        if (!/^[a-f0-9]{40}$/.test(renewalRuntimeSha || '')) throw new Error('V2_REQUEST_IDENTITY_CONFLICT');
         const v2Req = await deps.createV2Request(db, {
           coachId: coachUid,
           cohortId,
           operationId: renewalOpId,
-          runtimeSha,
+          runtimeSha: renewalRuntimeSha,
           startsAt,
           expiresAt,
           acquireLock: true,
           allowQueue: true,
+          prepareDispatch: typeof deps.dispatchRenewalWorkflow === 'function',
           members: memberIds.map(uid => ({ uid })),
+          expectedActivation: { clientId, planId, planRevision: C.snapshotVersion(planSnap),
+            planContentHash: C.computeTrainingPrescriptionHash(planDoc), pidsHash: planCheck.pidsHash,
+            renewalMode, pilotScope: pilotCheck.scope || null, startsAtFromClock: !configuredStartsAt },
           previousFenceGeneration: (numDoc && numDoc.bindingVersion === 2 && Number.isSafeInteger(numDoc.fenceGeneration))
             ? numDoc.fenceGeneration
             : undefined,
-          clock: () => nowMs,
+          clock: () => Date.parse(clock()),
         });
         const v2Status = v2Req.status === 'ALREADY_EXISTS' ? RENEWAL_STATES.QUEUED : (v2Req.status || RENEWAL_STATES.QUEUED);
         const shouldDispatch = v2Req.status !== 'ALREADY_EXISTS' &&
           v2Req.status !== RENEWAL_STATES.QUEUED &&
           typeof deps.dispatchRenewalWorkflow === 'function';
+        const committed = v2Req.activationDispatch;
         let workflowDispatched = false;
         if (shouldDispatch) {
-          const dispRes = await deps.dispatchRenewalWorkflow({
-            operationId: v2Req.operationId,
-            cohortId,
-            clientId,
-            planId,
-            coachUid,
-            runtimeSha,
-            startsAt,
-            expiresAt,
-            renewalMode,
-          });
+          const { verifyV2ActivationDispatch } = require('../scripts/pilot/renewal-fence-v2.cjs');
+          const beforeSend = async () => {
+            if (!committed) return 'V2_REQUEST_IDENTITY_CONFLICT';
+            try {
+              await verifyV2ActivationDispatch(db, committed, () => Date.parse(clock()));
+              return null;
+            } catch (err) {
+              return V2_DISPATCH_CONFLICTS.has(err?.message) ? err.message : 'V2_DISPATCH_CHECK_FAILED';
+            }
+          };
+          const dispRes = committed && v2Req.dispatchAttemptId
+            ? await sendCommittedRenewal(db, committed, v2Req.dispatchAttemptId, deps.dispatchRenewalWorkflow, clock, beforeSend)
+            : { ok: false, errorCode: 'V2_REQUEST_IDENTITY_CONFLICT' };
           if (!dispRes || dispRes.ok !== true) {
             const errCode = (dispRes && dispRes.errorCode) || 'GITHUB_DISPATCH_FAILED';
-            try {
-              const v2OpRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(v2Req.operationId);
-              const v2LockRef = db.collection('releaseControl').doc('numericPilotGlobalLock');
-              await db.runTransaction(async (tx) => {
-                const [curOpSnap, curLockSnap] = await Promise.all([tx.get(v2OpRef), tx.get(v2LockRef)]);
-                const curOp = _data(curOpSnap) || {};
-                const curLock = _data(curLockSnap) || {};
-                if (curOp.status === RENEWAL_STATES.REQUESTED) {
-                  const hist = Array.isArray(curOp.history) ? curOp.history.slice(-20) : [];
-                  tx.set(v2OpRef, Object.assign({}, curOp, {
-                    status: RENEWAL_STATES.FAILED,
-                    errorCode: errCode,
-                    failedAt: nowIso,
-                    updatedAt: nowIso,
-                    history: hist.concat([{ state: RENEWAL_STATES.FAILED, at: nowIso, errorCode: errCode }]),
-                  }));
-                }
-                if (curLock.activeOperationId === v2Req.operationId) {
-                  tx.set(v2LockRef, Object.assign({}, curLock, {
-                    activeOperationId: null,
-                    status: 'IDLE',
-                    updatedAt: nowIso,
-                    leaseExpiresAt: null,
-                    version: (Number(curLock.version) || 0) + 1,
-                  }));
-                }
-              });
-            } catch (_) {
-              // Best-effort cleanup; read-only Firestore mode or mock DBs without lock docs must still return 502.
+            const retryable = dispRes?.retryable === true;
+            if (V2_DISPATCH_CONFLICTS.has(errCode)) {
+              throw Object.assign(new Error(errCode), { retryable, operationId: v2Req.operationId });
             }
             return res.status(502).json({
               schema: 'vdsen-plan-activation-sync-v1',
@@ -1248,7 +1290,7 @@ function makeHandler(deps) {
               commercialAuthorized: true,
               numericApplyAuthorized: false,
               renewed: false,
-              retryable: true,
+              retryable,
               operationId: v2Req.operationId,
               cohortId,
               clientId,
@@ -1275,14 +1317,14 @@ function makeHandler(deps) {
           operationId: v2Req.operationId,
           fenceGeneration: v2Req.fenceGeneration,
           coverageStatus: v2Req.coverageStatus || 'PARTIAL',
-          cohortId,
-          clientId,
+          cohortId: committed?.cohortId || cohortId,
+          clientId: committed?.clientId || clientId,
           previousPlanId,
-          planId,
-          pidsHash: planCheck.pidsHash,
-          pidCount: planCheck.pidCount,
+          planId: committed?.planId || planId,
+          pidsHash: committed?.pidsHash || planCheck.pidsHash,
+          pidCount: committed?.pidCount || planCheck.pidCount,
           planUpdatedAt: planDoc.updatedAt,
-          expiresAt,
+          expiresAt: committed?.expiresAt || expiresAt,
         });
       } catch (v2Err) {
         const code = errorCategoryOf(v2Err);
@@ -1297,8 +1339,8 @@ function makeHandler(deps) {
           commercialAuthorized: true,
           numericApplyAuthorized: false,
           renewed: false,
-          retryable: true,
-          operationId: renewalOpId,
+          retryable: v2Err?.retryable ?? ['ACTIVE_PLAN_MISMATCH', 'PLAN_EVIDENCE_MISMATCH', 'CONCURRENT_RENEWAL_IN_PROGRESS'].includes(domainCode),
+          operationId: v2Err?.operationId || renewalOpId,
           cohortId,
           clientId,
           previousPlanId,
@@ -1316,6 +1358,7 @@ function makeHandler(deps) {
     // if db.runTransaction fails with 7 PERMISSION_DENIED, validates state read-only and
     // delegates ledger/lock/pilotAuth writes to GitHub Actions (vdsen-release-bot WIF).
     if (typeof deps.dispatchRenewalWorkflow === 'function') {
+      const { isUnresolvedHistoricalDispatch, isRenewalLockHeld, expiredDispatchNeedsReconciliation } = require('../scripts/pilot/renewal-dispatch.cjs');
       const isPermDenied = (err) => Boolean(err && (err.code === 7 || /PERMISSION_DENIED/i.test(String(err.message || ''))));
       const globalLockRef = db.collection('releaseControl').doc('numericPilotGlobalLock');
       const leaseMs = Number.isFinite(deps.globalLockLeaseMs) ? deps.globalLockLeaseMs : GLOBAL_LOCK_LEASE_MS;
@@ -1345,18 +1388,19 @@ function makeHandler(deps) {
         }
         if (existingOp && IN_FLIGHT_RENEWAL_STATES.has(existingOp.status)) {
           const opLeaseMs = Date.parse(existingOp.leaseExpiresAt || '');
-          if (Number.isFinite(opLeaseMs) && opLeaseMs > nowMs) {
+          if (existingOp.dispatchAttemptId || !existingOp.queuedBehindOperationId ||
+              (Number.isFinite(opLeaseMs) && opLeaseMs > nowMs)) {
             return { action: 'ALREADY_IN_FLIGHT', op: existingOp };
           }
         }
 
         const activeOpId = lockDoc.activeOperationId || null;
         const activeLeaseMs = Date.parse(lockDoc.leaseExpiresAt || '');
-        const lockHeldByOther = Boolean(
-          activeOpId &&
-          (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lockDoc.status) ||
-            (activeOpId !== renewalOpId && Number.isFinite(activeLeaseMs) && activeLeaseMs > nowMs))
-        );
+        if (await expiredDispatchNeedsReconciliation(db, tx, lockDoc, nowMs)) {
+          return { action: 'HISTORICAL_RECONCILIATION_REQUIRED' };
+        }
+        const lockHeldByOther = isRenewalLockHeld(lockDoc, nowMs);
+        if (lockHeldByOther && (!activeOpId || activeOpId === renewalOpId)) return { action: 'HISTORICAL_RECONCILIATION_REQUIRED' };
         const recoveredExpiredLock = Boolean(
           activeOpId &&
           activeOpId !== renewalOpId &&
@@ -1408,14 +1452,14 @@ function makeHandler(deps) {
         const nextQueue = (Array.isArray(lockDoc.pendingQueue) ? lockDoc.pendingQueue : [])
           .filter((q) => q && q.operationId !== renewalOpId);
         const nextLockVersion = (Number(lockDoc.version) || 0) + 1;
-        tx.set(opRef, Object.assign({}, baseOpRecord, {
+        const reservedOp = Object.assign({}, baseOpRecord, {
           status: RENEWAL_STATES.REQUESTED,
           queuedBehindOperationId: null,
           recoveredExpiredLock,
           lockVersion: nextLockVersion,
           history: prevHistory.concat([{ state: RENEWAL_STATES.REQUESTED, at: nowIso, attempt: attemptCount, lockVersion: nextLockVersion }]),
-        }));
-        tx.set(globalLockRef, {
+        });
+        const reservedLock = {
           schema: 'vdsen-numeric-global-lock-v1',
           activeOperationId: renewalOpId,
           cohortId,
@@ -1427,7 +1471,11 @@ function makeHandler(deps) {
           leaseExpiresAt,
           pendingQueue: nextQueue,
           version: nextLockVersion,
-        });
+        };
+        const { writePreparedRenewalDispatch } = require('../scripts/pilot/renewal-dispatch.cjs');
+        const attempt = writePreparedRenewalDispatch(db, tx, reservedOp, reservedLock, nowMs);
+        tx.set(opRef, { ...reservedOp, ...attempt.fields });
+        tx.set(globalLockRef, { ...reservedLock, ...attempt.fields });
         if (pilotAuthRef) {
           tx.set(pilotAuthRef, {
             schema: PILOT_SCOPE_SCHEMA,
@@ -1437,9 +1485,10 @@ function makeHandler(deps) {
             cohortId,
             consumed: true,
             consumedAt: nowIso,
+            dispatchGeneration: nextLockVersion,
           });
         }
-        return { action: 'DISPATCH_NOW', recoveredExpiredLock, attemptCount };
+        return { action: 'DISPATCH_NOW', recoveredExpiredLock, attemptCount, dispatchAttemptId: attempt.id };
         });
       } catch (txErr) {
         if (!isPermDenied(txErr)) throw txErr;
@@ -1456,14 +1505,16 @@ function makeHandler(deps) {
           enqueueOutcome = { action: 'PILOT_CONSUMED' };
         } else if (existingOp && existingOp.status === RENEWAL_STATES.RENEWED_VERIFIED) {
           enqueueOutcome = { action: 'ALREADY_VERIFIED', op: existingOp };
-        } else if (existingOp && IN_FLIGHT_RENEWAL_STATES.has(existingOp.status) && Number.isFinite(Date.parse(existingOp.leaseExpiresAt || '')) && Date.parse(existingOp.leaseExpiresAt || '') > nowMs) {
+        } else if (existingOp && IN_FLIGHT_RENEWAL_STATES.has(existingOp.status) &&
+            (existingOp.dispatchAttemptId || !existingOp.queuedBehindOperationId || Date.parse(existingOp.leaseExpiresAt || '') > nowMs)) {
           enqueueOutcome = { action: 'ALREADY_IN_FLIGHT', op: existingOp };
         } else {
           const activeOpId = lockDoc.activeOperationId || null;
           const activeLeaseMs = Date.parse(lockDoc.leaseExpiresAt || '');
-          const lockHeldByOther = Boolean(activeOpId && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lockDoc.status) ||
-            (activeOpId !== renewalOpId && Number.isFinite(activeLeaseMs) && activeLeaseMs > nowMs)));
-          if (lockHeldByOther) {
+          const lockHeldByOther = isRenewalLockHeld(lockDoc, nowMs);
+          if (isUnresolvedHistoricalDispatch(lockDoc) || (lockHeldByOther && (!activeOpId || activeOpId === renewalOpId))) {
+            enqueueOutcome = { action: 'HISTORICAL_RECONCILIATION_REQUIRED' };
+          } else if (lockHeldByOther) {
             enqueueOutcome = { action: 'QUEUED_BEHIND_LOCK', queuedBehindOperationId: activeOpId, attemptCount: 1 };
           } else {
             const recoveredExpiredLock = Boolean(activeOpId && activeOpId !== renewalOpId && (!Number.isFinite(activeLeaseMs) || activeLeaseMs <= nowMs));
@@ -1553,8 +1604,17 @@ function makeHandler(deps) {
         });
       }
 
+      if (readOnlyFirestoreMode && enqueueOutcome.action === 'DISPATCH_NOW') {
+        return res.status(503).json({ status: RENEWAL_STATES.AUTHORIZATION_PENDING, engineState: 'AUTHORIZATION_PENDING',
+          commercialAuthorized: true, numericApplyAuthorized: false, renewed: false, retryable: false,
+          errorCode: 'DISPATCH_RESERVATION_UNAVAILABLE' });
+      }
+      if (enqueueOutcome.action === 'HISTORICAL_RECONCILIATION_REQUIRED') {
+        return send(409, { status: 'AUTHORIZATION_PENDING', engineState: 'COACH_INTERVENTION_REQUIRED',
+          numericApplyAuthorized: false, renewed: false, retryable: false, errorCode: 'DISPATCH_RECONCILIATION_REQUIRED' });
+      }
       // Dispatch GitHub Actions `renew-cohort` workflow (short-lived token, zero VERCEL_TOKEN here)
-      const dispRes = await deps.dispatchRenewalWorkflow({
+      const dispRes = await sendCommittedRenewal(db, {
         operationId: renewalOpId,
         cohortId,
         clientId,
@@ -1564,38 +1624,9 @@ function makeHandler(deps) {
         startsAt,
         expiresAt,
         renewalMode,
-      });
+      }, enqueueOutcome.dispatchAttemptId, deps.dispatchRenewalWorkflow, clock);
       if (!dispRes || dispRes.ok !== true) {
         const errCode = (dispRes && dispRes.errorCode) || 'GITHUB_DISPATCH_FAILED';
-        if (!readOnlyFirestoreMode) {
-          await db.runTransaction(async (tx) => {
-            const [curOpSnap, curLockSnap] = await Promise.all([tx.get(opRef), tx.get(globalLockRef)]);
-            const curOp = _data(curOpSnap) || {};
-            const curLock = _data(curLockSnap) || {};
-            if (curOp.status !== RENEWAL_STATES.REQUESTED || curLock.activeOperationId !== renewalOpId ||
-                curLock.version !== curOp.lockVersion) return;
-            const hist = Array.isArray(curOp.history) ? curOp.history.slice(-20) : [];
-            tx.set(opRef, Object.assign({}, curOp, {
-              status: RENEWAL_STATES.FAILED,
-              errorCode: errCode,
-              failedAt: nowIso,
-              updatedAt: nowIso,
-              history: hist.concat([{ state: RENEWAL_STATES.FAILED, at: nowIso, errorCode: errCode }]),
-            }));
-            if (curLock.activeOperationId === renewalOpId) {
-              tx.set(globalLockRef, Object.assign({}, curLock, {
-                activeOperationId: null,
-                status: 'IDLE',
-                updatedAt: nowIso,
-                leaseExpiresAt: null,
-                version: (Number(curLock.version) || 0) + 1,
-              }));
-            }
-            if (pilotAuthRef) {
-              tx.set(pilotAuthRef, { consumed: false, releasedOnDispatchFailureAt: nowIso }, { merge: true });
-            }
-          });
-        }
         return res.status(502).json({
           schema: 'vdsen-plan-activation-sync-v1',
           status: RENEWAL_STATES.FAILED,
@@ -1603,7 +1634,7 @@ function makeHandler(deps) {
           commercialAuthorized: true,
           numericApplyAuthorized: false,
           renewed: false,
-          retryable: true,
+          retryable: dispRes?.retryable === true,
           operationId: renewalOpId,
           cohortId,
           clientId,
@@ -1612,31 +1643,6 @@ function makeHandler(deps) {
           pidsHash: planCheck.pidsHash,
           pidCount: planCheck.pidCount,
           errorCode: errCode,
-        });
-      }
-
-      if (!readOnlyFirestoreMode) {
-        await db.runTransaction(async (tx) => {
-          const [curOpSnap, curLockSnap] = await Promise.all([tx.get(opRef), tx.get(globalLockRef)]);
-          const curOp = _data(curOpSnap) || {};
-          const curLock = _data(curLockSnap) || {};
-          if (curOp.status !== RENEWAL_STATES.REQUESTED || curLock.activeOperationId !== renewalOpId ||
-              curLock.version !== curOp.lockVersion) return;
-          const hist = Array.isArray(curOp.history) ? curOp.history.slice(-20) : [];
-          tx.set(opRef, Object.assign({}, curOp, {
-            status: RENEWAL_STATES.QUEUED,
-            workflow: dispRes.workflow || GITHUB_WORKFLOW_FILE,
-            workflowRef: dispRes.ref || GITHUB_REF,
-            dispatchedAt: nowIso,
-            updatedAt: nowIso,
-            history: hist.concat([{ state: RENEWAL_STATES.QUEUED, at: nowIso, workflow: dispRes.workflow || GITHUB_WORKFLOW_FILE }]),
-          }));
-          if (curLock.activeOperationId === renewalOpId) {
-            tx.set(globalLockRef, Object.assign({}, curLock, {
-              status: RENEWAL_STATES.QUEUED,
-              updatedAt: nowIso,
-            }));
-          }
         });
       }
 
@@ -1687,8 +1693,14 @@ function makeHandler(deps) {
       // Step 6A: Concurrency guard — reserve renewal lock atomically
       // (IN_PROGRESS blocks overlapping concurrent callers; FAILED allows safe retry)
       const lockOutcome = await db.runTransaction(async (tx) => {
-        const opSnap = await tx.get(opRef);
+        const [opSnap, lockSnap] = await Promise.all([tx.get(opRef),
+          tx.get(db.collection('releaseControl').doc('numericPilotGlobalLock'))]);
         const existingOp = _data(opSnap);
+        const { isRenewalLockHeld, expiredDispatchNeedsReconciliation } = require('../scripts/pilot/renewal-dispatch.cjs');
+        if (existingOp?.dispatchAttemptId || IN_FLIGHT_RENEWAL_STATES.has(existingOp?.status) ||
+            isRenewalLockHeld(_data(lockSnap), nowMs) || await expiredDispatchNeedsReconciliation(db, tx, _data(lockSnap), nowMs)) {
+          return { locked: false, reason: 'DISPATCH_RECONCILIATION_REQUIRED' };
+        }
         if (existingOp && existingOp.status === 'IN_PROGRESS') {
           return { locked: false, reason: 'CONCURRENT_RENEWAL_IN_PROGRESS' };
         }
@@ -2066,7 +2078,19 @@ function makeStatusHandler(deps) {
       ]);
 
       if (v2RawDocs.length) {
-        const projectedV2 = v2RawDocs.map(row => projectScopedV2Candidate(row.id, row.data, clientId));
+        const { v2ActivationRetryId, canRetryV2Activation } = require('../scripts/pilot/renewal-fence-v2.cjs');
+        const superseded = new Set();
+        for (const { id, data: child } of v2RawDocs) {
+          const previousId = child.activation?.previousAttemptId;
+          const parent = v2ById.get(previousId)?.data;
+          if (canRetryV2Activation(parent) && child.operationId === id && parent.operationId === previousId &&
+              id === v2ActivationRetryId(previousId) && child.cohortId === parent.cohortId &&
+              child.activation.clientId === parent.activation.clientId &&
+              child.activation.requestOperationId === (parent.activation.requestOperationId || previousId)) {
+            superseded.add(previousId);
+          }
+        }
+        const projectedV2 = v2RawDocs.filter(row => !superseded.has(row.id)).map(row => projectScopedV2Candidate(row.id, row.data, clientId));
         if (!resolveV2) {
           const targetsCurrentOrMalformed = v2RawDocs.some(row => {
             const d = row.data;
@@ -2101,7 +2125,7 @@ function makeStatusHandler(deps) {
               renewalStatus: v2Res.renewalStatus || null,
               engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
               numericApplyAuthorized: false,
-              retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+              retryable: canRetryV2Activation(matchedOp),
               cohortId: matchedOp.cohortId || null,
               clientId,
               planId: clientDoc.activePlanId,
@@ -2182,7 +2206,7 @@ function makeStatusHandler(deps) {
           renewalStatus: v2Res.renewalStatus || null,
           engineState: mapV2DiscoveryEngineState(v2Status, v2Res.renewalStatus || null),
           numericApplyAuthorized: false,
-          retryable: v2Status === RENEWAL_STATES.FAILED || v2Status === RENEWAL_STATES.ROLLED_BACK_VERIFIED,
+          retryable: require('../scripts/pilot/renewal-fence-v2.cjs').canRetryV2Activation(opDoc),
           cohortId: opDoc.cohortId || null,
           clientId,
           planId: clientDoc.activePlanId,

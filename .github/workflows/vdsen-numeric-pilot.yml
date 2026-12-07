@@ -1,4 +1,5 @@
 name: VDSEN Numeric Pilot Lane (strictly isolated)
+run-name: ${{ inputs.action == 'renew-cohort' && inputs.renewal_dispatch_id != '' && format('Renewal dispatch {0}', inputs.renewal_dispatch_id) || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +16,7 @@ on:
           - audit-status
           - diagnose-scoped-drift
           - renew-cohort
+          - reconcile-renewal-dispatch
           - reconcile-v2-lock
           - v1-to-v2-transition
           - initialize-empty-logbooks
@@ -22,6 +24,10 @@ on:
         description: Approved operation ID (8-80 chars). For reconcile-v2-lock, use the ID of the completed V2 renewal.
         required: true
         type: string
+      renewal_dispatch_id:
+        description: Durable attempt UUID for dispatch or protected reconciliation.
+        type: string
+        default: ''
       runtime_sha:
         description: Reviewed runtime commit SHA (40 hex chars)
         required: false
@@ -83,7 +89,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock' || inputs.action == 'reconcile-renewal-dispatch') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:
@@ -108,6 +114,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       INPUT_ACTION: ${{ inputs.action }}
       INPUT_OPERATION: ${{ inputs.operation_id }}
+      INPUT_RENEWAL_DISPATCH_ID: ${{ inputs.renewal_dispatch_id }}
+      VDSEN_RENEWAL_DISPATCH_RECONCILIATION_APPROVAL: ${{ vars.VDSEN_RENEWAL_DISPATCH_RECONCILIATION_APPROVAL }}
       INPUT_RUNTIME: ${{ inputs.runtime_sha }}
       INPUT_RECOVER_CLOSED_V2: ${{ inputs.recover_closed_v2 }}
       INPUT_RECOVERY_STAGE_RUN_ID: ${{ inputs.recovery_stage_run_id }}
@@ -233,6 +241,12 @@ jobs:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
           RECOVERY_PROMOTION_CLAIM_ID: ${{ steps.recovery-claim.outputs.artifact-id }}
         run: node scripts/pilot/numeric-cohort-ops.cjs prepare-fleet-runtime
+
+      - name: Reconcile a durable renewal dispatch or promotion
+        if: inputs.action == 'reconcile-renewal-dispatch'
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs reconcile-renewal-dispatch
 
       - name: Reconcile the released lock of an attested V2 renewal
         if: inputs.action == 'reconcile-v2-lock'

@@ -229,9 +229,11 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   assert.equal(eval1.membershipDrift.length, 0);
 
   // 2. Create V2 request (starts PARTIAL)
+  const worker = { runId: '123', actor: 'synthetic-coach' };
+  const lockPath = 'releaseControl/numericPilotGlobalLock';
   const req1 = await createV2Request(db, {
     coachId, cohortId, operationId: op1, runtimeSha, startsAt, expiresAt,
-    acquireLock: true, members: memberIds.map(uid => ({ uid })), clock: () => nowMs,
+    acquireLock: true, directExecution: worker, members: memberIds.map(uid => ({ uid })), clock: () => nowMs,
   });
   assert.equal(req1.status, 'REQUESTED');
   assert.equal(req1.coverageStatus, 'PARTIAL');
@@ -245,16 +247,21 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
     /V2_EXACT_COVERAGE_REQUIRED/
   );
   const savedOp1 = structuredClone(db.store.get('releaseControl/numericPilot/operations/' + op1).data);
-  db.store.get('releaseControl/numericPilot/operations/' + op1).data.status = 'REARMING';
+  const unverified = db.store.get('releaseControl/numericPilot/operations/' + op1).data;
+  unverified.status = 'REARMING';
+  unverified.promotion = { schema: 'vdsen-renewal-promotion-v2', state: 'PROMOTED', forward: null, rollback: null, operationId: op1,
+    cohortId, coachUid: coachId, generation: 1, attemptId: req1.dispatchClaim.attemptId };
+  db.store.get(lockPath).data.status = 'PROMOTING';
   await assert.rejects(
     rearmV2Transaction(db, {
-      coachId, cohortId, operationId: op1, generation: 1,
+      coachId, cohortId, operationId: op1, generation: 1, dispatchClaim: req1.dispatchClaim,
       windows: Object.values(savedOp1.windows),
       clock: () => nowMs,
     }),
     /V2_EXISTING_WINDOWS_REQUIRE_TRANSITION/
   );
   db.store.get('releaseControl/numericPilot/operations/' + op1).data = savedOp1;
+  db.store.get(lockPath).data.status = 'REQUESTED';
 
   // 4. Upgrade coverage PARTIAL -> EXACT without writing premature windowInventory on V1 doc
   const custody1 = {
@@ -275,20 +282,33 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   };
   await assert.rejects(
     verifyAndUpgradeV2CoverageTransaction(db, {
-      coachId, cohortId, operationId: op1, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs,
+      coachId, cohortId, operationId: op1, dispatchClaim: req1.dispatchClaim, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs,
     }),
     /T890_SIMULATED_RECEIPT_REJECTED/
   );
   const upgraded = await verifyAndUpgradeV2CoverageTransaction(db, {
-    coachId, cohortId, operationId: op1, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs, allowSimulated: true,
+    coachId, cohortId, operationId: op1, dispatchClaim: req1.dispatchClaim, expectedDocVersion: v1DocVersion, custodyReceipt: custody1, clock: () => nowMs, allowSimulated: true,
   });
   assert.equal(upgraded.status, 'EXACT_VERIFIED');
   assert.equal(upgraded.transitionFromV1, true);
   assert.equal(Boolean(db.store.get('releaseControl/numericPilot_cohort_' + cohortId).data.windowInventory), false);
 
+  // Complete simulated alias jobs, keyed to the durable request.
+  const simulatedProvider = previous => {
+    let alias = previous, job = null;
+    return { currentAlias: async () => alias, readJob: async () => job,
+      readJobById: async id => job?.jobId === id ? job : null,
+      async post(type, toDeploymentId) {
+        const jobId = 'simulated-dry-run-' + type;
+        job = { jobId, type, fromDeploymentId: alias, toDeploymentId, requestedAt: nowMs + 1001, jobStatus: 'succeeded' };
+        alias = toDeploymentId;
+        return { httpStatus: 201, jobId };
+      } };
+  };
+
   // 5. Execute atomic V1 -> V2 renewal
   const exec1 = await executeV2RenewCohortOperation({
-    db, coachId, cohortId, operationId: op1, generation: 1, clock: () => nowMs,
+    db, coachId, cohortId, operationId: op1, generation: 1, dispatchClaim: req1.dispatchClaim, clock: () => nowMs,
     v2ProtectedWorkflowEnabled: true,
     allowSimulated: true,
     coverageEvidence: {
@@ -303,7 +323,7 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
       },
       custodyReceipt: custody1,
     },
-    buildCandidate: async () => ({ deploymentId: 'dpl_DryRunV20001', previousDeploymentId: 'dpl_DryRunOff001' }),
+    buildCandidate: async () => ({ deploymentId: 'dpl_DryRunV20001', previousDeploymentId: 'dpl_DryRunOff001', previousRuntimeSha: 'b'.repeat(40) }),
     probeCandidate: async ({ deploymentId, windows }) => ({
       deploymentId,
       runtimeSha,
@@ -312,7 +332,8 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
       fenceGeneration: 1,
       v2WindowsDigest: require('../../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
     }),
-    promoteDeployment: async ({ deploymentId }) => ({
+    provider: simulatedProvider('dpl_DryRunOff001'),
+    verifyPromotion: async ({ deploymentId }) => ({
       promoted: true,
       productionAliasDeploymentId: deploymentId,
       verifiedPublicPaths: 2,
@@ -334,7 +355,7 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   const v2DocVersion = `${v2NumSnap.updateTime.seconds}:${String(v2NumSnap.updateTime.nanoseconds).padStart(9, '0')}`;
   const req2 = await createV2Request(db, {
     coachId, cohortId, operationId: op2, runtimeSha, startsAt, expiresAt,
-    acquireLock: true, previousFenceGeneration: 1, members: memberIds.map(uid => ({ uid })), clock: () => nowMs + 1000,
+    acquireLock: true, directExecution: worker, previousFenceGeneration: 1, members: memberIds.map(uid => ({ uid })), clock: () => nowMs + 1000,
   });
   assert.equal(req2.fenceGeneration, 2);
 
@@ -345,10 +366,10 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
     windowsDigest: computeWindowInventoryDigest({ coachId, cohortId, operationId: op2, fenceGeneration: 2 }, memberIds),
   };
   await verifyAndUpgradeV2CoverageTransaction(db, {
-    coachId, cohortId, operationId: op2, expectedDocVersion: v2DocVersion, custodyReceipt: custody2, clock: () => nowMs + 1000, allowSimulated: true,
+    coachId, cohortId, operationId: op2, dispatchClaim: req2.dispatchClaim, expectedDocVersion: v2DocVersion, custodyReceipt: custody2, clock: () => nowMs + 1000, allowSimulated: true,
   });
   const exec2 = await executeV2RenewCohortOperation({
-    db, coachId, cohortId, operationId: op2, generation: 2, clock: () => nowMs + 1000,
+    db, coachId, cohortId, operationId: op2, generation: 2, dispatchClaim: req2.dispatchClaim, clock: () => nowMs + 1000,
     v2ProtectedWorkflowEnabled: true,
     allowSimulated: true,
     coverageEvidence: {
@@ -357,12 +378,13 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
       independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: v2DocVersion, acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
       custodyReceipt: custody2,
     },
-    buildCandidate: async () => ({ deploymentId: 'dpl_DryRunV20002', previousDeploymentId: 'dpl_DryRunV20001' }),
+    buildCandidate: async () => ({ deploymentId: 'dpl_DryRunV20002', previousDeploymentId: 'dpl_DryRunV20001', previousRuntimeSha: runtimeSha }),
     probeCandidate: async ({ deploymentId, windows }) => ({
       deploymentId, runtimeSha, bindingVersion: 2, v2ContractConsistent: true, fenceGeneration: 2,
       v2WindowsDigest: require('../../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
     }),
-    promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 2 }),
+    provider: simulatedProvider('dpl_DryRunV20001'),
+    verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 2 }),
   });
   assert.equal(exec2.status, 'RENEWED_VERIFIED');
   assert.equal(db.store.get('releaseControl/numericPilot_cohort_' + cohortId).data.fenceGeneration, 2);
