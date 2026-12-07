@@ -96,13 +96,15 @@ async function _runTx(db, fn) {
   }
 }
 
-function operationalRehearsalAllowed(db) {
-  return /^demo-[a-z0-9-]+$/.test(db?.projectId || '') &&
-    /^127\.0\.0\.1:[0-9]{1,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST || '');
+function operationalRehearsalAllowed(db, rehearsal) {
+  return /^[a-f0-9]{40}$/.test(rehearsal?.runtime?.sha || '') &&
+    /^dpl_[A-Za-z0-9]+$/.test(rehearsal?.runtime?.deploymentId || '') &&
+    /^127\.0\.0\.1:[0-9]{1,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST || '') &&
+    /^demo-[a-z0-9-]+$/.test(db?.projectId || '');
 }
 
 async function readOperationalWriteAuthority(db, tx, clientId, planId, clock, rehearsal, pid) {
-  if (!operationalRehearsalAllowed(db)) return null;
+  if (!operationalRehearsalAllowed(db, rehearsal)) return null;
   var result = await numericPilot.readOperationalRehearsalAuthority(db, tx, {
     clientId, planId, pid, clock: () => Date.parse(_now(clock)), runtime: rehearsal.runtime, legacyEnv: {},
   });
@@ -112,7 +114,7 @@ async function readOperationalWriteAuthority(db, tx, clientId, planId, clock, re
 async function materialize(db, clientId, requestedPlanId, clock, opts) {
   opts = opts || {};
   var rehearsal = opts.operationalRehearsal;
-  if (rehearsal && !operationalRehearsalAllowed(db)) return { status: 'OUT_OF_NUMERIC_PILOT' };
+  if (rehearsal && !operationalRehearsalAllowed(db, rehearsal)) return { status: 'OUT_OF_NUMERIC_PILOT' };
   // A configured numeric lane never falls back to the general/shadow scope.
   var hasCohortShard = false;
   for (var cs = 1; cs <= 20; cs++) { if (process.env['VDSEN_NUMERIC_COHORT_' + cs] !== undefined) { hasCohortShard = true; break; } }
@@ -279,7 +281,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
 }
 
 async function applyPending(db, clientId, planId, clock, rehearsal) {
-  if (rehearsal && !operationalRehearsalAllowed(db)) return [];
+  if (rehearsal && !operationalRehearsalAllowed(db, rehearsal)) return [];
   // A direct call must not bypass the independently authorized numeric lane.
   var authorizedWindow = rehearsal ? null : numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
   if (!rehearsal && (!authorizedWindow || clientId !== authorizedWindow.uid || planId !== authorizedWindow.planId)) return [];
@@ -425,7 +427,7 @@ async function applyPending(db, clientId, planId, clock, rehearsal) {
 // exposure and the PERSISTED first working set (all re-read inside the transaction by the consumer) and performs the transition.
 // It never changes the prescription and never runs without both canary fences.
 async function consumePending(db, clientId, planId, clock, rehearsal) {
-  if (rehearsal && !operationalRehearsalAllowed(db)) return [];
+  if (rehearsal && !operationalRehearsalAllowed(db, rehearsal)) return [];
   var meso = _data(await db.collection('logs').doc(clientId).collection('mesos').doc(planId).get());
   var keys = Object.keys((meso && meso.consumptionReceipts) || {}).filter(function(key) {
     var r = meso.progressionApplications && meso.progressionApplications[key];

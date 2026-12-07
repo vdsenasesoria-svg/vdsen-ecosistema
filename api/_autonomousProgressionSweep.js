@@ -31,8 +31,8 @@ async function canaryTargets(db, clock) {
   return Array.from(new Set(targets)).filter(function(id) { return allowed.indexOf(id) >= 0; });
 }
 
-async function rehearsalTargets(db) {
-  if (!executor.operationalRehearsalAllowed(db)) return [];
+async function rehearsalTargets(db, rehearsal) {
+  if (!executor.operationalRehearsalAllowed(db, rehearsal)) return [];
   return db.runTransaction(async tx => {
     const control = db.collection('releaseControl');
     const stop = _data(await tx.get(control.doc('autoCohortRenewalControl')));
@@ -48,7 +48,7 @@ async function rehearsalTargets(db) {
 async function runSweep(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
-  var targets = input.operationalRehearsal ? await rehearsalTargets(input.db) : await canaryTargets(input.db, input.clock);
+  var targets = input.operationalRehearsal ? await rehearsalTargets(input.db, input.operationalRehearsal) : await canaryTargets(input.db, input.clock);
   var results = [];
   if (!targets.length) return { status: 'SWEPT', processed: 0, results: [] };
 
