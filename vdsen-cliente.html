@@ -12850,12 +12850,17 @@ function _flushTrustedProgressionRender() {
 }
 function _acceptTrustedProgressionSnapshot(uid, planId, snap) {
   var st = LIFECYCLE_STATE;
-  if (!USER || USER.uid !== uid || ACTIVE_PLAN_ID !== planId || !st || st.uid !== uid || st.planId !== planId || !snap.exists() || (snap.metadata && (snap.metadata.fromCache || snap.metadata.hasPendingWrites))) return;
-  var m = snap.data(); if (!m || m.planId !== planId) return;
-  var before = JSON.stringify([st.records, st.overlays, st.receipts]);
-  st.planDoc = st.planDoc || st.candidatePlanDoc;
-  st.records = m.progressionApplications || {}; st.overlays = m.nextExposureOverlays || {}; st.receipts = m.consumptionReceipts || {};
-  if (before === JSON.stringify([st.records, st.overlays, st.receipts])) return;
+  if (!USER || USER.uid !== uid || ACTIVE_PLAN_ID !== planId || !st || st.uid !== uid || st.planId !== planId ||
+      (snap.metadata && (snap.metadata.fromCache || snap.metadata.hasPendingWrites))) return;
+  var m = snap.exists() ? snap.data() : null;
+  if (m && m.planId !== planId) m = null;
+  var planDoc = m ? st.planDoc || st.candidatePlanDoc : null;
+  var records = (m && m.progressionApplications) || {};
+  var overlays = (m && m.nextExposureOverlays) || {};
+  var receipts = (m && m.consumptionReceipts) || {};
+  if (JSON.stringify([!!st.planDoc, st.records, st.overlays, st.receipts]) ===
+      JSON.stringify([!!planDoc, records, overlays, receipts])) return;
+  st.planDoc = planDoc; st.records = records; st.overlays = overlays; st.receipts = receipts;
   st.progressionRenderPending = true;
   _flushTrustedProgressionRender();
 }
@@ -12905,15 +12910,14 @@ function _refreshTrustedProgression(uid, planId, isCurrentEntry) {
 function _lifecycleEnabled() { var e = window.VDSEN_EFFECTIVE_PRESCRIPTION; return !!(e && e.NUMERIC_APPLY_ENABLED === true); }
 function _captureLifecycleState(uid, planId, planData, clientData, mesoSnap) {
   LIFECYCLE_STATE = { uid: uid, planId: planId, planDoc: null, candidatePlanDoc: planData || null, records: {}, overlays: {}, receipts: {}, interventions: Array.isArray(clientData && clientData.coachInterventions) ? clientData.coachInterventions : [], consumeBusy: {} };
-  var m = (mesoSnap && typeof mesoSnap.exists === 'function' && mesoSnap.exists()) ? mesoSnap.data() : null;
+  var confirmed = mesoSnap && (!mesoSnap.metadata || (!mesoSnap.metadata.fromCache && !mesoSnap.metadata.hasPendingWrites));
+  var m = (confirmed && typeof mesoSnap.exists === 'function' && mesoSnap.exists()) ? mesoSnap.data() : null;
   // T570-R / T685: capture is read-only; only schedule startup recovery when the client has a pending transport intent or recoverable progression evidence.
   var hasRecoverableEvidence = !!(typeof _trustedProgressionIntent === 'function' && _trustedProgressionIntent(uid, planId, false)) ||
     !!(m && m.planId === planId && (Object.keys(m.entries || {}).some(function(k) { return /^progrec_\d+_\d+$/.test(k); }) ||
       Object.keys(m.progressionApplications || {}).some(function(k) { var r = m.progressionApplications[k]; return r && (r.state === 'PENDING' || (r.state === 'APPLIED' && m.consumptionReceipts && m.consumptionReceipts[k])); })));
   if (hasRecoverableEvidence && typeof setTimeout === 'function' && typeof _scheduleTrustedProgression === 'function') setTimeout(function() { try { _scheduleTrustedProgression(uid, planId); } catch(_e) {} }, 1500);
   if (!m || m.planId !== planId) return;
-  // T570-R.2: a cache-served snapshot is never authority for a prescription change; only a server-confirmed read may show an overlay.
-  if (mesoSnap.metadata && mesoSnap.metadata.fromCache === true) return;
   LIFECYCLE_STATE.planDoc = planData || null;
   LIFECYCLE_STATE.records = m.progressionApplications || {};
   LIFECYCLE_STATE.overlays = m.nextExposureOverlays || {};
