@@ -58,3 +58,43 @@ test('an already claimed STAGE is rejected even after the alias returns to basel
   assert.throws(() => assertPromotionClaims({ total_count: 1, artifacts: [claim] }, { ...expected, runId: '999' }), /RECOVERY_PROMOTION_CLAIM_MISMATCH/);
   assert.throws(() => assertPromotionClaims({ total_count: 2, artifacts: [claim] }, expected), /RECOVERY_PROMOTION_CLAIMS_UNVERIFIED/);
 });
+
+test('protected recovery provenance binds exact package, one-use claim, alias and cohort evidence', () => {
+  const { PROTECTED_RECOVERY_BASELINE: baseline, verifyProtectedRecoveryBaseline: verify } =
+    require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
+  const cohorts = [9, 10, 5].map((windowCount, i) => ({ cohortId: 'cohort-0' + (i + 1),
+    shardSetDigest: 'a'.repeat(64), windowsDigest: 'b'.repeat(64), windowCount }));
+  const shared = { runtimeSha: baseline.runtimeSha, operationId: baseline.operationId,
+    baselineDeployment: baseline.previousDeployment, recoveryMode: 'CLOSED_V2',
+    packageTree: baseline.packageTree, verifiedExportFiles: baseline.verifiedExportFiles };
+  const evidence = {
+    gitTree: baseline.packageTree,
+    stage: { ...shared, schema: 'vdsen-fleet-recovery-stage-v1', status: 'STAGED_NOT_PROMOTED',
+      stagedId: baseline.deployment, expectedLive: baseline.previousDeployment, digest: baseline.seal,
+      clientCount: 24, pidCount: 803, shardCount: 5, attestedCohorts: cohorts },
+    claim: { stageRunId: baseline.stageRunId, runtimeSha: baseline.runtimeSha, operationId: baseline.operationId,
+      stagedId: baseline.deployment },
+    report: { ...shared, schema: 'vdsen-fleet-runtime-prep-v1', status: 'FLEET_RUNTIME_READY_FENCES_CLOSED',
+      fleetDeployment: baseline.deployment, recoveryStageRunId: baseline.stageRunId, verifiedPublicPaths: 46,
+      rosterSummary: { eligibleCount: 24, totalEligiblePids: 803, cohortCount: 3 }, cohorts: structuredClone(cohorts),
+      attestation: { attested: true, deploymentId: baseline.deployment, alias: 'vdsen-ecosistema.vercel.app',
+        runtimeSha: baseline.runtimeSha, recoverySeal: baseline.seal, attestedCohorts: structuredClone(cohorts),
+        envNames: [1, 2, 3, 4, 5].map(i => 'VDSEN_NUMERIC_COHORT_' + i) } },
+  };
+  assert.equal(verify(evidence).status, 'VERIFIED_CLOSED_V2_PROVENANCE');
+  const cases = [
+    [e => { e.gitTree = '0'.repeat(40); }, 'TREE'],
+    [e => { e.stage.expectedLive = 'dpl_Another'; }, 'STAGE'],
+    [e => { e.claim.stageRunId = '987654'; }, 'CLAIM'],
+    [e => { e.report.recoveryStageRunId = '987654'; }, 'PROMOTION'],
+    [e => { e.report.attestation.deploymentId = 'dpl_Another'; }, 'ATTESTATION'],
+    [e => { e.report.attestation.envNames.pop(); }, 'SHARDS'],
+    [e => { e.report.attestation.attestedCohorts[0].windowsDigest = 'd'.repeat(64); }, 'SHARDS'],
+    [e => { e.report.rosterSummary.totalEligiblePids--; }, 'SHARDS'],
+  ];
+  for (const [mutate, stage] of cases) {
+    const substitute = structuredClone(evidence);
+    mutate(substitute);
+    assert.throws(() => verify(substitute), new RegExp('RECOVERY_BASELINE_' + stage + '_MISMATCH'));
+  }
+});
