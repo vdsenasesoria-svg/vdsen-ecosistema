@@ -8,6 +8,7 @@ const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.j
 const { evaluateIndependentWindowInventory, proposeInventory } = require('./window-inventory-proposal.cjs');
 
 const { OPERATIONAL_RENEWAL } = C;
+const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
 
 const ROOT = 'releaseControl/';
 const LEDGER = ROOT + 'numericPilot/operations/';
@@ -100,8 +101,14 @@ async function commitOperationalRenewal(db, input) {
         grant.status === 'CONSUMED', 'OPERATIONAL_RECEIPT_MISMATCH');
       return { status: 'ALREADY_COMMITTED', operationId, generation };
     }
+    const coverage = op.operationalCoverage;
+    const verifiedCoverage = coverage ? coverage.schema === 'vdsen-operational-coverage-v1' &&
+      coverage.source === 'FIRESTORE_TRANSACTION_MAP_KEYS' && coverage.sourceRevision === op.coverageVerifiedFromVersion &&
+      coverage.sourceInventoryDigest === num?.windowInventory?.digest && coverage.predecessorOperationId === num?.operationId &&
+      coverage.policyRevision === grant?.policyRevision && /^\d+:\d{9}$/.test(coverage.policyRevision || '') &&
+      coverage.inventoryDigest === op.coverageWindowsDigest : DIGEST.test(op.coverageCustodyDigest || '');
     assert.ok(op.status === 'REQUESTED' && op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true &&
-      DIGEST.test(op.coverageCustodyDigest || '') && op.coverageVerifiedFromVersion === C.snapshotVersion(numSnap),
+      verifiedCoverage && op.coverageVerifiedFromVersion === C.snapshotVersion(numSnap),
     'OPERATIONAL_EXACT_CURRENT_COVERAGE_REQUIRED');
     assert.ok(stop?.enabled === true && stop.stopped === false, 'OPERATIONAL_STOP_ACTIVE');
     assert.ok(approval?.schema === 'vdsen-operational-runtime-v1' && approval.enabled === true &&
@@ -140,6 +147,9 @@ async function commitOperationalRenewal(db, input) {
       return [data(numeric), data(release), owns(auto?.cohorts, id) ? auto.cohorts[id] : null];
     }));
     assert.ok(!others.flat().some(fence => ids.some(uid => hasMembership(fence, uid))), 'OPERATIONAL_MEMBERSHIP_AMBIGUOUS');
+
+    const policy = Object.hasOwn(grant, 'policyRevision') ? await tx.get(db.doc(POLICY + coachId)) : null;
+    if (policy) assert.equal(C.snapshotVersion(policy), grant.policyRevision, 'OPERATIONAL_GRANT_POLICY_CHANGED');
 
     const firstWindow = op.windows[ids[0]];
     const nextFence = { ...identity, enabled: true, clientIds: ids, startsAt: firstWindow?.startsAt, expiresAt: firstWindow?.expiresAt };
@@ -181,6 +191,8 @@ async function commitOperationalRenewal(db, input) {
     assert.ok(Number.isFinite(beforeWrite) && Date.parse(lock.leaseExpiresAt) > beforeWrite &&
       Object.values(windows).every(window => C.windowValid(window, beforeWrite)), 'OPERATIONAL_TIME_EXPIRED');
     assertApproval(grant, context, beforeWrite);
+    if (policy) assertOperationalPolicy(policy, { coachId, cohortId, approvedBy: grant.approvedBy,
+      windows: Object.values(windows), now: beforeWrite });
     const committedAt = new Date(beforeWrite).toISOString();
     const pids = [...new Set(Object.values(windows).flatMap(window => window.pids))].sort();
     const evidence = { ...identity, coachId, schema: 'vdsen-operational-evidence-v1', planRevisions,

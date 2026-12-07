@@ -399,3 +399,59 @@ test('two protected operational renewals commit on one runtime without a provide
     assert.deepEqual(snapshot.updateTime, historical[index].updateTime, snapshot.ref.path);
   }
 });
+
+test('committed Coach revision passes standing approval, exact coverage and operational commit in Firestore', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId }, 'fictional-operational-admission');
+  const db = getFirestore(app);
+  const { requestOperationalActivation } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const { createOperationalGrantIssuer, createOperationalCoverageVerifier, POLICY } = require('../scripts/pilot/operational-authorization.cjs');
+  const { createOperationalRenewalWriter } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { fixture, paths, uid, pid, planId, cohortId } = require('./helpers/operational-shadow.cjs');
+  const { seed, read, lockPath, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), clock = () => now, iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const docs = seed(now), policy = POLICY + coachId;
+  docs[policy] = { schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false, coachId,
+    approvedBy: 'synthetic-policy-approver', startsAt: iso(now - 60000), expiresAt: iso(now + 900000),
+    cohorts: { [cohortId]: { enabled: true, clientIds: [uid] } } };
+  const affected = Object.keys(docs), originalFetch = globalThis.fetch, external = [];
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await Promise.all(affected.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, value] of Object.entries(docs)) batch.set(db.doc(path), value);
+  await batch.commit();
+  const hs = [paths.root, paths.meso, paths.oldMeso, paths.op, paths.reserve, paths.authorizations];
+  const historical = await db.getAll(...hs.map(path => db.doc(path)));
+  const plan = await read(db, paths.plan);
+  const request = { coachId, cohortId, members: [{ uid }], runtimeSha: runtime.sha, previousFenceGeneration: 7,
+    startsAt: iso(now - 1000), expiresAt: iso(now + 600000), clock,
+    activation: { clientId: uid, planId, planRevision: C.snapshotVersion(plan),
+      planContentHash: C.computeTrainingPrescriptionHash(plan.data()), pidsHash: C.computePidsHash([pid]) } };
+  globalThis.fetch = async url => { external.push(String(url)); throw new Error('EXTERNAL_CALL_IN_OPERATIONAL_ADMISSION'); };
+  const result = await requestOperationalActivation(db, request);
+  affected.push(operationPath(result.operationId), grantPath(result.operationId));
+  const config = { db, enabled: true, runtime, clock, verifyIdToken: async token => {
+    assert.equal(token, 'fixture-coach-token');
+    return { uid: coachId };
+  } };
+  const input = { idToken: 'fixture-coach-token', operationId: result.operationId, coachId, cohortId, generation: result.fenceGeneration };
+  assert.equal((await createOperationalGrantIssuer(config)(input)).status, 'ISSUED');
+  assert.equal((await createOperationalCoverageVerifier(config)(input)).status, 'EXACT_VERIFIED');
+  assert.equal((await createOperationalRenewalWriter(config)(input)).status, 'COMMITTED');
+  assert.equal((await requestOperationalActivation(db, request)).status, 'ALREADY_EXISTS');
+  const { input: comparison } = fixture(now);
+  assert.equal((await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...comparison, legacyEnv: {} }),
+    { readOnly: true })).dynamic, 'ELIGIBLE');
+  assert.equal((await read(db, lockPath)).data().status, 'IDLE');
+  assert.deepEqual(external, []);
+  const after = await db.getAll(...hs.map(path => db.doc(path)));
+  for (const [index, snapshot] of after.entries()) {
+    assert.deepEqual(snapshot.data(), historical[index].data());
+    assert.deepEqual(snapshot.updateTime, historical[index].updateTime);
+  }
+});

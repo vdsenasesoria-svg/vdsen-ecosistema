@@ -301,6 +301,18 @@ async function createV2Request(db, input) {
       assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
     }
     const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
+    let policyRevision;
+    if (activation) {
+      const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
+      const [policy, runtime] = await Promise.all([
+        tx.get(ref(POLICY + coachId)), tx.get(ref('releaseControl/numericOperationalRuntime')),
+      ]);
+      const approvedRuntime = data(runtime);
+      assert.ok(approvedRuntime?.schema === 'vdsen-operational-runtime-v1' && approvedRuntime.enabled === true &&
+        approvedRuntime.readerVersion === 1 && approvedRuntime.runtimeSha === runtimeSha &&
+        /^dpl_[A-Za-z0-9]+$/.test(approvedRuntime.deploymentId || ''), 'OPERATIONAL_RUNTIME_INCOMPATIBLE');
+      policyRevision = assertOperationalPolicy(policy, { coachId, cohortId, windows: Object.values(compactWindows), now }).revision;
+    }
     const op = {
       schema: 'vdsen-numeric-operations-ledger-v1',
       bindingVersion: 2,
@@ -317,7 +329,7 @@ async function createV2Request(db, input) {
       ...(sortedPrunedIds.length > 0 ? { prunedMissingClientIds: sortedPrunedIds } : {}),
       windows: compactWindows,
       ...(operationalRenewal ? { renewalSource: OPERATIONAL_RENEWAL } : {}),
-      ...(activation ? { operationalActivation: activation } : {}),
+      ...(activation ? { operationalActivation: activation, operationalPolicyRevision: policyRevision } : {}),
       ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
     };
     const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };

@@ -621,9 +621,15 @@ function checkShadowBinding(input, dynamic) {
         !/^\d+:\d{9}$/.test(planVersion || '')) return 'OPERATIONAL_EVIDENCE_OR_REVISION_INVALID';
     if (fence.runtimeSha !== window.runtimeSha || [fence, release, cohortScope].some(doc =>
           doc.startsAt !== window.startsAt || doc.expiresAt !== window.expiresAt)) return 'WINDOW_BINDING_MISMATCH';
+    var coverage = op.operationalCoverage;
+    var verifiedCoverage = coverage ? coverage.schema === 'vdsen-operational-coverage-v1' &&
+      coverage.source === 'FIRESTORE_TRANSACTION_MAP_KEYS' && coverage.sourceRevision === op.coverageVerifiedFromVersion &&
+      SHA256_RE.test(coverage.sourceInventoryDigest || '') && ID_RE.test(coverage.predecessorOperationId || '') &&
+      /^\d+:\d{9}$/.test(coverage.policyRevision || '') && coverage.inventoryDigest === evidence.inventoryDigest :
+      SHA256_RE.test(op.coverageCustodyDigest || '');
     if (op.coverageStatus !== 'EXACT' || op.exactCoverageVerified !== true ||
         !/^\d+:\d{9}$/.test(op.coverageVerifiedFromVersion || '') ||
-        !SHA256_RE.test(op.coverageCustodyDigest || '') || inventory?.schema !== 'vdsen-window-inventory-v1' ||
+        !verifiedCoverage || inventory?.schema !== 'vdsen-window-inventory-v1' ||
         !sameOperationalGeneration(inventory, window) || inventory.coachId !== window.coachId ||
         ids.length < 1 || ids.length > COHORT_MAX_CLIENTS || !ids.every(value => ID_RE.test(value)) ||
         ![inventory.windowIds, release.clientIds, cohortScope.clientIds, op.scope.clientIds,
