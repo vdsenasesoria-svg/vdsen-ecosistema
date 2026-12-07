@@ -5,7 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
-const { evaluateIndependentWindowInventory } = require('./window-inventory-proposal.cjs');
+const { evaluateIndependentWindowInventory, proposeInventory } = require('./window-inventory-proposal.cjs');
 
 const ROOT = 'releaseControl/';
 const PILOT = ROOT + 'numericPilot/';
@@ -29,10 +29,20 @@ function grantCovers(grant, identity, now) {
 }
 
 // Rehearsal only. Both the host and the actual SDK project must be synthetic.
+function assertEmulator(db) {
+  assert.ok(/^demo-[a-z0-9-]+$/.test(db?.projectId || '') &&
+    /^127\.0\.0\.1:[0-9]{1,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST || ''), 'MIGRATION_EMULATOR_REQUIRED');
+}
+
+function closedFleet(stop, global, lock, generation) {
+  return stop?.stopped === true && global?.enabled === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
+    lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null &&
+    Number.isSafeInteger(lock.version) && lock.version >= generation && Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0;
+}
+
 function createClosedCohortMigrationRehearsal({ db, verifyIdToken, clock = Date.now }) {
   return async ({ idToken, migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId } = {}) => {
-    assert.ok(/^demo-[a-z0-9-]+$/.test(db?.projectId || '') &&
-      /^127\.0\.0\.1:[0-9]{1,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST || ''), 'MIGRATION_EMULATOR_REQUIRED');
+    assertEmulator(db);
     assert.ok(ID.test(migrationId || '') && ID.test(coachId || '') && ID.test(operationId || '') &&
       /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
       SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || ''), 'MIGRATION_IDENTITY_INVALID');
@@ -58,10 +68,7 @@ function createClosedCohortMigrationRehearsal({ db, verifyIdToken, clock = Date.
       }
       const now = clock();
       assert.ok(Number.isFinite(now) && grantCovers(grant, identity, now), 'MIGRATION_AUTHORIZATION_INVALID');
-      assert.ok(stop?.stopped === true && global?.enabled === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
-        lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null &&
-        Number.isSafeInteger(lock.version) && lock.version >= generation &&
-        Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0, 'MIGRATION_FLEET_NOT_CLOSED');
+      assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
       assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
         runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
       'MIGRATION_RUNTIME_INCOMPATIBLE');
@@ -122,4 +129,94 @@ function createClosedCohortMigrationRehearsal({ db, verifyIdToken, clock = Date.
   };
 }
 
-module.exports = { createClosedCohortMigrationRehearsal };
+function createClosedCohortRollbackRehearsal({ db, verifyIdToken, clock = Date.now }) {
+  return async ({ idToken, migrationId, rollbackId, coachId, cohortId, generation } = {}) => {
+    assertEmulator(db);
+    assert.ok([migrationId, rollbackId, coachId].every(id => typeof id === 'string' && ID.test(id)) &&
+      /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0,
+    'MIGRATION_ROLLBACK_IDENTITY_INVALID');
+    assert.ok(typeof idToken === 'string' && (await verifyIdToken(idToken))?.uid === coachId, 'MIGRATION_ACTOR_INVALID');
+    const identity = { migrationId, rollbackId, coachId, cohortId, generation };
+    return db.runTransaction(async tx => {
+      const grantRef = db.doc(PILOT + 'operationalMigrationAuthorizations/' + rollbackId);
+      const migrationRef = db.doc(PILOT + 'operationalMigrationReceipts/' + migrationId);
+      const rollbackRef = db.doc(PILOT + 'operations/' + rollbackId);
+      const numericRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+      const releaseRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
+      const coachRef = db.doc('coaches/' + coachId);
+      const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
+      const [grant, migration, replay, num, rel, coach, lock, stop, global, runtime] = (await Promise.all([
+        ...[grantRef, migrationRef, rollbackRef, numericRef, releaseRef, coachRef, lockRef].map(ref => tx.get(ref)),
+        tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
+        tx.get(db.doc(ROOT + 'numericOperationalRuntime')),
+      ])).map(data);
+      if (replay) {
+        assert.ok(replay.status === 'CLOSED_MIGRATION_ROLLBACK' &&
+          isDeepStrictEqual(replay.operationalRollback?.identity, identity), 'MIGRATION_ROLLBACK_CONFLICT');
+        return { status: 'ALREADY_ROLLED_BACK', rollbackId, generation: replay.fenceGeneration };
+      }
+      const approved = now => grant?.schema === 'vdsen-operational-migration-rollback-v1' && grant.status === 'APPROVED' &&
+        grant.revoked === false && isDeepStrictEqual(grant.identity, identity) && ID.test(grant.approvedBy || '') &&
+        grant.approvedBy !== coachId && Date.parse(grant.startsAt) <= now && now < Date.parse(grant.expiresAt);
+      assert.ok(approved(clock()), 'MIGRATION_ROLLBACK_AUTHORIZATION_INVALID');
+      assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
+      const original = migration?.identity;
+      assert.ok(migration?.schema === 'vdsen-operational-migration-receipt-v1' && original?.migrationId === migrationId &&
+        original.coachId === coachId && original.cohortId === cohortId && original.generation <= generation &&
+        ID.test(original.operationId || '') &&
+        runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+        runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === original.runtimeSha &&
+        runtime.deploymentId === original.deploymentId, 'MIGRATION_ROLLBACK_SOURCE_INVALID');
+      const scope = coach?.autoApplyCanary?.cohorts?.[cohortId];
+      assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+        num.fenceGeneration === generation && num.cohortId === cohortId &&
+        isDeepStrictEqual(num.operationalSource, SOURCE) && closedBinding(num, num) &&
+        rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(scope, num),
+      'MIGRATION_COHORT_NOT_CLOSED');
+      const prior = data(await tx.get(db.doc(PILOT + 'operations/' + original.operationId)));
+      const ids = Object.keys(num.windows || {}).sort();
+      assert.ok(prior?.operationId === original.operationId && prior.coachUid === coachId && prior.cohortId === cohortId &&
+        prior.fenceGeneration === original.generation && prior.status === 'RESERVED' && prior.coverageStatus === 'EXACT' &&
+        prior.exactCoverageVerified === true && prior.coverageWindowsDigest === migration.inventoryDigest &&
+        ids.length >= 1 && ids.length <= C.COHORT_MAX_CLIENTS &&
+        [Object.keys(prior.windows || {}).sort(), [...rel.clientIds].sort(), [...scope.clientIds].sort()]
+          .every(candidate => isDeepStrictEqual(candidate, ids)) &&
+        migration.windowsDigest === computeServedCohortDigestV2(Object.values(prior.windows)), 'MIGRATION_ROLLBACK_COVERAGE_MISMATCH');
+      const sourceWindow = prior.windows[ids[0]];
+      const valid = await Promise.all(ids.map(async uid => {
+        const w = prior.windows[uid], current = num.windows[uid];
+        assert.ok(ID.test(uid) && ID.test(w?.planId || '') && w.uid === uid &&
+          w.startsAt === sourceWindow.startsAt && w.expiresAt === sourceWindow.expiresAt &&
+          SHA.test(prior.runtimeSha || '') && w.runtimeSha === prior.runtimeSha &&
+          w.revoked === current.revoked && w.revokedAt === current.revokedAt, 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
+        const [client, plan] = (await Promise.all([
+          tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + w.planId)),
+        ])).map(data);
+        return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
+          client.coachId === coachId && client.activePlanId === w.planId && plan.coachId === coachId &&
+          plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === w.planContentHash && C.livePlanPidsMatch(w, plan);
+      }));
+      assert.ok(valid.every(Boolean), 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
+      const next = lock.version + 1;
+      const beforeWrite = clock();
+      assert.ok(approved(beforeWrite) && Number.isSafeInteger(next), 'MIGRATION_ROLLBACK_AUTHORIZATION_EXPIRED');
+      const fence = { bindingVersion: 2, cohortId, operationId: rollbackId, fenceGeneration: next, enabled: false,
+        startsAt: sourceWindow.startsAt, expiresAt: sourceWindow.expiresAt };
+      const windows = Object.fromEntries(ids.map(uid => [uid, { ...prior.windows[uid], ...fence }]));
+      const inventory = proposeInventory({ ...fence, coachId }, ids);
+      const committedAt = new Date(beforeWrite).toISOString();
+      tx.set(numericRef, { ...num, ...fence, runtimeSha: prior.runtimeSha, windows, windowInventory: { ...inventory, schema: 'vdsen-window-inventory-v1' } });
+      tx.set(releaseRef, { ...rel, ...fence });
+      tx.set(coachRef, { autoApplyCanary: { ...coach.autoApplyCanary, cohorts: { ...coach.autoApplyCanary.cohorts,
+        [cohortId]: { ...scope, ...fence } } } }, { merge: true });
+      tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
+      tx.create(rollbackRef, { schema: 'vdsen-numeric-operations-ledger-v1', ...fence, coachUid: coachId,
+        status: 'CLOSED_MIGRATION_ROLLBACK', runtimeSha: prior.runtimeSha, scope: { enabled: false, clientIds: ids }, windows,
+        operationalRollback: { identity, previousOperationId: num.operationId, restoredFromOperationId: prior.operationId,
+          inventoryDigest: inventory.digest, approvedBy: grant.approvedBy, committedAt } });
+      return { status: 'ROLLED_BACK_CLOSED', rollbackId, generation: next };
+    });
+  };
+}
+
+module.exports = { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal };
