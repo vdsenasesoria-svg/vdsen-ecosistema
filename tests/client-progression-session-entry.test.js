@@ -35,7 +35,7 @@ function fixture() {
   };
   vm.createContext(box);
   vm.runInContext([
-    '_refreshProgressionAtSessionEntry', '_acceptTrustedProgressionSnapshot',
+    '_refreshProgressionAtSessionEntry', '_acceptTrustedProgressionSnapshot', '_captureLifecycleState',
     '_flushTrustedProgressionRender', '_refreshTrustedProgression'
   ].map(fn).join('\n'), box);
   return { box, reads, renders, timers, tab };
@@ -132,4 +132,29 @@ test('discard wrong-plan data and stale responses from a previous entry', async 
 test('the training entry and day selection reuse the one-shot reader; rendering does not register it', () => {
   for (const caller of ['goTab', 'selDia']) assert.match(fn(caller), /_refreshProgressionAtSessionEntry\(\)/);
   assert.doesNotMatch(fn('renderEntrenamiento'), /_refreshProgressionAtSessionEntry|onSnapshot/);
+});
+
+test('startup excludes locally pending progression records even when the snapshot is not cached', () => {
+  const { box } = fixture();
+  box._captureLifecycleState('athlete', 'plan', {}, {}, snap('plan', 1, { fromCache: false, hasPendingWrites: true }));
+  assert.equal(box.LIFECYCLE_STATE.planDoc, null);
+  assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.overlays), []);
+  assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.records), []);
+  assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.receipts), []);
+});
+
+test('server-confirmed missing or mismatched mesocycle clears stale in-memory authority without touching logs', () => {
+  for (const invalid of [{ exists: () => false, metadata: {} }, snap('historical-plan', 2)]) {
+    const { box, renders } = fixture();
+    box._acceptTrustedProgressionSnapshot('athlete', 'plan', snap('plan', 1));
+    assert.equal(box.LIFECYCLE_STATE.overlays.key.version, 1);
+    box.LOGS = Object.freeze({ persisted: { done: true } });
+    box._acceptTrustedProgressionSnapshot('athlete', 'plan', invalid);
+    assert.equal(box.LIFECYCLE_STATE.planDoc, null);
+    assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.overlays), []);
+    assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.records), []);
+    assert.deepEqual(Object.keys(box.LIFECYCLE_STATE.receipts), []);
+    assert.deepEqual(box.LOGS, { persisted: { done: true } });
+    assert.deepEqual(renders, ['training', 'summary', 'training', 'summary']);
+  }
 });
