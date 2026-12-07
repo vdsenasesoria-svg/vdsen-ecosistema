@@ -8,6 +8,7 @@ const C = require('../api/_numericPilotContract.js');
 const { buildServedCohortProbePayload } = require('../api/_planActivationSync.js');
 const { computeWindowInventoryDigest } = require('../scripts/pilot/renewal-fence-v2.cjs');
 const { prepareFleetRuntime } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+const { PROTECTED_RECOVERY_BASELINE: known } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
 
 test('closed V2 stage, authorized promote and rollback preserve Firestore state', { timeout: 30000 }, async () => {
   const projectId = process.env.GCLOUD_PROJECT;
@@ -63,9 +64,14 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
   let staged, saved, badDigest = false, extraWindow = false, guardOn = false, failSmoke = false, promotions = 0, rollbacks = 0;
   const consumed = new Set();
   const env = {};
+  const recoveryDeployment = { id: known.deployment, projectId: projectIdVercel, teamId, readyState: 'READY',
+    target: 'production', url: 'private-test-closed-baseline.vercel.app', meta: { githubCommitSha: known.runtimeSha,
+      vdsenRecoveryMode: 'CLOSED_V2', vdsenBaselineDeployment: known.previousDeployment,
+      vdsenPilotOperation: known.operationId, vdsenRecoverySeal: known.seal } };
+  let recoveryEnv, proof;
   const mockApp = {
     currentApp: async () => alias,
-    deployment: async () => staged,
+    deployment: async (_, query) => query === known.deployment ? recoveryDeployment : staged,
     verifyProductIdentity: (sha) => assert.equal(sha, runtimeSha),
     servedSurface: () => ['vdsen-cliente.html'],
     verifyExportedTree: () => {},
@@ -108,6 +114,9 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     if (u.pathname.startsWith('/v6/deployments')) return Response.json({ deployments: [] });
     if (u.pathname.startsWith('/v13/deployments')) return Response.json(staged);
     if (u.pathname.startsWith('/v2/aliases')) return Response.json({ deploymentId: alias });
+    if (u.hostname === recoveryDeployment.url) {
+      return Response.json(buildServedCohortProbePayload(recoveryEnv, u.searchParams.get('cohortId'), true));
+    }
     if (u.hostname === 'private-test-staged.vercel.app') {
       const probeEnv = { ...env };
       if (extraWindow) probeEnv.VDSEN_NUMERIC_COHORT_1 = JSON.stringify([
@@ -173,6 +182,36 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     const complete = await prepareFleetRuntime(promotion(fresh, '2'));
     assert.equal(complete.status, 'FLEET_RUNTIME_READY_FENCES_CLOSED');
     assert.equal(alias, deploymentId);
+
+    alias = known.deployment;
+    recoveryEnv = { ...env, VERCEL_DEPLOYMENT_ID: known.deployment, VDSEN_NUMERIC_PILOT_RUNTIME_SHA: known.runtimeSha };
+    const recoveryProbe = buildServedCohortProbePayload(recoveryEnv, cohortId, true);
+    proof = { ...known, status: 'VERIFIED_CLOSED_V2_PROVENANCE',
+      attestedCohorts: [{ cohortId, windowCount: recoveryProbe.windowCount, windowsDigest: recoveryProbe.windowsDigest,
+        shardSetDigest: recoveryProbe.shardSetDigest }] };
+    const recognized = { ...opts, operationId: 'package-run-03', readProtectedRecoveryBaseline: () => proof,
+      releaseState: { ...state, production_deployment: known.previousDeployment, numeric_apply_enabled: false,
+        production_project: projectIdVercel, vercel_team: teamId } };
+    const recognizedStage = { ...recognized, stageOnly: true, expectedDeploymentId: known.deployment };
+    await assert.rejects(prepareFleetRuntime({ ...recognizedStage, readProtectedRecoveryBaseline: () => ({ ...proof, seal: 'wrong' }) }),
+      /RECOVERY_BASELINE_PROVENANCE_UNVERIFIED/);
+    await assert.rejects(prepareFleetRuntime({ ...recognizedStage, expectedDeploymentId: state.production_deployment }),
+      /LIVE_ALIAS_NOT_ON_BASELINE/);
+    const cohortRef = db.doc('releaseControl/numericPilot_cohort_' + cohortId);
+    await cohortRef.update({ operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 } });
+    await assert.rejects(prepareFleetRuntime(recognizedStage), /RECOVERY_BASELINE_READER_INCOMPATIBLE/);
+    await cohortRef.set(documents[cohortRef.path]);
+    saved = await prepareFleetRuntime(recognizedStage);
+    assert.equal(saved.baselineDeployment, known.deployment);
+    assert.equal(alias, known.deployment);
+    failSmoke = true;
+    await assert.rejects(prepareFleetRuntime(promotion(recognized, '3')), /mock public byte mismatch/);
+    assert.equal(rollbacks, 2);
+    assert.equal(alias, known.deployment);
+    const recognizedRollback = JSON.parse(require('node:fs').readFileSync(outFile, 'utf8'));
+    assert.equal(recognizedRollback.status, 'ROLLBACK_VERIFIED');
+    assert.equal(recognizedRollback.baselineSha, known.runtimeSha);
+
     for (const [key, value] of Object.entries(documents)) assert.deepEqual((await db.doc(key).get()).data(), value, key);
     require('node:fs').unlinkSync(outFile);
   } finally {
