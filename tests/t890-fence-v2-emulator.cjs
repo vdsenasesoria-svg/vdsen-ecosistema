@@ -404,7 +404,9 @@ test('closed cohort migration and later-generation rollback preserve historical 
   const projectId = process.env.GCLOUD_PROJECT;
   assert.match(projectId || '', /^demo-/);
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
-  const app = initializeApp({ projectId }, 'fictional-closed-cohort-migration');
+  // This rehearsal inspects the entire fleet. Use a separate emulator namespace
+  // so intentionally open cohorts from earlier canonical suites are not its fixtures.
+  const app = initializeApp({ projectId: projectId + '-migration' }, 'fictional-closed-cohort-migration');
   const db = getFirestore(app);
   const { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
     verifyClosedBeforeIncompatibleSoftwareRehearsal } = require('../scripts/pilot/operational-source-migration.cjs');
@@ -426,7 +428,8 @@ test('closed cohort migration and later-generation rollback preserve historical 
   const rollbackId = 'synthetic-cohort-rollback';
   const rollbackGrant = prefix + 'operationalMigrationAuthorizations/' + rollbackId;
   const rollbackLedger = prefix + 'operations/' + rollbackId;
-  const cleanup = [...Object.keys(docs), receiptPath, grantPath, rollbackGrant, rollbackLedger];
+  const siblingFence = 'releaseControl/numericPilot_cohort_cohort-02';
+  const cleanup = [...Object.keys(docs), receiptPath, grantPath, rollbackGrant, rollbackLedger, siblingFence];
   t.after(async () => {
     await Promise.all(cleanup.map(path => db.doc(path).delete()));
     await deleteApp(app);
@@ -504,6 +507,8 @@ test('closed cohort migration and later-generation rollback preserve historical 
   await db.doc(paths.rel).update({ enabled: true });
   await assert.rejects(verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), /MIGRATION_COHORT_NOT_CLOSED/);
   await db.doc(paths.rel).set(nextRelease);
+  await db.doc(siblingFence).create({ cohortId: 'cohort-02', enabled: true });
+  await assert.rejects(verifyClosedBeforeIncompatibleSoftwareRehearsal(db, 0), /MIGRATION_COHORT_NOT_CLOSED/);
   const preserved = await db.getAll(...history.map(path => db.doc(path)));
   for (let i = 0; i < history.length; i++) {
     assert.deepEqual(preserved[i].data(), immutable[i].data());
