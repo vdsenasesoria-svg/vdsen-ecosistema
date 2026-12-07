@@ -91,3 +91,40 @@ test('shadow read failure preserves the effective result and sanitizes dependenc
   assert.deepEqual(logs, [{ event: 'VDSEN_OPERATIONAL_SHADOW', comparison: 'UNAVAILABLE',
     legacy: 'UNEVALUATED', dynamic: 'UNEVALUATED' }]);
 });
+
+test('T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON', async () => {
+  const { createSyntheticExecutor, createSyntheticTrigger } = require('./helpers/t699-synthetic-executor.js');
+  const sandboxTrigger = createSyntheticTrigger(createSyntheticExecutor(null), require('../api/_autonomousProgressionSweep.js'));
+  for (const observe of [false, true]) {
+    for (const marked of [false, true]) {
+      const s = fixture(), db = readOnlyDb(s.docs), logs = [];
+      if (marked) s.docs[paths.num].operationalSource = { schema: 'incompatible', readerVersion: 2 };
+      else delete s.docs[paths.num].operationalSource;
+      const writes = [];
+      db.runTransaction = async (fn, options) => {
+        if (options) {
+          assert.deepEqual(options, { readOnly: true });
+          return fn(db.tx);
+        }
+        return fn({ ...db.tx, set: (ref, value) => writes.push({ path: ref.path, value }) });
+      };
+      const before = structuredClone(s.docs);
+      const handler = sandboxTrigger.makeHandler({ db, enabled: true, numericApplyEnabled: false,
+        clock: () => new Date(s.input.clock()).toISOString(), verifyIdToken: async () => ({ uid }), log: () => {},
+        operationalShadow: observe ? { runtime: s.input.runtime, legacyEnv: {}, log: raw => logs.push(JSON.parse(raw)) } : null,
+      });
+      const res = { statusCode: 0, status(n) { this.statusCode = n; return this; }, json(body) { this.body = body; } };
+      await handler({ method: 'POST', headers: { authorization: 'Bearer synthetic' }, body: { planId } }, res);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.status, marked ? 'OUT_OF_NUMERIC_PILOT' : 'MATERIALIZED');
+      assert.deepEqual(writes.map(write => write.path), marked ? [] : [paths.meso, paths.root]);
+      if (!marked) {
+        assert.equal(res.body.created.length, 1);
+        assert.equal(writes[0].value.progressionApplications[res.body.created[0]].state, 'PENDING');
+      }
+      assert.deepEqual(logs.map(event => event.dynamic), observe
+        ? [marked ? 'DYNAMIC_SOURCE_INCOMPATIBLE' : 'DYNAMIC_SOURCE_ABSENT'] : []);
+      assert.deepEqual(s.docs, before);
+    }
+  }
+});

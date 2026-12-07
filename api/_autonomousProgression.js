@@ -117,7 +117,6 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // Release-controlled canary: re-read INSIDE this transaction, before any read of evidence or any write.
     // No canary document / disabled / athlete not listed => zero writes of any kind.
     if (!(await _releaseGate(db, tx, clientId, clock, cohortId))) return { status: 'OUT_OF_ALLOWLIST' };
-    if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
     var coachData = refs.coach ? _data(await tx.get(refs.coach)) : null;
     var scope = consumer.normalizeCanaryScope(coachData && coachData.autoApplyCanary);
     if (!scope.enabled || scope.clientIds.indexOf(clientId) < 0) return { status: 'OUT_OF_CANARY' };
@@ -250,6 +249,9 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     });
     var summary = shadow.summarize(out.records, requestedPlanId);
     if (out.changed) {
+      // Verify the source in the write transaction. A duplicate or empty event
+      // with no planned writes does not need to discover cohort sources.
+      if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
       // Never write entries, plan, client, or any user-supplied value.
       tx.set(refs.meso, { planId: requestedPlanId, progressionApplications: out.records, progressionApplicationSummary: summary }, { merge: true });
       tx.set(refs.root, { progressionApplicationSummary: summary }, { merge: true });

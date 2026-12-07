@@ -19,10 +19,13 @@ const paths = {
   oldMeso: 'logs/' + uid + '/mesos/shadow-old-plan',
   runtime: 'releaseControl/numericOperationalRuntime', stop: 'releaseControl/autoCohortRenewalControl',
   global: 'releaseControl/autonomousProgression',
+  start0: 'logs/' + uid + '/starts/' + planId + '_1_0_0',
+  start2: 'logs/' + uid + '/starts/' + planId + '_1_2_0',
 };
 const version = '123:000000001';
-const plan = { clientId: uid, coachId, status: 'active', weeks: 4,
-  days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: pid, sets: [{ repsTarget: 10 }] }] }] };
+const plan = { clientId: uid, coachId, status: 'active', updatedAt: '2026-01-01T00:00:00Z', weeks: 4,
+  days: [0, 2].map(dayIndex => ({ dayIndex, exercises: [{ prescriptionExerciseId: pid, exerciseId: 'shadow-ex',
+    sets: [0, 1, 2].map(setIndex => ({ setIndex, repsTarget: 10, rirTarget: 2, restSeconds: 90 })) }] })) };
 
 function fixture(now = Date.now(), planRevision = version) {
   const clock = () => now, iso = n => new Date(n).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -32,7 +35,20 @@ function fixture(now = Date.now(), planRevision = version) {
   const generation = { bindingVersion: 2, fenceGeneration: 7, cohortId, operationId };
   const inventory = proposeInventory({ ...generation, coachId }, [uid]);
   const windowsDigest = computeServedCohortDigestV2([window]);
-  const log = { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  const entries = {};
+  const start = day => now - (4 - day) * 86400000;
+  for (const day of [0, 2]) {
+    for (const set of [0, 1, 2]) {
+      const sts = start(day) + set * 1000;
+      entries['log_1_' + day + '_0_s' + set] = { done: true, carga: '100', reps: '10', unit: 'KG',
+        rir: 2, rir_real: 3, prescriptionExerciseId: pid, ts: sts, sts };
+    }
+    entries['done_1_' + day] = { ts: start(day) + 5000 };
+  }
+  entries.progrec_1_2 = { calculatedAt: iso(now - 60000), recommendations: [
+    { prescriptionExerciseId: pid, exerciseId: 'shadow-ex', action: 'increase_reps', newReps: 11 },
+  ] };
+  const log = { planId, currentWeek: 1, entries, exerciseHistory: {}, exerciseUnits: {} };
   const rel = { ...generation, schema: 'vdsen-autonomous-release-v1', enabled: true, clientIds: [uid],
     startsAt: window.startsAt, expiresAt: window.expiresAt };
   const docs = {
@@ -41,8 +57,10 @@ function fixture(now = Date.now(), planRevision = version) {
     [paths.coach]: { autoApplyCanary: { enabled: true, clientIds: [uid], prescriptionExerciseIds: [pid],
       cohorts: { [cohortId]: { ...rel, prescriptionExerciseIds: [pid] } } } },
     [paths.root]: log,
+    ...Object.fromEntries([0, 2].map(day => [paths['start' + day], { planId, week: 1, dayIndex: day,
+      exerciseIndex: 0, setKey: 'log_1_' + day + '_0_s0', at: iso(start(day)) }])),
     [paths.meso]: { ...log, progressionApplications: {
-      pending: { state: 'PENDING', prescriptionExerciseId: pid },
+      pending: { state: 'PENDING', prescriptionExerciseId: pid, source: { week: 1, dayIndex: 0 } },
       applied: { state: 'APPLIED', prescriptionExerciseId: pid, planId },
     }, consumptionReceipts: { applied: { planId } }, nextExposureOverlays: { applied: { planId } } },
     [paths.oldMeso]: { ...log, planId: 'shadow-old-plan', entries: { historical: { done: true } } },
@@ -77,9 +95,15 @@ function fixture(now = Date.now(), planRevision = version) {
 }
 
 function readOnlyDb(docs) {
-  const ref = path => ({ path, collection: name => ref(path + '/' + name), doc: id => ref(path + '/' + id) });
-  const tx = { async get(r) { return { exists: Object.hasOwn(docs, r.path), data: () => docs[r.path],
-    updateTime: { seconds: 123, nanoseconds: 1 } }; } };
+  const ref = path => ({ path, collection: name => ref(path + '/' + name), doc: id => ref(path + '/' + id),
+    orderBy: () => ({ limit: count => ({ collectionPath: path, count }) }) });
+  const tx = { async get(r) {
+    if (r.collectionPath) {
+      const rows = Object.entries(docs).filter(([path]) => path.startsWith(r.collectionPath + '/'));
+      return { docs: rows.slice(0, r.count).map(([path, data]) => ({ id: path.split('/').pop(), data: () => data })) };
+    }
+    return { exists: Object.hasOwn(docs, r.path), data: () => docs[r.path], updateTime: { seconds: 123, nanoseconds: 1 } };
+  } };
   return { tx, collection: name => ref(name), runTransaction: async fn => fn(tx) };
 }
 

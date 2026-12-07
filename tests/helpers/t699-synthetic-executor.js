@@ -2,6 +2,7 @@
 // Test-only isolated module instance: production always imports the real pilot contract.
 const Module = require('node:module');
 const fs = require('node:fs');
+const realPilotContract = require('../../api/_numericPilotContract.js');
 const filename = require.resolve('../../api/_autonomousProgression');
 function createSyntheticExecutor(syntheticWindow, options = {}) {
 const instance = new Module(filename, module);
@@ -11,6 +12,7 @@ const originalRequire = instance.require.bind(instance);
 instance.require = function(id) {
   if (id !== './_numericPilotContract.js') return originalRequire(id);
   const synthetic = {
+    ...realPilotContract,
     runtimeAuthorization: (_env, now) => {
       if (!syntheticWindow) return null;
       if (options.validateTime === true && !(Date.parse(syntheticWindow.startsAt) <= now && now < Date.parse(syntheticWindow.expiresAt) &&
@@ -25,8 +27,7 @@ instance.require = function(id) {
       plan.days.some(d => d.exercises.some(e => e.prescriptionExerciseId === pid)),
     ledgerValid: (doc, current, key) => {
       if (options.historicalScope === true) return true;
-      const realC = require('../../api/_numericPilotContract');
-      return realC.ledgerValid(doc, current, key);
+      return realPilotContract.ledgerValid(doc, current, key);
     }
   };
   synthetic.transactionAllowed = (original, current, fence, release, scope, uid, record, plan) => !!(
