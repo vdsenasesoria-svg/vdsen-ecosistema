@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
-const { setTimeout: delay } = require('node:timers/promises');
 const A = require('../release/app-live.cjs');
 const { DIRECT_V2, claimedRenewalAttemptPath, assertClaimedRenewalDispatch,
   protectedRenewalRun, verifyCompletedRenewalRun } = require('./renewal-dispatch.cjs');
@@ -48,17 +47,19 @@ function releasedLock(lock, operationId, state, updatedAt) {
     lastCompletedOperationId: operationId, lastFinalState: state };
 }
 
-// The authenticated project reports only its latest alias job. Bind it to the
-// exact source, destination and action and exclude the pre-submit job. Missing,
-// superseded and non-terminal records never prove that a POST did not execute.
+// An identity received from the original POST must also identify the terminal
+// record. The latest job for a project can belong to a different request.
+const validJobId = id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id);
+
 function providerEvidence(job, request) {
-  if (!job || job.type !== request.type || job.fromDeploymentId !== request.fromDeploymentId ||
+  if (!validJobId(request.jobId) || !job || job.jobId !== request.jobId ||
+      job.type !== request.type || job.fromDeploymentId !== request.fromDeploymentId ||
       job.toDeploymentId !== request.toDeploymentId || !Number.isSafeInteger(job.requestedAt) ||
-      job.requestedAt < request.authorizedAt || job.requestedAt <= request.previousRequestedAt) return null;
+      job.requestedAt < request.authorizedAt) return null;
   const status = job.jobStatus;
   if (!['succeeded', 'failed', 'skipped'].includes(status)) return null;
-  return { source: 'VERCEL_ALIAS_JOB', status, requestedAt: job.requestedAt, type: job.type,
-    fromDeploymentId: job.fromDeploymentId, toDeploymentId: job.toDeploymentId };
+  return { source: 'CORRELATED_ALIAS_JOB', jobId: job.jobId, status, requestedAt: job.requestedAt,
+    type: job.type, fromDeploymentId: job.fromDeploymentId, toDeploymentId: job.toDeploymentId };
 }
 
 function createVercelRenewalProvider(state, token, fetcher = globalThis.fetch) {
@@ -69,7 +70,7 @@ function createVercelRenewalProvider(state, token, fetcher = globalThis.fetch) {
   });
   return {
     async readJob() {
-      const response = await fetchVercel('/v9/projects/' + project);
+      const response = await fetchVercel('/v9/projects/' + project + '?rollbackInfo=true');
       assert.ok(response.ok, 'VERCEL_ALIAS_JOB_READ_FAILED');
       const payload = await response.json();
       assert.ok(payload.id === state.production_project && payload.accountId === state.vercel_team && !payload.rollingRelease?.activeStage,
@@ -79,7 +80,9 @@ function createVercelRenewalProvider(state, token, fetcher = globalThis.fetch) {
     async post(type, id) {
       const version = type === 'promote' ? '/v10' : '/v1';
       const response = await fetchVercel(version + '/projects/' + project + '/' + type + '/' + encodeURIComponent(id), 'POST');
-      return response.status;
+      // Documented successful responses are empty. No request header or
+      // project-wide status record is a documented job receipt.
+      return { httpStatus: response.status };
     },
     async currentAlias() {
       const host = new URL(state.production_origin).hostname;
@@ -102,9 +105,6 @@ function createVercelRenewalProvider(state, token, fetcher = globalThis.fetch) {
         deployment.readyState === 'READY' && SHA.test(sha || ''), 'RENEWAL_ROLLBACK_PROVENANCE_REQUIRED');
       return sha;
     },
-    // This bounds obtaining a terminal job result during forward execution. A
-    // timeout is uncertainty. Recovery always reads once and can be run again.
-    waitForJob: () => delay(3000),
   };
 }
 
@@ -132,10 +132,11 @@ function promotionJournal({ db, operationId, dispatchClaim, recoveryRun, provide
       const valid = saved.source === 'VERCEL_AUTH_REJECTION'
         ? saved.status === 'failed' && [401, 403].includes(saved.httpStatus)
         : isDeepStrictEqual(saved, providerEvidence({ ...saved, jobStatus: saved.status }, request));
-      assert.ok(valid, 'RENEWAL_ALIAS_JOB_EVIDENCE_INVALID');
-      return saved;
+      // Records from the previous tuple-based matcher do not prove termination.
+      return valid ? saved : null;
     }
-    const evidence = providerEvidence(await provider.readJob(), request);
+    if (!validJobId(request.jobId) || typeof provider.readJobById !== 'function') return null;
+    const evidence = providerEvidence(await provider.readJobById(request.jobId), request);
     if (!evidence) return null;
     return withOwner(({ tx, op, promotion }) => {
       assert.deepEqual(promotion[field], request, 'RENEWAL_ALIAS_REQUEST_CHANGED');
@@ -143,11 +144,14 @@ function promotionJournal({ db, operationId, dispatchClaim, recoveryRun, provide
       return evidence;
     });
   }
-  async function submit(field, fromDeploymentId, toDeploymentId, verifyForward, wait = false) {
+  async function submit(field, fromDeploymentId, toDeploymentId, verifyForward) {
     const type = field === 'forward' ? 'promote' : 'rollback';
     const previous = await provider.readJob();
     assert.ok(!previous || (Number.isSafeInteger(previous.requestedAt) &&
       ['succeeded', 'failed', 'skipped'].includes(previous.jobStatus)), 'VERCEL_ALIAS_JOB_PENDING');
+    // Vercel REST currently has no documented lookup tied to this POST. A
+    // known unobservable mutation is blocked before granting send authority.
+    assert.equal(typeof provider.readJobById, 'function', 'RENEWAL_PROVIDER_CORRELATION_UNAVAILABLE');
     assert.equal(await provider.currentAlias(), fromDeploymentId, 'RENEWAL_ALIAS_CHANGED');
     if (verifyForward) await verifyForward();
     const request = await withOwner(async ({ tx, op, lock, promotion }) => {
@@ -159,27 +163,23 @@ function promotionJournal({ db, operationId, dispatchClaim, recoveryRun, provide
           'DISPATCH_CLAIM_LEASE_EXPIRED');
       } else assert.ok(promotion.forward?.evidence, 'RENEWAL_FORWARD_JOB_INDETERMINATE');
       const next = { type, fromDeploymentId, toDeploymentId, authorizedAt: clock(),
-        previousRequestedAt: Number.isSafeInteger(previous?.requestedAt) ? previous.requestedAt : 0, evidence: null };
+        jobId: null, evidence: null };
       patch(tx, op, { ...promotion, [field]: next });
       return next;
     });
-    const status = await provider.post(type, toDeploymentId);
+    const receipt = await provider.post(type, toDeploymentId);
     // Auth rejection is an affirmative refusal of this one POST. Other HTTP
-    // failures are ambiguous without a matching terminal job from Vercel.
-    if ([401, 403].includes(status)) {
-      return withOwner(({ tx, op, promotion }) => {
-        assert.deepEqual(promotion[field], request, 'RENEWAL_ALIAS_REQUEST_CHANGED');
-        const evidence = { source: 'VERCEL_AUTH_REJECTION', status: 'failed', httpStatus: status };
-        patch(tx, op, { ...promotion, [field]: { ...request, evidence } });
-        return evidence;
-      });
-    }
-    let evidence = await resolve(field);
-    for (let i = 0; !evidence && wait && status >= 200 && status < 300 && status !== 202 && provider.waitForJob && i < 19; i++) {
-      await provider.waitForJob();
-      evidence = await resolve(field);
-    }
-    return evidence;
+    // results require a receipt and a matching terminal job.
+    const rejection = [401, 403].includes(receipt?.httpStatus);
+    const jobId = validJobId(receipt?.jobId) ? receipt.jobId : null;
+    if (!rejection && !jobId) return null;
+    const evidence = rejection
+      ? { source: 'VERCEL_AUTH_REJECTION', status: 'failed', httpStatus: receipt.httpStatus } : null;
+    await withOwner(({ tx, op, promotion }) => {
+      assert.deepEqual(promotion[field], request, 'RENEWAL_ALIAS_REQUEST_CHANGED');
+      patch(tx, op, { ...promotion, [field]: { ...request, jobId, evidence } });
+    });
+    return evidence || resolve(field);
   }
   return { withOwner, resolve, submit };
 }

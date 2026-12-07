@@ -39,15 +39,18 @@ function* promotionMatrix(route, fixture) {
         currentAlias: async () => alias,
         rollbackIdentity: async id => { assert.equal(id, previous); return 'b'.repeat(40); },
         readJob: async () => job,
+        readJobById: async () => job,
         async post(type, toDeploymentId) {
           const op = s.get(ledger);
           const field = type === 'promote' ? 'forward' : 'rollback';
           const record = op.promotion[field];
           assert.equal(record.toDeploymentId, toDeploymentId);
           assert.equal(record.evidence, null);
+          assert.equal(record.jobId, null);
           assert.equal(s.get(lockPath).activeOperationId, s.operationId);
           assert.equal(s.get(lockPath).version, op.promotion.generation);
-          const entry = { type, fromDeploymentId: alias, toDeploymentId, jobStatus: 'succeeded',
+          const jobId = 'original-' + type;
+          const entry = { jobId, type, fromDeploymentId: alias, toDeploymentId, jobStatus: 'succeeded',
             requestedAt: Math.max(s.clock(), (job?.requestedAt || 0) + 1) };
           if (type === 'rollback') {
             assert.ok(op.promotion.forward.evidence, 'terminal forward evidence must predate compensation');
@@ -60,19 +63,15 @@ function* promotionMatrix(route, fixture) {
             alias = previous;
             if (scenario === 'indeterminate rollback') {
               job = { ...entry, jobStatus: 'pending' };
-              throw new Error('ROLLBACK_ACK_LOST');
-            }
-            job = entry;
-            return 200;
+            } else job = entry;
+            return { httpStatus: 201, jobId };
           }
           promotions++;
           assert.equal(op.status, 'PROMOTING');
           assert.equal(s.get(lockPath).status, 'PROMOTING');
           forwardJob = entry;
-          if (scenario === 'confirmed rejection') return 403;
-          if (['ack lost before effect', 'late effect', 'concurrent recovery', 'repeated recovery', 'successor acquisition'].includes(scenario)) {
-            throw new Error('FORWARD_ACK_LOST');
-          }
+          if (scenario === 'confirmed rejection') return { httpStatus: 403 };
+          if (['ack lost before effect', 'late effect'].includes(scenario)) throw new Error('FORWARD_ACK_LOST');
           alias = candidate;
           if (scenario === 'ack lost after effect') throw new Error('FORWARD_ACK_LOST');
           job = entry;
@@ -83,7 +82,10 @@ function* promotionMatrix(route, fixture) {
             s.restoreTransaction = () => { s.db.runTransaction = live; };
             throw new Error('EXECUTOR_TERMINATED');
           }
-          return 200;
+          if (['concurrent recovery', 'repeated recovery', 'successor acquisition'].includes(scenario)) {
+            job = { ...entry, jobStatus: 'pending' };
+          }
+          return { httpStatus: 201, jobId };
         },
       };
       const run = () => s.run({ provider,
@@ -135,6 +137,9 @@ function* promotionMatrix(route, fixture) {
       if (scenario === 'successful promotion') {
         assert.equal(alias, candidate);
         assert.equal(op().promotion.state, 'VERIFIED');
+        assert.equal(op().promotion.forward.jobId, forwardJob.jobId);
+        assert.equal(op().promotion.forward.evidence.source, 'CORRELATED_ALIAS_JOB');
+        assert.equal(op().promotion.forward.evidence.jobId, forwardJob.jobId);
         assert.equal(lock().status, 'IDLE');
         return;
       }
@@ -157,33 +162,51 @@ function* promotionMatrix(route, fixture) {
         assert.equal(s.get('releaseControl/numericPilot/operations/matrix-successor'), undefined);
         return;
       }
+      if (['ack lost before effect', 'ack lost after effect', 'late effect', 'abrupt exit'].includes(scenario)) {
+        assert.equal(op().promotion.forward.jobId, null);
+        if (['ack lost before effect', 'late effect'].includes(scenario)) assert.equal(alias, previous);
+        for (const [index, jobStatus] of ['failed', 'skipped', 'succeeded'].entries()) {
+          job = { ...forwardJob, jobId: 'substitute-promote', requestedAt: s.clock() + 500, jobStatus };
+          const id = String(811 + index);
+          assert.equal((await recover(id)).status, 'ROLLBACK_REQUIRED');
+          expectHeld();
+          stoppedRuns.add(id);
+        }
+        if (scenario === 'late effect') alias = candidate;
+        job = forwardJob;
+        assert.equal((await recover('814')).status, 'ROLLBACK_REQUIRED');
+        expectHeld();
+        assert.equal(rollbacks, 0);
+        assert.equal(promotions, 1);
+        return;
+      }
       if (scenario === 'indeterminate rollback') {
         assert.equal(alias, previous);
         assert.equal(rollbacks, 1);
-        assert.equal((await recover('806')).status, 'ROLLBACK_REQUIRED');
-        expectHeld();
-        stoppedRuns.add('806');
+        assert.equal(op().promotion.rollback.jobId, rollbackJob.jobId);
+        for (const [index, observation] of [job, { ...rollbackJob, jobId: 'substitute-rollback' },
+          { ...rollbackJob, jobId: undefined }, { ...rollbackJob, fromDeploymentId: undefined }].entries()) {
+          job = observation;
+          const id = String(815 + index);
+          assert.equal((await recover(id)).status, 'ROLLBACK_REQUIRED');
+          expectHeld();
+          stoppedRuns.add(id);
+        }
         job = rollbackJob;
-      } else if (scenario === 'ack lost before effect') {
-        const old = { ...forwardJob, requestedAt: op().promotion.forward.authorizedAt - 1 };
-        job = old;
-        assert.equal((await recover('806')).status, 'ROLLBACK_REQUIRED');
-        expectHeld();
-        stoppedRuns.add('806');
-        job = { ...forwardJob, jobStatus: 'failed' };
-      } else if (scenario === 'late effect' || scenario === 'ack lost after effect') {
-        assert.equal((await recover('806')).status, 'ROLLBACK_REQUIRED');
-        expectHeld();
-        stoppedRuns.add('806');
-        alias = candidate;
-        job = { ...forwardJob, jobStatus: 'pending' };
-        assert.equal((await recover('807')).status, 'ROLLBACK_REQUIRED');
-        expectHeld();
-        assert.equal(rollbacks, 0);
-        stoppedRuns.add('807');
-        job = forwardJob;
       } else {
         alias = candidate;
+        if (scenario === 'repeated recovery') {
+          assert.equal(op().promotion.forward.jobId, forwardJob.jobId);
+          for (const [index, jobStatus] of ['failed', 'skipped', 'succeeded'].entries()) {
+            job = { ...forwardJob, jobId: 'different-work-item', jobStatus };
+            const id = String(820 + index);
+            assert.equal((await recover(id)).status, 'ROLLBACK_REQUIRED');
+            expectHeld();
+            assert.equal(op().promotion.forward.evidence, null);
+            assert.equal(rollbacks, 0);
+            stoppedRuns.add(id);
+          }
+        }
         job = forwardJob;
       }
       if (scenario === 'concurrent recovery') {
@@ -197,11 +220,11 @@ function* promotionMatrix(route, fixture) {
         assert.equal((await first).status, 'ROLLED_BACK_VERIFIED');
       } else assert.equal((await recover('808')).status, 'ROLLED_BACK_VERIFIED');
       expectRestored();
-      assert.equal(rollbacks, scenario === 'ack lost before effect' ? 0 : 1);
+      assert.equal(rollbacks, 1);
       const preserved = structuredClone(lock());
       assert.equal((await recover('810')).status, 'ROLLED_BACK_VERIFIED');
       assert.deepEqual(lock(), preserved);
-      assert.equal(rollbacks, scenario === 'ack lost before effect' ? 0 : 1);
+      assert.equal(rollbacks, 1);
       assert.equal(promotions, 1);
       assert.equal(builds, 1);
     } };

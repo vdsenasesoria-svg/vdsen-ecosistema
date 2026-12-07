@@ -333,10 +333,10 @@ async function run() {
       const runCli = extra => spawnSync(process.execPath, ['-r', preloadPath, cliPath, 'v1-to-v2-transition'], {
         cwd: path.join(__dirname, '..'), env: { ...cliEnv, ...extra }, encoding: 'utf8',
       });
-      // Stop the actual CLI after its Vercel boundary moved the alias and
-      // before the adapter can acknowledge or the executor can catch it.
+      // Stop the actual CLI after movement and receipt persistence, before
+      // reading the synthetic provider's terminal evidence.
       const aliasFile = path.join(cliReportDir, 'alias-after-runner-exit.txt');
-      const interrupted = 't890-emu-cli-ack-lost';
+      const interrupted = 't890-emu-cli-interrupted';
       const lost = runCli({ INPUT_OPERATION: interrupted, REPRO_INTERRUPT_AFTER_ALIAS: aliasFile });
       assert.equal(lost.status, 93, lost.stderr);
       let { alias: strandedAlias, job: providerJob } = JSON.parse(fs.readFileSync(aliasFile, 'utf8'));
@@ -346,6 +346,8 @@ async function run() {
       assert.equal(pending.status, 'PROMOTING');
       assert.equal(pending.promotion.candidateDeploymentId, strandedAlias);
       assert.equal(pending.promotion.worker.runId, '99999999');
+      assert.equal(pending.promotion.forward.jobId, providerJob.jobId);
+      assert.equal(pending.promotion.forward.evidence, null);
       assert.equal((await adminDb.doc('releaseControl/numericPilotGlobalLock').get()).data().status, 'PROMOTING');
 
       const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
@@ -374,6 +376,7 @@ async function run() {
         },
         provider: {
           currentAlias: async () => strandedAlias, readJob: async () => providerJob,
+          readJobById: async id => providerJob.jobId === id ? providerJob : null,
           rollbackIdentity: async () => pending.promotion.previousRuntimeSha,
           async post(type, target) {
             assert.equal(type, 'rollback');
@@ -381,11 +384,11 @@ async function run() {
             assert.equal(target, pending.promotion.previousDeploymentId);
             enteredRollback();
             await resumeRollback;
-            providerJob = { type, fromDeploymentId: strandedAlias, toDeploymentId: target,
+            providerJob = { jobId: 'synthetic-cli-rollback', type, fromDeploymentId: strandedAlias, toDeploymentId: target,
               requestedAt: providerJob.requestedAt + 1, jobStatus: 'succeeded' };
             strandedAlias = target;
             rollbacks++;
-            return 200;
+            return { httpStatus: 201, jobId: providerJob.jobId };
           },
         },
       });

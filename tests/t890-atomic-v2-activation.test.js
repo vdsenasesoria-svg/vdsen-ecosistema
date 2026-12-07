@@ -506,11 +506,11 @@ test('V2 reserves promotion against takeover and releases only after affirmative
         assert.equal(s.db.docs[lockPath].status, 'PROMOTING');
         alias = deploymentId;
         s.advance(16 * 60000);
-        throw new Error('SYNTHETIC_PROMOTION_TIMEOUT');
       },
       onRollback: async ({ previousDeploymentId }) => { if (verified) alias = previousDeploymentId; } });
     await assert.rejects(runProtectedV2RenewWorkflow({
       ...s.input, db: s.db, coverageEvidence, provider,
+      async verifyPromotion() { throw new Error('SYNTHETIC_PROMOTION_TIMEOUT'); },
       async buildCandidate() { return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous', previousRuntimeSha: 'b'.repeat(40) }; },
       async probeCandidate({ deploymentId, windows }) {
         return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,

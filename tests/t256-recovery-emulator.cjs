@@ -246,7 +246,6 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
     const before = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).updateTime.toMillis();
     const provider = require('./helpers/renewal-alias-provider.cjs').aliasProvider({
       getAlias: () => alias, setAlias: id => { alias = id; },
-      onPromote: async ({deploymentId:id}) => { alias=id; throw new Error('FIXTURE_PROMOTION_TIMEOUT'); },
     });
     const result = await ops.executeRenewCohortOperation({db,projectId,operationId:renewId,runId:dispatchClaim.runId,dispatchClaim,io:{
       readDoc:async p=>(await db.doc(p).get()).data()||null,
@@ -264,7 +263,7 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
       baselineState:state,
       buildDeployment:async()=>({deploymentId:'dpl_fixtureAmbiguous'}),
       verifyCandidate:async()=>({verified:true}),
-      provider, verifyPromotion: provider.verifyPromotion,
+      provider, verifyPromotion: async () => { throw new Error('FIXTURE_POST_PROMOTION_VERIFICATION_FAILED'); },
     }});
     assert.equal(result.status,'ROLLED_BACK_VERIFIED');
     assert.equal(alias,deploymentId);

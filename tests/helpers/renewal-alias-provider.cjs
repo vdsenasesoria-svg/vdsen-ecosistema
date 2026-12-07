@@ -2,16 +2,21 @@
 
 // Fixture for a provider that reports terminal, identity-bearing jobs.
 function aliasProvider({ previous, clock = Date.now, getAlias, setAlias, onPromote, onRollback }) {
-  let alias = previous, job = null, published;
+  let alias = previous, job = null, published, sequence = 0;
+  const jobs = new Map();
   const currentAlias = getAlias || (() => alias);
   const move = setAlias || (id => { alias = id; });
   return {
     currentAlias,
     rollbackIdentity: async () => 'b'.repeat(40),
     readJob: async () => job,
+    readJobById: async id => jobs.get(id),
     async post(type, toDeploymentId) {
       const fromDeploymentId = await currentAlias();
-      job = { type, fromDeploymentId, toDeploymentId, requestedAt: Math.max(clock(), (job?.requestedAt || 0) + 1), jobStatus: 'succeeded' };
+      const jobId = 'synthetic-alias-job-' + ++sequence;
+      job = { jobId, type, fromDeploymentId, toDeploymentId, requestedAt: Math.max(clock(), (job?.requestedAt || 0) + 1),
+        jobStatus: 'succeeded' };
+      jobs.set(jobId, job);
       if (type === 'promote') {
         if (onPromote) {
           published = await onPromote({ deploymentId: toDeploymentId });
@@ -19,7 +24,7 @@ function aliasProvider({ previous, clock = Date.now, getAlias, setAlias, onPromo
         } else move(toDeploymentId);
       } else if (onRollback) await onRollback({ previousDeploymentId: toDeploymentId, candidateDeploymentId: fromDeploymentId });
       else move(toDeploymentId);
-      return 200;
+      return { httpStatus: 201, jobId };
     },
     verifyPromotion: async ({ deploymentId }) => published ?? { promoted: true, deploymentId,
       productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 },

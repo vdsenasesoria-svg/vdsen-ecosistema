@@ -1165,7 +1165,7 @@ async function executeV2RenewCohortOperation(opts) {
     await verifyWorker('reserve', candidate);
     const journal = promotionJournal({ db, operationId, dispatchClaim, provider, clock });
     const evidence = await journal.submit('forward', candidate.previousDeploymentId, candidate.deploymentId,
-      () => verifyWorker('promote', candidate), true);
+      () => verifyWorker('promote', candidate));
     assert.equal(evidence?.status, 'succeeded', 'RENEWAL_FORWARD_JOB_UNVERIFIED');
     assert.equal(await provider.currentAlias(), candidate.deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');
     const promo = await verifyPromotion({ deploymentId: candidate.deploymentId, operationId, cohortId, runtimeSha: op.runtimeSha });

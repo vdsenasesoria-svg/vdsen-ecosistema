@@ -45,14 +45,10 @@ globalThis.fetch = async (url, init) => {
   if (s.startsWith('https://api.vercel.com/v10/projects/') && s.includes('/promote/')) {
     assert.equal(init.method, 'POST');
     assert.equal(alias, previousDeployment, 'DUPLICATE_PROMOTION');
-    job = { type: 'promote', fromDeploymentId: alias, toDeploymentId: STAGED_DEPLOYMENT_ID,
-      requestedAt: Date.now(), jobStatus: 'succeeded' };
+    job = { jobId: 'synthetic-cli-promote', type: 'promote', fromDeploymentId: alias,
+      toDeploymentId: STAGED_DEPLOYMENT_ID, requestedAt: Date.now(), jobStatus: 'succeeded' };
     alias = STAGED_DEPLOYMENT_ID;
-    if (process.env.REPRO_INTERRUPT_AFTER_ALIAS) {
-      fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, JSON.stringify({ alias, job }));
-      process.exit(93);
-    }
-    return { ok: true, status: 200 };
+    return { ok: true, status: 201 };
   }
   if (s.startsWith('https://api.vercel.com/v13/deployments/')) {
     const id = new URL(s).pathname.split('/').pop();
@@ -68,6 +64,8 @@ globalThis.fetch = async (url, init) => {
     return { ok: true, status: 200, json: async () => ({ protectionBypass: {} }) };
   }
   if (s.startsWith('https://api.vercel.com/v9/projects/')) {
+    assert.equal(new URL(s).searchParams.get('rollbackInfo'), 'true');
+    assert.equal(new URL(s).searchParams.get('teamId'), state.vercel_team);
     return { ok: true, status: 200, json: async () => ({ id: state.production_project,
       accountId: state.vercel_team, lastAliasRequest: job }) };
   }
@@ -83,6 +81,27 @@ globalThis.fetch = async (url, init) => {
   }
   assert.ok(!s.startsWith('https://api.vercel.com/'), 'UNEXPECTED_VERCEL_ENDPOINT');
   return origFetch(url, init);
+};
+
+// Synthetic provider capability used only inside the emulator subprocess.
+const promotion = require(path.join(repoRoot, 'scripts/pilot/renewal-promotion.cjs'));
+const createHttpProvider = promotion.createVercelRenewalProvider;
+promotion.createVercelRenewalProvider = (...args) => {
+  const adapter = createHttpProvider(...args);
+  return {
+    ...adapter,
+    async post(type, deploymentId) {
+      const response = await adapter.post(type, deploymentId);
+      return { ...response, jobId: job.jobId };
+    },
+    async readJobById(jobId) {
+      if (process.env.REPRO_INTERRUPT_AFTER_ALIAS) {
+        fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, JSON.stringify({ alias, job }));
+        process.exit(93);
+      }
+      return job?.jobId === jobId ? job : null;
+    },
+  };
 };
 
 A.currentApp = async () => alias;

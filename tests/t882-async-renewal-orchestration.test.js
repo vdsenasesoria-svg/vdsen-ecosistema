@@ -4,7 +4,7 @@ const { aliasProvider, mapTransactions } = require('./helpers/renewal-alias-prov
 function promotionFixture(store, io, beforeWrite) {
   const provider = io.provider || aliasProvider({ getAlias: io.currentApp, clock: () => Date.parse(io.now?.() || new Date().toISOString()),
     onPromote: io.promoteDeployment, onRollback: ({ previousDeploymentId }) => io.revertDeployment(previousDeploymentId) });
-  return { db: mapTransactions(store, beforeWrite), io: { ...io, provider, verifyPromotion: provider.verifyPromotion } };
+  return { db: mapTransactions(store, beforeWrite), io: { ...io, provider, verifyPromotion: io.verifyPromotion || provider.verifyPromotion } };
 }
 
 const test = require('node:test');
@@ -569,14 +569,18 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
     assert.equal(r.store.get(num).concurrentField, restoreConflict ? 'preserve' : undefined);
   }
 
-  // This fixture supplies terminal provider jobs even when their acknowledgments are lost.
-  for (const message of ['VERIFY_PUBLIC_BYTES_FAILED', 'PROMOTION_TIMEOUT']) {
-    const r = await runScenario((_store, _get, setAlias) => ({
-      promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); throw new Error(message); },
-    }));
-    assert.equal(r.rep.status, 'ROLLED_BACK_VERIFIED');
-    assert.equal(r.getAlias(), 'dpl_prev_live');
-  }
+  const verifyFailed = await runScenario((_store, _get, setAlias) => ({
+    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); },
+    verifyPromotion: async () => { throw new Error('VERIFY_PUBLIC_BYTES_FAILED'); },
+  }));
+  assert.equal(verifyFailed.rep.status, 'ROLLED_BACK_VERIFIED');
+  assert.equal(verifyFailed.getAlias(), 'dpl_prev_live');
+  const lostAck = await runScenario((_store, _get, setAlias) => ({
+    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); throw new Error('PROMOTION_TIMEOUT'); },
+  }));
+  assert.equal(lostAck.rep.status, 'ROLLBACK_REQUIRED');
+  assert.equal(lostAck.getRevertedTo(), null);
+  assert.equal(lostAck.store.get('releaseControl/numericPilotGlobalLock').status, 'ROLLBACK_REQUIRED');
   const incomplete = await runScenario((_store, _get, setAlias) => ({
     promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); return {}; },
   }));
@@ -587,7 +591,8 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
   assert.equal(unexpected.rep.status, 'ROLLBACK_REQUIRED');
   assert.equal(unexpected.getRevertedTo(), null);
   const noChange = await runScenario((_store, _get, setAlias) => ({
-    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); throw new Error('TIMEOUT'); },
+    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); },
+    verifyPromotion: async () => { throw new Error('VERIFY_PUBLIC_BYTES_FAILED'); },
     revertDeployment: async () => ({ restored: true }),
   }));
   assert.equal(noChange.rep.status, 'ROLLBACK_REQUIRED');
@@ -601,7 +606,8 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
   assert.equal(lostLock.rep.status, 'ROLLBACK_REQUIRED');
   assert.equal(lostLock.getRevertedTo(), null);
   const denied = await runScenario((_store, _get, setAlias) => ({
-    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); throw new Error('TIMEOUT'); },
+    promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); },
+    verifyPromotion: async () => { throw new Error('VERIFY_PUBLIC_BYTES_FAILED'); },
     revertDeployment: async () => { throw new Error('PERMISSION_DENIED'); },
   }));
   assert.equal(denied.rep.status, 'ROLLBACK_REQUIRED');

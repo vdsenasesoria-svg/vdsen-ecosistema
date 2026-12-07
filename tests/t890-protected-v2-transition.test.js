@@ -194,14 +194,15 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
           assert.equal(op.promotion.previousDeploymentId, previous);
           assert.equal(op.promotion.previousRuntimeSha, 'b'.repeat(40));
           assert.equal(op.promotion.attemptId, op.dispatchAttemptId);
-          if (scenario !== 'unverified rollback') alias = candidate;
-          if (scenario !== 'failure after rearm') throw new Error('SYNTHETIC_PROMOTION_ACK_LOST');
+          alias = candidate;
+          if (scenario === 'lost acknowledgment') throw new Error('SYNTHETIC_PROMOTION_ACK_LOST');
           return { promoted: true, productionAliasDeploymentId: candidate, verifiedPublicPaths: 1 };
         },
         onRollback: async ({ previousDeploymentId, candidateDeploymentId }) => {
           rollbacks++;
           assert.equal(alias, candidateDeploymentId);
           alias = previousDeploymentId;
+          if (scenario === 'unverified rollback') throw new Error('SYNTHETIC_ROLLBACK_ACK_LOST');
           return { restored: true, deploymentId: alias };
         },
     });
@@ -230,7 +231,10 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
           return { deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
             fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows) };
         },
-        verifyPromotion: provider.verifyPromotion,
+        verifyPromotion: async input => {
+          if (scenario === 'unverified rollback') throw new Error('SYNTHETIC_SURFACE_UNVERIFIED');
+          return provider.verifyPromotion(input);
+        },
       } };
     try {
       if (scenario === 'missing claim') {
@@ -251,7 +255,8 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
       }
 
       const expected = scenario === 'expired lease' ? /DISPATCH_CLAIM_LEASE_EXPIRED/ :
-        scenario === 'failure after rearm' ? /SYNTHETIC_FINAL_GUARD/ : /SYNTHETIC_PROMOTION_ACK_LOST/;
+        scenario === 'failure after rearm' ? /SYNTHETIC_FINAL_GUARD/ :
+          scenario === 'unverified rollback' ? /SYNTHETIC_SURFACE_UNVERIFIED/ : /SYNTHETIC_PROMOTION_ACK_LOST/;
       await assert.rejects(executeProtectedV1ToV2Transition(input), expected);
       assert.equal(builds, 1);
       if (scenario === 'expired lease') {
@@ -261,14 +266,17 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
         assert.equal(doc(opPath).promotion, undefined);
       } else {
         assert.equal(promotions, 1);
-        assert.equal(rollbacks, scenario === 'unverified rollback' ? 0 : 1);
-        assert.equal(doc(opPath).status, scenario === 'unverified rollback' ? 'ROLLBACK_REQUIRED' : 'ROLLED_BACK_VERIFIED');
+        const held = ['lost acknowledgment', 'unverified rollback'].includes(scenario);
+        assert.equal(rollbacks, scenario === 'lost acknowledgment' ? 0 : 1);
+        assert.equal(doc(opPath).status, held ? 'ROLLBACK_REQUIRED' : 'ROLLED_BACK_VERIFIED');
+        if (held) assert.equal(doc(opPath).promotion[scenario === 'lost acknowledgment' ? 'forward' : 'rollback'].jobId, null);
       }
       assert.deepEqual(doc(numPath), beforeFence);
-      assert.equal(alias, previous);
+      assert.equal(alias, scenario === 'lost acknowledgment' ? candidate : previous);
       for (const [key, original] of Object.entries(beforeLogs)) assert.deepEqual(doc(key), original);
 
-      if (scenario === 'unverified rollback') {
+      if (['lost acknowledgment', 'unverified rollback'].includes(scenario)) {
+        assert.equal(doc(lockPath).status, 'ROLLBACK_REQUIRED');
         now += 16 * 60000;
         const beforeLock = structuredClone(doc(lockPath));
         await assert.rejects(createV2Request(db, { ...input, operationId: 'synthetic-successor',

@@ -3112,7 +3112,7 @@ async function executeRenewCohortOperation(opts) {
     const evidence = await journal.submit('forward', previousDeploymentId, candidateDeploymentId, async () => {
       await checkStopFence();
       await verifyFencingLock('PROMOTE');
-    }, true);
+    });
     assert.equal(evidence?.status, 'succeeded', 'RENEWAL_FORWARD_JOB_UNVERIFIED');
     const promotionResult = await verifyPromotion({ deploymentId: candidateDeploymentId, runtimeSha });
     assert.ok(promotionResult && promotionResult.promoted === true, 'PROMOTION_EVIDENCE_MISSING');

@@ -297,10 +297,12 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   const simulatedProvider = previous => {
     let alias = previous, job = null;
     return { currentAlias: async () => alias, readJob: async () => job,
+      readJobById: async id => job?.jobId === id ? job : null,
       async post(type, toDeploymentId) {
-        job = { type, fromDeploymentId: alias, toDeploymentId, requestedAt: nowMs + 1001, jobStatus: 'succeeded' };
+        const jobId = 'simulated-dry-run-' + type;
+        job = { jobId, type, fromDeploymentId: alias, toDeploymentId, requestedAt: nowMs + 1001, jobStatus: 'succeeded' };
         alias = toDeploymentId;
-        return 200;
+        return { httpStatus: 201, jobId };
       } };
   };
 
