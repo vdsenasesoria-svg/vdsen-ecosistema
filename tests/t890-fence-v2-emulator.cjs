@@ -300,6 +300,19 @@ test('dynamic operational shadow reads real Firestore snapshots and all executor
     }
 
     const clock = () => new Date(now).toISOString();
+    // A partial numeric source may still be identified by an independent
+    // release fence. Reproduce that state before recording preserved versions.
+    const num = db.doc(paths.num);
+    const coach = db.doc(paths.coach);
+    await num.set({ operationalSource: null });
+    await coach.set({ autoApplyCanary: { enabled: true, clientIds: [uid],
+      prescriptionExerciseIds: s.docs[paths.coach].autoApplyCanary.prescriptionExerciseIds } });
+    const beforeFallback = await db.getAll(db.doc(paths.root), db.doc(paths.meso));
+    assert.deepEqual(await executor.materialize(db, uid, planId, clock), { status: 'OUT_OF_NUMERIC_PILOT' });
+    const afterFallback = await db.getAll(db.doc(paths.root), db.doc(paths.meso));
+    assert.deepEqual(afterFallback.map(snapshot => snapshot.updateTime), beforeFallback.map(snapshot => snapshot.updateTime));
+    await num.set(s.docs[paths.num]);
+    await coach.set(s.docs[paths.coach]);
     const logs = [];
     const before = await db.getAll(...cleanup);
     const shadow = await executor.processProgression({ db, clientId: uid, planId, clock, enabled: false,

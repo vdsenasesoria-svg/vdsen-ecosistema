@@ -128,3 +128,59 @@ test('T599 synthetic trigger preserves legacy routing and the real source veto w
     }
   }
 });
+
+test('a slow shadow read cannot make a valid legacy operation cross its expiry before materialization', async () => {
+  const s = fixture(), db = readOnlyDb(s.docs), writes = [];
+  delete s.docs[paths.num].operationalSource;
+  let now = s.input.clock();
+  db.runTransaction = async (fn, options) => {
+    if (options?.readOnly) {
+      now = Date.parse(s.docs[paths.global].expiresAt);
+      return fn(db.tx);
+    }
+    return fn({ ...db.tx, set: ref => writes.push(ref.path) });
+  };
+  const out = await require('../api/_autonomousProgression').processProgression({
+    db, clientId: uid, planId, enabled: true, clock: () => new Date(now).toISOString(),
+    operationalShadow: { runtime: s.input.runtime, legacyEnv: {}, log: () => {} },
+  });
+  assert.equal(out.status, 'MATERIALIZED');
+  assert.deepEqual(writes, [paths.meso, paths.root]);
+});
+
+for (const identifiedBy of ['release fence', 'Coach fence']) {
+  test('a marked cohort with missing numeric membership blocks the legacy fallback through its ' + identifiedBy, async () => {
+    const s = fixture(), db = readOnlyDb(s.docs), writes = [];
+    s.docs[paths.num] = { operationalSource: { schema: 'incompatible', readerVersion: 2 } };
+    if (identifiedBy === 'release fence') delete s.docs[paths.coach].autoApplyCanary.cohorts;
+    else delete s.docs[paths.rel];
+    db.runTransaction = fn => fn({ ...db.tx, set: ref => writes.push(ref.path) });
+    const out = await require('../api/_autonomousProgression').materialize(db, uid, planId,
+      () => new Date(s.input.clock()).toISOString());
+    assert.equal(out.status, 'OUT_OF_NUMERIC_PILOT');
+    assert.deepEqual(writes, []);
+  });
+}
+
+test('a marker with no remaining membership evidence blocks legacy, while an unrelated bounded cohort does not', async () => {
+  const s = fixture(), db = readOnlyDb(s.docs);
+  s.docs[paths.num] = { operationalSource: null };
+  delete s.docs[paths.rel];
+  delete s.docs[paths.coach].autoApplyCanary.cohorts;
+  assert.equal(await C.legacySourceBlocked(db, db.tx, uid, null), true);
+  assert.equal((await compare(s, { legacyEnv: {} })).dynamic, 'DYNAMIC_MEMBERSHIP_UNVERIFIABLE');
+  s.docs[paths.num].clientIds = ['other-athlete'];
+  assert.equal(await C.legacySourceBlocked(db, db.tx, uid, null), false);
+});
+
+test('an unfinished shadow read is bounded after the effective operation', { timeout: 3000 }, async () => {
+  const s = fixture(), db = readOnlyDb(s.docs), logs = [];
+  db.runTransaction = () => new Promise(() => {});
+  const out = await require('../api/_autonomousProgression').processProgression({
+    ...s.input, db, enabled: false,
+    operationalShadow: { runtime: s.input.runtime, legacyEnv: {}, log: raw => logs.push(JSON.parse(raw)) },
+  });
+  assert.deepEqual(out, { status: 'DISARMED', writes: 0 });
+  assert.deepEqual(logs, [{ event: 'VDSEN_OPERATIONAL_SHADOW', comparison: 'TIME_BUDGET_EXCEEDED',
+    legacy: 'UNEVALUATED', dynamic: 'UNEVALUATED' }]);
+});

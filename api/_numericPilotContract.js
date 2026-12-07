@@ -470,7 +470,7 @@ var COHORT_IDS = Array.from({ length: 10 }, (_, i) => 'cohort-' + String(i + 1).
 var own = (value, key) => value != null && Object.hasOwn(value, key);
 var snapData = snap => snap?.exists === true ? snap.data() : null;
 
-async function readCohortSources(db, tx, uid, legacyCohort) {
+async function readCohortSources(db, tx, uid, legacyCohort, coachScope) {
   var ids = COHORT_IDS.includes(legacyCohort) || !COHORT_ID_RE.test(legacyCohort || '')
     ? COHORT_IDS : [...COHORT_IDS, legacyCohort];
   var collection = db.collection('releaseControl');
@@ -479,13 +479,29 @@ async function readCohortSources(db, tx, uid, legacyCohort) {
   var cohorts = ids.map((id, i) => ({ id, fence: snapData(docs[i]) }));
   var memberships = cohorts.filter(({ fence }) => own(fence?.windows, uid) ||
     [fence?.clientIds, fence?.windowInventory?.windowIds].some(list => Array.isArray(list) && list.includes(uid)));
-  var marked = cohorts.filter(({ id, fence }) => own(fence, 'operationalSource') &&
-    (id === legacyCohort || memberships.some(member => member.id === id)));
-  return { memberships, marked, cohorts };
+  var possibleSources = cohorts.filter(({ fence }) => own(fence, 'operationalSource'));
+  var bindings = await Promise.all(possibleSources.map(async row => {
+    if (memberships.includes(row)) return { row, belongs: true };
+    var coachCohort = own(coachScope?.cohorts, row.id) ? coachScope.cohorts[row.id] : null;
+    var release = snapData(await tx.get(collection.doc('autonomousProgression_cohort_' + row.id)));
+    var windows = row.fence.windows;
+    var windowIds = windows && typeof windows === 'object' && !Array.isArray(windows) ? Object.keys(windows) : [];
+    var rosters = [windowIds, row.fence.clientIds, row.fence.windowInventory?.windowIds,
+      coachCohort?.clientIds, release?.clientIds].filter(Array.isArray);
+    return { row, belongs: rosters.some(ids => ids.includes(uid)),
+      unknown: !rosters.some(ids => ids.some(id => typeof id === 'string' && ID_RE.test(id))) };
+  }));
+  var marked = bindings.filter(b => b.belongs || b.row.id === legacyCohort).map(b => b.row);
+  var unknown = bindings.some(b => b.unknown);
+  memberships = [...new Set([...memberships, ...bindings.filter(b => b.belongs).map(b => b.row)])];
+  return { memberships, marked, cohorts, unknown };
 }
 
-async function legacySourceBlocked(db, tx, uid, legacyCohort) {
-  return (await readCohortSources(db, tx, uid, legacyCohort)).marked.length > 0;
+async function legacySourceBlocked(db, tx, uid, legacyCohort, coachScope) {
+  var sources = await readCohortSources(db, tx, uid, legacyCohort, coachScope);
+  // With an explicit marker and no remaining identity evidence, no legacy
+  // lane can establish that its athlete lies outside the marked cohort.
+  return sources.unknown || sources.marked.length > 0;
 }
 
 function sameMembers(actual, expected) {
@@ -504,7 +520,6 @@ async function readOperationalShadow(db, tx, input) {
   if (typeof uid !== 'string' || !ID_RE.test(uid)) return shadowComparison('CLIENT_IDENTITY_INVALID', 'CLIENT_IDENTITY_INVALID');
   var now = clock();
   var legacyWindow = runtimeAuthorization(legacyEnv, now, uid);
-  var { memberships, marked, cohorts } = await readCohortSources(db, tx, uid, legacyWindow?.cohortId);
   var sources = db.collection('releaseControl');
   var client = snapData(await tx.get(db.collection('clients').doc(uid)));
   var eligibility = require('./_clientEligibility.js');
@@ -524,6 +539,8 @@ async function readOperationalShadow(db, tx, input) {
   }
   var shared = { client, plan, planVersion: snapshotVersion(planSnap), root: snapData(rootSnap),
     meso: snapData(mesoSnap), coach: snapData(coachSnap), pid };
+  var { memberships, marked, cohorts, unknown } = await readCohortSources(db, tx, uid, legacyWindow?.cohortId,
+    shared.coach?.autoApplyCanary);
   // Share the same Firestore snapshot across both diagnostics. This is the
   // hypothetical legacy V2 decision before the independent source veto.
   var readBinding = async (id, fence, window) => {
@@ -542,6 +559,7 @@ async function readOperationalShadow(db, tx, input) {
   var finish = (reason, window) => shadowComparison(legacy, reason,
     windowFieldsMatch(legacyWindow, window));
   if (memberships.length > 1 || marked.length > 1) return finish('MEMBERSHIP_AMBIGUOUS');
+  if (unknown) return finish('DYNAMIC_MEMBERSHIP_UNVERIFIABLE');
   if (marked.length !== 1) return finish('DYNAMIC_SOURCE_ABSENT');
   var { id, fence } = marked[0];
   var source = fence.operationalSource;

@@ -251,7 +251,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     if (out.changed) {
       // Verify the source in the write transaction. A duplicate or empty event
       // with no planned writes does not need to discover cohort sources.
-      if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId, coachData?.autoApplyCanary)) return { status: 'OUT_OF_NUMERIC_PILOT' };
       // Never write entries, plan, client, or any user-supplied value.
       tx.set(refs.meso, { planId: requestedPlanId, progressionApplications: out.records, progressionApplicationSummary: summary }, { merge: true });
       tx.set(refs.root, { progressionApplicationSummary: summary }, { merge: true });
@@ -284,15 +284,15 @@ async function applyPending(db, clientId, planId, clock) {
       if (!client || client.activePlanId !== planId || !eligibility.isClientStatusValid(client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var refs = _refs(db, clientId, planId, client.coachId);
       if (!(await _releaseGate(db, tx, clientId, clock, cohortId))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
-      if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId)) {
-        return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
-      }
       var planSnap = await tx.get(refs.plan), planDoc = _data(planSnap);
       if (!planDoc || (planDoc.clientId && planDoc.clientId !== clientId) || (planDoc.coachId && planDoc.coachId !== client.coachId)) {
         return { written: false, reason: 'PLAN_MISMATCH' };
       }
       if (!eligibility.isPlanStatusValid(planDoc, client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var coachDoc = refs.coach ? _data(await tx.get(refs.coach)) : null;
+      if (await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId, coachDoc?.autoApplyCanary)) {
+        return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      }
       // T582: a verified equipment increment is used when available; otherwise the LOAD target is advisory (never a guessed machine increment).
       var equipmentResolution = null;
       var pre = _data(await tx.get(refs.meso)), precord = pre && pre.progressionApplications && pre.progressionApplications[key];
@@ -409,9 +409,6 @@ async function consumePending(db, clientId, planId, clock) {
       var nwConsume = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
       var consumeCohortId = nwConsume && nwConsume.cohortId || null;
       if (!(await _releaseGate(db, tx, clientId, clock, consumeCohortId))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
-      if (await numericPilot.legacySourceBlocked(db, tx, clientId, consumeCohortId)) {
-        return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
-      }
       var planDoc = _data(await tx.get(refs.plan));
       if (!planDoc || (planDoc.clientId && planDoc.clientId !== clientId) || (planDoc.coachId && planDoc.coachId !== client.coachId)) {
         return { written: false, reason: 'PLAN_MISMATCH' };
@@ -420,6 +417,9 @@ async function consumePending(db, clientId, planId, clock) {
         return { written: false, reason: 'PLAN_MISMATCH' };
       }
       var coachData = refs.coach ? _data(await tx.get(refs.coach)) : null;
+      if (await numericPilot.legacySourceBlocked(db, tx, clientId, consumeCohortId, coachData?.autoApplyCanary)) {
+        return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      }
       var m = _data(await tx.get(refs.meso)), rec = m && m.progressionApplications && m.progressionApplications[key];
       if (!rec || !consumer.inCanaryScope(coachData && coachData.autoApplyCanary, clientId, rec.prescriptionExerciseId)) return { written: false, reason: 'OUT_OF_CANARY_SCOPE' };
       var vi = require('../assets/progression-variant-identity.js');
@@ -571,14 +571,20 @@ function operationalShadowOptions(env, log = console.info) {
 async function observeOperationalShadow(input) {
   var options = input.operationalShadow;
   if (!options) return;
-  var result;
+  var timer, result;
   try {
-    result = await input.db.runTransaction(tx => numericPilot.readOperationalShadow(input.db, tx, {
+    var read = input.db.runTransaction(tx => numericPilot.readOperationalShadow(input.db, tx, {
       clientId: input.clientId, planId: input.planId, runtime: options.runtime, legacyEnv: options.legacyEnv,
       clock: () => _now(input.clock)
     }), { readOnly: true });
+    var budget = new Promise(resolve => {
+      timer = setTimeout(() => resolve({ comparison: 'TIME_BUDGET_EXCEEDED', legacy: 'UNEVALUATED', dynamic: 'UNEVALUATED' }), 500);
+    });
+    result = await Promise.race([read, budget]);
   } catch (_) {
     result = { comparison: 'UNAVAILABLE', legacy: 'UNEVALUATED', dynamic: 'UNEVALUATED' };
+  } finally {
+    clearTimeout(timer);
   }
   try {
     options.log(JSON.stringify({ event: 'VDSEN_OPERATIONAL_SHADOW', ...result }));
@@ -589,7 +595,15 @@ async function observeOperationalShadow(input) {
 // Both default false: importing this module cannot enable a production write.
 async function processProgression(input) {
   input = input || {};
-  await observeOperationalShadow(input);
+  try {
+    return await runProgression(input);
+  } finally {
+    // Diagnostic latency cannot change the clock or ordering of effective work.
+    await observeOperationalShadow(input);
+  }
+}
+
+async function runProgression(input) {
   if (!input.enabled) return { status: 'DISARMED', writes: 0 };
   var stage = PROGRESSION_STAGES.MATERIALIZATION;
   try {
