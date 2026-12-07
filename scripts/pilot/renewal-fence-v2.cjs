@@ -155,6 +155,20 @@ async function readOperationalActivation(db, tx, coachId, activation) {
   return { client, planSnap };
 }
 
+async function readActivationPolicy(db, tx, scope, windows, now) {
+  const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
+  const [policy, runtime] = await Promise.all([
+    tx.get(db.doc(POLICY + scope.coachId)), tx.get(db.doc('releaseControl/numericOperationalRuntime')),
+  ]);
+  const approvedRuntime = data(runtime);
+  assert.ok(approvedRuntime?.schema === 'vdsen-operational-runtime-v1' && approvedRuntime.enabled === true &&
+    approvedRuntime.readerVersion === 1 && approvedRuntime.runtimeSha === scope.runtimeSha &&
+    /^dpl_[A-Za-z0-9]+$/.test(approvedRuntime.deploymentId || '') &&
+    (scope.runtimeDeploymentId === undefined || approvedRuntime.deploymentId === scope.runtimeDeploymentId),
+  'OPERATIONAL_RUNTIME_INCOMPATIBLE');
+  return assertOperationalPolicy(policy, { ...scope, windows, now }).revision;
+}
+
 async function requestOperationalActivation(db, input) {
   const activation = operationalActivationIdentity(input?.activation);
   return createV2Request(db, { ...input, operationId: operationForActivation(input.coachId, input.cohortId, activation),
@@ -165,7 +179,7 @@ async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
-    prunedMissingClientIds = [], operationalRenewal = false, expectedOperationalActivation,
+    prunedMissingClientIds = [], operationalRenewal = false, expectedOperationalActivation, runtimeDeploymentId,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -183,7 +197,9 @@ async function createV2Request(db, input) {
   assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
   const activation = expectedOperationalActivation === undefined ? null : operationalActivationIdentity(expectedOperationalActivation);
   assert.ok(!activation || (operationalRenewal && ids.includes(activation.clientId) &&
-    operationId === operationForActivation(coachId, cohortId, activation)), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
+    operationId === operationForActivation(coachId, cohortId, activation) &&
+    Number.isSafeInteger(leaseMs) && leaseMs > 0 && leaseMs <= 15 * 60000), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
+  const activationScope = { coachId, cohortId, runtimeSha, runtimeDeploymentId };
   assert.ok(Array.isArray(prunedMissingClientIds) && prunedMissingClientIds.every(id => SAFE.test(id || '') && !ids.includes(id)) &&
     new Set(prunedMissingClientIds).size === prunedMissingClientIds.length, 'V2_REQUEST_PRUNED_INVALID');
   const sortedPrunedIds = prunedMissingClientIds.slice().sort();
@@ -208,9 +224,34 @@ async function createV2Request(db, input) {
       assert.ok(existing.operationId === operationId && existing.coachUid === coachId && existing.cohortId === cohortId &&
         existing.renewalSource === OPERATIONAL_RENEWAL && existing.runtimeSha === runtimeSha &&
         isDeepStrictEqual(existing.operationalActivation, activation) &&
-        isDeepStrictEqual(sortedUnique(existing.scope?.clientIds), sortedUnique(ids)) &&
-        (existing.operationalReceipt || lockOwnedBySelf && operationalHold && lock.version === existing.fenceGeneration &&
-          lock.status === 'REQUESTED' && existing.status === 'REQUESTED'), 'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+        isDeepStrictEqual(sortedUnique(existing.scope?.clientIds), sortedUnique(ids)), 'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+      if (!existing.operationalReceipt) {
+        assert.ok(operationalHold && lock.activeOperationId === operationId && lock.version === existing.fenceGeneration &&
+          lock.coachUid === coachId && lock.cohortId === cohortId && lock.bindingVersion === 2 &&
+          lock.status === 'REQUESTED' && existing.status === 'REQUESTED' && !existing.dispatchAttempt &&
+          existing.runtimeAttestation === undefined && Number.isFinite(Date.parse(lock.leaseExpiresAt)),
+        'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+        if (!lockOwnedBySelf) {
+          const windows = Object.values(existing.windows || {});
+          assert.ok(stop?.enabled === true && stop.stopped === false && Array.isArray(lock.pendingQueue) &&
+            lock.pendingQueue.length === 0 && lock.version > curNum?.fenceGeneration &&
+            existing.previousFenceGeneration === curNum?.fenceGeneration &&
+            curNum?.operationalSource?.schema === 'vdsen-operational-source-v1' && curNum.operationalSource.readerVersion === 1 &&
+            Date.parse(lock.leaseExpiresAt) <= now && windows.length === ids.length &&
+            windows.every(w => ids.includes(w?.uid) && w.operationId === operationId && w.fenceGeneration === lock.version),
+          'V2_OPERATIONAL_ACTIVATION_NOT_RESUMABLE');
+          const currentPolicy = await readActivationPolicy(db, tx, activationScope, windows, now);
+          assert.equal(existing.operationalPolicyRevision, currentPolicy, 'OPERATIONAL_GRANT_POLICY_CHANGED');
+          const refreshedAt = clock();
+          const until = Math.min(refreshedAt + leaseMs, ...windows.map(w => Date.parse(w.expiresAt)));
+          assert.ok(Number.isFinite(refreshedAt) && until > refreshedAt &&
+            windows.every(w => C.windowValid(w, refreshedAt)), 'V2_TIME_EXPIRED');
+          // Only the original Firestore operation may resume. No ledger,
+          // authorization, generation or successor is replaced.
+          tx.set(lockRef, { ...lock, leaseExpiresAt: new Date(until).toISOString(),
+            updatedAt: new Date(refreshedAt).toISOString() });
+        }
+      }
       return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
     }
     const lockTerminalHold = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) || operationalHold));
@@ -301,18 +342,9 @@ async function createV2Request(db, input) {
       assert.equal(Boolean(mSnap && mSnap.exists), false, 'V2_PRUNED_CLIENT_STILL_EXISTS');
     }
     const compactWindows = Object.fromEntries(ids.map(id => [id, windows[id].window]));
-    let policyRevision;
-    if (activation) {
-      const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
-      const [policy, runtime] = await Promise.all([
-        tx.get(ref(POLICY + coachId)), tx.get(ref('releaseControl/numericOperationalRuntime')),
-      ]);
-      const approvedRuntime = data(runtime);
-      assert.ok(approvedRuntime?.schema === 'vdsen-operational-runtime-v1' && approvedRuntime.enabled === true &&
-        approvedRuntime.readerVersion === 1 && approvedRuntime.runtimeSha === runtimeSha &&
-        /^dpl_[A-Za-z0-9]+$/.test(approvedRuntime.deploymentId || ''), 'OPERATIONAL_RUNTIME_INCOMPATIBLE');
-      policyRevision = assertOperationalPolicy(policy, { coachId, cohortId, windows: Object.values(compactWindows), now }).revision;
-    }
+    const policyRevision = activation
+      ? await readActivationPolicy(db, tx, activationScope, Object.values(compactWindows), now)
+      : null;
     const op = {
       schema: 'vdsen-numeric-operations-ledger-v1',
       bindingVersion: 2,

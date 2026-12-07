@@ -174,3 +174,33 @@ test('a Coach cannot reserve the global lock without the independent standing au
   await assert.rejects(requestOperationalActivation(db, input), /OPERATIONAL_STANDING_POLICY_DENIED/);
   assert.deepEqual(db.docs, before);
 });
+
+test('an expired Firestore-only reservation can resume only its original revision and generation', async () => {
+  const db = fakeDb(seedPrepared()), input = await request(db);
+  const first = await requestOperationalActivation(db, { ...input, leaseMs: 1000 });
+  const before = structuredClone(db.docs);
+  const resume = { ...input, clock: () => now + 1500, leaseMs: 15 * 60000 };
+  const result = await requestOperationalActivation(db, resume);
+  assert.deepEqual(result, { status: 'ALREADY_EXISTS', operationId: first.operationId, fenceGeneration: first.fenceGeneration });
+  const refreshed = { ...before[lockPath], updatedAt: new Date(now + 1500).toISOString(),
+    leaseExpiresAt: new Date(Date.parse(input.expiresAt)).toISOString() };
+  assert.deepEqual(db.docs, { ...before, [lockPath]: refreshed });
+  assert.deepEqual(await requestOperationalActivation(db, resume), result);
+  assert.deepEqual(db.docs[lockPath], refreshed);
+});
+
+test('expired operational reservations with changed policy, successor or STOP receive no lease or writes', async () => {
+  for (const reason of ['policy', 'successor', 'STOP']) {
+    const db = fakeDb(seedPrepared()), input = await request(db);
+    await requestOperationalActivation(db, { ...input, leaseMs: 1000 });
+    await db.runTransaction(async tx => {
+      if (reason === 'policy') tx.set(db.doc(policyPath), db.docs[policyPath]);
+      if (reason === 'successor') tx.set(db.doc(lockPath), { ...db.docs[lockPath], activeOperationId: 'successor', version: 9 });
+      if (reason === 'STOP') tx.set(db.doc(paths.stop), { enabled: true, stopped: true });
+    });
+    const before = structuredClone(db.docs);
+    await assert.rejects(requestOperationalActivation(db, { ...input, clock: () => now + 1500 }),
+      /OPERATIONAL_GRANT_POLICY_CHANGED|V2_OPERATIONAL_ACTIVATION_CONFLICT|V2_STOP_ACTIVE/);
+    assert.deepEqual(db.docs, before, reason);
+  }
+});

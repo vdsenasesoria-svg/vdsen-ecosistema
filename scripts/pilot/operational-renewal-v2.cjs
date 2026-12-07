@@ -8,7 +8,9 @@ const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.j
 const { evaluateIndependentWindowInventory, proposeInventory } = require('./window-inventory-proposal.cjs');
 
 const { OPERATIONAL_RENEWAL } = C;
-const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
+const { assertOperationalPolicy, createOperationalGrantIssuer, createOperationalCoverageVerifier, POLICY } =
+  require('./operational-authorization.cjs');
+const { requestOperationalActivation } = require('./renewal-fence-v2.cjs');
 
 const ROOT = 'releaseControl/';
 const LEDGER = ROOT + 'numericPilot/operations/';
@@ -226,4 +228,26 @@ function createOperationalRenewalWriter({ db, verifyIdToken, runtime, clock = Da
   };
 }
 
-module.exports = { createOperationalRenewalWriter };
+// Server dependency for the authenticated Coach sync handler. Production does
+// not install this dependency while the reader is restricted to shadow mode.
+function createOperationalActivationCoordinator(config) {
+  const { db, runtime, clock = Date.now, enabled = false } = config;
+  const issue = createOperationalGrantIssuer(config);
+  const certify = createOperationalCoverageVerifier(config);
+  const commit = createOperationalRenewalWriter(config);
+  return async ({ idToken, coachId, cohortId, activation, members, previousFenceGeneration, startsAt, expiresAt }) => {
+    assert.equal(enabled, true, 'OPERATIONAL_ACTIVATION_DISABLED');
+    assert.ok(typeof idToken === 'string' && idToken &&
+      (await config.verifyIdToken(idToken))?.uid === coachId, 'OPERATIONAL_REQUEST_UNAUTHENTICATED');
+    assert.ok(SHA.test(runtime?.sha || '') && /^dpl_[A-Za-z0-9]+$/.test(runtime?.deploymentId || ''),
+      'OPERATIONAL_RUNTIME_INCOMPATIBLE');
+    const request = await requestOperationalActivation(db, { coachId, cohortId, activation, members, previousFenceGeneration,
+      startsAt, expiresAt, runtimeSha: runtime.sha, runtimeDeploymentId: runtime.deploymentId, clock });
+    const input = { idToken, coachId, cohortId, operationId: request.operationId, generation: request.fenceGeneration };
+    const grant = await issue(input);
+    if (grant.status !== 'ALREADY_CONSUMED') await certify(input);
+    return commit(input);
+  };
+}
+
+module.exports = { createOperationalRenewalWriter, createOperationalActivationCoordinator };

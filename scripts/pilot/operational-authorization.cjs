@@ -124,6 +124,11 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
       const [request, authorization, reservation, control] = [op, grant, lock, stop].map(data);
       const now = clock();
       const cohortId = request?.cohortId;
+      if (request?.operationalReceipt && request.operationalCoverage && request.operationId === operationId &&
+          request.coachUid === coachId && authorization?.status === 'CONSUMED' &&
+          authorization.coachId === coachId && isDeepStrictEqual(authorization.receipt, request.operationalReceipt)) {
+        return { status: 'ALREADY_CERTIFIED', operationId };
+      }
       assert.ok(Number.isFinite(now) && request?.operationId === operationId && request.coachUid === coachId &&
         request.status === 'REQUESTED' && request.renewalSource === C.OPERATIONAL_RENEWAL && request.operationalActivation &&
         /^cohort-(0[1-9]|10)$/.test(cohortId || '') && C.operationalReservationHeld(reservation) &&
