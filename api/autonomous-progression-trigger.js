@@ -186,6 +186,7 @@ function makeHandler(deps) {
         dispatchRenewalWorkflow: deps.dispatchRenewalWorkflow,
         syncCohortRuntimeEnv: deps.syncCohortRuntimeEnv,
         createV2Request: deps.createV2Request,
+        coordinateOperationalActivation: deps.coordinateOperationalActivation,
         log: deps.log,
       })(req, res);
     }

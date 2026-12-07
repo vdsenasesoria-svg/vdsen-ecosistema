@@ -2443,7 +2443,7 @@
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { getStorage, ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
@@ -6622,7 +6622,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       if (window._monitorUnsub) { window._monitorUnsub(); window._monitorUnsub = null; }
       if (window._monitorPlanUnsub) { window._monitorPlanUnsub(); window._monitorPlanUnsub = null; }
       if (window._monitorClientUnsub) { window._monitorClientUnsub(); window._monitorClientUnsub = null; } // T148-H
-      if (!select.value) return;
+      const monitorClientId = select.value;
+      if (!monitorClientId) return;
       const container = document.getElementById("monitorTable");
       container.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando datos del cliente...</div>`;
       const clientData = clientsMap[select.value];
@@ -7189,7 +7190,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           if (_activePlanCache && clientData.activePlanId) {
             try {
               const newRir = rirSchemeForWeeks(nw);
-              await updateDoc(doc(db, 'plans', clientData.activePlanId), { weeks: nw, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+              const editedPlanId = clientData.activePlanId;
+              await updateDoc(doc(db, 'plans', editedPlanId), { weeks: nw, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+              void _syncPlanEngineAfterEdit(monitorClientId, editedPlanId);
               _activePlanCache.weeks = nw;
               _activePlanCache.rirByWeek = newRir;
             } catch(e) { showToast('No se pudo extender el plan: ' + e.message, true); return; }
@@ -7224,7 +7227,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const btn = weekCtrl.querySelector('#planWeekAdd');
         btn.disabled = true; btn.textContent = '…';
         try {
-          await updateDoc(doc(db, 'plans', clientData.activePlanId), { weeks: newW, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+          const editedPlanId = clientData.activePlanId;
+          await updateDoc(doc(db, 'plans', editedPlanId), { weeks: newW, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+          void _syncPlanEngineAfterEdit(monitorClientId, editedPlanId);
           if (_activePlanCache) { _activePlanCache.weeks = newW; _activePlanCache.rirByWeek = newRir; }
           const lbl = weekCtrl.querySelector('#planWeeksLabel');
           if (lbl) lbl.textContent = `${newW} sem`;
@@ -7245,7 +7250,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         btn.disabled = true; btn.textContent = '…';
         try {
           const newRir = rirSchemeForWeeks(newW);
-          await updateDoc(doc(db, 'plans', clientData.activePlanId), { weeks: newW, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+          const editedPlanId = clientData.activePlanId;
+          await updateDoc(doc(db, 'plans', editedPlanId), { weeks: newW, rirByWeek: newRir, rirByWeekSource: 'coach-edit', updatedAt: new Date().toISOString() });
+          void _syncPlanEngineAfterEdit(monitorClientId, editedPlanId);
           if (_activePlanCache) { _activePlanCache.weeks = newW; _activePlanCache.rirByWeek = newRir; }
           const lbl = weekCtrl.querySelector('#planWeeksLabel');
           if (lbl) lbl.textContent = `${newW} sem`;
@@ -8395,6 +8402,7 @@ Reporte:
         rirByWeekSource: 'coach-edit',
         updatedAt: new Date().toISOString()
       });
+      void _syncPlanEngineAfterEdit(p.clientId, planId);
       // Actualiza el contador visible sin recargar
       const lbl = document.getElementById('planWeeksDisplay_' + planId);
       if (lbl) lbl.textContent = newW;
@@ -10300,6 +10308,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
   // T878: Automatic post-activation server sync for ALL plan activation routes (no manual Coach setup).
   // Uses exclusively the Coach's Firebase ID token against /api/plan-activation-sync (zero admin privileges in browser).
+  async function _syncPlanEngineAfterEdit(clientId, planId) {
+    const signedIn = auth.currentUser;
+    if (!clientId || !planId || !signedIn) return null;
+    try {
+      const client = await getDocFromServer(doc(db, 'clients', clientId));
+      if (auth.currentUser !== signedIn || !client.exists() ||
+          client.data().coachId !== signedIn.uid || client.data().activePlanId !== planId) return null;
+      return await _syncPlanEngineAfterActivation(clientId, planId);
+    } catch (_) {
+      // The prescription has already been saved. The motor has no new
+      // authorization until sync succeeds and verifies the active revision.
+      return null;
+    }
+  }
+
   async function _syncPlanEngineAfterActivation(clientId, planId) {
     if (!clientId || !planId) return null;
     var prep = _renderPlanEngineSyncStatus({ engineState: 'AUTHORIZATION_PREPARING' });
@@ -26550,6 +26573,7 @@ El esfuerzo no es negociable.
     // If the coach navigates to a different client while the backup writes are in flight,
     // the post-write UI refresh must NOT open the new client's detail instead of the original.
     const _clientIdSnap = _detailClientId;
+    const editedPlanId = _editingPlanId;
     const _stpBtn = document.querySelector('[onclick="saveTrainingPlan()"]');
     if (_stpBtn) { _stpBtn.disabled = true; _stpBtn.textContent = '⏳ Guardando...'; }
     const dayBlocks = document.querySelectorAll('[id^="dayblock_"]');
@@ -26610,11 +26634,11 @@ El esfuerzo no es negociable.
       // Backup pre-sobrescribir
       let _curPlanData = null;   // T546: current doc, to tell a prescription revision from a no-op save
       try {
-        const cur = await getDoc(doc(db, "plans", _editingPlanId));
+        const cur = await getDoc(doc(db, "plans", editedPlanId));
         if (cur.exists()) {
           _curPlanData = cur.data();
           await addDoc(collection(db, "plans_backup"), {
-            ...cur.data(), originalPlanId: _editingPlanId,
+            ...cur.data(), originalPlanId: editedPlanId,
             backedUpAt: new Date().toISOString(), backedUpBy: currentCoach.uid
           });
         }
@@ -26626,13 +26650,13 @@ El esfuerzo no es negociable.
         if (_g83t.status === 'REVIEW_REQUIRED' && _g83t.blockers.length) console.warn('[VDSEN F83] training plan gate REVIEW_REQUIRED:', _g83t.blockers);
         if (_g83t.warnings.length) console.warn('[VDSEN F83] training plan gate warnings:', _g83t.warnings);
       }
-      await updateDoc(doc(db, "plans", _editingPlanId), _planRevisionPatch(_curPlanData, { days, daysPerWeek: days.length, coachId: currentCoach.uid }, new Date().toISOString()));
+      await updateDoc(doc(db, "plans", editedPlanId), _planRevisionPatch(_curPlanData, { days, daysPerWeek: days.length, coachId: currentCoach.uid }, new Date().toISOString()));
+      void _syncPlanEngineAfterEdit(_curPlanData?.clientId || _clientIdSnap, editedPlanId);
+      // T123-H: only the original editor can be closed or refreshed.
+      if (_detailClientId !== _clientIdSnap || _editingPlanId !== editedPlanId) return;
       markEditorClean();
       showToast('Plan actualizado ✅');
       toggleTrainingEditor();
-      // T123-H: guard UI refresh — if coach navigated to a different client while backup
-      // writes were in flight, do not open the wrong client's detail panel.
-      if (_detailClientId !== _clientIdSnap) return;
       showClientDetail(_detailClientId, { tab: 'plan' });
       _autoAddExercisesToCatalog(days);
     } catch(e) { showToast('Error al guardar: ' + e.message + (e.code ? ' ['+e.code+']' : ''), true); }
@@ -26755,6 +26779,7 @@ El esfuerzo no es negociable.
       days[dayIdx].exercises.push(newEx);
 
       await updateDoc(doc(db, "plans", planId), { days: _stampPrescriptionIds(days), coachId: currentCoach.uid, updatedAt: new Date().toISOString() });
+      void _syncPlanEngineAfterEdit(planData.clientId, planId);
       showToast(`"${name}" agregado a ${days[dayIdx].label} ✅`);
       document.getElementById('quickAddPanel')?.remove();
       showClientDetail(_detailClientId, { tab: 'plan' }); // recargar
@@ -27146,6 +27171,7 @@ El esfuerzo no es negociable.
         if (obj.distribucion_zonas_carga) _planUpd.distribucion_zonas_carga = obj.distribucion_zonas_carga;
         { const _mp = typeof _normalizeMusclePriorities === 'function' ? _normalizeMusclePriorities(obj.musclePriorities) : null; if (_mp) _planUpd.musclePriorities = _mp; }   // T586
         await updateDoc(doc(db, "plans", planId), _planUpd);
+        void _syncPlanEngineAfterEdit(clientId, planId);
         // Auto-catalogar ejercicios nuevos (igual que importación)
         _autoAddExercisesToCatalog(days);
         st.style.color = '#44BB88';

@@ -59,11 +59,21 @@ test('saveTrainingPlan captures _clientIdSnap before any await expression', func
 
 test('saveTrainingPlan stale guard present after updateDoc', function() {
   assert.ok(body, 'function body present');
-  var updateDocIdx = body.indexOf('await updateDoc(doc(db, "plans", _editingPlanId)');
+  var updateDocIdx = body.indexOf('await updateDoc(doc(db, "plans", editedPlanId)');
   var guardIdx     = body.indexOf('_detailClientId !== _clientIdSnap');
   assert.ok(updateDocIdx > -1, 'await updateDoc call present');
   assert.ok(guardIdx > -1,     'stale guard _detailClientId !== _clientIdSnap present');
   assert.ok(guardIdx > updateDocIdx, 'stale guard appears AFTER the updateDoc call');
+});
+
+test('saveTrainingPlan reads, backs up and updates the same captured plan across awaits', function() {
+  var planSnapIdx = body.indexOf('const editedPlanId = _editingPlanId');
+  var planReadIdx = body.indexOf('await getDoc(doc(db, "plans", editedPlanId)');
+  var backupIdx = body.indexOf('originalPlanId: editedPlanId');
+  var planWriteIdx = body.indexOf('await updateDoc(doc(db, "plans", editedPlanId)');
+  assert.ok(planSnapIdx >= 0 && planReadIdx > planSnapIdx && backupIdx > planReadIdx && planWriteIdx > backupIdx);
+  var guardIdx = body.indexOf('_editingPlanId !== editedPlanId');
+  assert.ok(guardIdx > planWriteIdx && guardIdx < body.indexOf('toggleTrainingEditor()'));
 });
 
 test('saveTrainingPlan stale guard appears before showClientDetail', function() {

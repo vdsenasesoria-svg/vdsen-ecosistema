@@ -965,9 +965,24 @@ function makeHandler(deps) {
     const prevWin = numDoc && numDoc.windows && numDoc.windows[clientId] ? numDoc.windows[clientId] : null;
     const previousPlanId = prevWin ? (prevWin.planId || null) : null;
 
-    // Only the operational writer may process a marked cohort. A legacy
-    // exact match is not evidence that the new lane can apply.
+    // A marked cohort is never sent through the legacy deployment path.
     if (numDoc && Object.hasOwn(numDoc, 'operationalSource')) {
+      if (numDoc.operationalSource?.schema === 'vdsen-operational-source-v1' &&
+          numDoc.operationalSource.readerVersion === 1 && prevWin &&
+          typeof deps.coordinateOperationalActivation === 'function') {
+        try {
+          await deps.coordinateOperationalActivation({ idToken: tokenMatch[1], coachId: coachUid, cohortId,
+            activation: { clientId, planId, planRevision: C.snapshotVersion(planSnap),
+              planContentHash: C.computeTrainingPrescriptionHash(planDoc), pidsHash: planCheck.pidsHash },
+            members: Object.keys(numDoc.windows).map(uid => ({ uid })), previousFenceGeneration: numDoc.fenceGeneration,
+            startsAt: prevWin.startsAt, expiresAt: prevWin.expiresAt });
+        } catch (_) {
+          return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
+            engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
+            renewed: false, errorCode: 'OPERATIONAL_ADMISSION_PENDING' });
+        }
+      }
+      // A Firestore commit does not establish that a shadow reader can apply.
       return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
         engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
         renewed: false, cohortId, clientId, planId });

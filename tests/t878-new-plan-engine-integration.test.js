@@ -892,3 +892,30 @@ test('T879-C — executeControlledCategoryCBackfill enforces authorization token
   assert.equal(r2.totalEntriesBackfilled, 0);
   assert.equal(r2.results[0].status, 'ALREADY_SYNCED_IDEMPOTENT');
 });
+
+test('T878 operational sync follows saved prescription edits only for an owned active plan and unchanged session', async () => {
+  const sync = extractFn(COACH_HTML, 'async function _syncPlanEngineAfterEdit(clientId, planId)');
+  const calls = [];
+  const user = { uid: 'synthetic-coach' };
+  const sandbox = {
+    auth: { currentUser: user }, db: {},
+    doc: (_db, collection, id) => [collection, id].join('/'),
+    getDocFromServer: async path => {
+      assert.equal(path, 'clients/synthetic-client');
+      return { exists: () => true, data: () => ({ coachId: 'synthetic-coach', activePlanId: 'active-plan' }) };
+    },
+    _syncPlanEngineAfterActivation: async (...args) => { calls.push(args); return 'AUTHORIZATION_PENDING'; },
+  };
+  vm.runInNewContext(sync + '\nthis.runEditSync = _syncPlanEngineAfterEdit;', sandbox);
+  assert.equal(await sandbox.runEditSync('synthetic-client', 'older-plan'), null);
+  assert.equal(await sandbox.runEditSync('synthetic-client', 'active-plan'), 'AUTHORIZATION_PENDING');
+  sandbox.getDocFromServer = async () => {
+    sandbox.auth.currentUser = { uid: 'another-coach' };
+    return { exists: () => true, data: () => ({ coachId: user.uid, activePlanId: 'active-plan' }) };
+  };
+  assert.equal(await sandbox.runEditSync('synthetic-client', 'active-plan'), null);
+  sandbox.auth.currentUser = user;
+  sandbox.getDocFromServer = async () => { throw new Error('OFFLINE'); };
+  assert.equal(await sandbox.runEditSync('synthetic-client', 'active-plan'), null);
+  assert.deepEqual(calls, [['synthetic-client', 'active-plan']]);
+});

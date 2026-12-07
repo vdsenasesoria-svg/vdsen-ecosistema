@@ -84,6 +84,7 @@ function snap(path, res) {
 }
 
 export async function getDoc(ref) { return snap(ref.__path, lookup(ref.__path)); }
+export const getDocFromServer = getDoc;
 export async function getDocs(q) {
   const f = FIX();
   const base = (q && q.__path) || '';
