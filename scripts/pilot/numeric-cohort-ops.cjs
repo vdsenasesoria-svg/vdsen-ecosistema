@@ -2898,6 +2898,7 @@ async function executeRenewCohortOperation(opts) {
     const curLock = (injectedDocs ? await readDoc(lockPath) : bootLock && fromFsDoc(bootLock)) ||
       { version: 0, activeOperationId: null, pendingQueue: [] };
     assert.ok(!['PROMOTING', 'ROLLBACK_REQUIRED'].includes(curLock.status), 'UNRESOLVED_ROLLBACK');
+    assert.ok(!C.operationalReservationHeld(curLock), 'OPERATIONAL_RESERVATION_HELD');
     const bootWrites = [];
     const stageBootWrite = async (path, data, raw) => {
       if (injectedDocs) return writeDoc(path, data);

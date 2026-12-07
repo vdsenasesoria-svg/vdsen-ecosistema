@@ -14,6 +14,8 @@ const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
+const { OPERATIONAL_RENEWAL, operationalReservationHeld } = C;
+const markedOperational = fence => fence != null && Object.hasOwn(fence, 'operationalSource');
 
 function computeWindowInventoryDigest(scope, windowIds) {
   return proposeInventory({
@@ -127,7 +129,7 @@ async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
-    prunedMissingClientIds = [],
+    prunedMissingClientIds = [], operationalRenewal = false,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -161,7 +163,21 @@ async function createV2Request(db, input) {
     const lockActive = Boolean(lock && lock.activeOperationId && Date.parse(lock.leaseExpiresAt) > now);
     const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
       (generation === undefined || lock.version === generation));
-    const lockTerminalHold = Boolean(lock && ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status));
+    const operationalHold = operationalReservationHeld(lock);
+    const lockTerminalHold = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) || operationalHold));
+    if (operationalRenewal) {
+      assert.ok(acquireLock && !allowQueue && curNum?.operationalSource?.schema === 'vdsen-operational-source-v1' &&
+        curNum.operationalSource.readerVersion === 1 && previousFenceGeneration === curNum.fenceGeneration &&
+        Number.isSafeInteger(previousFenceGeneration) && previousFenceGeneration > 0 &&
+        stop?.enabled === true && stop.stopped === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
+        Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0 &&
+        (lockOwnedBySelf ? lock.renewalSource === OPERATIONAL_RENEWAL && lock.status === 'REQUESTED' :
+          lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null),
+      'V2_OPERATIONAL_RESERVATION_NOT_ALLOWED');
+    } else {
+      assert.ok(!markedOperational(curNum) && !(lockOwnedBySelf && operationalHold),
+        'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
+    }
 
     let mode = 'REQUESTED';
     let effectiveGeneration = generation;
@@ -198,6 +214,7 @@ async function createV2Request(db, input) {
         leaseExpiresAt: new Date(now + leaseMs).toISOString(),
         pendingQueue: nextQueue,
         version: effectiveGeneration,
+        ...(operationalRenewal ? { renewalSource: OPERATIONAL_RENEWAL } : {}),
       };
     } else {
       assert.ok(false, 'V2_REQUEST_LOCK_NOT_OWNED');
@@ -249,6 +266,7 @@ async function createV2Request(db, input) {
       scope: { enabled: false, clientIds: ids },
       ...(sortedPrunedIds.length > 0 ? { prunedMissingClientIds: sortedPrunedIds } : {}),
       windows: compactWindows,
+      ...(operationalRenewal ? { renewalSource: OPERATIONAL_RENEWAL } : {}),
       ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
     };
     const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };
@@ -264,7 +282,8 @@ async function createV2Request(db, input) {
       (mode === 'QUEUED' || Date.parse((lockUpdate || lock).leaseExpiresAt) > beforeWrite) &&
       ids.every(id => C.windowValid(compactWindows[id], beforeWrite)), 'V2_TIME_EXPIRED');
     if (existing) {
-      const same = existing.bindingVersion === 2 && existing.operationId === operationId && existing.coachUid === coachId &&
+      const same = existing.bindingVersion === 2 && existing.renewalSource === op.renewalSource &&
+        existing.operationId === operationId && existing.coachUid === coachId &&
         existing.cohortId === cohortId && existing.runtimeSha === runtimeSha && existing.fenceGeneration === effectiveGeneration &&
         existing.scope && isDeepStrictEqual(existing.scope.clientIds, ids) &&
         isDeepStrictEqual((existing.prunedMissingClientIds || []).slice().sort(), sortedPrunedIds) &&
@@ -300,6 +319,9 @@ async function promoteQueuedV2Request(db, input) {
     assert.ok(!lockBusy, 'V2_PROMOTE_LOCK_BUSY');
 
     const curNum = data(await tx.get(ref('releaseControl/numericPilot_cohort_' + op.cohortId)));
+    assert.ok(!markedOperational(curNum) && op.renewalSource !== OPERATIONAL_RENEWAL &&
+      !operationalReservationHeld(lock),
+    'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
     if (curNum && curNum.bindingVersion === 2 && curNum.windows && typeof curNum.windows === 'object') {
       const armedIds = Object.keys(curNum.windows);
       assert.ok(armedIds.every(uid => op.scope.clientIds.includes(uid)), 'V2_PROMOTE_MEMBERSHIP_DRIFT');
@@ -488,6 +510,8 @@ async function rearmV2Transaction(db, input) {
       tx.get(relRef), tx.get(numRef), tx.get(coachRef),
     ]);
     const op = data(opSnap), lock = data(lockSnap), stop = data(stopSnap), oldRel = data(relSnap), oldNum = data(numSnap), coach = data(coachSnap);
+    assert.ok(!markedOperational(oldNum) && op?.renewalSource !== OPERATIONAL_RENEWAL,
+      'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
     assert.ok(op && op.bindingVersion === 2 && op.status === 'REARMING' && op.operationId === operationId && op.coachUid === coachId &&
       op.cohortId === cohortId && op.fenceGeneration === generation, 'V2_OPERATION_INVALID');
     assert.ok(op.windows && typeof op.windows === 'object' && !Array.isArray(op.windows) &&
@@ -776,6 +800,8 @@ async function executeV2RenewCohortOperation(opts) {
     return snaps.map(data);
   });
   assert.ok(op && op.bindingVersion === 2 && op.operationId === operationId && op.coachUid === coachId && op.cohortId === cohortId, 'V2_EXEC_OP_INVALID');
+  assert.ok(!markedOperational(numDoc) && op.renewalSource !== OPERATIONAL_RENEWAL,
+    'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
   assert.equal(op.exactCoverageVerified, true, 'V2_EXACT_COVERAGE_REQUIRED');
   assert.equal(op.coverageStatus, 'EXACT', 'V2_EXACT_COVERAGE_REQUIRED');
   validateAuthoritativeCoverageEvidence(coverageEvidence, op, numDoc, relDoc, coachDoc, {

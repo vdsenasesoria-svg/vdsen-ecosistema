@@ -464,6 +464,7 @@ function transactionAllowed(original, current, fence, release, scope, uid, recor
 // Per-cohort source selection is independent of observation and can only veto
 // the legacy writer. Any present marker (including an unknown version) fences it.
 var OPERATIONAL_SOURCE = 'vdsen-operational-source-v1';
+var OPERATIONAL_RENEWAL = 'FIRESTORE_OPERATIONAL_V1';
 var OPERATIONAL_EVIDENCE = 'vdsen-operational-evidence-v1';
 var OPERATIONAL_RUNTIME = 'vdsen-operational-runtime-v1';
 var COHORT_IDS = Array.from({ length: 10 }, (_, i) => 'cohort-' + String(i + 1).padStart(2, '0'));
@@ -502,6 +503,10 @@ async function legacySourceBlocked(db, tx, uid, legacyCohort, coachScope) {
   // With an explicit marker and no remaining identity evidence, no legacy
   // lane can establish that its athlete lies outside the marked cohort.
   return sources.unknown || sources.marked.length > 0;
+}
+
+function operationalReservationHeld(lock) {
+  return lock?.renewalSource === OPERATIONAL_RENEWAL && Boolean(lock.activeOperationId);
 }
 
 function sameMembers(actual, expected) {
@@ -649,6 +654,8 @@ function shadowComparison(legacy, dynamic, sameBinding) {
 }
 
 module.exports = {
+  OPERATIONAL_RENEWAL: OPERATIONAL_RENEWAL,
+  operationalReservationHeld: operationalReservationHeld,
   legacySourceBlocked: legacySourceBlocked,
   readOperationalShadow: readOperationalShadow,
   windowValid: windowValid,
