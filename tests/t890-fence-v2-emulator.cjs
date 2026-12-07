@@ -399,3 +399,71 @@ test('two protected operational renewals commit on one runtime without a provide
     assert.deepEqual(snapshot.updateTime, historical[index].updateTime, snapshot.ref.path);
   }
 });
+
+test('closed cohort migration marks one source atomically and preserves historical records', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId }, 'fictional-closed-cohort-migration');
+  const db = getFirestore(app);
+  const { createClosedCohortMigrationRehearsal } = require('../scripts/pilot/operational-source-migration.cjs');
+  const { paths, cohortId } = require('./helpers/operational-shadow.cjs');
+  const { seed, runtime, coachId, lockPath } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), iso = ms => new Date(ms).toISOString();
+  const docs = seed(now);
+  const previous = structuredClone(docs[paths.num]);
+  delete previous.operationalSource;
+  docs[paths.num] = previous;
+  docs[paths.global].enabled = false;
+  docs[paths.stop] = { enabled: false, stopped: true };
+  const migrationId = 'synthetic-cohort-migration';
+  const prefix = 'releaseControl/numericPilot/';
+  const grantPath = prefix + 'operationalMigrationAuthorizations/' + migrationId;
+  const receiptPath = prefix + 'operationalMigrationReceipts/' + migrationId;
+  const identity = { migrationId, coachId, cohortId, operationId: previous.operationId,
+    generation: previous.fenceGeneration, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId };
+  const cleanup = [...Object.keys(docs), receiptPath, grantPath];
+  t.after(async () => {
+    await Promise.all(cleanup.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, doc] of Object.entries(docs)) batch.set(db.doc(path), doc);
+  await batch.commit();
+  const migrate = createClosedCohortMigrationRehearsal({ db, clock: () => now,
+    verifyIdToken: async token => ({ uid: token === 'synthetic-coach-token' ? coachId : 'another-coach' }) });
+  const payload = { ...identity, idToken: 'synthetic-coach-token' };
+  await assert.rejects(migrate(payload), /MIGRATION_AUTHORIZATION_INVALID/);
+  assert.equal((await db.doc(receiptPath).get()).exists, false);
+  await db.doc(grantPath).create({ schema: 'vdsen-operational-migration-approval-v1', identity, status: 'APPROVED',
+    approvedBy: 'synthetic-independent-approval', revoked: false, startsAt: iso(now - 1000), expiresAt: iso(now + 60000) });
+  await assert.rejects(migrate({ ...payload, idToken: 'foreign-token' }), /MIGRATION_ACTOR_INVALID/);
+  const incompatible = [
+    [paths.stop, { stopped: false }, /MIGRATION_FLEET_NOT_CLOSED/],
+    [paths.rel, { enabled: true }, /MIGRATION_COHORT_NOT_CLOSED/],
+    [paths.op, { coverageStatus: 'PARTIAL' }, /MIGRATION_COVERAGE_UNVERIFIED/],
+    [paths.runtime, { deploymentId: 'dpl_AnotherDemo' }, /MIGRATION_RUNTIME_INCOMPATIBLE/],
+    [paths.client, { activePlanId: 'replaced-plan' }, /MIGRATION_PLAN_IDENTITY_INVALID/],
+  ];
+  for (const [path, fields, code] of incompatible) {
+    await db.doc(path).update(fields);
+    await assert.rejects(migrate(payload), code);
+    assert.equal((await db.doc(receiptPath).get()).exists, false);
+    assert.deepEqual((await db.doc(paths.num).get()).data(), previous);
+    await db.doc(path).set(docs[path]);
+  }
+
+  const unchanged = [...Object.keys(docs).filter(p => p !== paths.num), grantPath];
+  const before = await db.getAll(...unchanged.map(path => db.doc(path)));
+  const outcomes = await Promise.all([migrate(payload), migrate(payload)]);
+  assert.deepEqual(outcomes.map(x => x.status).sort(), ['ALREADY_MIGRATED', 'MIGRATED_CLOSED']);
+  const result = (await db.doc(paths.num).get()).data();
+  assert.deepEqual(result, { ...previous, operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 } });
+  assert.deepEqual((await db.doc(receiptPath).get()).data().identity, identity);
+  const after = await db.getAll(...unchanged.map(path => db.doc(path)));
+  for (let i = 0; i < unchanged.length; i++) {
+    assert.deepEqual(after[i].data(), before[i].data());
+    assert.deepEqual(after[i].updateTime, before[i].updateTime);
+  }
+  assert.deepEqual((await db.doc(lockPath).get()).data(), docs[lockPath]);
+});
