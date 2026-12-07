@@ -919,6 +919,20 @@ function makeHandler(deps) {
         planId,
       });
     }
+    if (existingMemberships.length === 0 && typeof deps.coordinateOperationalActivation === 'function' &&
+        Object.values(liveCohortDocs).some(fence => Object.hasOwn(fence, 'operationalSource'))) {
+      let errorCode;
+      try {
+        await deps.coordinateOperationalActivation({ idToken: tokenMatch[1], coachId: coachUid, enrollmentOnly: true,
+          activation: { clientId, planId, planRevision: C.snapshotVersion(planSnap),
+            planContentHash: C.computeTrainingPrescriptionHash(planDoc), pidsHash: planCheck.pidsHash } });
+      } catch (_) {
+        errorCode = 'OPERATIONAL_ADMISSION_PENDING';
+      }
+      return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
+        engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
+        renewed: false, ...(errorCode ? { errorCode } : {}) });
+    }
     const cohortId = resolveCohortIdForClient(clientId, roster, liveCohortDocs, { dynamicOnboarding });
     if (!cohortId) {
       if (dynamicOnboarding) {

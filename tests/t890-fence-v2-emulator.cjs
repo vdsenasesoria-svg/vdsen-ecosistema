@@ -409,6 +409,7 @@ test('authenticated Coach sync admits a committed revision once and reports pend
   const { makeHandler } = require('../api/autonomous-progression-trigger.js');
   const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
   const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { requestOperationalActivation } = require('../scripts/pilot/renewal-fence-v2.cjs');
   const { fixture, paths, uid, planId, cohortId } = require('./helpers/operational-shadow.cjs');
   const { seed, read, lockPath, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
   const now = Date.now(), clock = () => now, iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -425,6 +426,15 @@ test('authenticated Coach sync admits a committed revision once and reports pend
   const batch = db.batch();
   for (const [path, value] of Object.entries(docs)) batch.set(db.doc(path), value);
   await batch.commit();
+  const priorPlan = await db.doc(paths.plan).get(), priorWindow = docs[paths.num].windows[uid];
+  const stale = await requestOperationalActivation(db, { coachId, cohortId, runtimeSha: runtime.sha, members: [{ uid }],
+    previousFenceGeneration: docs[paths.num].fenceGeneration, startsAt: priorWindow.startsAt, expiresAt: priorWindow.expiresAt, clock,
+    activation: { clientId: uid, planId, planRevision: C.snapshotVersion(priorPlan),
+      planContentHash: C.computeTrainingPrescriptionHash(priorPlan.data()), pidsHash: priorWindow.pidsHash } });
+  const staleRef = db.doc(operationPath(stale.operationId));
+  affected.push(staleRef.path);
+  const staleBefore = (await staleRef.get()).data();
+  await db.doc(paths.plan).update({ updatedAt: iso(now + 1000) });
   const hs = [paths.root, paths.meso, paths.oldMeso, paths.op, paths.reserve, paths.authorizations];
   const historical = await db.getAll(...hs.map(path => db.doc(path)));
   globalThis.fetch = async url => { external.push(String(url)); throw new Error('EXTERNAL_CALL_IN_OPERATIONAL_ADMISSION'); };
@@ -467,6 +477,10 @@ test('authenticated Coach sync admits a committed revision once and reports pend
   assert.deepEqual(results.map(r => r.status).sort(), ['ALREADY_COMMITTED', 'COMMITTED']);
   assert.equal(results[0].operationId, results[1].operationId);
   assert.equal(results[0].generation, results[1].generation);
+  assert.equal(results[0].generation, stale.fenceGeneration + 1);
+  const retired = (await staleRef.get()).data();
+  assert.deepEqual(retired, { ...staleBefore, status: 'INVALIDATED_BEFORE_COMMIT', operationalRetirement: retired.operationalRetirement });
+  assert.equal(retired.operationalRetirement.reason, 'PLAN_CHANGED');
   const { input: comparison } = fixture(now);
   const dynamic = async () => (await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...comparison, legacyEnv: {} }),
     { readOnly: true })).dynamic;
@@ -485,4 +499,239 @@ test('authenticated Coach sync admits a committed revision once and reports pend
     assert.deepEqual(snapshot.data(), historical[index].data());
     assert.deepEqual(snapshot.updateTime, historical[index].updateTime);
   }
+});
+
+
+test('Coach first-plan sync admits a new member only under a unique independent assignment', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const databaseId = 'coach-first-plan-fixture';
+  const app = initializeApp({ projectId }, databaseId);
+  const db = getFirestore(app, databaseId);
+  const { makeHandler } = require('../api/autonomous-progression-trigger.js');
+  const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
+  const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { paths, uid, cohortId, fixture } = require('./helpers/operational-shadow.cjs');
+  const { seed, lockPath, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), clock = () => now, iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const clientId = 'new-coach-client', planId = 'first-synthetic-plan', pid = 'first-plan-pid';
+  const clientPath = 'clients/' + clientId, planPath = 'plans/' + planId, root = 'logs/' + clientId;
+  const meso = root + '/mesos/' + planId, policyPath = POLICY + coachId;
+  const otherRelease = 'releaseControl/autonomousProgression_cohort_cohort-10';
+  const docs = seed(now), firstPlan = { ...structuredClone(docs[paths.plan]), clientId, updatedAt: iso(now) };
+  for (const day of firstPlan.days)
+    for (const exercise of day.exercises) exercise.prescriptionExerciseId = pid;
+  const logs = { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  const existingPolicy = { schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false, coachId,
+    approvedBy: 'independent-fixture-approver', startsAt: iso(now - 7200000), expiresAt: iso(now + 7200000),
+    cohorts: { [cohortId]: { enabled: true, clientIds: [uid, clientId] } } };
+  Object.assign(docs, { [clientPath]: { coachId, activePlanId: planId, status: 'active' },
+    [planPath]: firstPlan, [root]: logs, [meso]: logs, [policyPath]: existingPolicy });
+  docs[paths.global].enabled = false;
+  const affected = [...Object.keys(docs), otherRelease], external = [], originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await Promise.all([...new Set(affected)].map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, value] of Object.entries(docs)) batch.set(db.doc(path), value);
+  await batch.commit();
+  globalThis.fetch = async url => { external.push(String(url)); throw new Error('UNEXPECTED_PROVIDER_CALL'); };
+  const verifyIdToken = async () => ({ uid: coachId });
+  const coordinate = createOperationalActivationCoordinator({ db, enabled: true, runtime, clock, verifyIdToken });
+  const successes = [], denies = [];
+  const handler = makeHandler({ db, verifyIdToken, clock: () => iso(now), autoRenewalEnabled: false,
+    commercialRoster: { schema: 'vdsen-commercial-roster-v1', activeUids: [uid, clientId] },
+    coordinateOperationalActivation: async input => {
+      try {
+        const result = await coordinate(input);
+        affected.push(operationPath(result.operationId), grantPath(result.operationId));
+        successes.push(result);
+      } catch (error) { denies.push(error.message); throw error; }
+    } });
+  const sync = async () => {
+    const res = { code: null, body: null, setHeader() {}, status(code) { this.code = code; return this; },
+      json(body) { this.body = body; return this; } };
+    await handler({ method: 'POST', query: { action: 'plan-activation-sync' }, headers: { authorization: 'Bearer coach-token' },
+      body: { clientId, planId } }, res);
+    assert.equal(res.code, 202);
+    assert.equal(res.body.engineState, 'AUTHORIZATION_PENDING');
+    assert.equal(res.body.numericApplyAuthorized, false);
+    return res.body;
+  };
+  const lock = await db.doc(lockPath).get();
+  assert.equal((await sync()).errorCode, 'OPERATIONAL_ADMISSION_PENDING');
+  assert.match(denies.pop(), /OPERATIONAL_ENROLLMENT_NOT_AUTHORIZED/);
+  assert.deepEqual((await db.doc(lockPath).get()).updateTime, lock.updateTime);
+  await db.doc(policyPath).set({ ...existingPolicy,
+    cohorts: { [cohortId]: { ...existingPolicy.cohorts[cohortId], enrollmentClientIds: [clientId] } } });
+  await db.doc(otherRelease).create({ cohortId: 'cohort-10', enabled: false, clientIds: [clientId] });
+  assert.equal((await sync()).errorCode, 'OPERATIONAL_ADMISSION_PENDING');
+  assert.match(denies.pop(), /OPERATIONAL_ENROLLMENT_MEMBERSHIP_AMBIGUOUS/);
+  assert.deepEqual((await db.doc(lockPath).get()).updateTime, lock.updateTime);
+  await db.doc(otherRelease).delete();
+  const preservedPaths = [paths.root, paths.meso, paths.oldMeso, paths.reserve, paths.authorizations, root, meso];
+  const preserved = await db.getAll(...preservedPaths.map(path => db.doc(path)));
+  assert.equal((await sync()).errorCode, undefined);
+  assert.equal((await sync()).errorCode, undefined);
+  assert.deepEqual(successes.map(result => result.status), ['COMMITTED', 'ALREADY_COMMITTED']);
+  const admitted = (await db.doc(operationPath(successes[0].operationId)).get()).data();
+  assert.equal(admitted.coverageStatus, 'EXACT');
+  assert.equal(admitted.operationalCoverage.enrolledClientId, clientId);
+  assert.equal(admitted.windows[clientId].planId, planId);
+  assert.deepEqual(admitted.windows[clientId].pids, [pid]);
+  assert.equal(admitted.fenceGeneration, docs[lockPath].version + 1);
+  const cohort = (await db.doc(paths.num).get()).data();
+  assert.deepEqual(cohort.windowInventory.windowIds, [clientId, uid].sort());
+  const { input } = fixture(now);
+  const observed = await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...input, clientId, planId, legacyEnv: {} }),
+    { readOnly: true });
+  assert.equal(observed.dynamic, 'ELIGIBLE');
+  assert.equal((await db.doc(paths.global).get()).data().enabled, false);
+  const after = await db.getAll(...preservedPaths.map(path => db.doc(path)));
+  for (let i = 0; i < preserved.length; i++) {
+    assert.deepEqual(after[i].data(), preserved[i].data());
+    assert.deepEqual(after[i].updateTime, preserved[i].updateTime);
+  }
+  assert.deepEqual(external, []);
+});
+
+
+test('operational rehearsal runs the trusted lifecycle from a Coach commit with unchanged runtime', { timeout: 45000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const databaseId = 'operational-lifecycle-fixture';
+  const app = initializeApp({ projectId }, databaseId), db = getFirestore(app, databaseId);
+  const trigger = require('../api/autonomous-progression-trigger.js');
+  const { runSweep } = require('../api/_autonomousProgressionSweep.js');
+  const clientConsumer = require('../assets/progression-application-consumer.js');
+  const { resolveEffective } = require('../assets/progression-effective-prescription.js');
+  const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
+  const { paths, uid, planId, cohortId } = require('./helpers/operational-shadow.cjs');
+  const { seed, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'), clock = () => new Date().toISOString();
+  const scenario = require('./fixtures/t583-real-client-capture.json').scenarios.A;
+  const plan = { ...structuredClone(scenario.plan), clientId: uid, coachId };
+  const policyPath = POLICY + coachId;
+  const docs = seed(now);
+  const log = entries => ({ planId, currentWeek: 2, entries, exerciseHistory: {}, exerciseUnits: {} });
+  const start = { planId, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: iso(now - 1000) };
+  Object.assign(docs, { [paths.plan]: plan, [paths.root]: log(scenario.entriesThroughW2),
+    [paths.meso]: log(scenario.entriesThroughW2), [paths.start0]: start });
+  delete docs[paths.start2];
+  docs[paths.global].enabled = false;
+  docs[policyPath] = { schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false, coachId,
+    approvedBy: 'synthetic-cycle-approver', startsAt: iso(now - 7200000), expiresAt: iso(now + 7200000),
+    cohorts: { [cohortId]: { enabled: true, clientIds: [uid] } } };
+  const affected = Object.keys(docs), external = [], originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await Promise.all(affected.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, doc] of Object.entries(docs)) batch.set(db.doc(path), doc);
+  await batch.commit();
+  const historicalPaths = [paths.oldMeso, paths.reserve, paths.authorizations, paths.op];
+  const historical = await db.getAll(...historicalPaths.map(path => db.doc(path)));
+  globalThis.fetch = async url => { external.push(String(url)); throw new Error('UNEXPECTED_PROVIDER_CALL'); };
+  const verifyIdToken = async token => ({ uid: token === 'coach' ? coachId : uid });
+  const coordinate = createOperationalActivationCoordinator({ db, enabled: true, runtime, clock: () => now, verifyIdToken });
+  const commits = [];
+  const deps = { db, enabled: true, clock, verifyIdToken, autoRenewalEnabled: false,
+    commercialRoster: { schema: 'vdsen-commercial-roster-v1', activeUids: [uid] },
+    coordinateOperationalActivation: async input => {
+      const result = await coordinate(input);
+      commits.push(result);
+      affected.push(operationPath(result.operationId), grantPath(result.operationId));
+    } };
+  const invoke = async (options, token, body, query = {}) => {
+    const res = { code: null, body: null, setHeader() {}, status(code) { this.code = code; return this; },
+      json(result) { this.body = result; return this; } };
+    await trigger.makeHandler({ ...deps, ...options })({ method: 'POST', query, body,
+      headers: { authorization: 'Bearer ' + token } }, res);
+    return res;
+  };
+  const admit = () => invoke({}, 'coach', { clientId: uid, planId }, { action: 'plan-activation-sync' });
+  assert.equal((await admit()).body.engineState, 'AUTHORIZATION_PENDING');
+  assert.equal(commits[0].status, 'COMMITTED');
+  const rehearsal = { runtime };
+  const athlete = numeric => invoke({ numericApplyEnabled: numeric, operationalRehearsal: rehearsal }, 'athlete', { planId });
+  const pending = await athlete(false);
+  assert.equal(pending.code, 200);
+  assert.equal(pending.body.status, 'MATERIALIZED', JSON.stringify(pending.body));
+  assert.ok(pending.body.created.length > 0);
+  const mesoRef = db.doc(paths.meso), rootRef = db.doc(paths.root);
+  const recordKey = pending.body.created[0];
+  const current = async () => (await mesoRef.get()).data();
+  assert.equal((await current()).progressionApplications[recordKey].state, 'PENDING');
+
+  await db.doc(paths.stop).update({ stopped: true });
+  const stopped = await mesoRef.get();
+  assert.equal((await athlete(true)).body.status, 'OUT_OF_NUMERIC_PILOT');
+  assert.equal((await runSweep({ db, enabled: true, numericApplyEnabled: true, operationalRehearsal: rehearsal, clock })).processed, 0);
+  assert.deepEqual((await mesoRef.get()).updateTime, stopped.updateTime);
+  await db.doc(paths.stop).update({ stopped: false });
+  const applications = await Promise.all([athlete(true), athlete(true)]);
+  const applicationCount = applications.flatMap(response => response.body.applied).filter(result => result.written).length;
+  assert.equal(applicationCount, pending.body.created.length, JSON.stringify(applications.map(r => r.body)));
+  const applied = await current();
+  const record = applied.progressionApplications[recordKey];
+  assert.equal(record.state, 'APPLIED');
+  const overlay = applied.nextExposureOverlays[record.lifecycle.overlayKey];
+  const ex = plan.days[0].exercises.find(x => x.prescriptionExerciseId === record.prescriptionExerciseId);
+  const shown = resolveEffective({ clientId: uid, planId, activePlanId: planId, pid: record.prescriptionExerciseId,
+    week: overlay.target.week, dayIndex: overlay.target.dayIndex, records: applied.progressionApplications,
+    overlays: applied.nextExposureOverlays, entries: applied.entries, plan, baseSets: ex.sets, canonicalOverlayRead: true });
+  assert.equal(shown.provenance, 'CANONICAL_OVERLAY');
+  const entries = scenario.entriesThroughW3;
+  const exposure = overlay.target;
+  const index = plan.days.find(day => day.dayIndex === exposure.dayIndex).exercises.indexOf(ex);
+  const setKey = ['log', exposure.week, exposure.dayIndex, index, 's0'].join('_');
+  const startRef = db.doc(paths.root + '/starts/' + [planId, exposure.week, exposure.dayIndex, index].join('_'));
+  affected.push(startRef.path);
+  await startRef.create({ planId, week: exposure.week, dayIndex: exposure.dayIndex,
+    exerciseIndex: index, setKey, at: clock() });
+  await mesoRef.set({ entries, currentWeek: exposure.week }, { merge: true });
+  await rootRef.set({ entries, currentWeek: exposure.week }, { merge: true });
+  const receipt = await db.runTransaction(tx => clientConsumer.recordConsumptionReceiptTransaction({
+    get: async ref => { const snap = await tx.get(ref); return { exists: () => snap.exists, data: () => snap.data() }; },
+    set: (ref, value, opts) => tx.set(ref, value, opts),
+  }, { root: rootRef, meso: mesoRef }, { clientId: uid, recordKey, now: clock(),
+    shown: { provenance: shown.provenance, overlayKey: overlay.key, dimension: overlay.dimension,
+      appliedValue: overlay.appliedValue } }, { canonicalOverlayRead: true }));
+  assert.equal(receipt.written, true, receipt.reason);
+  const grant = db.doc(grantPath(commits[0].operationId));
+  await grant.update({ revoked: true });
+  assert.equal((await athlete(true)).body.status, 'OUT_OF_NUMERIC_PILOT');
+  assert.equal((await current()).progressionApplications[recordKey].state, 'APPLIED');
+  await grant.update({ revoked: false });
+  const swept = await runSweep({ db, enabled: true, numericApplyEnabled: true, operationalRehearsal: rehearsal, clock });
+  assert.equal(swept.processed, 1);
+  assert.equal((await current()).progressionApplications[recordKey].state, 'CONSUMED', JSON.stringify(swept));
+  const terminal = await mesoRef.get();
+  assert.equal((await athlete(true)).body.consumed.filter(result => result.written).length, 0);
+  assert.deepEqual((await mesoRef.get()).data().progressionApplications[recordKey], terminal.data().progressionApplications[recordKey]);
+
+  await db.doc(paths.plan).update({ updatedAt: iso(now + 1000) });
+  assert.equal((await admit()).body.engineState, 'AUTHORIZATION_PENDING');
+  assert.equal(commits[1].status, 'COMMITTED');
+  assert.equal(commits[1].generation, commits[0].generation + 1);
+  for (const commit of commits) {
+    const op = (await db.doc(operationPath(commit.operationId)).get()).data();
+    assert.equal(op.operationalReceipt.identity.runtimeSha, runtime.sha);
+    assert.equal(op.operationalReceipt.identity.deploymentId, runtime.deploymentId);
+  }
+  const after = await db.getAll(...historicalPaths.map(path => db.doc(path)));
+  for (const [index, snap] of after.entries()) {
+    assert.deepEqual(snap.data(), historical[index].data());
+    assert.deepEqual(snap.updateTime, historical[index].updateTime);
+  }
+  assert.deepEqual((await rootRef.get()).data().entries, entries);
+  assert.equal((await db.doc(paths.global).get()).data().enabled, false);
+  assert.deepEqual(external, []);
 });

@@ -31,10 +31,25 @@ async function canaryTargets(db, clock) {
   return Array.from(new Set(targets)).filter(function(id) { return allowed.indexOf(id) >= 0; });
 }
 
+async function rehearsalTargets(db) {
+  if (!executor.operationalRehearsalAllowed(db)) return [];
+  return db.runTransaction(async tx => {
+    const control = db.collection('releaseControl');
+    const stop = _data(await tx.get(control.doc('autoCohortRenewalControl')));
+    if (stop?.enabled !== true || stop.stopped !== false) return [];
+    const refs = Array.from({ length: 10 }, (_, i) => control.doc('numericPilot_cohort_cohort-' + String(i + 1).padStart(2, '0')));
+    const docs = await Promise.all(refs.map(ref => tx.get(ref)));
+    return [...new Set(docs.map(_data).filter(doc => doc?.enabled === true &&
+      doc.operationalSource?.schema === 'vdsen-operational-source-v1' && doc.operationalSource.readerVersion === 1)
+      .flatMap(doc => Object.keys(doc.windows || {}).slice(0, 10)))];
+  }, { readOnly: true });
+}
+
 async function runSweep(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
-  var targets = await canaryTargets(input.db, input.clock), results = [];
+  var targets = input.operationalRehearsal ? await rehearsalTargets(input.db) : await canaryTargets(input.db, input.clock);
+  var results = [];
   if (!targets.length) return { status: 'SWEPT', processed: 0, results: [] };
 
   var evaluations = [];
@@ -139,7 +154,7 @@ async function runSweep(input) {
         enabled: true, numericApplyEnabled: input.numericApplyEnabled === true, clock: input.clock,
         enforceActiveEligibility: true,
         starts: target.starts,
-        operationalShadow: input.operationalShadow
+        operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal
       });
       resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
     } catch (_) {
@@ -174,7 +189,8 @@ function makeHandler(deps) {
       catch (_) { return res.status(502).json({ firestore: 'READ_FAILED' }); }
     }
     try {
-      var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow });
+      var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
+        operationalRehearsal: deps.operationalRehearsal, clock: deps.clock });
       return res.status(out.status === 'DISARMED' ? 202 : 200).json({ status: out.status, processed: out.processed });
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });

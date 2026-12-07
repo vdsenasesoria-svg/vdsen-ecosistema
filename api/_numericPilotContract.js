@@ -519,8 +519,17 @@ function sameOperationalGeneration(value, window) {
     value.operationId === window.operationId && value.fenceGeneration === window.fenceGeneration;
 }
 
-// This result is for comparison only. It has no write or authorization handle.
+// Public diagnostics always receive enum results. Only the server rehearsal
+// obtains the binding, and it uses it inside the same Firestore transaction.
 async function readOperationalShadow(db, tx, input) {
+  return readOperationalSource(db, tx, input, false);
+}
+
+async function readOperationalRehearsalAuthority(db, tx, input) {
+  return readOperationalSource(db, tx, input, true);
+}
+
+async function readOperationalSource(db, tx, input, effective) {
   var { clientId: uid, planId, pid, clock, runtime, legacyEnv } = input;
   if (typeof uid !== 'string' || !ID_RE.test(uid)) return shadowComparison('CLIENT_IDENTITY_INVALID', 'CLIENT_IDENTITY_INVALID');
   var now = clock();
@@ -553,9 +562,10 @@ async function readOperationalShadow(db, tx, input) {
     var pilot = sources.doc('numericPilot');
     var op = windowValid(window, now) ? snapData(await tx.get(pilot.collection('operations').doc(window.operationId))) : null;
     var policy, grant;
-    if (dynamic && (own(op, 'operationalCoverage') || own(op, 'operationalActivation'))) {
+    var standing = own(op, 'operationalCoverage') || own(op, 'operationalActivation');
+    if (dynamic && (standing || effective)) {
       var reads = await Promise.all([
-        tx.get(pilot.collection('operationalPolicies').doc(client.coachId)),
+        standing ? tx.get(pilot.collection('operationalPolicies').doc(client.coachId)) : null,
         tx.get(pilot.collection('operationalAuthorizations').doc(window.operationId))
       ]);
       policy = reads[0];
@@ -594,7 +604,18 @@ async function readOperationalShadow(db, tx, input) {
   }
   var window = own(fence.windows, uid) ? fence.windows[uid] : null;
   if (window?.planId !== planId) return finish(window ? 'PLAN_REPLACED' : 'WINDOW_MISSING');
-  return finish(checkShadowBinding(await readBinding(id, fence, window, true), true), window);
+  var verified = await readBinding(id, fence, window, true);
+  var decision = checkShadowBinding(verified, true);
+  if (effective && decision === 'ELIGIBLE') {
+    var op = verified.op, grant = verified.grant;
+    if (op.renewalSource !== OPERATIONAL_RENEWAL || !op.operationalReceipt ||
+        grant?.schema !== 'vdsen-operational-authorization-v1' || grant.status !== 'CONSUMED' ||
+        grant.revoked !== false || !sameOperationalGeneration(grant, window) || grant.coachId !== client.coachId ||
+        grant.runtimeSha !== window.runtimeSha || !isDeepStrictEqual(grant.receipt, op.operationalReceipt))
+      return finish('FENCE_CLOSED_OR_REVOKED');
+    return { dynamic: 'ELIGIBLE', window, operation: op };
+  }
+  return finish(decision, window);
 }
 
 function checkShadowBinding(input, dynamic) {
@@ -641,13 +662,14 @@ function checkShadowBinding(input, dynamic) {
       var { assertOperationalPolicy } = require('../scripts/pilot/operational-authorization.cjs');
       try {
         assertOperationalPolicy(policy, { coachId: window.coachId, cohortId: id, approvedBy: grant.approvedBy,
-          windows: Object.values(op.windows || {}), now });
+          windows: Object.values(op.windows || {}), now, newcomer: op.operationalEnrollment });
       } catch (_) { return 'FENCE_CLOSED_OR_REVOKED'; }
     }
     var verifiedCoverage = coverage ? coverage.schema === 'vdsen-operational-coverage-v1' &&
       coverage.source === 'FIRESTORE_TRANSACTION_MAP_KEYS' && coverage.sourceRevision === op.coverageVerifiedFromVersion &&
       SHA256_RE.test(coverage.sourceInventoryDigest || '') && ID_RE.test(coverage.predecessorOperationId || '') &&
-      /^\d+:\d{9}$/.test(coverage.policyRevision || '') && coverage.inventoryDigest === evidence.inventoryDigest :
+      /^\d+:\d{9}$/.test(coverage.policyRevision || '') && coverage.inventoryDigest === evidence.inventoryDigest &&
+      coverage.enrolledClientId === op.operationalEnrollment :
       SHA256_RE.test(op.coverageCustodyDigest || '');
     if (op.coverageStatus !== 'EXACT' || op.exactCoverageVerified !== true ||
         !/^\d+:\d{9}$/.test(op.coverageVerifiedFromVersion || '') ||
@@ -686,6 +708,7 @@ module.exports = {
   operationalReservationHeld: operationalReservationHeld,
   legacySourceBlocked: legacySourceBlocked,
   readOperationalShadow: readOperationalShadow,
+  readOperationalRehearsalAuthority: readOperationalRehearsalAuthority,
   windowValid: windowValid,
   scopeValid: scopeValid,
   runtimeAuthorization: runtimeAuthorization,
