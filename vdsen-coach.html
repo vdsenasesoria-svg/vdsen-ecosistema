@@ -26573,6 +26573,7 @@ El esfuerzo no es negociable.
     // If the coach navigates to a different client while the backup writes are in flight,
     // the post-write UI refresh must NOT open the new client's detail instead of the original.
     const _clientIdSnap = _detailClientId;
+    const editedPlanId = _editingPlanId;
     const _stpBtn = document.querySelector('[onclick="saveTrainingPlan()"]');
     if (_stpBtn) { _stpBtn.disabled = true; _stpBtn.textContent = '⏳ Guardando...'; }
     const dayBlocks = document.querySelectorAll('[id^="dayblock_"]');
@@ -26633,11 +26634,11 @@ El esfuerzo no es negociable.
       // Backup pre-sobrescribir
       let _curPlanData = null;   // T546: current doc, to tell a prescription revision from a no-op save
       try {
-        const cur = await getDoc(doc(db, "plans", _editingPlanId));
+        const cur = await getDoc(doc(db, "plans", editedPlanId));
         if (cur.exists()) {
           _curPlanData = cur.data();
           await addDoc(collection(db, "plans_backup"), {
-            ...cur.data(), originalPlanId: _editingPlanId,
+            ...cur.data(), originalPlanId: editedPlanId,
             backedUpAt: new Date().toISOString(), backedUpBy: currentCoach.uid
           });
         }
@@ -26649,15 +26650,13 @@ El esfuerzo no es negociable.
         if (_g83t.status === 'REVIEW_REQUIRED' && _g83t.blockers.length) console.warn('[VDSEN F83] training plan gate REVIEW_REQUIRED:', _g83t.blockers);
         if (_g83t.warnings.length) console.warn('[VDSEN F83] training plan gate warnings:', _g83t.warnings);
       }
-      const editedPlanId = _editingPlanId;
       await updateDoc(doc(db, "plans", editedPlanId), _planRevisionPatch(_curPlanData, { days, daysPerWeek: days.length, coachId: currentCoach.uid }, new Date().toISOString()));
-      void _syncPlanEngineAfterEdit(_curPlanData?.clientId, editedPlanId);
+      void _syncPlanEngineAfterEdit(_curPlanData?.clientId || _clientIdSnap, editedPlanId);
+      // T123-H: only the original editor can be closed or refreshed.
+      if (_detailClientId !== _clientIdSnap || _editingPlanId !== editedPlanId) return;
       markEditorClean();
       showToast('Plan actualizado ✅');
       toggleTrainingEditor();
-      // T123-H: guard UI refresh — if coach navigated to a different client while backup
-      // writes were in flight, do not open the wrong client's detail panel.
-      if (_detailClientId !== _clientIdSnap) return;
       showClientDetail(_detailClientId, { tab: 'plan' });
       _autoAddExercisesToCatalog(days);
     } catch(e) { showToast('Error al guardar: ' + e.message + (e.code ? ' ['+e.code+']' : ''), true); }
