@@ -89,7 +89,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'reconcile-renewal-dispatch' && 'vdsen-renewal-dispatch-reconciliation') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock' || inputs.action == 'reconcile-renewal-dispatch') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:
@@ -242,7 +242,7 @@ jobs:
           RECOVERY_PROMOTION_CLAIM_ID: ${{ steps.recovery-claim.outputs.artifact-id }}
         run: node scripts/pilot/numeric-cohort-ops.cjs prepare-fleet-runtime
 
-      - name: Reconcile a durable renewal dispatch
+      - name: Reconcile a durable renewal dispatch or promotion
         if: inputs.action == 'reconcile-renewal-dispatch'
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}

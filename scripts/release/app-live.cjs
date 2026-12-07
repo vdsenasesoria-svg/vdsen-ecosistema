@@ -1323,7 +1323,7 @@ module.exports = {
   SAFE_OFF_BASELINE, verifySafeOffBaseline, assertSafeRollbackProof, assertExplicitRuntime, assertKillSwitch, assertAppOnlySources, assertCandidate,
   assertCandidateNotAlreadyProduction, assertBaseline, assertEnvironment,
   assertFirebaseProject, assertPromoted, assertRollbackArtifact,
-  resolveCandidate, selectCandidate, listDeploymentPages, currentApp, listDeployments, normalizeDeployment, deployment, productionEnv, promote, revertApp, awaitApp,
+  resolveCandidate, selectCandidate, listDeploymentPages, currentApp, listDeployments, normalizeDeployment, deployment, productionEnv, promote, revertApp,
   verifyPublicBytes, servedSurface, httpServedSurface, NOT_HTTP_SERVED, verifyProductIdentity, readOnlyPreflight, preflight, apply, rollbackApp, releaseResult, preflightSummary, redactUrl, vercelUrl, preflightSummary,
   REQUIRED_PROD_ENV, FORBIDDEN_RUNTIME_VALUES, setOut, getOut,
   observeProduction, decideRecovery,

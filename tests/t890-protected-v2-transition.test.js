@@ -1,4 +1,5 @@
 'use strict';
+const { aliasProvider } = require('./helpers/renewal-alias-provider.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 function directWorkflowEnv(runId) {
@@ -183,7 +184,28 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
       .map(([key, val]) => [key, structuredClone(val.data)]));
     const previous = 'dpl_baselineOFF', candidate = 'dpl_syntheticV2';
     let now = NOW_MS, alias = previous, builds = 0, promotions = 0, rollbacks = 0;
-    const input = { env: directWorkflowEnv('123'), ...fixture, coachId: COACH_ID,
+    const provider = aliasProvider({ clock: () => now, getAlias: () => alias, setAlias: id => { alias = id; },
+        onPromote: async () => {
+          promotions++;
+          const op = doc(opPath);
+          assert.equal(op.status, 'PROMOTING');
+          assert.equal(doc(lockPath).status, 'PROMOTING');
+          assert.equal(op.promotion.candidateDeploymentId, candidate);
+          assert.equal(op.promotion.previousDeploymentId, previous);
+          assert.equal(op.promotion.previousRuntimeSha, 'b'.repeat(40));
+          assert.equal(op.promotion.attemptId, op.dispatchAttemptId);
+          if (scenario !== 'unverified rollback') alias = candidate;
+          if (scenario !== 'failure after rearm') throw new Error('SYNTHETIC_PROMOTION_ACK_LOST');
+          return { promoted: true, productionAliasDeploymentId: candidate, verifiedPublicPaths: 1 };
+        },
+        onRollback: async ({ previousDeploymentId, candidateDeploymentId }) => {
+          rollbacks++;
+          assert.equal(alias, candidateDeploymentId);
+          alias = previousDeploymentId;
+          return { restored: true, deploymentId: alias };
+        },
+    });
+    const input = { provider, env: directWorkflowEnv('123'), ...fixture, coachId: COACH_ID,
       cohortId, operationId, runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT,
       allowEmptyLogbookInit: true, commercialRegistry: makeRoster(), custodyDir: dir, encryptFn: makeFakeEncryptFn(),
       skipRollbackCheckForUnitTest: true, clock: () => now,
@@ -208,28 +230,7 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
           return { deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
             fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows) };
         },
-        promoteDeployment: async ({ verifyWorker }) => {
-          await verifyWorker();
-          promotions++;
-          const op = doc(opPath);
-          assert.equal(op.status, 'PROMOTING');
-          assert.equal(doc(lockPath).status, 'PROMOTING');
-          assert.equal(op.promotion.candidateDeploymentId, candidate);
-          assert.equal(op.promotion.previousDeploymentId, previous);
-          assert.equal(op.promotion.previousRuntimeSha, 'b'.repeat(40));
-          assert.equal(op.promotion.attemptId, op.dispatchAttemptId);
-          if (scenario !== 'unverified rollback') alias = candidate;
-          if (scenario !== 'failure after rearm') throw new Error('SYNTHETIC_PROMOTION_ACK_LOST');
-          return { promoted: true, productionAliasDeploymentId: candidate, verifiedPublicPaths: 1 };
-        },
-        revertAlias: async ({ verifyRollbackWorker, previousDeploymentId, candidateDeploymentId }) => {
-          await verifyRollbackWorker();
-          rollbacks++;
-          if (scenario === 'unverified rollback') return { skipped: true, liveId: previous };
-          assert.equal(alias, candidateDeploymentId);
-          alias = previousDeploymentId;
-          return { restored: true, deploymentId: alias };
-        },
+        verifyPromotion: provider.verifyPromotion,
       } };
     try {
       if (scenario === 'missing claim') {
@@ -260,7 +261,7 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
         assert.equal(doc(opPath).promotion, undefined);
       } else {
         assert.equal(promotions, 1);
-        assert.equal(rollbacks, 1);
+        assert.equal(rollbacks, scenario === 'unverified rollback' ? 0 : 1);
         assert.equal(doc(opPath).status, scenario === 'unverified rollback' ? 'ROLLBACK_REQUIRED' : 'ROLLED_BACK_VERIFIED');
       }
       assert.deepEqual(doc(numPath), beforeFence);
@@ -274,12 +275,8 @@ for (const scenario of ['missing claim', 'expired lease', 'lost acknowledgment',
           acquireLock: true, members: [{ uid: UID_RICH }] }), /V2_REQUEST_LOCK_NOT_OWNED/);
         assert.deepEqual(doc(lockPath), beforeLock);
         assert.equal(doc('releaseControl/numericPilot/operations/synthetic-successor'), undefined);
-        const recovery = { ...input, env: directWorkflowEnv('124'), readGitHub: async () => ({
-          id: 123, path: '.github/workflows/vdsen-numeric-pilot.yml', head_branch: 'codex/client-app-next',
-          event: 'workflow_dispatch', run_attempt: 1, repository: { full_name: input.env.GITHUB_REPOSITORY },
-          actor: { login: input.env.GITHUB_ACTOR }, status: 'in_progress',
-        }), io: { revertAlias: () => assert.fail('Unverified recovery worker cannot roll back') } };
-        await assert.rejects(executeProtectedV1ToV2Transition(recovery), /V2_ROLLBACK_RUN_UNVERIFIED/);
+        await assert.rejects(executeProtectedV1ToV2Transition({ ...input, env: directWorkflowEnv('124') }),
+          /RENEWAL_PROMOTION_USE_PROTECTED_RECONCILIATION/);
         assert.deepEqual(doc(lockPath), beforeLock);
       } else {
         assert.equal(doc(lockPath).status, 'IDLE');
@@ -523,7 +520,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
     const mProbeFail = makeCohortMirror();
     await assert.rejects(
       executeProtectedV1ToV2Transition({
-        env: baseEnv, db: mProbeFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-probe-fail',
+        env: baseEnv, provider: { post: () => assert.fail('must not promote on probe failure') }, db: mProbeFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-probe-fail',
         runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
         commercialRegistry: roster, listSubcollectionDocs: mProbeFail.listSubcollectionDocs,
         custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
@@ -531,7 +528,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
           checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }),
           buildCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', previousDeploymentId: 'dpl_Prev01', previousRuntimeSha: 'b'.repeat(40) }),
           probeCandidate: async () => ({ deploymentId: 'dpl_V2ProbeFail01', runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: false, fenceGeneration: 5, v2WindowsDigest: 'bad' }),
-          promoteDeployment: async () => assert.fail('must not promote on probe failure'),
+
         },
       }),
       /V2_PROBE_ATTESTATION_MISMATCH/
@@ -542,9 +539,19 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
     const mPromoFail = makeCohortMirror();
     let revertedTo = null;
     let alias = 'dpl_PrevOff001';
+    const provider = aliasProvider({ getAlias: () => alias, setAlias: id => { alias = id; }, clock: () => NOW_MS,
+          onPromote: async ({ deploymentId }) => {
+            alias = deploymentId;
+            await mPromoFail.db.runTransaction(async tx => {
+              tx.set(mPromoFail.db.doc(`clients/${UID_RICH}`), { coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
+            });
+            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+          },
+          onRollback: async ({ previousDeploymentId }) => { alias = previousDeploymentId; revertedTo = previousDeploymentId; return { restored: true, deploymentId: alias }; },
+    });
     await assert.rejects(
       executeProtectedV1ToV2Transition({
-        env: baseEnv, db: mPromoFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-partial-fail',
+        env: baseEnv, provider, db: mPromoFail.db, coachId: COACH_ID, cohortId: 'cohort-02', operationId: 't890-v2-partial-fail',
         runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
         commercialRegistry: roster, listSubcollectionDocs: mPromoFail.listSubcollectionDocs,
         custodyDir: dir, encryptFn: makeFakeEncryptFn(), skipRollbackCheckForUnitTest: true, clock: () => NOW_MS,
@@ -556,14 +563,7 @@ test('T890-V2.5 Protected V1->V2 runner handles attestation failure, promotion f
             fenceGeneration: windows[0].fenceGeneration,
             v2WindowsDigest: require('../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
           }),
-          promoteDeployment: async ({ deploymentId }) => {
-            alias = deploymentId;
-            await mPromoFail.db.runTransaction(async tx => {
-              tx.set(mPromoFail.db.doc(`clients/${UID_RICH}`), { coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
-            });
-            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
-          },
-          revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; revertedTo = previousDeploymentId; return { restored: true, deploymentId: alias }; },
+          verifyPromotion: provider.verifyPromotion,
         },
       }),
       /V2_INACTIVE_CLIENT_OR_PLAN/
@@ -839,6 +839,7 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
   try {
     const rep = await executeProtectedV1ToV2Transition({
       env: directWorkflowEnv('210'),
+      provider: aliasProvider({ previous: 'dpl_PrevV210', clock: () => NOW_MS }),
       db,
       coachId: COACH_ID,
       cohortId: 'cohort-01',
@@ -860,8 +861,7 @@ test('T890-V2.10 Protected V1->V2 transition handles deleted V1 member, dual-wri
           deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
           fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),
         }),
-        promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
-        revertAlias: async () => {},
+        verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
       },
     });
     assert.equal(rep.status, 'V1_TO_V2_TRANSITION_PASS');
@@ -940,6 +940,7 @@ test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass 
   try {
     const rep = await executeProtectedV1ToV2Transition({
       env: directWorkflowEnv('211'),
+      provider: aliasProvider({ previous: 'dpl_PrevV211', clock: () => NOW_MS }),
       db,
       coachId: COACH_ID,
       cohortId: 'cohort-03',
@@ -961,8 +962,7 @@ test('T890-V2.11: omitted empty exerciseUnits/entries in Firestore mirrors pass 
           deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
           fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows),
         }),
-        promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
-        revertAlias: async () => {},
+        verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 46 }),
       },
     });
     assert.equal(rep.status, 'V1_TO_V2_TRANSITION_PASS');
@@ -1426,4 +1426,30 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
   const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'vdsen-numeric-pilot.yml'), 'utf8');
   assert.match(wf, /inputs\.action == 'diagnose-scoped-drift' \|\| inputs\.action == 'v1-to-v2-transition' \|\| inputs\.action == 'renew-cohort'/);
   assert.match(wf, /Renew isolated cohort asynchronously[\s\S]*?DRIFT_RECIPIENT:\s*age153nsmktunkn0avnfxa95vtktsu64hzw4rr4ku5m6d9ydv6nvs3zsltafu0[\s\S]*?DRIFT_AGE_BINARY:\s*\$\{\{\s*runner\.temp\s*\}\}\/age\/age[\s\S]*?renew-cohort-op/);
+});
+
+require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('direct V2', async (t, { candidate, previous }) => {
+  const fixture = makeCohortMirror(), { db } = fixture;
+  const custodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-unified-promotion-'));
+  t.after(() => fs.rmSync(custodyDir, { recursive: true, force: true }));
+  let now = NOW_MS;
+  const operationId = 'direct-v2-matrix-operation';
+  return { operationId, db, get: key => db.store.get(key)?.data, clock: () => now, advance: ms => { now += ms; },
+    run: ({ provider, onBuild, onProbe, verify }) => executeProtectedV1ToV2Transition({
+      ...fixture, env: directWorkflowEnv('123'), operationId, cohortId: 'cohort-02', coachId: COACH_ID,
+      runtimeSha: RUNTIME_SHA, startsAt: STARTS_AT, expiresAt: EXPIRES_AT, allowEmptyLogbookInit: true,
+      commercialRegistry: makeRoster(), custodyDir, encryptFn: makeFakeEncryptFn(), clock: () => now, provider,
+      io: { checkNumericGuardDisarmed: async () => ({ status: 'DISARMED' }), verifyPromotion: verify,
+        async buildCandidate() {
+          onBuild();
+          return { deploymentId: candidate, previousDeploymentId: previous, previousRuntimeSha: 'b'.repeat(40) };
+        },
+        async probeCandidate({ deploymentId, windows }) {
+          onProbe();
+          return { deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
+            fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: planSyncHandler.computeServedCohortDigestV2(windows) };
+        },
+      },
+    }),
+  };
 });

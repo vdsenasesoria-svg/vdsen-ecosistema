@@ -84,11 +84,11 @@ function assertClaimedRenewalDispatch(op, lock, attempt, execution, now, { allow
   if (!allowExpired) assert.ok(Date.parse(lock.leaseExpiresAt) > now, 'DISPATCH_CLAIM_LEASE_EXPIRED');
 }
 
-function protectedV2Run(env) {
+function protectedRenewalRun(env, action = 'v1-to-v2-transition') {
   assert.ok(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === REPO &&
     env.GITHUB_REF === 'refs/heads/' + BRANCH && env.GITHUB_WORKFLOW_REF === REPO + '/' + WORKFLOW_PATH + '@' + env.GITHUB_REF &&
     env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1' &&
-    env.INPUT_ACTION === 'v1-to-v2-transition' && RUN_ID.test(env.GITHUB_RUN_ID || '') && ACTOR.test(env.GITHUB_ACTOR || ''),
+    env.INPUT_ACTION === action && RUN_ID.test(env.GITHUB_RUN_ID || '') && ACTOR.test(env.GITHUB_ACTOR || ''),
   'V2_DIRECT_WORKFLOW_REQUIRED');
   return { runId: env.GITHUB_RUN_ID, actor: env.GITHUB_ACTOR };
 }
@@ -111,13 +111,14 @@ function writeClaimedDirectV2Dispatch(db, tx, op, lock, execution, now) {
   return { attemptId: id, runId, actor };
 }
 
-async function verifyCompletedDirectV2Run(worker, read = readGitHub) {
+async function verifyCompletedRenewalRun(worker, read = readGitHub, dispatchAttemptId) {
   assert.ok(RUN_ID.test(worker?.runId || '') && ACTOR.test(worker?.actor || ''), 'V2_ROLLBACK_RUN_UNVERIFIED');
   const run = await read('runs/' + worker.runId + '/attempts/1');
   assert.ok(String(run.id) === worker.runId && run.repository?.full_name === REPO &&
     [WORKFLOW_PATH, WORKFLOW_PATH + '@' + BRANCH, WORKFLOW_PATH + '@refs/heads/' + BRANCH].includes(run.path) &&
     run.head_branch === BRANCH && run.event === 'workflow_dispatch' && run.run_attempt === 1 &&
-    run.actor?.login === worker.actor && run.status === 'completed', 'V2_ROLLBACK_RUN_UNVERIFIED');
+    run.actor?.login === worker.actor && run.status === 'completed' &&
+    (!dispatchAttemptId || (run.actor?.type === 'Bot' && run.display_title === runTitle(dispatchAttemptId))), 'V2_ROLLBACK_RUN_UNVERIFIED');
 }
 
 async function expiredDispatchNeedsReconciliation(db, tx, lock, now) {
@@ -289,4 +290,4 @@ async function reconcileRenewalDispatch(db, request, { read = readGitHub, clock 
 
 module.exports = { writePreparedRenewalDispatch, transitionRenewalDispatch, reconcileRenewalDispatch, runTitle,
   isRenewalDispatchId, isUnresolvedHistoricalDispatch, isRenewalLockHeld, expiredDispatchNeedsReconciliation,
-  claimedRenewalAttemptPath, assertClaimedRenewalDispatch, DIRECT_V2, protectedV2Run, writeClaimedDirectV2Dispatch, verifyCompletedDirectV2Run };
+  claimedRenewalAttemptPath, assertClaimedRenewalDispatch, DIRECT_V2, protectedRenewalRun, writeClaimedDirectV2Dispatch, verifyCompletedRenewalRun };

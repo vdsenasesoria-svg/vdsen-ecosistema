@@ -17,7 +17,8 @@ const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
 const { verifyReviewedRollback } = require('../release/rollback-readiness.cjs');
 const { encryptReport, RECIPIENT, FINGERPRINT } = require('./drift-custody.cjs');
-const { protectedV2Run, DIRECT_V2 } = require('./renewal-dispatch.cjs');
+const { protectedRenewalRun, DIRECT_V2 } = require('./renewal-dispatch.cjs');
+const { createVercelRenewalProvider } = require('./renewal-promotion.cjs');
 const { acquireRecoveryProbeIdentity } = require('./recovery-probe-identity.cjs');
 const {
   evaluateIndependentWindowInventory,
@@ -28,7 +29,6 @@ const {
   verifyAndUpgradeV2CoverageTransaction,
   emptyV2Logbook,
   assertV2DispatchClaim,
-  reconcileDirectV2Promotion,
   runProtectedV2RenewWorkflow,
   computeWindowInventoryDigest,
   retainedV2CoverageMembers,
@@ -640,15 +640,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     return guard;
   }
 
-  async function rollbackTarget(state, deploymentId) {
-    assert.match(deploymentId || '', /^dpl_[A-Za-z0-9]+$/, 'V2_ROLLBACK_PROVENANCE_REQUIRED');
-    const deployment = await A.deployment(state, deploymentId);
-    const sha = deployment.meta?.githubCommitSha;
-    assert.ok((deployment.id || deployment.uid) === deploymentId && deployment.projectId === DEFAULT_PROJECT_ID &&
-      (deployment.teamId || deployment.ownerId) === DEFAULT_TEAM_ID && deployment.target === 'production' &&
-      deployment.readyState === 'READY' && /^[a-f0-9]{40}$/.test(sha || ''), 'V2_ROLLBACK_PROVENANCE_REQUIRED');
-    return sha;
-  }
+  const provider = opts.provider || createVercelRenewalProvider(readState(), vercelToken, fetcher);
 
   async function buildCandidate({ operation, windows, verifyWorker }) {
     await checkNumericGuardDisarmed();
@@ -657,7 +649,7 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     }
     const s = readState();
     const previousDeploymentId = await A.currentApp(s);
-    const previousRuntimeSha = await rollbackTarget(s, previousDeploymentId);
+    const previousRuntimeSha = await provider.rollbackIdentity(previousDeploymentId);
     if (opts.expectedLiveDeployment) assert.equal(previousDeploymentId, opts.expectedLiveDeployment, 'V2_RENEWAL_ALIAS_CHANGED');
     const extraOpenWindows = [];
     if (db && typeof db.doc === 'function') {
@@ -726,51 +718,15 @@ function createProtectedV2DeploymentAdapters(opts = {}) {
     return parsed;
   }
 
-  async function requestPromotion(state, deploymentId, verifyWorker) {
-    await verifyWorker();
-    // A lost response can follow a successful alias change. Submit once
-    // and let the durable promotion record drive reconciliation.
-    const url = A.vercelUrl(state, '/v10/projects/' + encodeURIComponent(state.production_project) +
-      '/promote/' + encodeURIComponent(deploymentId));
-    const response = await fetcher(url, { method: 'POST', headers: { authorization: 'Bearer ' + vercelToken },
-      redirect: 'error', signal: AbortSignal.timeout(30000) });
-    assert.ok(response.ok, 'V2_PROMOTE_HTTP_' + response.status);
-  }
-
-  async function promoteDeployment({ deploymentId, previousDeploymentId, operationId, cohortId, runtimeSha, verifyWorker }) {
-    await checkNumericGuardDisarmed();
-    if (opts.io && typeof opts.io.promoteDeployment === 'function') {
-      return opts.io.promoteDeployment({ deploymentId, previousDeploymentId, operationId, cohortId, runtimeSha, verifyWorker });
-    }
+  async function verifyPromotion({ deploymentId, operationId, cohortId, runtimeSha }) {
+    if (opts.io?.verifyPromotion) return opts.io.verifyPromotion({ deploymentId, operationId, cohortId, runtimeSha });
     const s = readState();
-    assert.equal(await A.currentApp(s), previousDeploymentId, 'V2_RENEWAL_ALIAS_CHANGED');
-    await requestPromotion(s, deploymentId, verifyWorker);
-    assert.ok(await A.awaitApp(s, deploymentId), 'V2_PROMOTE_ALIAS_MISMATCH');
     const verifiedPaths = await A.verifyPublicBytes(s, runtimeSha, A.servedSurface());
-    assert.equal(await A.currentApp(s), deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');
     await checkNumericGuardDisarmed();
     return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: verifiedPaths.length };
   }
 
-  async function revertAlias({ previousDeploymentId, candidateDeploymentId, previousRuntimeSha, verifyRollbackWorker }) {
-    if (opts.io && typeof opts.io.revertAlias === 'function') {
-      return opts.io.revertAlias({ previousDeploymentId, candidateDeploymentId, previousRuntimeSha, verifyRollbackWorker });
-    }
-    const s = readState();
-    assert.equal(await rollbackTarget(s, previousDeploymentId), previousRuntimeSha, 'V2_ROLLBACK_PROVENANCE_CHANGED');
-    const liveId = await A.currentApp(s);
-    if (liveId !== candidateDeploymentId && liveId !== previousDeploymentId) return { skipped: true, liveId };
-    // An unchanged read is not an acknowledgment that the original POST failed.
-    // Verify an explicit compensation to the exact captured rollback target.
-    await verifyRollbackWorker();
-    await A.revertApp(s, previousDeploymentId, {
-      promote: (state, deploymentId) => requestPromotion(state, deploymentId, verifyRollbackWorker),
-    });
-    assert.equal(await A.currentApp(s), previousDeploymentId, 'V2_REVERT_ALIAS_MISMATCH');
-    return { restored: true, deploymentId: previousDeploymentId };
-  }
-
-  return { checkNumericGuardDisarmed, buildCandidate, probeCandidate, promoteDeployment, revertAlias };
+  return { checkNumericGuardDisarmed, buildCandidate, probeCandidate, provider, verifyPromotion };
 }
 
 // ── End-to-End Protected V1->V2 Transition Orchestrator ────────────────────────────────────────
@@ -805,18 +761,12 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
   assert.ok(/^[A-Za-z0-9_-]{8,80}$/.test(operationId || ''), 'V2_TRANSITION_OP_INVALID');
   assert.match(runtimeSha || '', /^[a-f0-9]{40}$/, 'V2_TRANSITION_RUNTIME_SHA_INVALID');
 
-  const directExecution = protectedV2Run(env);
+  const directExecution = protectedRenewalRun(env);
   assert.equal(runId, directExecution.runId, 'V2_DIRECT_WORKFLOW_REQUIRED');
-  const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken: opts.vercelToken || env.VERCEL_TOKEN, state: opts.state, fetcher: opts.fetcher, io: opts.io });
+  const adapters = createProtectedV2DeploymentAdapters({ env, db, vercelToken: opts.vercelToken || env.VERCEL_TOKEN, state: opts.state, fetcher: opts.fetcher, io: opts.io, provider: opts.provider });
   const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
   const existing = await opRef.get();
-  if (existing.exists) {
-    // A fresh protected dispatch of the exact same operation is recovery-only.
-    // Inspect the durable record before the V1-only preconditions (rearm may
-    // already have committed). It can never build or promote again.
-    return reconcileDirectV2Promotion({ env, db, coachId, cohortId, operationId, runtimeSha,
-      readGitHub: opts.readGitHub, revertAlias: adapters.revertAlias, clock });
-  }
+  assert.ok(!existing.exists, 'RENEWAL_PROMOTION_USE_PROTECTED_RECONCILIATION');
   const numericGuardBefore = await adapters.checkNumericGuardDisarmed();
   if (typeof verifyRollback === 'function') {
     const rb = await verifyRollback();
@@ -927,8 +877,8 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
       dispatchClaim: req.dispatchClaim,
       buildCandidate: adapters.buildCandidate,
       probeCandidate: (p) => adapters.probeCandidate(p),
-      promoteDeployment: adapters.promoteDeployment,
-      revertAlias: adapters.revertAlias,
+      provider: adapters.provider,
+      verifyPromotion: adapters.verifyPromotion,
       verifyBeforeFinalize: adapters.checkNumericGuardDisarmed,
       clock,
     });

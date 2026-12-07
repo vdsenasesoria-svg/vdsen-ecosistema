@@ -11,8 +11,10 @@ const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2, parseAndEvaluatePilotScope } = require('../../api/_planActivationSync.js');
 const { proposeInventory, evaluateIndependentWindowInventory, validateCustodyReceipt } = require('./window-inventory-proposal.cjs');
 const { isRenewalLockHeld, isUnresolvedHistoricalDispatch, expiredDispatchNeedsReconciliation,
-  claimedRenewalAttemptPath, assertClaimedRenewalDispatch, DIRECT_V2, writeClaimedDirectV2Dispatch,
-  protectedV2Run, verifyCompletedDirectV2Run } = require('./renewal-dispatch.cjs');
+  DIRECT_V2, writeClaimedDirectV2Dispatch,
+} = require('./renewal-dispatch.cjs');
+const { createPromotionRecord, assertOwnedPromotion, readOwnedClaim, releasedLock, pendingPromotion,
+  promotionJournal, compensateRenewalPromotion } = require('./renewal-promotion.cjs');
 const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const DEPLOYMENT = /^dpl_[A-Za-z0-9]+$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -181,10 +183,7 @@ function v2ActivationDispatch(op) {
     fenceGeneration: op.fenceGeneration };
 }
 
-async function assertV2DispatchClaim(db, tx, op, lock, claim, now, allowExpired = false) {
-  const attempt = data(await tx.get(db.doc(claimedRenewalAttemptPath(op?.operationId, claim?.attemptId))));
-  assertClaimedRenewalDispatch(op, lock, attempt, claim, now, { allowExpired });
-}
+const assertV2DispatchClaim = readOwnedClaim;
 
 // GitHub dispatch is external to Firestore. Recheck the committed identity at the sender and the protected consumer.
 async function verifyV2ActivationDispatch(db, receipt, clock = Date.now, expectedCoverageVersion, dispatchClaim) {
@@ -786,7 +785,7 @@ async function rearmV2Transaction(db, input) {
     assert.ok(op.appliedRecordKeys === undefined || (Array.isArray(op.appliedRecordKeys) && op.appliedRecordKeys.length === 0), 'V2_OPERATION_ALREADY_APPLIED');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now, 'V2_LOCK_INVALID');
     await assertV2DispatchClaim(db, tx, op, lock, dispatchClaim, now);
-    assertOwnedV2Promotion(op, lock, op.promotion);
+    assertOwnedPromotion(op, lock, op.promotion);
     assert.ok(lock.status === 'PROMOTING' && op.promotion.state === 'PROMOTED' &&
       op.promotion.attemptId === dispatchClaim.attemptId, 'V2_PROMOTION_NOT_ATTESTED');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
@@ -1013,7 +1012,7 @@ async function finalizeV2RenewalTransaction(db, input) {
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now,
       'V2_FINALIZE_LOCK_INVALID');
     await assertV2DispatchClaim(db, tx, op, lock, dispatchClaim, now);
-    assertOwnedV2Promotion(op, lock, op.promotion);
+    assertOwnedPromotion(op, lock, op.promotion);
     assert.ok(lock.status === 'PROMOTING' && op.promotion.state === 'PROMOTED' &&
       op.promotion.attemptId === dispatchClaim.attemptId, 'V2_PROMOTION_NOT_ATTESTED');
     assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
@@ -1061,127 +1060,6 @@ async function finalizeV2RenewalTransaction(db, input) {
   });
 }
 
-const pendingPromotion = state => ['PROMOTING', 'PROMOTED', 'ROLLBACK_REQUIRED'].includes(state);
-
-function assertOwnedV2Promotion(op, lock, promotion) {
-  assert.ok(promotion?.schema === 'vdsen-v2-renewal-promotion-v1' && isDeepStrictEqual(op?.promotion, promotion) &&
-    op.operationId === promotion.operationId && op.coachUid === promotion.coachUid && op.cohortId === promotion.cohortId &&
-    op.fenceGeneration === promotion.generation && op.dispatchAttemptId === promotion.attemptId &&
-    lock?.bindingVersion === 2 && lock.activeOperationId === promotion.operationId && lock.coachUid === promotion.coachUid &&
-    lock.cohortId === promotion.cohortId && lock.version === promotion.generation && lock.dispatchAttemptId === promotion.attemptId &&
-    ['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) && pendingPromotion(promotion.state), 'V2_PROMOTION_NOT_OWNED');
-}
-
-function releaseV2WorkerLock(lock, updatedAt) {
-  return { ...lock, status: 'IDLE', activeOperationId: null, leaseExpiresAt: null,
-    dispatchAttemptId: null, dispatchPending: false, version: lock.version + 1, updatedAt };
-}
-
-// Alias restoration is not atomic with Firestore. Keep the lock held until
-// verified and record the fence restore and lock release in one transaction.
-async function restoreV2Promotion({ db, promotion, revertAlias, clock, dispatchClaim, recoveryRun, errorCode }) {
-  const { operationId, coachUid, cohortId } = promotion;
-  const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
-  const lockRef = db.doc('releaseControl/numericPilotGlobalLock');
-  async function checkOwner(tx) {
-    const [op, lock] = (await Promise.all([tx.get(opRef), tx.get(lockRef)])).map(data);
-    assertOwnedV2Promotion(op, lock, promotion);
-    if (recoveryRun) {
-      assert.deepEqual(promotion.rollbackWorker, recoveryRun, 'V2_ROLLBACK_WORKER_NOT_OWNED');
-    } else {
-      assert.ok(!promotion.rollbackWorker, 'V2_ROLLBACK_WORKER_NOT_OWNED');
-      await assertV2DispatchClaim(db, tx, op, lock, dispatchClaim, clock(), true);
-    }
-    return [op, lock];
-  }
-  const verifyRollbackWorker = () => db.runTransaction(checkOwner);
-  try {
-    await verifyRollbackWorker();
-    const result = await revertAlias({
-      previousDeploymentId: promotion.previousDeploymentId, candidateDeploymentId: promotion.candidateDeploymentId,
-      previousRuntimeSha: promotion.previousRuntimeSha, verifyRollbackWorker,
-    });
-    assert.ok(result?.restored === true && result.deploymentId === promotion.previousDeploymentId,
-      'V2_ROLLBACK_ALIAS_UNVERIFIED');
-
-    return await db.runTransaction(async tx => {
-      const [op, lock] = await checkOwner(tx);
-      if (op.renewalStatus === 'REARMED_UNVERIFIED') {
-        const [numRef, relRef, coachRef] = [db.doc('releaseControl/numericPilot_cohort_' + cohortId),
-          db.doc('releaseControl/autonomousProgression_cohort_' + cohortId), db.doc('coaches/' + coachUid)];
-        const [num, rel, coach] = (await Promise.all([tx.get(numRef), tx.get(relRef), tx.get(coachRef)])).map(data);
-        const auto = coach?.autoApplyCanary;
-        const scope = auto?.cohorts?.[cohortId];
-        assert.ok([num, rel, scope].every(fence => fence?.bindingVersion === 2 && fence.operationId === operationId &&
-          fence.cohortId === cohortId && fence.fenceGeneration === promotion.generation), 'V2_ROLLBACK_FENCES_NOT_OWNED');
-        const snapshot = promotion.previousFences;
-        // Preserve STOP metadata even when restoring the pre-transition V1 documents.
-        const close = (fence, previous = fence) => ({ ...previous, enabled: false,
-          ...(fence.stoppedAt ? { stoppedAt: fence.stoppedAt } : {}),
-          ...(fence.stopReason ? { stopReason: fence.stopReason } : {}) });
-        tx.set(numRef, close(num, snapshot?.num));
-        tx.set(relRef, close(rel, snapshot?.rel));
-        const cohorts = { ...auto.cohorts, [cohortId]: close(scope, snapshot?.scope) };
-        const enabled = auto.enabled === true && (snapshot ? snapshot.coachEnabled || Object.values(cohorts)
-          .some(cohort => cohort?.enabled === true) : true);
-        tx.set(coachRef, { autoApplyCanary: { ...auto, enabled, cohorts } }, { merge: true });
-      }
-      const updatedAt = new Date(clock()).toISOString();
-      tx.set(opRef, { ...op, status: 'ROLLED_BACK_VERIFIED', renewalStatus: 'ROLLED_BACK_VERIFIED',
-        scope: { ...op.scope, enabled: false }, promotion: { ...promotion, state: 'ROLLED_BACK_VERIFIED' },
-        errorCode, updatedAt });
-      tx.set(lockRef, releaseV2WorkerLock(lock, updatedAt));
-      return { status: 'ROLLED_BACK_VERIFIED', operationId, cohortId };
-    });
-  } catch (err) {
-    // A failed commit may have succeeded. Never overwrite the terminal record
-    // or touch a successor in that case. If storage is unavailable, PROMOTING
-    // itself remains a non-expiring hold for the protected recovery route.
-    return db.runTransaction(async tx => {
-      const current = data(await tx.get(opRef));
-      if (current?.status === 'ROLLED_BACK_VERIFIED' && current.promotion?.attemptId === promotion.attemptId) {
-        return { status: current.status, operationId, cohortId };
-      }
-      const [op, lock] = await checkOwner(tx);
-      const updatedAt = new Date(clock()).toISOString();
-      tx.set(opRef, { ...op, status: 'ROLLBACK_REQUIRED', promotion: { ...promotion, state: 'ROLLBACK_REQUIRED' },
-        errorCode, updatedAt });
-      tx.set(lockRef, { ...lock, status: 'ROLLBACK_REQUIRED', updatedAt });
-      return { status: 'ROLLBACK_REQUIRED', operationId, cohortId, reason: err.message === 'V2_ROLLBACK_ALIAS_UNVERIFIED' ?
-        'V2_ROLLBACK_ALIAS_UNVERIFIED' : 'V2_ROLLBACK_VERIFICATION_FAILED' };
-    });
-  }
-}
-
-async function reconcileDirectV2Promotion(opts) {
-  const { db, env, coachId, cohortId, operationId, runtimeSha, revertAlias, readGitHub, clock = Date.now } = opts;
-  const recoveryRun = protectedV2Run(env);
-  const opRef = db.doc('releaseControl/numericPilot/operations/' + operationId);
-  const lockRef = db.doc('releaseControl/numericPilotGlobalLock');
-  const op = data(await opRef.get());
-  assert.ok(op?.dispatchSource === DIRECT_V2 && op.operationId === operationId && op.coachUid === coachId &&
-    op.cohortId === cohortId && op.runtimeSha === runtimeSha, 'V2_PROMOTION_NOT_OWNED');
-  if (op.status === 'ROLLED_BACK_VERIFIED') return { status: op.status, operationId, cohortId };
-  const original = op.promotion?.worker;
-  assert.ok(original && recoveryRun.runId !== original.runId && recoveryRun.runId !== op.promotion.rollbackWorker?.runId,
-    'V2_ROLLBACK_FRESH_RUN_REQUIRED');
-  const previousWorker = op.promotion.rollbackWorker || original;
-  await verifyCompletedDirectV2Run(previousWorker, readGitHub);
-  const promotion = await db.runTransaction(async tx => {
-    const [current, lock] = (await Promise.all([tx.get(opRef), tx.get(lockRef)])).map(data);
-    if (current?.status === 'ROLLED_BACK_VERIFIED' && current.promotion?.attemptId === op.promotion.attemptId) return null;
-    assertOwnedV2Promotion(current, lock, op.promotion);
-    await assertV2DispatchClaim(db, tx, current, lock, { attemptId: op.promotion.attemptId, ...original }, clock(), true);
-    const claimed = { ...op.promotion, state: 'ROLLBACK_REQUIRED', rollbackWorker: recoveryRun };
-    const updatedAt = new Date(clock()).toISOString();
-    tx.set(opRef, { ...current, status: 'ROLLBACK_REQUIRED', promotion: claimed, updatedAt });
-    tx.set(lockRef, { ...lock, status: 'ROLLBACK_REQUIRED', updatedAt });
-    return claimed;
-  });
-  if (!promotion) return { status: 'ROLLED_BACK_VERIFIED', operationId, cohortId };
-  return restoreV2Promotion({ db, promotion, revertAlias, clock, recoveryRun, errorCode: 'V2_PROMOTION_INTERRUPTED' });
-}
-
 function assertWorkerTime(lock, windows, now) {
   assert.ok(Date.parse(lock.leaseExpiresAt) > now, 'DISPATCH_CLAIM_LEASE_EXPIRED');
   assert.ok(windows.every(w => C.windowValid(w, now)), 'V2_TIME_EXPIRED');
@@ -1192,7 +1070,7 @@ async function executeV2RenewCohortOperation(opts) {
     db, coachId, cohortId, operationId, generation, clock = Date.now,
     v2ProtectedWorkflowEnabled = process.env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'true',
     coverageEvidence = null, dispatchClaim,
-    buildCandidate, probeCandidate, promoteDeployment, revertAlias, verifyBeforeFinalize,
+    buildCandidate, probeCandidate, provider, verifyPromotion, verifyBeforeFinalize,
   } = opts || {};
   assert.equal(v2ProtectedWorkflowEnabled, true, 'V2_PROTECTED_WORKFLOW_DISABLED');
   assert.ok(db && SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || ''), 'V2_EXEC_SCOPE_INVALID');
@@ -1243,13 +1121,8 @@ async function executeV2RenewCohortOperation(opts) {
       const num = data(numSnap), scope = coach?.autoApplyCanary?.cohorts?.[cohortId];
       assert.ok(num?.enabled === false && rel?.enabled === false && (!scope || scope.enabled === false), 'V2_FENCES_NOT_CLOSED');
       validateAuthoritativeCoverageEvidence(coverageEvidence, current, num, rel, coach, { allowSimulated });
-      assert.ok(DEPLOYMENT.test(candidate.previousDeploymentId || '') && candidate.previousDeploymentId !== candidate.deploymentId &&
-        /^[a-f0-9]{40}$/.test(candidate.previousRuntimeSha || ''), 'V2_ROLLBACK_PROVENANCE_REQUIRED');
-      const promotion = { schema: 'vdsen-v2-renewal-promotion-v1', state: 'PROMOTING', operationId, coachUid: coachId,
-        cohortId, generation, attemptId: dispatchClaim.attemptId, worker: { runId: dispatchClaim.runId, actor: dispatchClaim.actor },
-        candidateDeploymentId: candidate.deploymentId, previousDeploymentId: candidate.previousDeploymentId,
-        previousRuntimeSha: candidate.previousRuntimeSha, startedAt: new Date(clock()).toISOString(),
-        previousFences: { num, rel, scope: scope || {}, coachEnabled: coach?.autoApplyCanary?.enabled === true } };
+      const promotion = createPromotionRecord(current, dispatchClaim, candidate,
+        { num, rel, scope: scope || {}, coachEnabled: coach?.autoApplyCanary?.enabled === true }, clock());
       assertWorkerTime(lock, windows, clock());
       tx.set(opRef, { ...current, status: 'PROMOTING', promotion, updatedAt: promotion.startedAt });
       tx.set(lockRef, { ...lock, status: 'PROMOTING', updatedAt: promotion.startedAt });
@@ -1258,7 +1131,7 @@ async function executeV2RenewCohortOperation(opts) {
       tx.set(opRef, { ...current, executionStartedAt: new Date(clock()).toISOString() });
     } else {
       if (stage === 'promote') {
-        assertOwnedV2Promotion(current, lock, current.promotion);
+        assertOwnedPromotion(current, lock, current.promotion);
         assert.ok(current.promotion.state === 'PROMOTING' && !current.promotion.rollbackWorker &&
           current.promotion.candidateDeploymentId === candidate.deploymentId &&
           current.promotion.previousDeploymentId === candidate.previousDeploymentId, 'V2_PROMOTION_NOT_OWNED');
@@ -1290,17 +1163,20 @@ async function executeV2RenewCohortOperation(opts) {
       probe.v2WindowsDigest === computeServedCohortDigestV2(windows), 'V2_PROBE_ATTESTATION_MISMATCH');
 
     await verifyWorker('reserve', candidate);
-    const verifyPromotionWorker = () => verifyWorker('promote', candidate);
-    await verifyPromotionWorker();
-    const promo = await promoteDeployment({ deploymentId: candidate.deploymentId, previousDeploymentId: candidate.previousDeploymentId,
-      operationId, cohortId, runtimeSha: op.runtimeSha, verifyWorker: verifyPromotionWorker });
+    const journal = promotionJournal({ db, operationId, dispatchClaim, provider, clock });
+    const evidence = await journal.submit('forward', candidate.previousDeploymentId, candidate.deploymentId,
+      () => verifyWorker('promote', candidate), true);
+    assert.equal(evidence?.status, 'succeeded', 'RENEWAL_FORWARD_JOB_UNVERIFIED');
+    assert.equal(await provider.currentAlias(), candidate.deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');
+    const promo = await verifyPromotion({ deploymentId: candidate.deploymentId, operationId, cohortId, runtimeSha: op.runtimeSha });
     assert.ok(promo && promo.promoted === true && promo.productionAliasDeploymentId === candidate.deploymentId &&
       Number.isInteger(promo.verifiedPublicPaths) && promo.verifiedPublicPaths > 0, 'V2_PROMOTION_UNVERIFIED');
+    assert.equal(await provider.currentAlias(), candidate.deploymentId, 'V2_PROMOTE_ALIAS_MISMATCH');
 
     await db.runTransaction(async tx => {
       const [cur, lock] = (await Promise.all([tx.get(opRef), tx.get(lockRef)])).map(data);
       await assertV2DispatchClaim(db, tx, cur, lock, dispatchClaim, clock());
-      assertOwnedV2Promotion(cur, lock, cur.promotion);
+      assertOwnedPromotion(cur, lock, cur.promotion);
       assert.ok(cur.status === 'PROMOTING' && cur.promotion.state === 'PROMOTING' && !cur.promotion.rollbackWorker &&
         cur.promotion.candidateDeploymentId === candidate.deploymentId, 'V2_PROMOTION_NOT_OWNED');
       tx.set(opRef, { ...cur, status: 'REARMING', deploymentId: candidate.deploymentId,
@@ -1332,7 +1208,7 @@ async function executeV2RenewCohortOperation(opts) {
     const { ERROR_CATEGORIES } = require('../../api/_progressionDiagnostics');
     const code = ERROR_CATEGORIES.has(err.message) ? err.message : 'V2_DISPATCH_CHECK_FAILED';
     if (pendingPromotion(current?.promotion?.state)) {
-      await restoreV2Promotion({ db, promotion: current.promotion, revertAlias, clock, dispatchClaim, errorCode: code });
+      await compensateRenewalPromotion({ db, operationId, provider, clock, dispatchClaim, errorCode: code });
     } else if (activationDispatch) {
       await failV2ActivationDispatch(db, activationDispatch, code, new Date(clock()).toISOString(), dispatchClaim, true);
     } else {
@@ -1343,7 +1219,7 @@ async function executeV2RenewCohortOperation(opts) {
         await assertV2DispatchClaim(db, tx, cur, lock, dispatchClaim, clock(), true);
         const updatedAt = new Date(clock()).toISOString();
         tx.set(opRef, { ...cur, status: 'FAILED', errorCode: code, updatedAt });
-        tx.set(lockRef, releaseV2WorkerLock(lock, updatedAt));
+        tx.set(lockRef, releasedLock(lock, operationId, 'FAILED', updatedAt));
       });
     }
     throw err;
@@ -1396,7 +1272,6 @@ module.exports = {
   createV2Request,
   emptyV2Logbook,
   assertV2DispatchClaim,
-  reconcileDirectV2Promotion,
   v2ActivationDispatch,
   v2ActivationRetryId,
   canRetryV2Activation,

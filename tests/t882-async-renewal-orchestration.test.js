@@ -1,4 +1,12 @@
 'use strict';
+const { aliasProvider, mapTransactions } = require('./helpers/renewal-alias-provider.cjs');
+
+function promotionFixture(store, io, beforeWrite) {
+  const provider = io.provider || aliasProvider({ getAlias: io.currentApp, clock: () => Date.parse(io.now?.() || new Date().toISOString()),
+    onPromote: io.promoteDeployment, onRollback: ({ previousDeploymentId }) => io.revertDeployment(previousDeploymentId) });
+  return { db: mapTransactions(store, beforeWrite), io: { ...io, provider, verifyPromotion: provider.verifyPromotion } };
+}
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -363,7 +371,7 @@ test('T882.5: executeRenewCohortOperation preserves five shards and the next que
   const rep = await cohortOps.executeRenewCohortOperation({
     operationId: 'T882-OP-HAPPY',
     ...seedClaimedV1(store, 'T882-OP-HAPPY'),
-    io: {
+    ...promotionFixture(store, {
       readDoc: async (p) => store.has(p) ? JSON.parse(JSON.stringify(store.get(p))) : null,
       writeDoc: async (p, d) => { store.set(p, JSON.parse(JSON.stringify(d))); },
       loadLiveRoster: async () => makeManifestWithFiveShards('client-c1', 'plan-c1-new', 'cohort-01'),
@@ -377,7 +385,7 @@ test('T882.5: executeRenewCohortOperation preserves five shards and the next que
       },
       verifyCandidate: async () => ({ verified: true }),
       promoteDeployment: async ({ deploymentId }) => { liveAlias = deploymentId; return { promoted: true, deploymentId, verifiedPublicPaths: 46 }; },
-    },
+    }),
   });
   assert.equal(rep.status, 'RENEWED_VERIFIED');
   assert.equal(rep.deploymentId, 'dpl_new_cand');
@@ -422,7 +430,12 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
     const rep = await cohortOps.executeRenewCohortOperation({
       operationId: 'T882-OP-FAIL',
       ...execution,
-      io: Object.assign(baseIo, overrides(store, () => liveAlias, (v) => { liveAlias = v; })),
+      ...promotionFixture(store, { ...baseIo, ...overrides(store, () => liveAlias, v => { liveAlias = v; }) },
+        (p, value) => {
+          if (p.endsWith('/T882-OP-FAIL') && value.status === 'RENEWED_VERIFIED' && value.forceFinalizationFailure) {
+            throw new Error('LEDGER_FINALIZATION_FAILED');
+          }
+        }),
     });
     return { rep, store, getAlias: () => liveAlias, getRevertedTo: () => revertedTo };
   };
@@ -517,71 +530,46 @@ test('T882.6: executeRenewCohortOperation — granular rollback on build fail, p
   assert.equal(rNewerProm.store.get('releaseControl/numericPilotGlobalLock').status, 'ROLLBACK_REQUIRED');
   assert.deepEqual(rNewerProm.store.get('releaseControl/numericPilotGlobalLock').pendingQueue, [{operationId:'T882-OP-NEXT'}]);
 
-  const versioned = await runScenario((store) => {
+  const versioned = await runScenario(store => {
     const lockPath = 'releaseControl/numericPilotGlobalLock';
     const name = p => 'projects/vdsen-ecosistema/databases/(default)/documents/' + p;
-    const lockFields = cohortOps.toFsFields({...store.get(lockPath), status: 'REQUESTED'});
-    let lockTime = 'v1';
     return {
-      readVersion: async p => p === lockPath
-        ? {name:name(p), updateTime:lockTime, fields:{...lockFields}}
-        : {name:name(p), updateTime:'fence-v1', fields:cohortOps.toFsFields(store.get(p) || {})},
+      readVersion: async p => ({ name: name(p), updateTime: p === lockPath ? 'lock-v1' : 'fence-v1',
+        fields: cohortOps.toFsFields(store.get(p) || {}) }),
       commitVersion: async writes => {
         const lockWrite = writes.find(w => w.update.name === name(lockPath));
-        assert.equal(lockWrite.currentDocument.updateTime, lockTime);
-        if (writes.length === 4) {
-          assert.ok(writes.slice(0,3).every(w => w.currentDocument.updateTime === 'fence-v1'));
-          throw new Error('STALE_FENCE_VERSION');
-        }
-        Object.assign(lockFields, lockWrite.update.fields);
-        lockTime += '-next';
+        assert.equal(lockWrite.currentDocument.updateTime, 'lock-v1');
+        assert.ok(writes.slice(0, 3).every(w => w.currentDocument.updateTime === 'fence-v1'));
+        throw new Error('STALE_FENCE_VERSION');
       },
-      dispatchNextQueued: async () => assert.fail('Queue must stay blocked'),
     };
   });
-  assert.equal(versioned.rep.status, 'ROLLBACK_REQUIRED');
-  assert.equal(versioned.rep.fencesRestored, false);
+  assert.equal(versioned.rep.status, 'ROLLED_BACK_VERIFIED');
+  assert.equal(versioned.rep.errorCode, 'STALE_FENCE_VERSION');
+  assert.equal(versioned.rep.fencesRestored, true);
+  assert.equal(versioned.store.get('releaseControl/numericPilot_cohort_cohort-01').windows['client-c1'].planId, 'plan-c1-old');
 
   for (const restoreConflict of [false, true]) {
-    const r = await runScenario((store) => {
-      const lock = 'releaseControl/numericPilotGlobalLock';
-      const name = p => 'projects/vdsen-ecosistema/databases/(default)/documents/' + p;
-      const lockFields = cohortOps.toFsFields({...store.get(lock), status:'REQUESTED'});
-      let version = 1;
-      let releaseAttempts = 0;
-      return {
-        readVersion: async p => p === lock
-          ? {name:name(p), updateTime:String(version), fields:{...lockFields}}
-          : {name:name(p), updateTime:'before', fields:cohortOps.toFsFields(store.get(p) || {})},
-        writeDoc: async (p,d) => {
-          if (d.status === 'RENEWED_VERIFIED') throw new Error('LEDGER_FINALIZATION_FAILED');
-          store.set(p, d);
-        },
-        commitVersion: async writes => {
-          const lockWrite = writes.find(w => w.update.name === name(lock));
-          assert.equal(lockWrite.currentDocument.updateTime, String(version));
-          if (writes.length === 4) {
-            const restoring = writes[0].currentDocument.updateTime === 'rearmed-0';
-            assert.deepEqual(writes.slice(0,3).map(w => w.currentDocument.updateTime),
-              restoring ? ['rearmed-0','rearmed-1','rearmed-2'] : ['before','before','before']);
-            if (restoring && restoreConflict) throw new Error('LATER_FENCE_WRITE');
-          }
-          if (writes.length === 1) {
-            releaseAttempts++;
-            assert.equal(releaseAttempts, 1);
-            assert.ok(!lockWrite.updateMask.fieldPaths.includes('pendingQueue'));
-          }
-          Object.assign(lockFields, lockWrite.update.fields);
-          version++;
-          return {writeResults:writes.map((_, i)=>({updateTime:'rearmed-'+i}))};
-        },
-      };
-    });
+    const num = 'releaseControl/numericPilot_cohort_cohort-01';
+    const r = await runScenario((store, _getAlias, setAlias) => ({
+      writeDoc: async (p, value) => {
+        store.set(p, value);
+        if (p === 'coaches/coach-1') {
+          store.get('releaseControl/numericPilot/operations/T882-OP-FAIL').forceFinalizationFailure = true;
+        }
+      },
+      revertDeployment: async id => {
+        setAlias(id);
+        if (restoreConflict) store.get(num).concurrentField = 'preserve';
+        return { restored: true };
+      },
+    }));
     assert.equal(r.rep.status, restoreConflict ? 'ROLLBACK_REQUIRED' : 'ROLLED_BACK_VERIFIED');
     assert.equal(r.rep.fencesRestored, !restoreConflict);
+    assert.equal(r.store.get(num).concurrentField, restoreConflict ? 'preserve' : undefined);
   }
 
-  // Ambiguous promotion outcomes are resolved from the alias, not the return value.
+  // This fixture supplies terminal provider jobs even when their acknowledgments are lost.
   for (const message of ['VERIFY_PUBLIC_BYTES_FAILED', 'PROMOTION_TIMEOUT']) {
     const r = await runScenario((_store, _get, setAlias) => ({
       promoteDeployment: async ({ deploymentId }) => { setAlias(deploymentId); throw new Error(message); },
@@ -686,6 +674,7 @@ test('T883-B.1 & B.3: Stale lock fencing token (expired lease / higher version) 
   const repStale = await cohortOps.executeRenewCohortOperation({
     operationId: 'T883-OP-STALE',
     ...seedClaimedV1(store2, 'T883-OP-STALE'),
+    db: mapTransactions(store2),
     io: {
       now: () => NOW_ISO,
       readDoc: async (p) => store2.has(p) ? JSON.parse(JSON.stringify(store2.get(p))) : null,
@@ -871,7 +860,7 @@ test('T883-A: renewal fails closed and rolls back when promotion lacks effective
   const rep = await cohortOps.executeRenewCohortOperation({
     operationId: 'T883-PROVENANCE',
     ...seedClaimedV1(store, 'T883-PROVENANCE'),
-    io: {
+    ...promotionFixture(store, {
       readDoc: async (p) => store.has(p) ? JSON.parse(JSON.stringify(store.get(p))) : null,
       writeDoc: async (p, d) => { store.set(p, JSON.parse(JSON.stringify(d))); },
       loadLiveRoster: async () => makeManifestWithFiveShards('client-c1', 'plan-c1-new', 'cohort-01'),
@@ -882,10 +871,34 @@ test('T883-A: renewal fails closed and rolls back when promotion lacks effective
       verifyCandidate: async () => ({ verified: true }),
       promoteDeployment: async ({ deploymentId }) => { liveAlias = deploymentId; return { promoted: true, deploymentId }; },
       revertDeployment: async (deploymentId) => { liveAlias = deploymentId; return { restored: true, deploymentId }; },
-    },
+    }),
   });
   assert.equal(rep.status, 'ROLLED_BACK_VERIFIED');
   assert.equal(rep.errorCode, 'PROMOTION_SURFACE_EVIDENCE_MISSING');
   assert.equal(liveAlias, 'dpl_previous_effective');
   assert.equal(store.get('releaseControl/numericPilot/operations/T883-PROVENANCE').effectiveDeploymentProvenance, undefined);
+});
+
+require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('V1', async (_t, { candidate, previous }) => {
+  let now = Date.parse(NOW_ISO);
+  const store = new Map(Object.entries(makeMultiCohortDocs())), db = mapTransactions(store);
+  const operationId = 'v1-matrix-operation', cohortId = 'cohort-01';
+  store.set('releaseControl/numericPilot/operations/' + operationId, { operationId, cohortId, clientId: 'client-c1',
+    coachUid: 'coach-1', planId: 'plan-c1-new', runtimeSha: SHA, startsAt: NOW_ISO,
+    expiresAt: new Date(Date.now() + 86400000).toISOString(), status: 'QUEUED', history: [] });
+  store.set('releaseControl/numericPilotGlobalLock', { activeOperationId: operationId, version: 7,
+    leaseExpiresAt: new Date(now + 15 * 60000).toISOString(), pendingQueue: [] });
+  const execution = seedClaimedV1(store, operationId);
+  return { operationId, db, get: key => store.get(key), clock: () => now, advance: ms => { now += ms; },
+    run: ({ provider, onBuild, onProbe, verify }) => cohortOps.executeRenewCohortOperation({
+      db, operationId, ...execution,
+      io: { now: () => new Date(now).toISOString(), provider, currentApp: provider.currentAlias, verifyPromotion: verify,
+        readDoc: async key => structuredClone(store.get(key)), writeDoc: async (key, data) => { store.set(key, structuredClone(data)); },
+        loadLiveRoster: async () => makeManifestWithFiveShards('client-c1', 'plan-c1-new', cohortId),
+        checkNumericGuardOff: async () => makeDisarmedGuardEvidence(), baselineState: { production_deployment: previous },
+        buildDeployment: async () => { onBuild(); return { deploymentId: candidate }; },
+        verifyCandidate: async () => onProbe(),
+      },
+    }),
+  };
 });

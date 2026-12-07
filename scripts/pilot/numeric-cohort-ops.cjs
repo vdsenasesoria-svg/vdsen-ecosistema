@@ -1909,9 +1909,22 @@ async function main() {
     const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
     const { reconcileRenewalDispatch } = require('./renewal-dispatch.cjs');
     const operationId = env.INPUT_OPERATION, attemptId = env.INPUT_RENEWAL_DISPATCH_ID;
-    const result = await reconcileRenewalDispatch(createFirestoreRestTxDb({ projectId, googleToken }), {
-      operationId, attemptId, coachUid: env.INPUT_COACH, cohortId,
-    });
+    const db = createFirestoreRestTxDb({ projectId, googleToken });
+    const op = (await db.doc('releaseControl/numericPilot/operations/' + operationId).get()).data();
+    let result;
+    if (op?.promotion) {
+      const { createVercelRenewalProvider, reconcileRenewalPromotion } = require('./renewal-promotion.cjs');
+      const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
+      const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
+      assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'RECOVERY_ENV_LIST_INCOMPLETE');
+      assert.equal(G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status,
+        'DISARMED', 'PROJECT_NUMERIC_GUARD_NOT_DISARMED');
+      result = await reconcileRenewalPromotion({ db, env, operationId, attemptId, coachId: env.INPUT_COACH, cohortId,
+        provider: createVercelRenewalProvider(state, vercelToken) });
+      if (result.status === 'ROLLBACK_REQUIRED') process.exitCode = 1;
+    } else {
+      result = await reconcileRenewalDispatch(db, { operationId, attemptId, coachUid: env.INPUT_COACH, cohortId });
+    }
     const report = { schema: 'vdsen-renewal-dispatch-reconciliation-v1', runtimeSha: env.GITHUB_SHA,
       operationId, attemptId, ...result };
     fs.mkdirSync(reportDir, { recursive: true });
@@ -2170,8 +2183,8 @@ async function main() {
         dispatchClaim,
         buildCandidate: adapters.buildCandidate,
         probeCandidate: (p) => adapters.probeCandidate(p),
-        promoteDeployment: adapters.promoteDeployment,
-        revertAlias: adapters.revertAlias,
+        provider: adapters.provider,
+        verifyPromotion: adapters.verifyPromotion,
         verifyBeforeFinalize: adapters.checkNumericGuardDisarmed,
       });
       console.log(JSON.stringify(repV2, null, 2));
@@ -2179,6 +2192,7 @@ async function main() {
       return;
     }
     const rep = await executeRenewCohortOperation({
+      db,
       projectId,
       googleToken,
       vercelToken,
@@ -2811,17 +2825,10 @@ async function executeRenewCohortOperation(opts) {
     }
     return { verified: true, deploymentId, runtimeSha, envNames };
   });
-  const promoteDeployment = io.promoteDeployment || (async ({ deploymentId, runtimeSha }) => {
+  const verifyPromotion = io.verifyPromotion || (async ({ deploymentId, runtimeSha }) => {
     const s = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
-    await A.promote(s, deploymentId);
     const verifiedPaths = await A.verifyPublicBytes(s, runtimeSha, A.servedSurface());
     return { promoted: true, deploymentId, verifiedPublicPaths: verifiedPaths.length };
-  });
-  const revertDeployment = io.revertDeployment || (async (targetDeploymentId) => {
-    const s = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
-    await A.revertApp(s, targetDeploymentId);
-    assert.equal(await A.currentApp(s), targetDeploymentId, 'ROLLBACK_ALIAS_MISMATCH');
-    return { restored: true, deploymentId: targetDeploymentId };
   });
   const rearmCohortFences = io.rearmCohortFences || (async ({ cohort, coachId, runtimeSha, operationId: opId, startsAt, expiresAt }) => {
     const relPath = 'releaseControl/autonomousProgression_cohort_' + cohort.cohortId;
@@ -2888,6 +2895,10 @@ async function executeRenewCohortOperation(opts) {
         cohorts: nextCohorts,
       }),
     });
+    await journal.withOwner(({ tx, op, promotion }) => {
+      tx.set(promotionDb.doc(opPath), { ...op, promotion: { ...promotion,
+        rearmDocuments: [num, rel, coach.autoApplyCanary.cohorts[cohort.cohortId]] } });
+    });
     if (injectedDocs) {
       for (const [path, data] of [[relPath, rel], [numPath, num], [coachPath, coach]]) await writeDoc(path, data);
     } else {
@@ -2900,8 +2911,7 @@ async function executeRenewCohortOperation(opts) {
           currentDocument: { updateTime: base.updateTime },
         };
       });
-      const result = await commitVersion([...writes, verifyVersion(lock)]);
-      rearmedVersions = result.writeResults.slice(0, 3).map(w => w.updateTime);
+      await commitVersion([...writes, verifyVersion(lock)]);
     }
     return { rearmed: true, cohortId: cohort.cohortId };
   });
@@ -2910,7 +2920,6 @@ async function executeRenewCohortOperation(opts) {
   const lockPath = 'releaseControl/numericPilotGlobalLock';
   const stopPath = 'releaseControl/autoCohortRenewalControl';
   let fenceBase = null;
-  let rearmedVersions = null;
   const verifyVersion = (raw) => ({
     update: { name: raw.name, fields: { status: raw.fields.status } },
     updateMask: { fieldPaths: ['status'] },
@@ -2960,56 +2969,35 @@ async function executeRenewCohortOperation(opts) {
   const initialLock = await verifyFencingLock('VALIDATING', false, null, opDoc);
   assert.ok(!['PROMOTING', 'ROLLBACK_REQUIRED'].includes(initialLock.status), 'UNRESOLVED_ROLLBACK');
 
-  const history = Array.isArray(opDoc.history) ? opDoc.history.slice(-20) : [];
-  const transition = async (state, extra = {}, allowExpired = false) => {
-    await verifyFencingLock(state, allowExpired);
-    const at = now();
-    history.push(Object.assign({ state, at }, extra.errorCode ? { errorCode: extra.errorCode } : {}));
-    opDoc = Object.assign({}, opDoc, {
-      status: state,
-      workflowRunId: runId || opDoc.workflowRunId || null,
-      updatedAt: at,
-      history,
-    }, extra);
-    if (!injectedDocs && (state === 'PROMOTING' || state === 'ROLLBACK_REQUIRED')) {
-      const lock = await readOwnedLockVersion(state, state === 'ROLLBACK_REQUIRED');
-      await commitVersion([
-        { update: { name: docName(projectId, opPath), fields: toFsFields(opDoc) } },
-        { update: { name: lock.name, fields: { status: { stringValue: state } } },
-          updateMask: { fieldPaths: ['status'] }, currentDocument: { updateTime: lock.updateTime } },
-      ]);
-    } else {
-      await writeDoc(opPath, opDoc);
-    }
-  };
+  const { createPromotionRecord, createVercelRenewalProvider, readOwnedClaim, pendingPromotion,
+    promotionJournal, compensateRenewalPromotion, releasedLock } = require('./renewal-promotion.cjs');
+  const promotionDb = opts.db || require('./v2-transition-runner.cjs').createFirestoreRestTxDb({ projectId, googleToken });
+  const provider = io.provider || createVercelRenewalProvider(
+    io.baselineState || JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8')), vercelToken);
+  const clock = () => Date.parse(now());
+  const opRef = promotionDb.doc(opPath), lockRef = promotionDb.doc(lockPath);
+  const journal = promotionJournal({ db: promotionDb, operationId, dispatchClaim, provider, clock });
+  opDoc = await promotionDb.runTransaction(async tx => {
+    const [opSnap, lockSnap] = await Promise.all([tx.get(opRef), tx.get(lockRef)]);
+    const op = opSnap.data(), lock = lockSnap.data();
+    await readOwnedClaim(promotionDb, tx, op, lock, dispatchClaim, clock());
+    assert.ok(['REQUESTED', 'QUEUED', 'VALIDATING'].includes(op.status) && !op.executionStartedAt &&
+      !['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status), 'RENEWAL_EXECUTOR_ALREADY_STARTED');
+    const started = { ...op, executionStartedAt: now() };
+    tx.set(opRef, started);
+    return started;
+  });
 
-  const releaseGlobalLock = async (finalState) => {
-    const raw = injectedDocs ? null : await readOwnedLockVersion('FINALIZE_LOCK', true);
-    const curLock = raw ? fromFsDoc(raw) : await verifyFencingLock('FINALIZE_LOCK', true);
-    if (curLock.activeOperationId !== operationId ||
-        (expectedLockVersion !== null && Number(curLock.version) !== expectedLockVersion)) return null;
-    const queue = Array.isArray(curLock.pendingQueue) ? curLock.pendingQueue.slice() : [];
-    const blocked = finalState === 'ROLLBACK_REQUIRED';
-    const nextQueued = blocked ? null : (queue[0] || null);
-    const next = Object.assign({}, curLock, {
-        activeOperationId: blocked ? operationId : null,
-        status: blocked ? finalState : 'IDLE',
-        lastCompletedOperationId: operationId,
-        lastFinalState: finalState,
-        leaseExpiresAt: null,
-        updatedAt: now(),
-        version: (Number(curLock.version) || 0) + 1,
-    });
-    if (raw) {
-      const fieldPaths = ['activeOperationId', 'status', 'lastCompletedOperationId',
-        'lastFinalState', 'leaseExpiresAt', 'updatedAt', 'version'];
-      const fields = toFsFields(Object.fromEntries(fieldPaths.map(key => [key, next[key]])));
-      await commitVersion([{ update: { name: raw.name, fields },
-        updateMask: { fieldPaths }, currentDocument: { updateTime: raw.updateTime } }]);
-    }
-    else await writeDoc(lockPath, next);
-    return nextQueued;
-  };
+  const transition = (state, extra = {}) => promotionDb.runTransaction(async tx => {
+    const [opSnap, lockSnap] = await Promise.all([tx.get(opRef), tx.get(lockRef)]);
+    const op = opSnap.data(), lock = lockSnap.data();
+    assert.ok(lock?.activeOperationId === operationId && lock.version === expectedLockVersion, 'STALE_LOCK_FENCING_ABORT:' + state);
+    await readOwnedClaim(promotionDb, tx, op, lock, dispatchClaim, clock(), state === 'FAILED');
+    assert.ok(!op.promotion && !['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status), 'UNRESOLVED_ROLLBACK');
+    const at = now(), history = [...(op.history || []).slice(-20), { state, at, ...(extra.errorCode ? { errorCode: extra.errorCode } : {}) }];
+    tx.set(opRef, { ...op, ...extra, status: state, updatedAt: at, history });
+    if (state === 'FAILED') tx.set(lockRef, releasedLock(lock, operationId, state, at));
+  });
 
   async function readOwnedLockVersion(stage, allowExpired = false) {
     const raw = await readVersion(lockPath);
@@ -3024,9 +3012,7 @@ async function executeRenewCohortOperation(opts) {
   let phase = 'VALIDATING';
   let previousDeploymentId = null;
   let candidateDeploymentId = null;
-  let promoted = false;
-  let fencesMutated = false;
-  let prevFenceSnapshot = null;
+  let previousFences;
   let effectiveDeploymentProvenance = null;
 
   try {
@@ -3057,20 +3043,16 @@ async function executeRenewCohortOperation(opts) {
     assert.equal(allShardNames.length, 5, 'EXPECTED_FIVE_SHARD_SLOTS_MISMATCH:' + allShardNames.length);
     const unaffectedCohortIds = manifest.cohorts.filter(c => c.cohortId !== cohortId).map(c => c.cohortId);
 
-    // Capture affected cohort fences BEFORE any mutation for granular rollback
-    prevFenceSnapshot = {
-      rel: await readDoc('releaseControl/autonomousProgression_cohort_' + cohortId),
-      num: await readDoc('releaseControl/numericPilot_cohort_' + cohortId),
-      coach: await readDoc('coaches/' + coachId),
-    };
+    // Capture the same versions that the V1 fence commit will verify.
+    const fencePaths = ['releaseControl/autonomousProgression_cohort_' + cohortId,
+      'releaseControl/numericPilot_cohort_' + cohortId, 'coaches/' + coachId];
     if (!injectedDocs) {
-      fenceBase = await Promise.all([
-        readVersion('releaseControl/autonomousProgression_cohort_' + cohortId),
-        readVersion('releaseControl/numericPilot_cohort_' + cohortId),
-        readVersion('coaches/' + coachId),
-      ]);
+      fenceBase = await Promise.all(fencePaths.map(p => readVersion(p)));
       assert.ok(fenceBase.every(raw => raw && raw.name && raw.updateTime), 'FENCE_VERSION_REQUIRED');
     }
+    const [rel, num, coach] = fenceBase ? fenceBase.map(fromFsDoc) : await Promise.all(fencePaths.map(p => readDoc(p)));
+    previousFences = { rel, num, scope: coach?.autoApplyCanary?.cohorts?.[cohortId] || {},
+      coachEnabled: coach?.autoApplyCanary?.enabled === true };
 
     // 8–12. PREPARING_RUNTIME & DEPLOYING
     phase = 'PREPARING_RUNTIME';
@@ -3110,13 +3092,30 @@ async function executeRenewCohortOperation(opts) {
       throw err;
     }
 
-    // 14–15. PROMOTING
+    // Reserve before the one provider POST. A lost commit acknowledgment
+    // is recovered from the persisted operation, never from this process.
     phase = 'PROMOTING';
-    await transition('PROMOTING');
-    await verifyFencingLock('PROMOTE');
-    const promotionResult = await promoteDeployment({ deploymentId: candidateDeploymentId, runtimeSha });
+    const previousRuntimeSha = await provider.rollbackIdentity(previousDeploymentId);
+    await promotionDb.runTransaction(async tx => {
+      const [opSnap, lockSnap] = await Promise.all([tx.get(opRef), tx.get(lockRef)]);
+      const op = opSnap.data(), lock = lockSnap.data();
+      await readOwnedClaim(promotionDb, tx, op, lock, dispatchClaim, clock());
+      assert.ok(op.status === 'VERIFYING_RUNTIME' && !op.promotion && !['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status),
+        'RENEWAL_PROMOTION_NOT_OWNED');
+      const promotion = createPromotionRecord(op, dispatchClaim, {
+        deploymentId: candidateDeploymentId, previousDeploymentId, previousRuntimeSha,
+      }, previousFences, clock());
+      tx.set(opRef, { ...op, status: phase, promotion, updatedAt: now(),
+        history: [...op.history, { state: phase, at: now() }] });
+      tx.set(lockRef, { ...lock, status: phase, updatedAt: now() });
+    });
+    const evidence = await journal.submit('forward', previousDeploymentId, candidateDeploymentId, async () => {
+      await checkStopFence();
+      await verifyFencingLock('PROMOTE');
+    }, true);
+    assert.equal(evidence?.status, 'succeeded', 'RENEWAL_FORWARD_JOB_UNVERIFIED');
+    const promotionResult = await verifyPromotion({ deploymentId: candidateDeploymentId, runtimeSha });
     assert.ok(promotionResult && promotionResult.promoted === true, 'PROMOTION_EVIDENCE_MISSING');
-    promoted = true;
     const liveAliasPostPromote = await getCurrentAlias();
     assert.equal(liveAliasPostPromote, candidateDeploymentId, 'POST_PROMOTE_ALIAS_MISMATCH');
     // T883-A: production_deployment remains the immutable OFF baseline supplied to
@@ -3144,7 +3143,11 @@ async function executeRenewCohortOperation(opts) {
 
     // 16–17. REARMING (ONLY affected cohort; unaffected cohorts untouched)
     phase = 'REARMING';
-    await transition('REARMING', { deploymentId: candidateDeploymentId, effectiveDeploymentProvenance });
+    await journal.withOwner(({ tx, op, lock, promotion }) => {
+      assert.ok(Date.parse(lock.leaseExpiresAt) > clock(), 'DISPATCH_CLAIM_LEASE_EXPIRED');
+      tx.set(opRef, { ...op, status: phase, deploymentId: candidateDeploymentId, effectiveDeploymentProvenance,
+        promotion: { ...promotion, state: 'PROMOTED' }, updatedAt: now(), history: [...op.history, { state: phase, at: now() }] });
+    });
     await checkStopFence();
     await verifyFencingLock('PRE_REARM');
     const rearmClient = await readDoc('clients/' + clientId);
@@ -3153,7 +3156,6 @@ async function executeRenewCohortOperation(opts) {
       err.code = 'PLAN_CHANGED_DURING_DEPLOYMENT';
       throw err;
     }
-    fencesMutated = true;
     await rearmCohortFences({
       cohort: targetCohort,
       coachId,
@@ -3165,16 +3167,17 @@ async function executeRenewCohortOperation(opts) {
 
     // 18–19. RENEWED_VERIFIED
     phase = 'RENEWED_VERIFIED';
-    await transition('RENEWED_VERIFIED', {
-      deploymentId: candidateDeploymentId,
-      previousDeploymentId,
-      pidsHash: targetClient.pidsHash,
-      pidCount: targetClient.pidCount,
-      unaffectedCohortIds,
-      effectiveDeploymentProvenance,
-      verifiedAt: now(),
+    const nextQueued = await journal.withOwner(async ({ tx, op, lock, promotion }) => {
+      const stop = (await tx.get(promotionDb.doc(stopPath))).data();
+      assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'STOP_ACTIVE_DURING_RENEWAL');
+      assert.ok(Date.parse(lock.leaseExpiresAt) > clock(), 'DISPATCH_CLAIM_LEASE_EXPIRED');
+      tx.set(opRef, { ...op, status: phase, deploymentId: candidateDeploymentId, previousDeploymentId,
+        pidsHash: targetClient.pidsHash, pidCount: targetClient.pidCount, unaffectedCohortIds, effectiveDeploymentProvenance,
+        promotion: { ...promotion, state: 'VERIFIED' }, verifiedAt: now(), updatedAt: now(),
+        history: [...op.history, { state: phase, at: now() }] });
+      tx.set(lockRef, releasedLock(lock, operationId, phase, now()));
+      return lock.pendingQueue?.[0] || null;
     });
-    const nextQueued = await releaseGlobalLock('RENEWED_VERIFIED');
     const report = {
       schema: 'vdsen-renew-cohort-op-v1',
       status: 'RENEWED_VERIFIED',
@@ -3202,115 +3205,29 @@ async function executeRenewCohortOperation(opts) {
     const errorCode = (err && err.code && err.code !== 'ERR_ASSERTION')
       ? err.code
       : String(err && err.message || 'RENEW_FAILED').split(':')[0].split('\n')[0].trim().slice(0, 64);
-    try {
-      await verifyFencingLock('FAILURE', true);
-    } catch (ownershipError) {
-      if (!/^(STALE_LOCK_FENCING_ABORT|DISPATCH_CLAIM_REQUIRED)/.test(ownershipError.message)) throw ownershipError;
-      return { schema: 'vdsen-renew-cohort-op-v1', operationId, cohortId, errorCode, failedPhase: phase,
-        status: promoted || fencesMutated || phase === 'PROMOTING' ? 'ROLLBACK_REQUIRED' : 'FAILED',
-        rollbackPerformed: false };
-    }
-    if (!promoted && !fencesMutated && phase !== 'PROMOTING') {
-      // Pre-promotion failure: zero production traffic or fence impact
-      await transition('FAILED', { failedPhase: phase, errorCode, failedAt: now() }, true);
-      await releaseGlobalLock('FAILED');
-      const report = {
-        schema: 'vdsen-renew-cohort-op-v1',
-        status: 'FAILED',
-        failedPhase: phase,
-        errorCode,
-        operationId,
-        cohortId,
-        clientId,
-        planId: expectedPlanId,
-        rollbackPerformed: false,
-        previousDeploymentId,
-        candidateDeploymentId,
-        failedAt: now(),
-      };
-      if (outFile) {
-        fs.mkdirSync(path.dirname(outFile), { recursive: true });
-        fs.writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');
+    const persisted = (await opRef.get()).data();
+    let outcome;
+    if (pendingPromotion(persisted?.promotion?.state)) {
+      try {
+        outcome = { ...await compensateRenewalPromotion({ db: promotionDb, operationId, dispatchClaim, provider, clock, errorCode }),
+          rollbackPerformed: true };
+      } catch (cause) {
+        if (!/^(RENEWAL_PROMOTION_NOT_OWNED|DISPATCH_CLAIM_REQUIRED)/.test(cause.message)) throw cause;
+        outcome = { status: 'ROLLBACK_REQUIRED', rollbackPerformed: false };
       }
-      return report;
-    }
-
-    // Post-promotion or re-arm failure: granular rollback without overwriting newer promotions
-    await transition('ROLLBACK_REQUIRED', { failedPhase: phase, errorCode }, true);
-    let aliasRestored = false;
-    let fencesRestored = false;
-    let rollbackSkippedNewerPromotion = false;
-    let rollbackError = null;
-    try {
-      const currentLive = await getCurrentAlias();
-      if ((promoted || phase === 'PROMOTING') && previousDeploymentId) {
-        if (currentLive === candidateDeploymentId) {
-          assert.ok(await readDoc(lockPath), 'ROLLBACK_LOCK_REQUIRED');
-          assert.equal(await getCurrentAlias(), candidateDeploymentId, 'ROLLBACK_ALIAS_CHANGED');
-          await verifyFencingLock('ROLLBACK', true);
-          await revertDeployment(previousDeploymentId);
-          aliasRestored = (await getCurrentAlias()) === previousDeploymentId;
-        } else if (currentLive === previousDeploymentId) {
-          aliasRestored = true;
-        } else {
-          // A newer legitimate promotion happened; do NOT revert it blindly
-          rollbackSkippedNewerPromotion = true;
-        }
+    } else if (persisted?.promotion?.state === 'VERIFIED') {
+      // Finalization can commit even if its acknowledgment is lost.
+      outcome = { status: 'RENEWED_VERIFIED', effectiveDeploymentProvenance: persisted.effectiveDeploymentProvenance };
+    } else {
+      try {
+        await transition('FAILED', { failedPhase: phase, errorCode, failedAt: now() });
+      } catch (cause) {
+        if (!/^(STALE_LOCK_FENCING_ABORT|DISPATCH_CLAIM_REQUIRED)/.test(cause.message)) throw cause;
       }
-      if (fencesMutated && !rollbackSkippedNewerPromotion && !injectedDocs) {
-        assert.ok(rearmedVersions && rearmedVersions.length === 3 && rearmedVersions.every(Boolean),
-          'FENCE_COMMIT_OUTCOME_UNVERIFIED');
-        const lock = await readOwnedLockVersion('RESTORE_FENCES');
-        assert.equal(await getCurrentAlias(), previousDeploymentId, 'ROLLBACK_ALIAS_CHANGED_BEFORE_FENCE_RESTORE');
-        const writes = fenceBase.map((base, i) => ({
-          update: { name: base.name, fields: i === 2
-            ? (base.fields.autoApplyCanary ? { autoApplyCanary: base.fields.autoApplyCanary } : {})
-            : base.fields },
-          ...(i === 2 ? { updateMask: { fieldPaths: ['autoApplyCanary'] } } : {}),
-          currentDocument: { updateTime: rearmedVersions[i] },
-        }));
-        await commitVersion([...writes, verifyVersion(lock)]);
-        fencesRestored = true;
-      } else if (fencesMutated && !rollbackSkippedNewerPromotion && prevFenceSnapshot) {
-        if (prevFenceSnapshot.rel) await writeDoc('releaseControl/autonomousProgression_cohort_' + cohortId, prevFenceSnapshot.rel);
-        if (prevFenceSnapshot.num) await writeDoc('releaseControl/numericPilot_cohort_' + cohortId, prevFenceSnapshot.num);
-        if (prevFenceSnapshot.coach) await writeDoc('coaches/' + coachId, prevFenceSnapshot.coach);
-        fencesRestored = true;
-      }
-    } catch (rbErr) {
-      rollbackError = rbErr && rbErr.message ? rbErr.message : String(rbErr);
+      outcome = { status: 'FAILED', rollbackPerformed: false };
     }
-
-    const rollbackVerified = !rollbackError && !rollbackSkippedNewerPromotion && (!(promoted || phase === 'PROMOTING') || aliasRestored) && (!fencesMutated || fencesRestored);
-    const finalStatus = rollbackVerified ? 'ROLLED_BACK_VERIFIED' : 'ROLLBACK_REQUIRED';
-    await transition(finalStatus, {
-      failedPhase: phase,
-      errorCode,
-      aliasRestored,
-      fencesRestored,
-      rollbackSkippedNewerPromotion,
-      rollbackError,
-      rolledBackAt: now(),
-    }, true);
-    await releaseGlobalLock(finalStatus);
-    const report = {
-      schema: 'vdsen-renew-cohort-op-v1',
-      status: finalStatus,
-      failedPhase: phase,
-      errorCode,
-      operationId,
-      cohortId,
-      clientId,
-      planId: expectedPlanId,
-      rollbackPerformed: true,
-      aliasRestored,
-      fencesRestored,
-      rollbackSkippedNewerPromotion,
-      rollbackError,
-      previousDeploymentId,
-      candidateDeploymentId,
-      rolledBackAt: now(),
-    };
+    const report = { schema: 'vdsen-renew-cohort-op-v1', operationId, cohortId, clientId, planId: expectedPlanId,
+      failedPhase: phase, errorCode, previousDeploymentId, candidateDeploymentId, ...outcome };
     if (outFile) {
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
       fs.writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');

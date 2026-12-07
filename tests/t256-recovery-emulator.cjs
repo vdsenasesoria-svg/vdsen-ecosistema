@@ -244,7 +244,11 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
       project:state.production_project, team:state.vercel_team, runtimeSha,
     });
     const before = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).updateTime.toMillis();
-    const result = await ops.executeRenewCohortOperation({projectId,operationId:renewId,runId:dispatchClaim.runId,dispatchClaim,io:{
+    const provider = require('./helpers/renewal-alias-provider.cjs').aliasProvider({
+      getAlias: () => alias, setAlias: id => { alias = id; },
+      onPromote: async ({deploymentId:id}) => { alias=id; throw new Error('FIXTURE_PROMOTION_TIMEOUT'); },
+    });
+    const result = await ops.executeRenewCohortOperation({db,projectId,operationId:renewId,runId:dispatchClaim.runId,dispatchClaim,io:{
       readDoc:async p=>(await db.doc(p).get()).data()||null,
       writeDoc:(p,data)=>db.doc(p).set(data),
       readVersion:readRaw,
@@ -260,8 +264,7 @@ for (const [mode,title] of Object.entries(modes)) test(title, async () => {
       baselineState:state,
       buildDeployment:async()=>({deploymentId:'dpl_fixtureAmbiguous'}),
       verifyCandidate:async()=>({verified:true}),
-      promoteDeployment:async({deploymentId:id})=>{alias=id;throw new Error('FIXTURE_PROMOTION_TIMEOUT');},
-      revertDeployment:async id=>{alias=id;return {restored:true};},
+      provider, verifyPromotion: provider.verifyPromotion,
     }});
     assert.equal(result.status,'ROLLED_BACK_VERIFIED');
     assert.equal(alias,deploymentId);

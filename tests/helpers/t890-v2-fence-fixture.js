@@ -28,7 +28,7 @@ function claimedV2Fixture(window, candidateDeploymentId = 'dpl_prod123') {
   const lock = { ...dispatch, bindingVersion: 2, activeOperationId: operationId, version: generation,
     coachUid, cohortId, status: 'PROMOTING', leaseExpiresAt: '2026-01-01T18:00:00Z' };
   const op = { ...dispatch, dispatchSource: attempt.mode, workflowRunId: attempt.runId,
-    promotion: { schema: 'vdsen-v2-renewal-promotion-v1', state: 'PROMOTED', operationId, cohortId, coachUid, generation,
+    promotion: { schema: 'vdsen-renewal-promotion-v2', state: 'PROMOTED', forward: null, rollback: null, operationId, cohortId, coachUid, generation,
       attemptId: dispatchClaim.attemptId, candidateDeploymentId } };
   return { dispatchClaim, path, attempt, lock, op };
 }

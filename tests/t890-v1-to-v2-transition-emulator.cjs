@@ -1,4 +1,5 @@
 'use strict';
+const { aliasProvider } = require('./helpers/renewal-alias-provider.cjs');
 // T890 — Real Firestore Emulator End-to-End Test for Protected V1->V2 Transition.
 // Exercises BOTH `createFirestoreRestTxDb` (HTTP REST transactions against the Emulator)
 // and `firebase-admin` seeding, verifying:
@@ -145,6 +146,13 @@ async function run() {
       db: txDb,
       coachId: COACH_ID,
       cohortId: 'cohort-02',
+      provider: aliasProvider({ clock: () => nowMs, getAlias: () => alias, setAlias: id => { alias = id; },
+        onPromote: async ({ deploymentId }) => {
+          alias = deploymentId;
+          return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+        },
+        onRollback: async ({ previousDeploymentId }) => { alias = previousDeploymentId; },
+      }),
       operationId: 't890-emu-v2-pass',
       runtimeSha: RUNTIME_SHA,
       startsAt,
@@ -166,11 +174,7 @@ async function run() {
           fenceGeneration: windows[0].fenceGeneration,
           v2WindowsDigest: computeServedCohortDigestV2(windows),
         }),
-        promoteDeployment: async ({ deploymentId }) => {
-          alias = deploymentId;
-          return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
-        },
-        revertAlias: async ({ previousDeploymentId }) => { alias = previousDeploymentId; },
+        verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 }),
       },
     });
 
@@ -215,7 +219,15 @@ async function run() {
         db: txDb,
         coachId: COACH_ID,
         cohortId: 'cohort-01',
-        operationId: 't890-emu-v2-fail',
+        provider: aliasProvider({ clock: () => nowMs, getAlias: () => aliasC1, setAlias: id => { aliasC1 = id; },
+        onPromote: async ({ deploymentId }) => {
+            aliasC1 = deploymentId;
+            await adminDb.doc(`clients/${UID_RICH}`).set({ coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
+            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
+          },
+          onRollback: async ({ previousDeploymentId }) => { aliasC1 = previousDeploymentId; return { restored: true, deploymentId: aliasC1 }; },
+      }),
+      operationId: 't890-emu-v2-fail',
         runtimeSha: RUNTIME_SHA,
         startsAt,
         expiresAt,
@@ -232,12 +244,7 @@ async function run() {
             deploymentId, runtimeSha: RUNTIME_SHA, bindingVersion: 2, v2ContractConsistent: true,
             fenceGeneration: windows[0].fenceGeneration, v2WindowsDigest: computeServedCohortDigestV2(windows),
           }),
-          promoteDeployment: async ({ deploymentId }) => {
-            aliasC1 = deploymentId;
-            await adminDb.doc(`clients/${UID_RICH}`).set({ coachId: COACH_ID, status: 'inactive', activePlanId: PLAN_RICH });
-            return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 };
-          },
-          revertAlias: async ({ previousDeploymentId }) => { aliasC1 = previousDeploymentId; return { restored: true, deploymentId: aliasC1 }; },
+          verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 47 }),
         },
       }),
       /V2_INACTIVE_CLIENT_OR_PLAN/
@@ -332,7 +339,7 @@ async function run() {
       const interrupted = 't890-emu-cli-ack-lost';
       const lost = runCli({ INPUT_OPERATION: interrupted, REPRO_INTERRUPT_AFTER_ALIAS: aliasFile });
       assert.equal(lost.status, 93, lost.stderr);
-      let strandedAlias = fs.readFileSync(aliasFile, 'utf8');
+      let { alias: strandedAlias, job: providerJob } = JSON.parse(fs.readFileSync(aliasFile, 'utf8'));
       assert.equal(strandedAlias, 'dpl_StagedRepro001');
       const interruptedRef = adminDb.doc('releaseControl/numericPilot/operations/' + interrupted);
       const pending = (await interruptedRef.get()).data();
@@ -351,9 +358,12 @@ async function run() {
       let rollbacks = 0, enteredRollback, allowRollback;
       const observedRollback = new Promise(resolve => { enteredRollback = resolve; });
       const resumeRollback = new Promise(resolve => { allowRollback = resolve; });
-      const recover = (runId = '100000000') => executeProtectedV1ToV2Transition({
-        env: directWorkflowEnv(runId), db: txDb, coachId: COACH_ID, cohortId: 'cohort-03',
-        operationId: interrupted, runtimeSha: RUNTIME_SHA, clock: () => nowMs,
+      const { recoveryEnv } = require('./helpers/renewal-promotion-matrix.cjs');
+      const { reconcileRenewalPromotion } = require('../scripts/pilot/renewal-promotion.cjs');
+      const recover = (runId = '100000000') => reconcileRenewalPromotion({
+        env: recoveryEnv(runId, interrupted, pending.dispatchAttemptId, COACH_ID, 'cohort-03'),
+        db: txDb, coachId: COACH_ID, cohortId: 'cohort-03', operationId: interrupted, clock: () => nowMs,
+        attemptId: pending.dispatchAttemptId,
         readGitHub: async route => {
           const competing = runId !== '100000000';
           assert.equal(route, competing ? 'runs/100000000/attempts/1' : 'runs/99999999/attempts/1');
@@ -362,15 +372,22 @@ async function run() {
             repository: { full_name: cliEnv.GITHUB_REPOSITORY }, actor: { login: cliEnv.GITHUB_ACTOR },
             status: competing ? 'in_progress' : 'completed' };
         },
-        io: { revertAlias: async ({ previousDeploymentId, candidateDeploymentId, verifyRollbackWorker }) => {
-          await verifyRollbackWorker();
-          assert.equal(strandedAlias, candidateDeploymentId);
-          enteredRollback();
-          await resumeRollback;
-          strandedAlias = previousDeploymentId;
-          rollbacks++;
-          return { restored: true, deploymentId: strandedAlias };
-        } },
+        provider: {
+          currentAlias: async () => strandedAlias, readJob: async () => providerJob,
+          rollbackIdentity: async () => pending.promotion.previousRuntimeSha,
+          async post(type, target) {
+            assert.equal(type, 'rollback');
+            assert.equal(strandedAlias, pending.promotion.candidateDeploymentId);
+            assert.equal(target, pending.promotion.previousDeploymentId);
+            enteredRollback();
+            await resumeRollback;
+            providerJob = { type, fromDeploymentId: strandedAlias, toDeploymentId: target,
+              requestedAt: providerJob.requestedAt + 1, jobStatus: 'succeeded' };
+            strandedAlias = target;
+            rollbacks++;
+            return 200;
+          },
+        },
       });
       const firstRecovery = recover();
       await Promise.race([observedRollback, firstRecovery]);

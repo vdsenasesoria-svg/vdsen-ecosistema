@@ -249,7 +249,7 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   const savedOp1 = structuredClone(db.store.get('releaseControl/numericPilot/operations/' + op1).data);
   const unverified = db.store.get('releaseControl/numericPilot/operations/' + op1).data;
   unverified.status = 'REARMING';
-  unverified.promotion = { schema: 'vdsen-v2-renewal-promotion-v1', state: 'PROMOTED', operationId: op1,
+  unverified.promotion = { schema: 'vdsen-renewal-promotion-v2', state: 'PROMOTED', forward: null, rollback: null, operationId: op1,
     cohortId, coachUid: coachId, generation: 1, attemptId: req1.dispatchClaim.attemptId };
   db.store.get(lockPath).data.status = 'PROMOTING';
   await assert.rejects(
@@ -293,6 +293,17 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
   assert.equal(upgraded.transitionFromV1, true);
   assert.equal(Boolean(db.store.get('releaseControl/numericPilot_cohort_' + cohortId).data.windowInventory), false);
 
+  // Complete simulated alias jobs, keyed to the durable request.
+  const simulatedProvider = previous => {
+    let alias = previous, job = null;
+    return { currentAlias: async () => alias, readJob: async () => job,
+      async post(type, toDeploymentId) {
+        job = { type, fromDeploymentId: alias, toDeploymentId, requestedAt: nowMs + 1001, jobStatus: 'succeeded' };
+        alias = toDeploymentId;
+        return 200;
+      } };
+  };
+
   // 5. Execute atomic V1 -> V2 renewal
   const exec1 = await executeV2RenewCohortOperation({
     db, coachId, cohortId, operationId: op1, generation: 1, dispatchClaim: req1.dispatchClaim, clock: () => nowMs,
@@ -319,7 +330,8 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
       fenceGeneration: 1,
       v2WindowsDigest: require('../../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
     }),
-    promoteDeployment: async ({ deploymentId }) => ({
+    provider: simulatedProvider('dpl_DryRunOff001'),
+    verifyPromotion: async ({ deploymentId }) => ({
       promoted: true,
       productionAliasDeploymentId: deploymentId,
       verifiedPublicPaths: 2,
@@ -369,7 +381,8 @@ async function runV1ToV2DryRun(evidence, opts = {}) {
       deploymentId, runtimeSha, bindingVersion: 2, v2ContractConsistent: true, fenceGeneration: 2,
       v2WindowsDigest: require('../../api/_planActivationSync.js').computeServedCohortDigestV2(windows),
     }),
-    promoteDeployment: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 2 }),
+    provider: simulatedProvider('dpl_DryRunV20001'),
+    verifyPromotion: async ({ deploymentId }) => ({ promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 2 }),
   });
   assert.equal(exec2.status, 'RENEWED_VERIFIED');
   assert.equal(db.store.get('releaseControl/numericPilot_cohort_' + cohortId).data.fenceGeneration, 2);

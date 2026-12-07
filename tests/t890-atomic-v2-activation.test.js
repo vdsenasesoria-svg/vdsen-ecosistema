@@ -1,4 +1,5 @@
 'use strict';
+const { aliasProvider } = require('./helpers/renewal-alias-provider.cjs');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { fixture, fakeDb } = require('./helpers/t890-v2-fence-fixture');
@@ -455,6 +456,11 @@ for (const onboard of [false, true]) {
     assert.equal(verified.exactCoverageVerified, true);
     assert.deepEqual(s.db.docs, { ...before, [s.opPath]: verified });
     let builds = 0, promotions = 0;
+    const provider = aliasProvider({ previous: 'dpl_previous', clock: s.now,
+      onPromote: async ({ deploymentId }) => {
+        promotions++;
+        return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 1 };
+      } });
     const rep = await runProtectedV2RenewWorkflow({
       ...s.input, db: s.db, coverageEvidence,
       async buildCandidate({ operation, windows }) {
@@ -467,10 +473,7 @@ for (const onboard of [false, true]) {
         return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
           v2ContractConsistent: true, fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
       },
-      async promoteDeployment({ deploymentId }) {
-        promotions++;
-        return { promoted: true, productionAliasDeploymentId: deploymentId, verifiedPublicPaths: 1 };
-      },
+      provider, verifyPromotion: provider.verifyPromotion,
     });
     assert.equal(rep.status, 'RENEWED_VERIFIED');
     assert.equal(builds, 1);
@@ -497,20 +500,21 @@ test('V2 reserves promotion against takeover and releases only after affirmative
   for (const verified of [false, true]) {
     const s = await renewalFixture();
     const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
+    let alias = 'dpl_previous';
+    const provider = aliasProvider({ getAlias: () => alias, setAlias: id => { alias = id; }, clock: s.now,
+      onPromote: async ({ deploymentId }) => {
+        assert.equal(s.db.docs[lockPath].status, 'PROMOTING');
+        alias = deploymentId;
+        s.advance(16 * 60000);
+        throw new Error('SYNTHETIC_PROMOTION_TIMEOUT');
+      },
+      onRollback: async ({ previousDeploymentId }) => { if (verified) alias = previousDeploymentId; } });
     await assert.rejects(runProtectedV2RenewWorkflow({
-      ...s.input, db: s.db, coverageEvidence,
+      ...s.input, db: s.db, coverageEvidence, provider,
       async buildCandidate() { return { deploymentId: 'dpl_synthetic', previousDeploymentId: 'dpl_previous', previousRuntimeSha: 'b'.repeat(40) }; },
       async probeCandidate({ deploymentId, windows }) {
         return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2,
           v2ContractConsistent: true, fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
-      },
-      async promoteDeployment() {
-        assert.equal(s.db.docs[lockPath].status, 'PROMOTING');
-        s.advance(16 * 60000);
-        throw new Error('SYNTHETIC_PROMOTION_TIMEOUT');
-      },
-      async revertAlias() {
-        return verified ? { restored: true, deploymentId: 'dpl_previous' } : { skipped: true, liveId: 'dpl_foreign' };
       },
     }), /SYNTHETIC_PROMOTION_TIMEOUT/);
     const lock = s.db.docs[lockPath];
@@ -552,4 +556,23 @@ test('protected V2 rejects inventory version drift between custody and certifica
   }), /ABORTED/);
   assert.equal(conflicted, true);
   assert.deepEqual(s.db.docs, before);
+});
+
+require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('async V2', async (_t, { candidate, previous }) => {
+  const s = await renewalFixture();
+  const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
+  return { operationId: s.input.operationId, db: s.db, get: key => s.db.docs[key], clock: s.now, advance: s.advance,
+    run: ({ provider, onBuild, onProbe, verify }) => runProtectedV2RenewWorkflow({
+      ...s.input, db: s.db, coverageEvidence, provider, verifyPromotion: verify,
+      async buildCandidate() {
+        onBuild();
+        return { deploymentId: candidate, previousDeploymentId: previous, previousRuntimeSha: 'b'.repeat(40) };
+      },
+      async probeCandidate({ deploymentId, windows }) {
+        onProbe();
+        return { deploymentId, runtimeSha: s.input.activation.runtimeSha, bindingVersion: 2, v2ContractConsistent: true,
+          fenceGeneration: s.input.generation, v2WindowsDigest: computeServedCohortDigestV2(windows) };
+      },
+    }),
+  };
 });

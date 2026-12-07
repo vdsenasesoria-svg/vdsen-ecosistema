@@ -25,6 +25,8 @@ const capturedShardsEnv = {};
 const origFetch = globalThis.fetch;
 const previousDeployment = 'dpl_PrevProd001';
 let alias = previousDeployment;
+let job = null;
+const state = JSON.parse(fs.readFileSync(path.join(repoRoot, '.release', 'vdsen-client.json'), 'utf8'));
 
 globalThis.fetch = async (url, init) => {
   const s = String(url);
@@ -43,28 +45,31 @@ globalThis.fetch = async (url, init) => {
   if (s.startsWith('https://api.vercel.com/v10/projects/') && s.includes('/promote/')) {
     assert.equal(init.method, 'POST');
     assert.equal(alias, previousDeployment, 'DUPLICATE_PROMOTION');
+    job = { type: 'promote', fromDeploymentId: alias, toDeploymentId: STAGED_DEPLOYMENT_ID,
+      requestedAt: Date.now(), jobStatus: 'succeeded' };
     alias = STAGED_DEPLOYMENT_ID;
     if (process.env.REPRO_INTERRUPT_AFTER_ALIAS) {
-      fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, alias);
+      fs.writeFileSync(process.env.REPRO_INTERRUPT_AFTER_ALIAS, JSON.stringify({ alias, job }));
       process.exit(93);
     }
     return { ok: true, status: 200 };
   }
   if (s.startsWith('https://api.vercel.com/v13/deployments/')) {
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        id: STAGED_DEPLOYMENT_ID,
-        url: STAGED_HOST,
-        readyState: 'READY',
-        target: 'production',
-        meta: { githubCommitSha: RUNTIME_SHA },
-      }),
-    };
+    const id = new URL(s).pathname.split('/').pop();
+    return { ok: true, status: 200, json: async () => ({
+      id, projectId: state.production_project, teamId: state.vercel_team,
+      url: STAGED_HOST, readyState: 'READY', target: 'production', meta: { githubCommitSha: RUNTIME_SHA },
+    }) };
   }
-  if (s.startsWith('https://api.vercel.com/v9/projects/') || s.includes('/protection-bypass')) {
+  if (s.startsWith('https://api.vercel.com/v4/aliases/')) {
+    return { ok: true, status: 200, json: async () => ({ alias: new URL(state.production_origin).hostname, deployment: { id: alias }, projectId: state.production_project }) };
+  }
+  if (s.includes('/protection-bypass')) {
     return { ok: true, status: 200, json: async () => ({ protectionBypass: {} }) };
+  }
+  if (s.startsWith('https://api.vercel.com/v9/projects/')) {
+    return { ok: true, status: 200, json: async () => ({ id: state.production_project,
+      accountId: state.vercel_team, lastAliasRequest: job }) };
   }
   if (s.startsWith(`https://${STAGED_HOST}/api/autonomous-progression-trigger`)) {
     const u = new URL(s);
@@ -81,7 +86,6 @@ globalThis.fetch = async (url, init) => {
 };
 
 A.currentApp = async () => alias;
-A.awaitApp = async (_s, target) => alias === target;
 A.deployment = async (s, id) => ({
   projectId: s.production_project,
   teamId: s.vercel_team,
