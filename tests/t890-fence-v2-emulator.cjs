@@ -400,6 +400,62 @@ test('two protected operational renewals commit on one runtime without a provide
   }
 });
 
+test('a policy change retires one reservation and simultaneous retries commit the same revision once', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId: projectId + '-retry' }, 'fictional-operational-retry');
+  const db = getFirestore(app);
+  const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
+  const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { requestOperationalActivation } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const { paths, uid, planId, cohortId } = require('./helpers/operational-shadow.cjs');
+  const { seed, operationPath, grantPath, lockPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), clock = () => now, window = seed(now)[paths.num].windows[uid];
+  const docs = seed(now), policy = POLICY + coachId;
+  const policyDoc = { schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false, coachId,
+    approvedBy: 'synthetic-policy-approver', startsAt: window.startsAt, expiresAt: window.expiresAt,
+    cohorts: { [cohortId]: { enabled: true, clientIds: [uid] } } };
+  const affected = [...Object.keys(docs), policy];
+  t.after(async () => {
+    await Promise.all(affected.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [path, value] of Object.entries({ ...docs, [policy]: policyDoc })) batch.set(db.doc(path), value);
+  await batch.commit();
+  const plan = await db.doc(paths.plan).get();
+  const scope = { coachId, cohortId, members: [{ uid }], previousFenceGeneration: docs[paths.num].fenceGeneration,
+    startsAt: window.startsAt, expiresAt: window.expiresAt,
+    activation: { clientId: uid, planId, planRevision: C.snapshotVersion(plan),
+      planContentHash: C.computeTrainingPrescriptionHash(plan.data()), pidsHash: window.pidsHash } };
+  const original = await requestOperationalActivation(db, { ...scope, clock, runtimeSha: runtime.sha });
+  const originalPath = operationPath(original.operationId);
+  affected.push(originalPath, originalPath + '/operationalRetry/current');
+  await db.doc(policy).update({ revoked: true });
+  const coordinate = createOperationalActivationCoordinator({ db, runtime, clock, enabled: true,
+    verifyIdToken: async token => ({ uid: token === 'retry-coach-token' ? coachId : null }) });
+  const request = { ...scope, idToken: 'retry-coach-token' };
+  await assert.rejects(coordinate(request), /OPERATIONAL_STANDING_POLICY_DENIED/);
+  const retired = await db.doc(originalPath).get();
+  assert.equal(retired.data().operationalRetirement.reason, 'AUTHORIZATION_CHANGED');
+  assert.equal((await db.doc(lockPath).get()).data().status, 'IDLE');
+
+  await db.doc(policy).set(policyDoc);
+  const outcomes = await Promise.all([coordinate(request), coordinate(request)]);
+  const [{ operationId, generation }] = outcomes;
+  affected.push(operationPath(operationId), grantPath(operationId));
+  assert.deepEqual(outcomes.map(r => r.status).sort(), ['ALREADY_COMMITTED', 'COMMITTED']);
+  assert.ok(outcomes.every(r => r.operationId === operationId && r.generation === generation));
+  assert.equal(generation, original.fenceGeneration + 1);
+  assert.notEqual(operationId, original.operationId);
+  assert.equal((await db.doc(operationPath(operationId)).get()).data().retiredOperationId, original.operationId);
+  assert.equal((await db.doc(grantPath(operationId)).get()).data().status, 'CONSUMED');
+  assert.deepEqual((await db.doc(originalPath).get()).updateTime, retired.updateTime);
+  assert.deepEqual((await db.doc(paths.plan).get()).updateTime, plan.updateTime);
+  assert.equal((await db.doc(lockPath).get()).data().version, generation);
+});
+
 test('authenticated Coach sync admits a committed revision once and reports pending in shadow mode', { timeout: 30000 }, async t => {
   const projectId = process.env.GCLOUD_PROJECT;
   assert.match(projectId || '', /^demo-/);

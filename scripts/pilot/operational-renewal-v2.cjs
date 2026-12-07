@@ -344,12 +344,15 @@ function createOperationalActivationCoordinator(config) {
     try {
       request = await requestOperationalActivation(db, scope);
     } catch (error) {
-      if (error.code !== 'ERR_ASSERTION' || error.message !== 'V2_OPERATIONAL_RESERVATION_NOT_ALLOWED') throw error;
+      if (error.code !== 'ERR_ASSERTION' || !['V2_OPERATIONAL_RESERVATION_NOT_ALLOWED', 'V2_OPERATIONAL_ACTIVATION_CONFLICT',
+        'V2_OPERATIONAL_ACTIVATION_NOT_RESUMABLE', 'OPERATIONAL_GRANT_POLICY_CHANGED', 'OPERATIONAL_STANDING_POLICY_DENIED']
+        .includes(error.message)) throw error;
       const lock = data(await db.runTransaction(tx => tx.get(db.doc(ROOT + 'numericPilotGlobalLock')), { readOnly: true }));
       if (C.operationalReservationHeld(lock) && lock.status === 'REQUESTED' &&
           lock.coachUid === coachId && lock.cohortId === cohortId) {
         try {
-          await retire({ idToken, coachId, cohortId, operationId: lock.activeOperationId, generation: lock.version });
+          const retirement = await retire({ idToken, coachId, cohortId, operationId: lock.activeOperationId, generation: lock.version });
+          if (retirement.status === 'NO_INVALIDATION_EVIDENCE') throw error;
         } catch (retireError) {
           if (retireError.code !== 'ERR_ASSERTION' || retireError.message !== 'OPERATIONAL_RETIREMENT_LOCK_NOT_OWNED') throw retireError;
         }

@@ -279,6 +279,29 @@ test('retires changed authorization, verified membership and generation', async 
   }
 });
 
+test('a retired authorization can be followed by one authorized retry of the same plan revision', async () => {
+  const { put } = require('./helpers/operational-writer.cjs');
+  const { db, retire, input } = await retirementFixture();
+  const scope = await request(db);
+  await put(db, policyPath, { ...profile, revoked: true });
+  assert.equal((await retire(input)).status, 'RETIRED');
+  const retired = structuredClone(db.docs[operationPath(input.operationId)]);
+  const withoutAuthorization = structuredClone(db.docs);
+  await assert.rejects(requestOperationalActivation(db, scope), /OPERATIONAL_STANDING_POLICY_DENIED/);
+  assert.deepEqual(db.docs, withoutAuthorization);
+  await put(db, policyPath, profile);
+  const next = await requestOperationalActivation(db, scope);
+  assert.equal(next.status, 'REQUESTED');
+  assert.ok(next.fenceGeneration > input.generation);
+  assert.notEqual(next.operationId, input.operationId);
+  assert.equal(db.docs[lockPath].activeOperationId, next.operationId);
+  assert.deepEqual(await requestOperationalActivation(db, scope), { status: 'ALREADY_EXISTS',
+    operationId: next.operationId, fenceGeneration: next.fenceGeneration });
+  assert.equal((await retire(input)).status, 'ALREADY_RETIRED');
+  assert.equal(db.docs[lockPath].activeOperationId, next.operationId);
+  assert.deepEqual(db.docs[operationPath(input.operationId)], retired);
+});
+
 test('expiry and indeterminate attempts never release a reservation', async () => {
   const { put } = require('./helpers/operational-writer.cjs');
   const { db, retire, input } = await retirementFixture();
