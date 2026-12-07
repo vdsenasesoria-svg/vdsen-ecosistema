@@ -558,7 +558,7 @@ test('protected V2 rejects inventory version drift between custody and certifica
   assert.deepEqual(s.db.docs, before);
 });
 
-require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('async V2', async (_t, { candidate, previous }) => {
+const promotionCases = require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('async V2', async (_t, { candidate, previous }) => {
   const s = await renewalFixture();
   const coverageEvidence = await certifyProtectedV2RenewalCoverage(s.db, s.input);
   return { operationId: s.input.operationId, db: s.db, get: key => s.db.docs[key], clock: s.now, advance: s.advance,
@@ -576,3 +576,4 @@ require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('async V2', as
     }),
   };
 });
+for (const { name, run } of promotionCases) test(name, run);

@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const { reconcileRenewalPromotion } = require('../../scripts/pilot/renewal-promotion.cjs');
 const { DIRECT_V2, runTitle } = require('../../scripts/pilot/renewal-dispatch.cjs');
 const { createV2Request } = require('../../scripts/pilot/renewal-fence-v2.cjs');
@@ -24,11 +23,13 @@ function recoveryEnv(runId, operationId, attemptId, coachId, cohortId) {
     VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'false' };
 }
 
-function promotionMatrix(route, fixture) {
+// The calling suite registers each case so the reporter attributes it to its suite file.
+function* promotionMatrix(route, fixture) {
   for (const scenario of ['successful promotion', 'confirmed rejection', 'ack lost before effect', 'ack lost after effect',
     'late effect', 'abrupt exit', 'verified rollback', 'indeterminate rollback', 'concurrent recovery',
     'repeated recovery', 'successor acquisition', 'expired lease']) {
-    test('renewal promotion matrix ' + route + ' - ' + scenario, async t => {
+    const name = 'renewal promotion matrix ' + route + ' - ' + scenario;
+    yield { name, run: async t => {
       const s = await fixture(t, { previous, candidate });
       const ledger = 'releaseControl/numericPilot/operations/' + s.operationId;
       let alias = previous, job = null, forwardJob, rollbackJob, builds = 0, promotions = 0, rollbacks = 0;
@@ -203,7 +204,7 @@ function promotionMatrix(route, fixture) {
       assert.equal(rollbacks, scenario === 'ack lost before effect' ? 0 : 1);
       assert.equal(promotions, 1);
       assert.equal(builds, 1);
-    });
+    } };
   }
 }
 

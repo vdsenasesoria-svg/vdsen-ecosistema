@@ -879,7 +879,7 @@ test('T883-A: renewal fails closed and rolls back when promotion lacks effective
   assert.equal(store.get('releaseControl/numericPilot/operations/T883-PROVENANCE').effectiveDeploymentProvenance, undefined);
 });
 
-require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('V1', async (_t, { candidate, previous }) => {
+const promotionCases = require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('V1', async (_t, { candidate, previous }) => {
   let now = Date.parse(NOW_ISO);
   const store = new Map(Object.entries(makeMultiCohortDocs())), db = mapTransactions(store);
   const operationId = 'v1-matrix-operation', cohortId = 'cohort-01';
@@ -902,3 +902,4 @@ require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('V1', async (_
     }),
   };
 });
+for (const { name, run } of promotionCases) test(name, run);

@@ -1428,7 +1428,7 @@ test('T890-V2.14: autonomous-progression-trigger forwards createV2Request, dispa
   assert.match(wf, /Renew isolated cohort asynchronously[\s\S]*?DRIFT_RECIPIENT:\s*age153nsmktunkn0avnfxa95vtktsu64hzw4rr4ku5m6d9ydv6nvs3zsltafu0[\s\S]*?DRIFT_AGE_BINARY:\s*\$\{\{\s*runner\.temp\s*\}\}\/age\/age[\s\S]*?renew-cohort-op/);
 });
 
-require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('direct V2', async (t, { candidate, previous }) => {
+const promotionCases = require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('direct V2', async (t, { candidate, previous }) => {
   const fixture = makeCohortMirror(), { db } = fixture;
   const custodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 't890-unified-promotion-'));
   t.after(() => fs.rmSync(custodyDir, { recursive: true, force: true }));
@@ -1453,3 +1453,4 @@ require('./helpers/renewal-promotion-matrix.cjs').promotionMatrix('direct V2', a
     }),
   };
 });
+for (const { name, run } of promotionCases) test(name, run);
