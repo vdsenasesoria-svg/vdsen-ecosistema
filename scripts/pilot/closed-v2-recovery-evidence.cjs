@@ -6,10 +6,27 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { isDeepStrictEqual } = require('node:util');
 
 const REPO = 'vdsenasesoria-svg/vdsen-ecosistema';
 const BRANCH = 'codex/client-app-next';
 const RUN_ID = /^[1-9][0-9]*$/;
+
+const PROTECTED_RECOVERY_BASELINE = Object.freeze({
+  runId: '47605468065',
+  stageRunId: '47604511294',
+  runtimeSha: 'b23811aaba38df6505010ddcd54ddb9bf729a9d5',
+  packageTree: 'a5f2c52b5692a59a0b7db9bd871a455679a44559',
+  verifiedExportFiles: 1150,
+  deployment: 'dpl_9g4czYfWT4rkgswTuheXKNkDuzhv',
+  previousDeployment: 'dpl_65fvhavKWae5aEhjRkSmZa8ciapK',
+  operationId: 'v2-closed-stage-ec8f7aa8701c49929c670ed9d27c66b1',
+  seal: '96fc0d561932e22910278d3c3000812c23a0bbe3ee82a50f30799b5096e79c19',
+  stageArtifact: Object.freeze({ id: '15968064240', digest: 'sha256:60cc9654282043211f7953ef30449be4980ad54ad63190c3775883a3aa6a9cff' }),
+  reportArtifact: Object.freeze({ id: '15968574772', digest: 'sha256:c847701011bea8a64bdeda33019343564efe7c47de0a32bacc6a576fa0cf6088' }),
+  claimArtifact: Object.freeze({ id: '15968796840', digest: 'sha256:e17922cde7e23b9da91302c5fc9504f3e0a6a5b1f1326113f6c87110a44db719' }),
+});
+
 
 function gh(...args) {
   return execFileSync('gh', args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024 });
@@ -50,32 +67,89 @@ function verifyPromotionClaim(env) {
     runId: env.GITHUB_RUN_ID, runtimeSha: env.INPUT_RUNTIME });
 }
 
-function readStageEvidence(runId, runtimeSha) {
+function readRecoveryArtifact(runId, runtimeSha, name, entry, pin, kind) {
+  const scope = 'RECOVERY_' + kind;
   assert.match(runId || '', RUN_ID, 'RECOVERY_STAGE_RUN_REQUIRED');
   const run = get('actions/runs/' + runId);
   assert.ok(String(run.id) === runId && run.repository?.full_name === REPO &&
     run.head_sha === runtimeSha && run.head_branch === BRANCH &&
     run.path === '.github/workflows/vdsen-numeric-pilot.yml' && run.event === 'workflow_dispatch' &&
-    run.conclusion === 'success' && run.run_attempt === 1, 'RECOVERY_STAGE_RUN_UNVERIFIED');
-  const name = 'numeric-pilot-evidence-' + runId;
+    run.status === 'completed' && run.conclusion === 'success' && run.run_attempt === 1, scope + '_RUN_UNVERIFIED');
   const list = get('actions/runs/' + runId + '/artifacts?name=' + name);
-  assert.ok(list.total_count === 1 && list.artifacts?.length === 1, 'RECOVERY_STAGE_ARTIFACT_NOT_UNIQUE');
+  assert.ok(list.total_count === 1 && list.artifacts?.length === 1, scope + '_ARTIFACT_NOT_UNIQUE');
   const [artifact] = list.artifacts;
   assert.ok(artifact.name === name && artifact.expired === false && RUN_ID.test(String(artifact.id)) &&
     String(artifact.workflow_run?.id) === runId && artifact.workflow_run.head_sha === runtimeSha &&
-    artifact.workflow_run.head_branch === BRANCH && /^sha256:[a-f0-9]{64}$/.test(artifact.digest || ''),
-  'RECOVERY_STAGE_ARTIFACT_UNVERIFIED');
+    artifact.workflow_run.head_branch === BRANCH && /^sha256:[a-f0-9]{64}$/.test(artifact.digest || '') &&
+    (!pin || (String(artifact.id) === pin.id && artifact.digest === pin.digest)),
+  scope + '_ARTIFACT_UNVERIFIED');
   const zip = gh('api', 'repos/' + REPO + '/actions/artifacts/' + artifact.id + '/zip');
-  assert.equal('sha256:' + createHash('sha256').update(zip).digest('hex'), artifact.digest, 'RECOVERY_STAGE_ARTIFACT_DIGEST_MISMATCH');
+  assert.equal('sha256:' + createHash('sha256').update(zip).digest('hex'), artifact.digest, scope + '_ARTIFACT_DIGEST_MISMATCH');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vdsen-recovery-evidence-'));
   try {
     const zipPath = path.join(dir, 'evidence.zip');
     fs.writeFileSync(zipPath, zip);
-    const json = execFileSync('unzip', ['-p', zipPath, 'fleet-runtime-prep.json'], { maxBuffer: 256 * 1024 });
+    const [extractor, args] = process.platform === 'win32'
+      ? ['tar.exe', ['-xOf', zipPath, entry]]
+      : ['unzip', ['-p', zipPath, entry]];
+    const json = execFileSync(extractor, args, { maxBuffer: 256 * 1024 });
     return JSON.parse(json);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function readStageEvidence(runId, runtimeSha, pin) {
+  return readRecoveryArtifact(runId, runtimeSha, 'numeric-pilot-evidence-' + runId, 'fleet-runtime-prep.json', pin, 'STAGE');
+}
+
+// Validates historical provenance only. Protected callers still have to
+// verify the alias, READY deployment metadata, and fresh Numeric Guard state.
+function verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree }) {
+  const expected = PROTECTED_RECOVERY_BASELINE;
+  assert.equal(gitTree, expected.packageTree, 'RECOVERY_BASELINE_TREE_MISMATCH');
+  assert.ok(stage?.schema === 'vdsen-fleet-recovery-stage-v1' && stage.status === 'STAGED_NOT_PROMOTED' &&
+    stage.recoveryMode === 'CLOSED_V2' && stage.runtimeSha === expected.runtimeSha &&
+    stage.operationId === expected.operationId && stage.packageTree === expected.packageTree &&
+    stage.verifiedExportFiles === expected.verifiedExportFiles && stage.stagedId === expected.deployment &&
+    stage.baselineDeployment === expected.previousDeployment && stage.expectedLive === expected.previousDeployment &&
+    stage.digest === expected.seal, 'RECOVERY_BASELINE_STAGE_MISMATCH');
+  assert.deepEqual(claim, { stageRunId: expected.stageRunId, runtimeSha: expected.runtimeSha,
+    operationId: expected.operationId, stagedId: expected.deployment }, 'RECOVERY_BASELINE_CLAIM_MISMATCH');
+  assert.ok(report?.schema === 'vdsen-fleet-runtime-prep-v1' && report.status === 'FLEET_RUNTIME_READY_FENCES_CLOSED' &&
+    report.recoveryMode === 'CLOSED_V2' && report.runtimeSha === expected.runtimeSha && report.packageTree === expected.packageTree &&
+    report.verifiedExportFiles === expected.verifiedExportFiles && report.recoveryStageRunId === expected.stageRunId &&
+    report.operationId === expected.operationId && report.fleetDeployment === expected.deployment &&
+    report.baselineDeployment === expected.previousDeployment && report.verifiedPublicPaths === 46,
+  'RECOVERY_BASELINE_PROMOTION_MISMATCH');
+  const att = report.attestation;
+  assert.ok(att?.attested === true && att.deploymentId === expected.deployment && att.runtimeSha === expected.runtimeSha &&
+    att.alias === 'vdsen-ecosistema.vercel.app' && att.recoverySeal === expected.seal, 'RECOVERY_BASELINE_ATTESTATION_MISMATCH');
+  const shards = Array.isArray(att.envNames)
+    ? att.envNames.filter(name => typeof name === 'string' && /^VDSEN_NUMERIC_COHORT_\d+$/.test(name)).sort() : [];
+  const cohortIds = ['cohort-01', 'cohort-02', 'cohort-03'];
+  const cohorts = stage.attestedCohorts;
+  assert.ok(stage.shardCount === 5 && isDeepStrictEqual(shards, [1, 2, 3, 4, 5].map(index => 'VDSEN_NUMERIC_COHORT_' + index)) && Array.isArray(cohorts) &&
+    isDeepStrictEqual(cohorts.map(co => co.cohortId), cohortIds) &&
+    isDeepStrictEqual(cohorts.map(co => co.windowCount), [9, 10, 5]) &&
+    cohorts.every(co => /^[a-f0-9]{64}$/.test(co.shardSetDigest) && /^[a-f0-9]{64}$/.test(co.windowsDigest)) &&
+    isDeepStrictEqual(cohorts, att.attestedCohorts) && isDeepStrictEqual(cohorts, report.cohorts) &&
+    stage.clientCount === 24 && report.rosterSummary?.eligibleCount === 24 && report.rosterSummary.cohortCount === 3 &&
+    stage.pidCount === 803 && report.rosterSummary.totalEligiblePids === 803, 'RECOVERY_BASELINE_SHARDS_MISMATCH');
+  return { status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...expected };
+}
+
+function readProtectedRecoveryBaseline() {
+  const expected = PROTECTED_RECOVERY_BASELINE;
+  assertPromotionClaims(promotionClaims(expected.stageRunId), { stageRunId: expected.stageRunId,
+    artifactId: expected.claimArtifact.id, runId: expected.runId, runtimeSha: expected.runtimeSha });
+  const stage = readStageEvidence(expected.stageRunId, expected.runtimeSha, expected.stageArtifact);
+  const claim = readRecoveryArtifact(expected.runId, expected.runtimeSha, promotionClaimName(expected.stageRunId),
+    'closed-v2-promotion.json', expected.claimArtifact, 'PROMOTION_CLAIM');
+  const report = readRecoveryArtifact(expected.runId, expected.runtimeSha, 'numeric-pilot-evidence-' + expected.runId,
+    'fleet-runtime-prep.json', expected.reportArtifact, 'PROMOTION');
+  const gitTree = execFileSync('git', ['rev-parse', expected.runtimeSha + '^{tree}'], { encoding: 'utf8' }).trim();
+  return verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree });
 }
 
 function preparePromotionClaim(env) {
@@ -92,4 +166,5 @@ function preparePromotionClaim(env) {
   }), { flag: 'wx' });
 }
 
-module.exports = { assertPromotionClaims, preparePromotionClaim, readStageEvidence, verifyPromotionClaim };
+module.exports = { assertPromotionClaims, preparePromotionClaim, readStageEvidence, verifyPromotionClaim,
+  verifyProtectedRecoveryBaseline, readProtectedRecoveryBaseline, PROTECTED_RECOVERY_BASELINE };
