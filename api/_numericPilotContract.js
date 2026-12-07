@@ -461,7 +461,196 @@ function transactionAllowed(original, current, fence, release, scope, uid, recor
   return true;
 }
 
+// Per-cohort source selection is independent of observation and can only veto
+// the legacy writer. Any present marker (including an unknown version) fences it.
+var OPERATIONAL_SOURCE = 'vdsen-operational-source-v1';
+var OPERATIONAL_EVIDENCE = 'vdsen-operational-evidence-v1';
+var OPERATIONAL_RUNTIME = 'vdsen-operational-runtime-v1';
+var COHORT_IDS = Array.from({ length: 10 }, (_, i) => 'cohort-' + String(i + 1).padStart(2, '0'));
+var own = (value, key) => value != null && Object.hasOwn(value, key);
+var snapData = snap => snap?.exists === true ? snap.data() : null;
+
+async function readCohortSources(db, tx, uid, legacyCohort, coachScope) {
+  var ids = COHORT_IDS.includes(legacyCohort) || !COHORT_ID_RE.test(legacyCohort || '')
+    ? COHORT_IDS : [...COHORT_IDS, legacyCohort];
+  var collection = db.collection('releaseControl');
+  var refs = ids.map(id => collection.doc('numericPilot_cohort_' + id));
+  var docs = typeof tx.getAll === 'function' ? await tx.getAll(...refs) : await Promise.all(refs.map(ref => tx.get(ref)));
+  var cohorts = ids.map((id, i) => ({ id, fence: snapData(docs[i]) }));
+  var memberships = cohorts.filter(({ fence }) => own(fence?.windows, uid) ||
+    [fence?.clientIds, fence?.windowInventory?.windowIds].some(list => Array.isArray(list) && list.includes(uid)));
+  var possibleSources = cohorts.filter(({ fence }) => own(fence, 'operationalSource'));
+  var bindings = await Promise.all(possibleSources.map(async row => {
+    if (memberships.includes(row)) return { row, belongs: true };
+    var coachCohort = own(coachScope?.cohorts, row.id) ? coachScope.cohorts[row.id] : null;
+    var release = snapData(await tx.get(collection.doc('autonomousProgression_cohort_' + row.id)));
+    var windows = row.fence.windows;
+    var windowIds = windows && typeof windows === 'object' && !Array.isArray(windows) ? Object.keys(windows) : [];
+    var rosters = [windowIds, row.fence.clientIds, row.fence.windowInventory?.windowIds,
+      coachCohort?.clientIds, release?.clientIds].filter(Array.isArray);
+    return { row, belongs: rosters.some(ids => ids.includes(uid)),
+      unknown: !rosters.some(ids => ids.some(id => typeof id === 'string' && ID_RE.test(id))) };
+  }));
+  var marked = bindings.filter(b => b.belongs || b.row.id === legacyCohort).map(b => b.row);
+  var unknown = bindings.some(b => b.unknown);
+  memberships = [...new Set([...memberships, ...bindings.filter(b => b.belongs).map(b => b.row)])];
+  return { memberships, marked, cohorts, unknown };
+}
+
+async function legacySourceBlocked(db, tx, uid, legacyCohort, coachScope) {
+  var sources = await readCohortSources(db, tx, uid, legacyCohort, coachScope);
+  // With an explicit marker and no remaining identity evidence, no legacy
+  // lane can establish that its athlete lies outside the marked cohort.
+  return sources.unknown || sources.marked.length > 0;
+}
+
+function sameMembers(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length &&
+    expected.every(id => actual.includes(id));
+}
+
+function sameOperationalGeneration(value, window) {
+  return value?.bindingVersion === 2 && value.cohortId === window.cohortId &&
+    value.operationId === window.operationId && value.fenceGeneration === window.fenceGeneration;
+}
+
+// This result is for comparison only. It has no write or authorization handle.
+async function readOperationalShadow(db, tx, input) {
+  var { clientId: uid, planId, pid, clock, runtime, legacyEnv } = input;
+  if (typeof uid !== 'string' || !ID_RE.test(uid)) return shadowComparison('CLIENT_IDENTITY_INVALID', 'CLIENT_IDENTITY_INVALID');
+  var now = clock();
+  var legacyWindow = runtimeAuthorization(legacyEnv, now, uid);
+  var sources = db.collection('releaseControl');
+  var client = snapData(await tx.get(db.collection('clients').doc(uid)));
+  var eligibility = require('./_clientEligibility.js');
+  if (!eligibility.isClientStatusValid(client) || !ID_RE.test(client.coachId || '') ||
+      (input.coachId !== undefined && input.coachId !== client.coachId)) {
+    return shadowComparison('CLIENT_IDENTITY_INVALID', 'CLIENT_IDENTITY_INVALID');
+  }
+  if (typeof planId !== 'string' || !ID_RE.test(planId) || client.activePlanId !== planId) return shadowComparison('PLAN_REPLACED', 'PLAN_REPLACED');
+  var log = db.collection('logs').doc(uid);
+  var [planSnap, coachSnap, rootSnap, mesoSnap] = await Promise.all([
+    tx.get(db.collection('plans').doc(planId)), tx.get(db.collection('coaches').doc(client.coachId)),
+    tx.get(log), tx.get(log.collection('mesos').doc(planId))
+  ]);
+  var plan = snapData(planSnap);
+  if (!eligibility.isPlanStatusValid(plan, client) || plan.clientId !== uid || plan.coachId !== client.coachId) {
+    return shadowComparison('PLAN_IDENTITY_INVALID', 'PLAN_IDENTITY_INVALID');
+  }
+  var shared = { client, plan, planVersion: snapshotVersion(planSnap), root: snapData(rootSnap),
+    meso: snapData(mesoSnap), coach: snapData(coachSnap), pid };
+  var { memberships, marked, cohorts, unknown } = await readCohortSources(db, tx, uid, legacyWindow?.cohortId,
+    shared.coach?.autoApplyCanary);
+  // Share the same Firestore snapshot across both diagnostics. This is the
+  // hypothetical legacy V2 decision before the independent source veto.
+  var readBinding = async (id, fence, window) => {
+    var release = snapData(await tx.get(sources.doc('autonomousProgression_cohort_' + id)));
+    var op = windowValid(window, now) ? snapData(await tx.get(sources.doc('numericPilot')
+      .collection('operations').doc(window.operationId))) : null;
+    return { ...shared, now: clock(), id, fence, window, release, op };
+  };
+  var legacy = 'NO_LEGACY_WINDOW';
+  if (legacyWindow && legacyWindow.planId !== planId) legacy = 'PLAN_REPLACED';
+  else if (legacyWindow?.bindingVersion === 2) {
+    var legacyFence = cohorts.find(c => c.id === legacyWindow.cohortId)?.fence;
+    legacy = checkShadowBinding(await readBinding(legacyWindow.cohortId, legacyFence, legacyWindow), false);
+  } else if (legacyWindow) legacy = 'LEGACY_UNSUPPORTED';
+
+  var finish = (reason, window) => shadowComparison(legacy, reason,
+    windowFieldsMatch(legacyWindow, window));
+  if (memberships.length > 1 || marked.length > 1) return finish('MEMBERSHIP_AMBIGUOUS');
+  if (unknown) return finish('DYNAMIC_MEMBERSHIP_UNVERIFIABLE');
+  if (marked.length !== 1) return finish('DYNAMIC_SOURCE_ABSENT');
+  var { id, fence } = marked[0];
+  var source = fence.operationalSource;
+  if (!COHORT_IDS.includes(id) || source?.schema !== OPERATIONAL_SOURCE || source.readerVersion !== 1) {
+    return finish('DYNAMIC_SOURCE_INCOMPATIBLE');
+  }
+  var [runtimeSnap, stopSnap] = await Promise.all([
+    tx.get(sources.doc('numericOperationalRuntime')), tx.get(sources.doc('autoCohortRenewalControl'))
+  ]);
+  var approval = snapData(runtimeSnap), stop = snapData(stopSnap);
+  // Require explicit open, both to distinguish a missing control and to make
+  // STOP a dependency of the same snapshot a future writer must validate.
+  if (stop?.enabled !== true || stop.stopped !== false) return finish('STOP_OR_CONTROL_MISSING');
+  if (approval?.schema !== OPERATIONAL_RUNTIME || approval.readerVersion !== 1 || approval.enabled !== true ||
+      !/^[a-f0-9]{40}$/.test(runtime?.sha || '') || !/^dpl_[A-Za-z0-9]+$/.test(runtime?.deploymentId || '') ||
+      approval.runtimeSha !== runtime.sha || approval.deploymentId !== runtime.deploymentId) {
+    return finish('RUNTIME_INCOMPATIBLE');
+  }
+  var window = own(fence.windows, uid) ? fence.windows[uid] : null;
+  if (window?.planId !== planId) return finish(window ? 'PLAN_REPLACED' : 'WINDOW_MISSING');
+  return finish(checkShadowBinding(await readBinding(id, fence, window), true), window);
+}
+
+function checkShadowBinding(input, dynamic) {
+  var { window, fence, release, op, coach, client, plan, root, meso, planVersion, now, pid, id } = input;
+  if (!windowValid(window, now)) return 'WINDOW_INVALID_OR_EXPIRED';
+  if (window.cohortId !== id || fence?.bindingVersion !== 2 || fence.fenceGeneration !== window.fenceGeneration ||
+      op?.runtimeSha !== window.runtimeSha || !sameOperationalGeneration(release, window) ||
+      !sameOperationalGeneration(op, window)) return 'GENERATION_MISMATCH';
+  var member = own(fence.windows, window.uid) ? fence.windows[window.uid] : null;
+  var scope = coach?.autoApplyCanary;
+  var cohortScope = own(scope?.cohorts, id) ? scope.cohorts[id] : null;
+  if (fence.enabled !== true || release.enabled !== true || release.schema !== 'vdsen-autonomous-release-v1' ||
+      member?.enabled !== true || scope?.enabled !== true || op.status !== 'RESERVED' ||
+      op.scope?.enabled !== true || op.renewalStatus !== 'RENEWED_VERIFIED') return 'FENCE_CLOSED_OR_REVOKED';
+  if (dynamic) {
+    if (fence.schema !== COHORT_SCHEMA_V2 || fence.mode !== 'NUMERIC_APPLY' ||
+        !sameOperationalGeneration(fence, window) || !sameOperationalGeneration(cohortScope, window)) return 'GENERATION_MISMATCH';
+    if (member.revokedAt || member.revoked === true || op.revokedAt ||
+        cohortScope.enabled !== true) return 'FENCE_CLOSED_OR_REVOKED';
+  }
+  var authorizedPids = pid === undefined ? member.pids : [pid];
+  if (!Array.isArray(authorizedPids) || authorizedPids.length === 0 ||
+      !authorizedPids.every(value => pidAuthorized(window, member, value) &&
+        Array.isArray(op.scope.prescriptionExerciseIds) && op.scope.prescriptionExerciseIds.includes(value) &&
+        scopeValid(scope, window.uid, value, plan, { cohort: true, cohortId: id }))) return 'PID_NOT_AUTHORIZED';
+
+  if (dynamic) {
+    var evidence = op.operationalEvidence, inventory = fence.windowInventory;
+    var ids = Object.keys(fence.windows);
+    if (evidence?.schema !== OPERATIONAL_EVIDENCE || !sameOperationalGeneration(evidence, window) ||
+        evidence.coachId !== window.coachId ||
+        !own(evidence.planRevisions, window.uid) || evidence.planRevisions[window.uid] !== planVersion ||
+        !/^\d+:\d{9}$/.test(planVersion || '')) return 'OPERATIONAL_EVIDENCE_OR_REVISION_INVALID';
+    if (fence.runtimeSha !== window.runtimeSha || [fence, release, cohortScope].some(doc =>
+          doc.startsAt !== window.startsAt || doc.expiresAt !== window.expiresAt)) return 'WINDOW_BINDING_MISMATCH';
+    if (op.coverageStatus !== 'EXACT' || op.exactCoverageVerified !== true ||
+        !/^\d+:\d{9}$/.test(op.coverageVerifiedFromVersion || '') ||
+        !SHA256_RE.test(op.coverageCustodyDigest || '') || inventory?.schema !== 'vdsen-window-inventory-v1' ||
+        !sameOperationalGeneration(inventory, window) || inventory.coachId !== window.coachId ||
+        ids.length < 1 || ids.length > COHORT_MAX_CLIENTS || !ids.every(value => ID_RE.test(value)) ||
+        ![inventory.windowIds, release.clientIds, cohortScope.clientIds, op.scope.clientIds,
+          Object.keys(op.windows || {}), Object.keys(evidence.planRevisions || {})].every(list => sameMembers(list, ids)) ||
+        !ids.every(uid => sameOperationalGeneration(fence.windows[uid], window) &&
+          fence.windows[uid].uid === uid && fence.windows[uid].coachId === window.coachId &&
+          windowFieldsMatch(fence.windows[uid], op.windows[uid]))) return 'COVERAGE_NOT_EXACT';
+    var { proposeInventory } = require('../scripts/pilot/window-inventory-proposal.cjs');
+    var digest = proposeInventory(inventory, ids).digest;
+    var { computeServedCohortDigestV2 } = require('./_planActivationSync.js');
+    if (inventory.digest !== digest || op.coverageWindowsDigest !== digest ||
+        evidence.inventoryDigest !== digest ||
+        evidence.windowsDigest !== computeServedCohortDigestV2(ids.map(uid => fence.windows[uid]))) return 'COVERAGE_NOT_EXACT';
+  } else if (!ledgerValid(op, window, null, pid)) return 'LEGACY_ATTESTATION_INVALID';
+
+  var result = validateFencedBindingV2({ now, window, fence: member, release, operation: op,
+    client, plan, planVersion, root, meso, ...(dynamic ? { expectedOperationStatus: 'RESERVED' } : {}) });
+  return result.ok ? 'ELIGIBLE' : result.reason;
+}
+
+function shadowComparison(legacy, dynamic, sameBinding) {
+  var legacyEligible = legacy === 'ELIGIBLE', dynamicEligible = dynamic === 'ELIGIBLE';
+  var comparison = 'MATCH_DENIED';
+  if (legacy === 'LEGACY_UNSUPPORTED') comparison = 'NOT_COMPARABLE';
+  else if (legacyEligible !== dynamicEligible) comparison = 'DIFFERENT_DECISION';
+  else if (legacyEligible) comparison = sameBinding ? 'MATCH_ELIGIBLE' : 'DIFFERENT_BINDING';
+  return { comparison, legacy, dynamic };
+}
+
 module.exports = {
+  legacySourceBlocked: legacySourceBlocked,
+  readOperationalShadow: readOperationalShadow,
   windowValid: windowValid,
   scopeValid: scopeValid,
   runtimeAuthorization: runtimeAuthorization,

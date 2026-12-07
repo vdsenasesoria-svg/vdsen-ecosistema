@@ -168,7 +168,7 @@ function makeHandler(deps) {
     }
     if (req.method === 'GET' && (deps.pilotWindow !== undefined || deps.numericPilotWindow !== undefined)) return res.status(403).json({ error: 'PILOT_CRON_DISABLED' });
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,
-      numericApplyEnabled: deps.numericApplyEnabled === true })(req, res);
+      numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow })(req, res);
     var trace = { requestId: randomUUID(), authentication: 'NOT_CHECKED' };
     var send = function(code, body) { return reply(res, code, body, trace, deps); };
     if (req.method !== 'POST') return send(405, { error: 'METHOD_NOT_ALLOWED' });
@@ -209,6 +209,7 @@ function makeHandler(deps) {
     try {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
+        operationalShadow: deps.operationalShadow,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;
@@ -240,6 +241,7 @@ async function defaultHandler(req, res) {
     autoRenewalEnabled: process.env.VDSEN_AUTO_COHORT_RENEWAL_ENABLED === 'true',
     autoRenewalMode: process.env.VDSEN_AUTO_COHORT_RENEWAL_MODE,
     singleCoachDynamicOnboarding: process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true',
+    operationalShadow: executor.operationalShadowOptions(process.env),
     pilotScope: process.env.VDSEN_AUTO_COHORT_RENEWAL_PILOT_SCOPE,
     runtimeSha: process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || process.env.VERCEL_GIT_COMMIT_SHA || null,
     dispatchRenewalWorkflow: planSyncLib.createGitHubActionsRenewalDispatcher(process.env),
