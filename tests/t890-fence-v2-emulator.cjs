@@ -341,3 +341,61 @@ test('dynamic operational shadow reads real Firestore snapshots and all executor
       assert.deepEqual(snapshot.updateTime, before[i].updateTime, snapshot.ref.path);
     }
   });
+
+test('two protected operational renewals commit on one runtime without a provider call', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId }, 'fictional-operational-writer');
+  const db = getFirestore(app);
+  const { createOperationalRenewalWriter } = require('../scripts/pilot/operational-renewal-v2.cjs');
+  const { fixture, paths } = require('./helpers/operational-shadow.cjs');
+  const { seed, prepare, read, lockPath, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
+  const [firstId, secondId] = ['shadow-operational-first', 'shadow-operational-second'];
+  const now = Date.now(), clock = () => now;
+  const docs = seed(now), originalFetch = globalThis.fetch, calls = [];
+  const affected = [...Object.keys(docs), ...[firstId, secondId].flatMap(id => [operationPath(id), grantPath(id)])];
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await Promise.all(affected.map(path => db.doc(path).delete()));
+    await deleteApp(app);
+  });
+  const initial = db.batch();
+  for (const [path, value] of Object.entries(docs)) initial.set(db.doc(path), value);
+  await initial.commit();
+  globalThis.fetch = async url => { calls.push(String(url)); throw new Error('EXTERNAL_CALL_IN_OPERATIONAL_WRITER'); };
+  const commit = createOperationalRenewalWriter({ db, enabled: true, clock, runtime,
+    verifyIdToken: async token => { assert.equal(token, 'coach-session'); return { uid: coachId }; } });
+  const historicalPaths = [paths.op, paths.reserve, paths.authorizations, paths.root, paths.meso, paths.oldMeso, paths.plan];
+  const historical = await db.getAll(...historicalPaths.map(path => db.doc(path)));
+
+  const first = await prepare(db, firstId, now);
+  const results = await Promise.all([commit(first), commit(first)]);
+  assert.deepEqual(results.map(result => result.status).sort(), ['ALREADY_COMMITTED', 'COMMITTED']);
+  const firstReceipt = (await read(db, operationPath(firstId))).data().operationalReceipt;
+  const second = await prepare(db, secondId, now, 2000);
+  const reserved = (await read(db, lockPath)).data();
+  assert.equal(reserved.activeOperationId, secondId);
+  assert.equal((await commit(first)).status, 'ALREADY_COMMITTED');
+  assert.deepEqual((await read(db, lockPath)).data(), reserved);
+  assert.equal((await commit(second)).status, 'COMMITTED');
+  const secondReceipt = (await read(db, operationPath(secondId))).data().operationalReceipt;
+  assert.equal(secondReceipt.previousOperationId, firstId);
+  assert.equal(second.generation, first.generation + 1);
+  assert.notEqual(secondReceipt.windowsDigest, firstReceipt.windowsDigest);
+  for (const receipt of [firstReceipt, secondReceipt]) {
+    assert.equal(receipt.identity.runtimeSha, runtime.sha);
+    assert.equal(receipt.identity.deploymentId, runtime.deploymentId);
+    assert.deepEqual((await read(db, grantPath(receipt.identity.operationId))).data().receipt, receipt);
+  }
+  assert.deepEqual((await read(db, operationPath(firstId))).data().operationalReceipt, firstReceipt);
+  const { input } = fixture(now);
+  const observed = await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...input, legacyEnv: {} }), { readOnly: true });
+  assert.equal(observed.dynamic, 'ELIGIBLE');
+  assert.deepEqual(calls, []);
+  const after = await db.getAll(...historicalPaths.map(path => db.doc(path)));
+  for (const [index, snapshot] of after.entries()) {
+    assert.deepEqual(snapshot.data(), historical[index].data(), snapshot.ref.path);
+    assert.deepEqual(snapshot.updateTime, historical[index].updateTime, snapshot.ref.path);
+  }
+});

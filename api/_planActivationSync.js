@@ -965,6 +965,14 @@ function makeHandler(deps) {
     const prevWin = numDoc && numDoc.windows && numDoc.windows[clientId] ? numDoc.windows[clientId] : null;
     const previousPlanId = prevWin ? (prevWin.planId || null) : null;
 
+    // Only the operational writer may process a marked cohort. A legacy
+    // exact match is not evidence that the new lane can apply.
+    if (numDoc && Object.hasOwn(numDoc, 'operationalSource')) {
+      return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
+        engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
+        renewed: false, cohortId, clientId, planId });
+    }
+
     // Reject malformed persisted flags before deciding whether to dispatch a
     // renewal. In particular, the string "true" is never an enabled fence.
     const flagDocs = [relDoc, numDoc, coachDoc.autoApplyCanary, ccDoc, prevWin];
@@ -1336,6 +1344,7 @@ function makeHandler(deps) {
         const existingOp = _data(opSnap);
         const lockDoc = _data(lockSnap) || { version: 0, activeOperationId: null, pendingQueue: [] };
         const pAuth = pAuthSnap ? _data(pAuthSnap) : null;
+        if (C.operationalReservationHeld(lockDoc)) return { action: 'OPERATIONAL_RESERVATION' };
 
         if (pilotAuthRef && pAuth && pAuth.consumed === true) {
           return { action: 'PILOT_CONSUMED' };
@@ -1452,7 +1461,9 @@ function makeHandler(deps) {
         const existingOp = _data(opSnap);
         const lockDoc = _data(lockSnap) || { version: 0, activeOperationId: null, pendingQueue: [] };
         const pAuth = pAuthSnap ? _data(pAuthSnap) : null;
-        if (pilotAuthRef && pAuth && pAuth.consumed === true) {
+        if (C.operationalReservationHeld(lockDoc)) {
+          enqueueOutcome = { action: 'OPERATIONAL_RESERVATION' };
+        } else if (pilotAuthRef && pAuth && pAuth.consumed === true) {
           enqueueOutcome = { action: 'PILOT_CONSUMED' };
         } else if (existingOp && existingOp.status === RENEWAL_STATES.RENEWED_VERIFIED) {
           enqueueOutcome = { action: 'ALREADY_VERIFIED', op: existingOp };
@@ -1472,6 +1483,11 @@ function makeHandler(deps) {
         }
       }
 
+      if (enqueueOutcome.action === 'OPERATIONAL_RESERVATION') {
+        return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
+          engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
+          renewed: false, cohortId, clientId, planId });
+      }
       if (enqueueOutcome.action === 'PILOT_CONSUMED') {
         return res.status(200).json({
           schema: 'vdsen-plan-activation-sync-v1',
