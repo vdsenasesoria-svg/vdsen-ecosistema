@@ -161,7 +161,10 @@ async function commitOperationalRenewal(db, input) {
         tx.get(db.doc('logs/' + uid)), tx.get(db.doc('logs/' + uid + '/mesos/' + w.planId)),
       ]);
       const revision = C.snapshotVersion(plan);
+      const activation = op.operationalActivation;
       assert.ok(revision && revision === permitted.planRevision &&
+        (activation?.clientId !== uid || (activation.planId === w.planId && activation.planRevision === revision &&
+          activation.planContentHash === w.planContentHash && activation.pidsHash === w.pidsHash)) &&
         eligibility.isPlanStatusValid(data(plan), data(client)) && eligibility.isClientStatusValid(data(client)),
       'OPERATIONAL_PLAN_REVISION_MISMATCH');
       const member = { ...w, enabled: true };

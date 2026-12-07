@@ -14,6 +14,7 @@ const SAFE = /^[A-Za-z0-9_-]{1,80}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const data = s => s && s.exists === true ? s.data() : null;
 const versionOf = C.snapshotVersion;
+const sortedUnique = ids => Array.isArray(ids) && new Set(ids).size === ids.length ? ids.slice().sort() : null;
 const { OPERATIONAL_RENEWAL, operationalReservationHeld } = C;
 const markedOperational = fence => fence != null && Object.hasOwn(fence, 'operationalSource');
 
@@ -125,11 +126,46 @@ function extractAuthoritativeStrengthPids(plan) {
   return [...pids].sort();
 }
 
+function operationalActivationIdentity(input) {
+  const { clientId, planId, planRevision, planContentHash, pidsHash } = input || {};
+  assert.ok(typeof clientId === 'string' && SAFE.test(clientId) && typeof planId === 'string' && SAFE.test(planId) &&
+    /^\d+:\d{9}$/.test(planRevision || '') && SHA256_RE.test(planContentHash || '') &&
+    SHA256_RE.test(pidsHash || ''), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
+  return { clientId, planId, planRevision, planContentHash, pidsHash };
+}
+
+// This ID represents one committed plan revision. The device clock and the
+// HTTP attempt are deliberately outside the identity.
+function operationForActivation(coachId, cohortId, activation) {
+  const digest = createHash('sha256').update(JSON.stringify([OPERATIONAL_RENEWAL, coachId, cohortId, activation])).digest('hex');
+  return 'v2-activation-' + digest;
+}
+
+async function readOperationalActivation(db, tx, coachId, activation) {
+  const ref = path => db.doc(path);
+  const [clientSnap, planSnap] = await Promise.all([
+    tx.get(ref('clients/' + activation.clientId)), tx.get(ref('plans/' + activation.planId)),
+  ]);
+  const client = data(clientSnap), plan = data(planSnap);
+  assert.ok(client?.coachId === coachId && client.activePlanId === activation.planId && eligibility.isClientStatusValid(client),
+    'V2_OPERATIONAL_ACTIVE_PLAN_MISMATCH');
+  assert.ok(plan?.coachId === coachId && plan.clientId === activation.clientId && eligibility.isPlanStatusValid(plan, client) &&
+    versionOf(planSnap) === activation.planRevision && C.computeTrainingPrescriptionHash(plan) === activation.planContentHash &&
+    C.computePidsHash(extractAuthoritativeStrengthPids(plan)) === activation.pidsHash, 'V2_OPERATIONAL_PLAN_REVISION_MISMATCH');
+  return { client, planSnap };
+}
+
+async function requestOperationalActivation(db, input) {
+  const activation = operationalActivationIdentity(input?.activation);
+  return createV2Request(db, { ...input, operationId: operationForActivation(input.coachId, input.cohortId, activation),
+    acquireLock: true, allowQueue: false, operationalRenewal: true, expectedOperationalActivation: activation });
+}
+
 async function createV2Request(db, input) {
   const {
     coachId, cohortId, operationId, generation, members, runtimeSha, startsAt, expiresAt,
     acquireLock = false, allowQueue = false, leaseMs = 15 * 60000, previousFenceGeneration,
-    prunedMissingClientIds = [], operationalRenewal = false,
+    prunedMissingClientIds = [], operationalRenewal = false, expectedOperationalActivation,
   } = input || {};
   const clock = typeof input.clock === 'function' ? input.clock : Date.now;
   assert.ok(SAFE.test(coachId || '') && /^cohort-\d{2}$/.test(cohortId || '') && SAFE.test(operationId || '') &&
@@ -145,6 +181,9 @@ async function createV2Request(db, input) {
   assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= C.COHORT_MAX_CLIENTS, 'V2_REQUEST_MEMBERS_INVALID');
   const ids = members.map(m => m && m.uid);
   assert.ok(ids.every(id => SAFE.test(id || '')) && new Set(ids).size === ids.length, 'V2_REQUEST_MEMBERS_INVALID');
+  const activation = expectedOperationalActivation === undefined ? null : operationalActivationIdentity(expectedOperationalActivation);
+  assert.ok(!activation || (operationalRenewal && ids.includes(activation.clientId) &&
+    operationId === operationForActivation(coachId, cohortId, activation)), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
   assert.ok(Array.isArray(prunedMissingClientIds) && prunedMissingClientIds.every(id => SAFE.test(id || '') && !ids.includes(id)) &&
     new Set(prunedMissingClientIds).size === prunedMissingClientIds.length, 'V2_REQUEST_PRUNED_INVALID');
   const sortedPrunedIds = prunedMissingClientIds.slice().sort();
@@ -164,6 +203,16 @@ async function createV2Request(db, input) {
     const lockOwnedBySelf = Boolean(lock && lock.activeOperationId === operationId && Date.parse(lock.leaseExpiresAt) > now &&
       (generation === undefined || lock.version === generation));
     const operationalHold = operationalReservationHeld(lock);
+    const activationWitness = activation ? await readOperationalActivation(db, tx, coachId, activation) : null;
+    if (activation && existing) {
+      assert.ok(existing.operationId === operationId && existing.coachUid === coachId && existing.cohortId === cohortId &&
+        existing.renewalSource === OPERATIONAL_RENEWAL && existing.runtimeSha === runtimeSha &&
+        isDeepStrictEqual(existing.operationalActivation, activation) &&
+        isDeepStrictEqual(sortedUnique(existing.scope?.clientIds), sortedUnique(ids)) &&
+        (existing.operationalReceipt || lockOwnedBySelf && operationalHold && lock.version === existing.fenceGeneration &&
+          lock.status === 'REQUESTED' && existing.status === 'REQUESTED'), 'V2_OPERATIONAL_ACTIVATION_CONFLICT');
+      return { status: 'ALREADY_EXISTS', operationId, fenceGeneration: existing.fenceGeneration };
+    }
     const lockTerminalHold = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) || operationalHold));
     if (operationalRenewal) {
       assert.ok(acquireLock && !allowQueue && curNum?.operationalSource?.schema === 'vdsen-operational-source-v1' &&
@@ -229,9 +278,10 @@ async function createV2Request(db, input) {
 
     const windows = {};
     for (const member of members) {
-      const clientSnap = await tx.get(ref('clients/' + member.uid)), client = data(clientSnap);
+      const bound = member.uid === activation?.clientId ? activationWitness : null;
+      const client = bound?.client || data(await tx.get(ref('clients/' + member.uid)));
       assert.ok(client && client.coachId === coachId && SAFE.test(client.activePlanId || '') && eligibility.isClientStatusValid(client), 'V2_REQUEST_CLIENT_INVALID');
-      const planSnap = await tx.get(ref('plans/' + client.activePlanId)), plan = data(planSnap);
+      const planSnap = bound?.planSnap || await tx.get(ref('plans/' + client.activePlanId)), plan = data(planSnap);
       const [rootSnap, mesoSnap] = await Promise.all([tx.get(ref('logs/' + member.uid)), tx.get(ref('logs/' + member.uid + '/mesos/' + client.activePlanId))]);
       assert.ok(eligibility.isPlanStatusValid(plan, client), 'V2_REQUEST_PLAN_INVALID');
       // Derive PIDs from the authoritative live plan; if caller supplied PIDs, require exact match.
@@ -267,6 +317,7 @@ async function createV2Request(db, input) {
       ...(sortedPrunedIds.length > 0 ? { prunedMissingClientIds: sortedPrunedIds } : {}),
       windows: compactWindows,
       ...(operationalRenewal ? { renewalSource: OPERATIONAL_RENEWAL } : {}),
+      ...(activation ? { operationalActivation: activation } : {}),
       ...(mode === 'QUEUED' ? { queuedBehindOperationId: lock.activeOperationId } : {}),
     };
     const prospectiveRelease = { enabled: true, bindingVersion: 2, cohortId, operationId, fenceGeneration: effectiveGeneration, expiresAt, clientIds: ids };
@@ -922,6 +973,7 @@ async function rollbackV1ToV2TransitionTransaction(db, input) {
 }
 
 module.exports = {
+  requestOperationalActivation,
   createV2Request,
   promoteQueuedV2Request,
   verifyAndUpgradeV2CoverageTransaction,
