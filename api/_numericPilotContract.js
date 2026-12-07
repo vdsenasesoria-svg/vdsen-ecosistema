@@ -548,11 +548,20 @@ async function readOperationalShadow(db, tx, input) {
     shared.coach?.autoApplyCanary);
   // Share the same Firestore snapshot across both diagnostics. This is the
   // hypothetical legacy V2 decision before the independent source veto.
-  var readBinding = async (id, fence, window) => {
+  var readBinding = async (id, fence, window, dynamic = false) => {
     var release = snapData(await tx.get(sources.doc('autonomousProgression_cohort_' + id)));
-    var op = windowValid(window, now) ? snapData(await tx.get(sources.doc('numericPilot')
-      .collection('operations').doc(window.operationId))) : null;
-    return { ...shared, now: clock(), id, fence, window, release, op };
+    var pilot = sources.doc('numericPilot');
+    var op = windowValid(window, now) ? snapData(await tx.get(pilot.collection('operations').doc(window.operationId))) : null;
+    var policy, grant;
+    if (dynamic && (own(op, 'operationalCoverage') || own(op, 'operationalActivation'))) {
+      var reads = await Promise.all([
+        tx.get(pilot.collection('operationalPolicies').doc(client.coachId)),
+        tx.get(pilot.collection('operationalAuthorizations').doc(window.operationId))
+      ]);
+      policy = reads[0];
+      grant = snapData(reads[1]);
+    }
+    return { ...shared, now: clock(), id, fence, window, release, op, policy, grant };
   };
   var legacy = 'NO_LEGACY_WINDOW';
   if (legacyWindow && legacyWindow.planId !== planId) legacy = 'PLAN_REPLACED';
@@ -585,7 +594,7 @@ async function readOperationalShadow(db, tx, input) {
   }
   var window = own(fence.windows, uid) ? fence.windows[uid] : null;
   if (window?.planId !== planId) return finish(window ? 'PLAN_REPLACED' : 'WINDOW_MISSING');
-  return finish(checkShadowBinding(await readBinding(id, fence, window), true), window);
+  return finish(checkShadowBinding(await readBinding(id, fence, window, true), true), window);
 }
 
 function checkShadowBinding(input, dynamic) {
@@ -622,6 +631,19 @@ function checkShadowBinding(input, dynamic) {
     if (fence.runtimeSha !== window.runtimeSha || [fence, release, cohortScope].some(doc =>
           doc.startsAt !== window.startsAt || doc.expiresAt !== window.expiresAt)) return 'WINDOW_BINDING_MISMATCH';
     var coverage = op.operationalCoverage;
+    if (own(op, 'operationalCoverage') || own(op, 'operationalActivation')) {
+      var { policy, grant } = input;
+      if (!coverage || !op.operationalReceipt || grant?.schema !== 'vdsen-operational-authorization-v1' ||
+          grant.status !== 'CONSUMED' || grant.revoked !== false || !sameOperationalGeneration(grant, window) ||
+          grant.coachId !== window.coachId || grant.runtimeSha !== window.runtimeSha ||
+          grant.policyRevision !== coverage.policyRevision || snapshotVersion(policy) !== coverage.policyRevision ||
+          !isDeepStrictEqual(grant.receipt, op.operationalReceipt)) return 'FENCE_CLOSED_OR_REVOKED';
+      var { assertOperationalPolicy } = require('../scripts/pilot/operational-authorization.cjs');
+      try {
+        assertOperationalPolicy(policy, { coachId: window.coachId, cohortId: id, approvedBy: grant.approvedBy,
+          windows: Object.values(op.windows || {}), now });
+      } catch (_) { return 'FENCE_CLOSED_OR_REVOKED'; }
+    }
     var verifiedCoverage = coverage ? coverage.schema === 'vdsen-operational-coverage-v1' &&
       coverage.source === 'FIRESTORE_TRANSACTION_MAP_KEYS' && coverage.sourceRevision === op.coverageVerifiedFromVersion &&
       SHA256_RE.test(coverage.sourceInventoryDigest || '') && ID_RE.test(coverage.predecessorOperationId || '') &&

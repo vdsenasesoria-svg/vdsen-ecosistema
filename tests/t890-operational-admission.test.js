@@ -166,6 +166,17 @@ test('approved admission certifies and commits on Firestore without an external 
   assert.equal(db.docs[lockPath].status, 'IDLE');
   assert.equal(db.docs[paths.num].fenceGeneration, fenceGeneration);
   for (const [path, doc] of history) assert.deepEqual(db.docs[path], doc);
+  const policy = structuredClone(db.docs[policyPath]);
+  const ref = path => ({ path, collection: name => ref(path + '/' + name), doc: id => ref(path + '/' + id) });
+  const firestore = { ...db, collection: name => ref(name) };
+  const readDecision = () => db.runTransaction(tx => C.readOperationalShadow(firestore, {
+    get: target => tx.get(target.path || target),
+  }, { clientId: uid, coachId, planId, runtime, clock, legacyEnv: {} })).then(r => r.dynamic);
+  assert.equal(await readDecision(), 'ELIGIBLE');
+  await put(db, policyPath, { ...policy, revoked: true });
+  const revoked = structuredClone(db.docs);
+  assert.equal(await readDecision(), 'FENCE_CLOSED_OR_REVOKED');
+  assert.deepEqual(db.docs, revoked);
 });
 
 test('a Coach cannot reserve the global lock without the independent standing authorization', async () => {

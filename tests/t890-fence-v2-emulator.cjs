@@ -468,8 +468,16 @@ test('authenticated Coach sync admits a committed revision once and reports pend
   assert.equal(results[0].operationId, results[1].operationId);
   assert.equal(results[0].generation, results[1].generation);
   const { input: comparison } = fixture(now);
-  assert.equal((await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...comparison, legacyEnv: {} }),
-    { readOnly: true })).dynamic, 'ELIGIBLE');
+  const dynamic = async () => (await db.runTransaction(tx => C.readOperationalShadow(db, tx, { ...comparison, legacyEnv: {} }),
+    { readOnly: true })).dynamic;
+  assert.equal(await dynamic(), 'ELIGIBLE');
+  const grantRef = db.doc(grantPath(results[0].operationId));
+  await grantRef.update({ revoked: true });
+  assert.equal(await dynamic(), 'FENCE_CLOSED_OR_REVOKED');
+  await grantRef.update({ revoked: false });
+  assert.equal(await dynamic(), 'ELIGIBLE');
+  await db.doc(policy).update({ revoked: true });
+  assert.equal(await dynamic(), 'FENCE_CLOSED_OR_REVOKED');
   assert.equal((await read(db, lockPath)).data().status, 'IDLE');
   assert.deepEqual(external, []);
   const after = await db.getAll(...hs.map(path => db.doc(path)));
