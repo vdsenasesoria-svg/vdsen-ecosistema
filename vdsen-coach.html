@@ -10111,6 +10111,17 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) && equal(rd[k], md[k])));
   }
 
+  async function _hasVerifiedLogPredecessor(tx, clientId, coachId, oldPlanId, newPlanId) {
+    const [oldSnap, newSnap] = await Promise.all([
+      tx.get(doc(db, 'plans', oldPlanId)),
+      tx.get(doc(db, 'plans', newPlanId))
+    ]);
+    const old = oldSnap.exists() ? oldSnap.data() : null;
+    const active = newSnap.exists() ? newSnap.data() : null;
+    return old?.coachId === coachId && old.clientId === clientId && old.supersededBy === newPlanId &&
+      active?.coachId === coachId && active.clientId === clientId && active.status === 'active';
+  }
+
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
     const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
@@ -10159,9 +10170,15 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           if (!rd || rd.planId === planId) return 'PENDING';
           const oldId = rd.planId;
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
-          const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
+          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
+          const oldSnap = await tx.get(oldRef);
           const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (!_archivePreservesRoot(rd, old, oldId)) return 'PENDING';
+          if (oldSnap.exists()) {
+            if (!_archivePreservesRoot(rd, old, oldId)) return 'PENDING';
+          } else if (!rd.entries || typeof rd.entries !== 'object' || Array.isArray(rd.entries) || !_safeComparable(rd) ||
+            !await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId)) {
+            return 'PENDING';
+          }
           const prevHist = Object.assign(
             {},
             (old && old.exerciseHistory && typeof old.exerciseHistory === 'object' && !Array.isArray(old.exerciseHistory)) ? old.exerciseHistory : {},
@@ -10169,6 +10186,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           );
           const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
           const fields = Object.keys(payload);
+          // Preserve a root-only predecessor before rotating, in the same transaction.
+          if (!oldSnap.exists()) tx.set(oldRef, rd);
           tx.set(mesoRef, payload, { mergeFields: fields });
           tx.set(rootRef, payload, { mergeFields: fields });
           return 'READY';
@@ -10237,16 +10256,22 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
         if (existingRoot && existingRoot.planId !== newPlanId &&
             (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
-        // Any previous root may contain history beyond entries. Replace it only
-        // when a full matching archive is independently read in this transaction.
+        // A previous root can rotate once its evidence is archived in this transaction.
         let prevArchive = null;
+        let missingArchiveRef = null;
         if (existingRoot && existingRoot.planId !== newPlanId) {
           const oldId = existingRoot.planId;
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
-          const oldSnap = await tx.get(doc(db, 'logs', clientId, 'mesos', oldId));
-          const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (!_archivePreservesRoot(existingRoot, old, oldId)) return 'PENDING';
-          prevArchive = old;
+          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
+          const oldSnap = await tx.get(oldRef);
+          if (oldSnap.exists()) {
+            prevArchive = oldSnap.data();
+            if (!_archivePreservesRoot(existingRoot, prevArchive, oldId)) return 'PENDING';
+          } else {
+            if (existingMeso || !_safeComparable(existingRoot) ||
+              !await _hasVerifiedLogPredecessor(tx, clientId, clientSnap.data().coachId, oldId, newPlanId)) return 'PENDING';
+            missingArchiveRef = oldRef;
+          }
         }
         const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
         if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
@@ -10267,6 +10292,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         );
         const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
         const fields = Object.keys(payload);
+        if (missingArchiveRef) tx.set(missingArchiveRef, existingRoot);
         tx.set(mesoRef, payload, { mergeFields: fields });
         tx.set(logsRef, payload, { mergeFields: fields });
         return 'READY';
@@ -13130,7 +13156,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         // partial-state write the coach never approved.
         const _trainingSaved = await saveImportedPlan(clientId);  // activa el plan del cliente
         if (!_trainingSaved) {
-          setStatus('<div style="color:#888">Generación cancelada — el plan de entrenamiento no se guardó.</div>');
+          setStatus('<div style="color:#888">Guardado sin confirmar. Revisa el aviso antes de volver a asignar.</div>');
           return;
         }
         saved.push(planObj.days.length + ' día(s) de entrenamiento');
@@ -14805,7 +14831,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         // false instead of throwing).
         const _trainingSaved = await saveImportedPlan(clientId);
         if (!_trainingSaved) {
-          setStatus('<div style="color:var(--danger);font-weight:700">Carga cancelada — el plan de entrenamiento no se guardó.</div>');
+          setStatus('<div style="color:var(--danger);font-weight:700">Guardado sin confirmar. Revisa el aviso antes de volver a asignar.</div>');
           return;
         }
         saved.push(planObj.days.length + ' día(s) de entrenamiento');
@@ -19145,7 +19171,7 @@ El esfuerzo no es negociable.
         // "reemplazar plan activo" confirm (returns false instead of throwing).
         const _trainingSaved2 = await saveImportedPlan(clientId);
         if (!_trainingSaved2) {
-          setStatus('<div style="color:#e05555">Activación cancelada — el plan de entrenamiento no se guardó.</div>');
+          setStatus('<div style="color:#e05555">Guardado sin confirmar. Revisa el aviso antes de volver a asignar.</div>');
           return;
         }
         saved.push(planObj.days.length + ' día(s) de entrenamiento');
@@ -21792,7 +21818,7 @@ El esfuerzo no es negociable.
       // saved and activated.
       const _trainingSaved3 = await saveImportedPlan(clientId);
       if (!_trainingSaved3) {
-        if (status) status.textContent = 'Cancelado — el plan de entrenamiento no se guardó.';
+        if (status) status.textContent = 'Guardado sin confirmar. Revisa el aviso antes de volver a asignar.';
         return;
       }
       // T111-H: refresh modal so Plan tab reflects the newly saved plan.

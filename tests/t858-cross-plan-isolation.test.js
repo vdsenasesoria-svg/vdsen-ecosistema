@@ -29,7 +29,7 @@ const NEW_D1_PIDS = [
 
 function extractFn(src, name) {
   if (name === '_initNewPlanWeekOne' || name === '_recoverAmbiguousLogInitialization') {
-    return extractFn(src, '_matchingInitializedLogs') + '\n' + extractFunctionBody(src, name);
+    return extractFn(src, '_matchingInitializedLogs') + '\n' + extractFn(src, '_hasVerifiedLogPredecessor') + '\n' + extractFunctionBody(src, name);
   }
   return extractFunctionBody(src, name);
 }
