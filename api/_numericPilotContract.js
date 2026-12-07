@@ -608,10 +608,14 @@ async function readOperationalSource(db, tx, input, effective) {
   var decision = checkShadowBinding(verified, true);
   if (effective && decision === 'ELIGIBLE') {
     var op = verified.op, grant = verified.grant;
+    var member = own(grant?.members, uid) ? grant.members[uid] : null;
     if (op.renewalSource !== OPERATIONAL_RENEWAL || !op.operationalReceipt ||
         grant?.schema !== 'vdsen-operational-authorization-v1' || grant.status !== 'CONSUMED' ||
         grant.revoked !== false || !sameOperationalGeneration(grant, window) || grant.coachId !== client.coachId ||
-        grant.runtimeSha !== window.runtimeSha || !isDeepStrictEqual(grant.receipt, op.operationalReceipt))
+        grant.requesterUid !== client.coachId || grant.runtimeSha !== window.runtimeSha ||
+        !(Date.parse(grant.startsAt) <= Date.parse(window.startsAt) && Date.parse(grant.expiresAt) >= Date.parse(window.expiresAt)) ||
+        member?.planId !== planId || member.planRevision !== verified.planVersion || member.planContentHash !== window.planContentHash ||
+        member.pidsHash !== window.pidsHash || !isDeepStrictEqual(grant.receipt, op.operationalReceipt))
       return finish('FENCE_CLOSED_OR_REVOKED');
     return { dynamic: 'ELIGIBLE', window, operation: op };
   }
