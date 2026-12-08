@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { initializeApp: initWeb, deleteApp: deleteWeb } = require('firebase/app');
-const { getFirestore: getWebFirestore, connectFirestoreEmulator, doc, runTransaction } = require('firebase/firestore');
-const { fnSrc } = require('./helpers/coach-assign-harness.js');
+const { getFirestore: getWebFirestore, connectFirestoreEmulator, doc, collection, getDoc, runTransaction, deleteField, serverTimestamp } = require('firebase/firestore');
+const { fnSrc, planObjFor } = require('./helpers/coach-assign-harness.js');
 
 test('log initialization preserves previous evidence in a real emulator transaction', { timeout: 30000 }, async () => {
   const projectId = process.env.GCLOUD_PROJECT, host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -57,16 +57,122 @@ test('log initialization preserves previous evidence in a real emulator transact
     assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'READY');
     assert.deepEqual((await oldRef.get()).data(), old);
     assert.equal((await rootRef.get()).data().planId, newId); assert.equal((await newRef.get()).data().planId, newId);
-    // Repeated recovery on populated logs preserves data without writes
-    const populated = { planId: newId, currentWeek: 2, entries: { log_1: { reps: 10 } }, exerciseHistory: { ex1: [{ load: 40 }] }, exerciseUnits: { ex1: 'kg' } };
-    await rootRef.set(populated); await newRef.set(populated);
+    // Repeated recovery on populated logs with Firestore Timestamp sts preserves data without writes
+    const populated = { planId: newId, currentWeek: 2, entries: { log_1: { reps: 10, sts: new Timestamp(500, 100000) } }, exerciseHistory: { ex1: [{ load: 40 }] }, exerciseUnits: { ex1: 'kg' } };
+    const populatedMeso = { planId: newId, currentWeek: 2, entries: { log_1: { reps: 10, sts: new Timestamp(500, 900000) } }, exerciseHistory: { ex1: [{ load: 40 }] }, exerciseUnits: { ex1: 'kg' } };
+    await rootRef.set(populated); await newRef.set(populatedMeso);
+    const rootPopSnap = await rootRef.get(), mesoPopSnap = await newRef.get();
     assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'READY');
-    assert.deepEqual((await rootRef.get()).data(), populated);
-    assert.deepEqual((await newRef.get()).data(), populated);
+    assert.deepEqual((await rootRef.get()).updateTime, rootPopSnap.updateTime);
+    assert.deepEqual((await newRef.get()).updateTime, mesoPopSnap.updateTime);
+
+    // Multi-hop root-only predecessor chain (planA -> planB -> planC)
+    const hopA = 'fictional-hop-a', hopB = 'fictional-hop-b', hopC = 'fictional-hop-c';
+    const hopOld = { planId: hopA, currentWeek: 3, entries: { log_3_0_0_s0: { done: true, carga: 90, sts: new Timestamp(700, 1000) } }, exerciseHistory: { Press: [{ load: 90 }] }, exerciseUnits: {} };
+    await db.doc('clients/' + uid).set({ coachId, activePlanId: hopC });
+    await db.doc('plans/' + hopA).set({ clientId: uid, coachId, status: 'superseded', supersededBy: hopB });
+    await db.doc('plans/' + hopB).set({ clientId: uid, coachId, status: 'superseded', supersededBy: hopC });
+    await db.doc('plans/' + hopC).set({ clientId: uid, coachId, status: 'active' });
+    await rootRef.set(hopOld);
+    await db.doc('logs/' + uid + '/mesos/' + hopA).delete();
+    await db.doc('logs/' + uid + '/mesos/' + hopC).delete();
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, hopC), 'READY');
+    assert.deepEqual((await db.doc('logs/' + uid + '/mesos/' + hopA).get()).data(), hopOld);
+    assert.equal((await rootRef.get()).data().planId, hopC);
+    assert.deepEqual((await rootRef.get()).data().exerciseHistory, hopOld.exerciseHistory);
+
     await db.doc('clients/' + uid).update({ activePlanId: 'fictional-newer' });
     const before = (await rootRef.get()).data();
     assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'PENDING');
     assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'PENDING');
     assert.deepEqual((await rootRef.get()).data(), before);
+  } finally { await Promise.all([deleteWeb(webApp), deleteApp(app)]); }
+});
+
+test('Coach Web SDK _assignPlanTxn + log init + JSON import isolation in real Firestore Emulator with real rules', { timeout: 30000 }, async () => {
+  const projectId = process.env.GCLOUD_PROJECT, host = process.env.FIRESTORE_EMULATOR_HOST;
+  assert.match(projectId || '', /^demo-/); assert.match(host || '', /^127\.0\.0\.1:\d+$/);
+  const app = initializeApp({ projectId }, 'fictional-coach-json-e2e');
+  const db = getFirestore(app);
+  const coachId = 'fictional-coach-e2e';
+  const c1 = 'fictional-group-c1', c2 = 'fictional-group-c2';
+  const webApp = initWeb({ projectId, apiKey: 'demo-key' }, 'fictional-coach-json-web');
+  const coachDb = getWebFirestore(webApp);
+  connectFirestoreEmulator(coachDb, '127.0.0.1', Number(host.split(':')[1]), { mockUserToken: { sub: coachId } });
+
+  try {
+    await db.doc('coaches/' + coachId).set({ role: 'coach' });
+    await db.doc('clients/' + c1).set({ coachId, displayName: 'Client 1' });
+    await db.doc('clients/' + c2).set({ coachId, displayName: 'Client 2', activePlanId: 'c2-old' });
+    await db.doc('plans/c2-old').set({ coachId, clientId: c2, status: 'active', days: [{ label: 'Old C2', exercises: [{ exerciseName: 'Remo', prescriptionExerciseId: 'pid-c2-old' }] }] });
+    await db.doc('logs/' + c2).set({ planId: 'c2-old', currentWeek: 2, entries: { log_2_0_0_s0: { done: true, carga: 70 } }, exerciseHistory: { Remo: [{ load: 70 }] }, exerciseUnits: {} });
+
+    const ls = {};
+    const storage = { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } };
+    const fns = [
+      'rirSchemeForWeeks', '_fnv', '_journalRead', '_journalWrite', '_journalFresh',
+      '_assignOpKey', '_assignPeekPlanId', '_assignPlanId', '_assignJournalClear',
+      '_assignJournalMarkPending', '_importSourceKey', '_readActivePlanIdStrict',
+      '_planBackupDoc', '_assignFailMessage', '_isAuthoritativeActivationEnabled',
+      '_assignErr', '_matchingInitializedLogs', '_hasVerifiedLogPredecessor',
+      '_recoverAmbiguousLogInitialization', '_initNewPlanWeekOne', '_assignPlanTxn',
+      '_genPrescriptionId', '_stampPrescriptionIds', '_stampImportPrescriptionIds',
+    ];
+    const ctx = new Function(
+      'db', 'doc', 'collection', 'getDoc', 'runTransaction', 'deleteField', 'serverTimestamp',
+      'currentCoach', 'localStorage', '_syncPlanEngineAfterActivation',
+      "const _ASSIGN_JOURNAL = 'vdsen_assign_journal_v1';\n" +
+      fns.map(fnSrc).join('\n') +
+      '\nreturn { _assignPlanTxn, _stampPrescriptionIds, _stampImportPrescriptionIds, _importSourceKey };'
+    )(
+      coachDb, doc, collection, getDoc, runTransaction, deleteField, serverTimestamp,
+      { uid: coachId }, storage, async () => ({ status: 'AUTHORIZATION_PENDING', engineState: 'AUTHORIZATION_PENDING', numericApplyAuthorized: false })
+    );
+
+    const basePlan = planObjFor();
+    const res1 = await ctx._assignPlanTxn({
+      kind: 'import',
+      sourceKey: ctx._importSourceKey(basePlan),
+      clientId: c1,
+      expectedPrevPlanId: null,
+      buildPlanDoc: (_id, nowIso) => ({
+        ...basePlan,
+        days: ctx._stampPrescriptionIds(basePlan.days),
+        coachId, clientId: c1, status: 'active', generatedBy: 'import', createdAt: nowIso, updatedAt: nowIso,
+      }),
+    });
+    assert.equal(res1.outcome, 'COMMITTED');
+    assert.equal(res1.logInitialization, 'READY');
+    assert.equal((await db.doc('clients/' + c1).get()).data().activePlanId, res1.planId);
+    assert.equal((await db.doc('logs/' + c1 + '/mesos/' + res1.planId).get()).data().planId, res1.planId);
+
+    // Second client with root-only logbook receives pasted plan from Client 1:
+    // archives c2-old atomically, mints fresh PIDs, and idempotent retry returns ALREADY_ASSIGNED.
+    const c1Days = (await db.doc('plans/' + res1.planId).get()).data().days;
+    const c2Plan = { ...basePlan, days: ctx._stampImportPrescriptionIds(c1Days, [], true) };
+    const req2 = {
+      kind: 'import',
+      sourceKey: ctx._importSourceKey(basePlan),
+      clientId: c2,
+      expectedPrevPlanId: 'c2-old',
+      buildPlanDoc: (_id, nowIso) => ({
+        ...c2Plan,
+        days: ctx._stampPrescriptionIds(c2Plan.days),
+        coachId, clientId: c2, status: 'active', generatedBy: 'import', createdAt: nowIso, updatedAt: nowIso,
+      }),
+    };
+    const res2 = await ctx._assignPlanTxn(req2);
+    assert.equal(res2.outcome, 'COMMITTED');
+    assert.equal(res2.logInitialization, 'READY');
+    assert.equal((await db.doc('plans/c2-old').get()).data().status, 'superseded');
+    assert.equal((await db.doc('logs/' + c2 + '/mesos/c2-old').get()).data().entries.log_2_0_0_s0.carga, 70);
+    assert.equal((await db.doc('logs/' + c2).get()).data().planId, res2.planId);
+    const c2NewDays = (await db.doc('plans/' + res2.planId).get()).data().days;
+    assert.notEqual(c2NewDays[0].exercises[0].prescriptionExerciseId, c1Days[0].exercises[0].prescriptionExerciseId);
+
+    // Retry same operation -> ALREADY_ASSIGNED, no second plan
+    const retry2 = await ctx._assignPlanTxn(req2);
+    assert.equal(retry2.outcome, 'ALREADY_ASSIGNED');
+    assert.equal(retry2.planId, res2.planId);
   } finally { await Promise.all([deleteWeb(webApp), deleteApp(app)]); }
 });

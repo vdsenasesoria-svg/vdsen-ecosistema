@@ -10095,31 +10095,45 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   // Uses runTransaction so concurrent activations or a concurrent athlete first-save
   // can never overwrite logged entries.
   function _matchingInitializedLogs(rd, md, planId) {
-    const equal = (a, b) => {
+    const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
+    const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
+    const equal = (a, b, ignoreSts) => {
+      if (_isTimestamp(a) || _isTimestamp(b)) return _isTimestamp(a) && _isTimestamp(b) && _tsMillis(a) === _tsMillis(b);
       if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
         return (typeof a !== 'number' || (Number.isFinite(a) && !Object.is(a, -0) && (!Number.isInteger(a) || Number.isSafeInteger(a)))) && a === b && a !== undefined;
       if (Array.isArray(a) !== Array.isArray(b)) return false;
       if (!Array.isArray(a) && (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype)) return false;
       if (Array.isArray(a) && a.length !== b.length) return false;
       if (Array.isArray(a) && Array.from({ length: a.length }, (_, i) => Object.prototype.hasOwnProperty.call(a, i) && Object.prototype.hasOwnProperty.call(b, i)).some(ok => !ok)) return false;
-      const ak = Object.keys(a).sort(), bk = Object.keys(b).sort();
-      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k]));
+      const ak = Object.keys(a).filter(k => !(ignoreSts && k === 'sts')).sort();
+      const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
+      return ak.length === bk.length && ak.every((k, i) => k === bk[i] && equal(a[k], b[k], ignoreSts));
     };
     return !!(rd && md && rd.planId === planId && md.planId === planId &&
       Number.isSafeInteger(rd.currentWeek) && rd.currentWeek > 0 && rd.currentWeek === md.currentWeek &&
       ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => rd[k] && md[k] && typeof rd[k] === 'object' &&
-        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) && equal(rd[k], md[k])));
+        typeof md[k] === 'object' && !Array.isArray(rd[k]) && !Array.isArray(md[k]) && equal(rd[k], md[k], k === 'entries')));
   }
 
   async function _hasVerifiedLogPredecessor(tx, clientId, coachId, oldPlanId, newPlanId) {
-    const [oldSnap, newSnap] = await Promise.all([
-      tx.get(doc(db, 'plans', oldPlanId)),
-      tx.get(doc(db, 'plans', newPlanId))
-    ]);
-    const old = oldSnap.exists() ? oldSnap.data() : null;
-    const active = newSnap.exists() ? newSnap.data() : null;
-    return old?.coachId === coachId && old.clientId === clientId && old.supersededBy === newPlanId &&
-      active?.coachId === coachId && active.clientId === clientId && active.status === 'active';
+    const visited = new Set();
+    let curId = oldPlanId;
+    for (let hop = 0; hop < 8 && curId; hop++) {
+      if (typeof curId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(curId) || visited.has(curId)) return false;
+      visited.add(curId);
+      const curSnap = await tx.get(doc(db, 'plans', curId));
+      if (!curSnap.exists()) return false;
+      const cur = curSnap.data();
+      if (!cur || cur.coachId !== coachId || cur.clientId !== clientId) return false;
+      if (cur.supersededBy === newPlanId) {
+        const newSnap = await tx.get(doc(db, 'plans', newPlanId));
+        const active = newSnap.exists() ? newSnap.data() : null;
+        return !!(active && active.coachId === coachId && active.clientId === clientId &&
+          (active.status === 'active' || active.status === 'draft_approved'));
+      }
+      curId = cur.supersededBy;
+    }
+    return false;
   }
 
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
@@ -10465,12 +10479,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (!currentCoach) { showToast("⚠️ No hay sesión activa.", true); return false; }
     const clientId = clientIdArg || document.getElementById("planClientSelect").value;
     if (!clientId) { showToast("Selecciona un cliente primero", true); return false; }
-    const planObj = window._importedPlan;
-    if (!planObj) { showToast("No hay plan cargado", true); return false; }
+    const _rawPlan = window._importedPlan;
+    if (!_rawPlan) { showToast("No hay plan cargado", true); return false; }
+    const planObj = Object.assign({}, _rawPlan);
+    const _esc = (s) => (typeof _escH === 'function' ? _escH(s) : String(s ?? ''));
+    const _setImportState = (state, detailHtml) => {
+      if (typeof window !== 'undefined') window._lastImportSaveState = state;
+      const _stEl = typeof document !== 'undefined' && document.getElementById('jsonPlanStatus');
+      if (_stEl && detailHtml) _stEl.innerHTML = detailHtml;
+    };
+    const _markImportBlocked = () => _setImportState({ status: 'NOT_SAVED', code: 'GATE_BLOCK' }, '<span style="color:#ff6060;font-weight:700">❌ Guardado no realizado — plan rechazado por validación previa.</span>');
     // FASE 78 — Unified pre-write plan gate (integrates F70 structural check + load + VETO + nutrition)
     if (typeof window._runPreWritePlanGate === 'function') {
       const _g78 = window._runPreWritePlanGate(planObj, {});
       if (_g78.status === 'BLOCK') {
+        _markImportBlocked();
         showToast('⚠️ Plan inválido — no se guardó: ' + _g78.blockers.slice(0, 2).join(' · '), true);
         return false;
       }
@@ -10493,8 +10516,16 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       // security boundary and is unaffected either way. This check exists
       // so a coach never sees a raw Firestore permission-denied exception;
       // they get a clean, honest message instead.
-      if (!prevClientSnap.exists()) { showToast("Cliente no encontrado en Firestore", true); return false; }
-      if (prevClientSnap.data().coachId !== currentCoach.uid) { showToast("❌ No tenés permiso sobre este cliente", true); return false; }
+      if (!prevClientSnap.exists()) {
+        _setImportState({ status: 'NOT_SAVED', code: 'CLIENT_NOT_FOUND' }, '<span style="color:#ff6060;font-weight:700">❌ Guardado no realizado — cliente no encontrado en Firestore.</span>');
+        showToast("Cliente no encontrado en Firestore", true);
+        return false;
+      }
+      if (prevClientSnap.data().coachId !== currentCoach.uid) {
+        _setImportState({ status: 'NOT_SAVED', code: 'NOT_OWNER' }, '<span style="color:#ff6060;font-weight:700">❌ Guardado no realizado — no tenés permiso sobre este cliente.</span>');
+        showToast("❌ No tenés permiso sobre este cliente", true);
+        return false;
+      }
       const prevPlanId = prevClientSnap.data().activePlanId || null;
       const _importKey = _importSourceKey(planObj), _pendingId = _assignPeekPlanId(_assignOpKey('import', _importKey, clientId));
       const prevPlanSnap = prevPlanId ? await getDoc(doc(db, "plans", prevPlanId)).catch(() => null) : null;
@@ -10502,6 +10533,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       if (prevPlanId && prevPlanId !== _pendingId) {   // a retry of an assignment that already committed asks nothing
         const newDays  = planObj.days || [];
         const confirmed = await _askConfirm(`⚠️ Reemplazar plan activo\n\nPlan actual: ${prevPlanDays.length} días · ${prevPlanSnap?.data()?.weeks||'?'} semanas\nPlan nuevo: ${newDays.length} días · ${newDays[0]?.exercises?.length||'?'} ej. el primer día\n\nEl plan actual se guardará como respaldo y será reemplazado.`);
+        if (!confirmed) _setImportState({ status: 'NOT_SAVED', code: 'DECLINED' }, '<span style="color:#888">Guardado no realizado — reemplazo cancelado por el Coach.</span>');
         if (!confirmed) return false;
       }
       // T591-C: plan + activePlanId + backup + historical retirement in ONE transaction (see _assignPlanTxn); the Generator's explicit rirByWeek is kept, the Coach default only when it is absent/invalid.
@@ -10513,6 +10545,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         planObj.days = _stampImportPrescriptionIds(planObj.days, prevPlanDays, _isForeignSource);
       }
       let _txOutcome = null;
+      let _txRes = null;
       try {
         const _res = await _assignPlanTxn({ kind: 'import', sourceKey: _importKey, clientId, expectedPrevPlanId: prevPlanId, explicitPlanId: _explicitPilotPlanId, buildPlanDoc: function(_planId, _nowIso) {
           const _rirImp = _normRirByWeek(planObj.rirByWeek, planObj.weeks || 6);
@@ -10529,15 +10562,59 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
             updatedAt: _nowIso
           };
         } });
+        _txRes = _res;
         _txOutcome = _res.outcome;
-      } catch (txErr) { showToast(_assignFailMessage(txErr), true); return false; }
-      showToast(_txOutcome === 'ALREADY_ASSIGNED' ? "ℹ️ Este plan ya estaba asignado a este cliente (reintento: no se duplicó)" : "✅ Plan importado y activado correctamente");
+      } catch (txErr) {
+        const _errCode = txErr && txErr.assignCode;
+        if (_errCode === 'LOG_INIT_PENDING') {
+          _setImportState({ status: 'LOG_INIT_PENDING', code: 'LOG_INIT_PENDING' }, '<span style="color:#e8a040;font-weight:700">⚠️ Plan asignado con bitácora pendiente de revisión. No repitas la asignación hasta resolverla.</span>');
+        } else if (_errCode) {
+          _setImportState({ status: 'NOT_SAVED', code: _errCode }, '<span style="color:#ff6060;font-weight:700">' + _esc(_assignFailMessage(txErr)) + '</span>');
+        } else {
+          _setImportState({ status: 'UNCONFIRMED', code: 'AMBIGUOUS' }, '<span style="color:#e8a040;font-weight:700">' + _esc(_assignFailMessage(txErr)) + '</span>');
+        }
+        showToast(_assignFailMessage(txErr), true);
+        return false;
+      }
+      const _integrationVerified = !!(_txRes && _txRes.integrationVerified === true);
+      const _syncView = (_txRes && _txRes.engineSync && typeof _renderPlanEngineSyncStatus === 'function')
+        ? _renderPlanEngineSyncStatus(_txRes.engineSync)
+        : null;
+      if (typeof window !== 'undefined') {
+        window._lastImportSaveState = {
+          status: _integrationVerified
+            ? 'ACTIVE_INTEGRATED'
+            : (_syncView && (_syncView.code === 'AUTHORIZATION_PENDING' || _syncView.code === 'AUTHORIZATION_PREPARING')
+              ? 'ACTIVE_AUTH_PENDING'
+              : 'ACTIVE_INTEGRATION_REVIEW'),
+          planId: (_txRes && _txRes.planId) || null,
+          outcome: _txOutcome,
+          engineSync: (_txRes && _txRes.engineSync) || null,
+          integrationVerified: _integrationVerified
+        };
+      }
+      const _toastMsg = _txOutcome === 'ALREADY_ASSIGNED'
+        ? "ℹ️ Este plan ya estaba asignado a este cliente (reintento: no se duplicó)"
+        : (_integrationVerified || !_syncView)
+          ? "✅ Plan importado y activado correctamente"
+          : (_syncView.code === 'AUTHORIZATION_PENDING' || _syncView.code === 'AUTHORIZATION_PREPARING')
+            ? "✅ Plan activo · Autorización del motor pendiente"
+            : "✅ Plan activo · Integración del motor requiere revisión";
+      showToast(_toastMsg);
       _autoAddExercisesToCatalog(planObj.days || []); // auto-agregar ejercicios al catálogo
       window._importedPlan = null;
-      document.getElementById("planBuilder").innerHTML = "";
+      const _pbEl = document.getElementById("planBuilder");
+      if (_pbEl) {
+        if (_syncView) {
+          _pbEl.innerHTML = '<div class="card p-3 mb-4"><div id="jsonPlanStatus"><span data-plan-engine-sync="' + _esc(_syncView.code) + '" style="color:' + _esc(_syncView.color) + ';font-weight:700">Plan activo · ' + _esc(_syncView.label) + '</span></div></div>';
+        } else {
+          _pbEl.innerHTML = "";
+        }
+      }
       document.getElementById("parsedPlanPreview") && (document.getElementById("parsedPlanPreview").innerHTML = "");
       return true;
     } catch (e) {
+      _setImportState({ status: 'NOT_SAVED', code: 'EXCEPTION' }, '<span style="color:#ff6060;font-weight:700">❌ Guardado no realizado: ' + _esc(e.message || String(e)) + '</span>');
       showToast("Error al guardar: " + e.message, true);
       return false;
     } finally {
@@ -12804,32 +12881,90 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     return { training, nutrition, supplements, pharma };
   }
 
+  function _validateImportTrainingBlock(trainingBlock) {
+    const compatErrors = [];
+    if (!trainingBlock || !Array.isArray(trainingBlock.days) || trainingBlock.days.length === 0) {
+      compatErrors.push('El JSON debe tener "days" como arreglo no vacío (en entrenamiento.days o en la raíz)');
+      return compatErrors;
+    }
+    trainingBlock.days.forEach((d, di) => {
+      if (!d || typeof d !== 'object') { compatErrors.push(`Día ${di + 1}: estructura inválida`); return; }
+      const dLabel = String(d.label || `Día ${di + 1}`);
+      if (!Array.isArray(d.exercises)) { compatErrors.push(`${dLabel}: falta el arreglo "exercises"`); return; }
+      d.exercises.forEach((ex, ei) => {
+        if (!ex || typeof ex !== 'object') { compatErrors.push(`${dLabel} · ej. ${ei + 1}: objeto inválido`); return; }
+        const exName = String(ex.exerciseName || `Ejercicio ${ei + 1}`).trim();
+        if (Array.isArray(ex.sets)) {
+          ex.sets.forEach((s, si) => {
+            if (!s || typeof s !== 'object') { compatErrors.push(`${dLabel} · ${exName} · serie ${si + 1}: objeto inválido`); return; }
+            if (s.load !== undefined && s.load !== null && s.load !== '') {
+              const lv = Number(s.load);
+              if (!Number.isFinite(lv) || lv < 0) compatErrors.push(`${dLabel} · ${exName} · serie ${si + 1}: carga inválida (${s.load})`);
+            }
+            if (s.rirTarget !== undefined && s.rirTarget !== null && s.rirTarget !== '') {
+              const rv = Number(s.rirTarget);
+              if (!Number.isFinite(rv) || rv < 0 || rv > 6) compatErrors.push(`${dLabel} · ${exName} · serie ${si + 1}: RIR inválido (${s.rirTarget}; rango 0-6)`);
+            }
+            if (s.repsTarget !== undefined && s.repsTarget !== null && s.repsTarget !== '' &&
+                s.repsTarget !== 'SST-PROTOCOL' && s.repsTarget !== 'SST-RIV-PROTOCOL') {
+              const rp = Number(s.repsTarget);
+              if (!Number.isFinite(rp) || rp <= 0) compatErrors.push(`${dLabel} · ${exName} · serie ${si + 1}: repsTarget inválido (${s.repsTarget})`);
+            }
+          });
+        }
+      });
+    });
+    return compatErrors;
+  }
+
+  function _mergeV2TrainingMeta(blocks, training) {
+    if (!training || typeof training !== 'object') return training;
+    const rootV2 = (Array.isArray(blocks) ? blocks : []).find(b => b && typeof b === 'object' && (b.schema === 'vdsen-plan-v2' || b.entrenamiento === training));
+    if (!rootV2) return training;
+    const merged = Object.assign({}, training);
+    for (const k of ['weeks', 'daysPerWeek', 'rirByWeek', 'clientId', 'pilotTargetPlanId', 'carb_cycling_y3t', 'reverse_diet', 'distribucion_zonas_carga', 'musclePriorities']) {
+      if ((merged[k] === undefined || merged[k] === null || merged[k] === '') && rootV2[k] !== undefined && rootV2[k] !== null) {
+        merged[k] = rootV2[k];
+      }
+    }
+    return merged;
+  }
+
   function _normalizeTrainingPlan(obj) {
     if (!obj || !Array.isArray(obj.days)) return null;
     const days = obj.days.map((d, di) => ({
       dayIndex: Number.isInteger(d.dayIndex) ? d.dayIndex : di,
       label: String(d.label || ('Día ' + (di + 1))),
-      exercises: Array.isArray(d.exercises) ? d.exercises.map(ex => Object.assign({
-        exerciseName: String(ex.exerciseName || '').trim(),
-        alternatives: Array.isArray(ex.alternatives) ? ex.alternatives.map(String) : [],
-        technique: String(ex.technique || 'straight').toLowerCase().trim(),
-        techniqueNote: String(ex.techniqueNote || ex.intensifyNote || '').trim(),
-        coachNote: String(ex.coachNote || '').trim(),
-        supersetGroup: String(ex.supersetGroup || ex.ssGroup || '').trim(),
-        nivel_medio: _normNivelMedio(ex.nivel_medio),
-        variacion_vertical: _normVariacionVertical(ex.variacion_vertical),
-        sets: Array.isArray(ex.sets) && ex.sets.length ? ex.sets.map((s, si) => ({
-          setIndex: Number.isInteger(s.setIndex) ? s.setIndex : si,
-          repsTarget: parseInt(s.repsTarget) || 8,
-          rirTarget: parseInt(s.rirTarget ?? 2),
-          load: parseFloat(s.load ?? 0) || 0,
-          restSeconds: _normRestSeconds(s.restSeconds),
-          setNote: String(s.setNote || s.note || '').trim(),
-          drop: s.drop === true,
-          tempo: String(s.tempo || '').trim(),
-          ..._perfCarrySet(s)
-        })) : []
-      }, _carryPrescriptionId(ex), _perfCarryEx(ex), (typeof _carryExerciseIdentity === 'function' ? _carryExerciseIdentity(ex) : {}), (typeof _carryRepsRange === 'function' ? _carryRepsRange(ex) : {}), (typeof _carryMuscleGroup === 'function' ? _carryMuscleGroup(ex) : {}))).filter(ex => ex.exerciseName.length > 1 && (ex.sets.length > 0 || _perfHasNoSetsOk(ex))) : []
+      exercises: Array.isArray(d.exercises) ? d.exercises.map(ex => {
+        const techRaw = (function(t) {
+          t = String(t || 'straight').toLowerCase().trim();
+          if (t === 'rest_pause') return 'rest-pause';
+          if (t === 'superset_antagonist' || t === 'superset-antagonist' || t === 'superset_agonist' || t === 'superset-agonist') return 'superset';
+          return t;
+        })(ex.technique);
+        return Object.assign({
+          exerciseName: String(ex.exerciseName || '').trim(),
+          alternatives: Array.isArray(ex.alternatives) ? ex.alternatives.map(String) : [],
+          technique: techRaw,
+          techniqueNote: String(ex.techniqueNote || ex.intensifyNote || '').trim(),
+          coachNote: String(ex.coachNote || '').trim(),
+          supersetGroup: String(ex.supersetGroup || ex.ssGroup || '').trim(),
+          nivel_medio: _normNivelMedio(ex.nivel_medio),
+          variacion_vertical: _normVariacionVertical(ex.variacion_vertical),
+          ...(ex.techniqueFromWeek ? { techniqueFromWeek: parseInt(ex.techniqueFromWeek) } : {}),
+          sets: Array.isArray(ex.sets) && ex.sets.length ? ex.sets.map((s, si) => ({
+            setIndex: Number.isInteger(s.setIndex) ? s.setIndex : si,
+            repsTarget: (s.repsTarget === 'SST-PROTOCOL' || s.repsTarget === 'SST-RIV-PROTOCOL') ? s.repsTarget : (s.repsTarget === 999 || s.repsTarget === '999' ? 999 : (parseInt(s.repsTarget) || 8)),
+            rirTarget: parseInt(s.rirTarget ?? 2),
+            load: parseFloat(s.load ?? 0) || 0,
+            restSeconds: _normRestSeconds(s.restSeconds),
+            setNote: String(s.setNote || s.note || '').trim(),
+            drop: s.drop === true,
+            tempo: String(s.tempo || '').trim(),
+            ..._perfCarrySet(s)
+          })) : []
+        }, _carryPrescriptionId(ex), _perfCarryEx(ex), (typeof _carryExerciseIdentity === 'function' ? _carryExerciseIdentity(ex) : {}), (typeof _carryRepsRange === 'function' ? _carryRepsRange(ex) : {}), (typeof _carryMuscleGroup === 'function' ? _carryMuscleGroup(ex) : {}));
+      }).filter(ex => ex.exerciseName.length > 1 && (ex.sets.length > 0 || _perfHasNoSetsOk(ex))) : []
     })).filter(d => d.exercises.length > 0);
     if (!days.length) return null;
     const _norm = { weeks: parseInt(obj.weeks) || 6, daysPerWeek: parseInt(obj.daysPerWeek) || days.length, days };
@@ -21691,7 +21826,15 @@ El esfuerzo no es negociable.
         blocks.push(raw);
       }
       const classified = _classifyBlocks(blocks);
-      const planObj = classified.training ? _normalizeTrainingPlan(classified.training) : null;
+      const _trainingInput = classified.training ? _mergeV2TrainingMeta(blocks, classified.training) : null;
+      const _compatErrors = _trainingInput ? _validateImportTrainingBlock(_trainingInput) : [];
+      if (_compatErrors.length > 0) {
+        if (typeof window !== 'undefined') window._importedPlan = null;
+        prev.innerHTML = `<div style="padding:10px;border:1px solid var(--danger);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;border-radius:3px;margin-top:8px">❌ JSON incompatible — activación rechazada:<br>${_compatErrors.slice(0, 6).map(_escH).join('<br>')}</div>`;
+        if (status) status.textContent = 'JSON rechazado';
+        return;
+      }
+      const planObj = _trainingInput ? _normalizeTrainingPlan(_trainingInput) : null;
       if (!planObj || !Array.isArray(planObj.days) || !planObj.days.length) {
         prev.innerHTML = '<div style="padding:10px;border:1px solid var(--danger);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;border-radius:3px;margin-top:8px">No se encontraron días de entrenamiento válidos en el JSON ("days").</div>';
         if (status) status.textContent = 'Validación fallida';
@@ -21778,6 +21921,7 @@ El esfuerzo no es negociable.
     if (status) status.textContent = 'Analizando…';
     try {
       let planObj = null;
+      let _modalClassified = null;
       if (mode === 'json') {
         const rawText = ta.value;
         console.group('[VDSEN IMPORT DEBUG]');
@@ -21785,25 +21929,34 @@ El esfuerzo no es negociable.
 
         const blocks = _extractJsonBlocks(rawText);
         if (!blocks.length) { try { const raw = JSON.parse(rawText); blocks.push(raw); } catch(pe) { console.error('JSON.parse fallback falló:', pe.message); } }
+        if (!blocks.length) {
+          console.groupEnd();
+          window._importedPlan = null;
+          if (status) status.textContent = '❌ JSON rechazado: sintaxis JSON inválida.';
+          return;
+        }
         console.log('2. BLOQUES EXTRAÍDOS:', blocks.length, blocks.map(b => ({ schema: b && b.schema, hasEntrenamiento: !!(b && b.entrenamiento), hasDays: !!(b && Array.isArray(b.days)), hasNutricion: !!(b && (b.nutricion || b.nutrition)), hasSuplementacion: !!(b && (b.suplementacion || b.supplementation)) })));
 
         const classified = _classifyBlocks(blocks);
+        _modalClassified = classified;
         console.log('3. CLASSIFIED:', { training: classified.training ? 'PRESENT (days=' + (classified.training.days && classified.training.days.length) + ')' : 'NULL', nutrition: classified.nutrition ? 'PRESENT' : 'NULL', supplements: classified.supplements ? 'PRESENT' : 'NULL' });
 
-        planObj = classified.training ? _normalizeTrainingPlan(classified.training) : null;
-        if (planObj && classified.training && typeof classified.training.pilotTargetPlanId === 'string' && /^t883-[a-z0-9-]{8,32}$/.test(classified.training.pilotTargetPlanId)) {
-          planObj.pilotTargetPlanId = classified.training.pilotTargetPlanId;
+        const _trainingInput = classified.training ? _mergeV2TrainingMeta(blocks, classified.training) : null;
+        const _compatErrors = _trainingInput ? _validateImportTrainingBlock(_trainingInput) : [];
+        if (_compatErrors.length > 0) {
+          console.groupEnd();
+          window._importedPlan = null;
+          if (status) status.textContent = '❌ JSON rechazado — incompatible: ' + _compatErrors.slice(0, 3).join(' · ');
+          return;
+        }
+
+        planObj = _trainingInput ? _normalizeTrainingPlan(_trainingInput) : null;
+        if (planObj && _trainingInput && typeof _trainingInput.pilotTargetPlanId === 'string' && /^t883-[a-z0-9-]{8,32}$/.test(_trainingInput.pilotTargetPlanId)) {
+          planObj.pilotTargetPlanId = _trainingInput.pilotTargetPlanId;
         }
         console.log('4. NORMALIZED PLAN:', planObj ? ('OK — ' + planObj.days.length + ' días, weeks=' + planObj.weeks) : 'NULL (training block was null)');
         if (planObj) console.log('   days[0] ejercicios:', planObj.days[0] && planObj.days[0].exercises && planObj.days[0].exercises.length);
         console.groupEnd();
-
-        if (classified.nutrition) {
-          try { await updateDoc(doc(db, 'clients', clientId), { nutritionPlan: _nutritionJsonToPlan(classified.nutrition), nutritionRaw: classified.nutrition }); } catch(e){ console.warn('nutrition save failed:', e.message); }
-        }
-        if (classified.supplements) {
-          try { const sp = _supplementsJsonToPlan(classified.supplements); if (sp) await updateDoc(doc(db, 'clients', clientId), { supplementPlan: sp, supplementsRaw: classified.supplements }); } catch(e){ console.warn('supplement save failed:', e.message); }
-        }
       } else {
         planObj = parsePlanText(ta.value);
       }
@@ -21818,8 +21971,17 @@ El esfuerzo no es negociable.
       // saved and activated.
       const _trainingSaved3 = await saveImportedPlan(clientId);
       if (!_trainingSaved3) {
-        if (status) status.textContent = 'Guardado sin confirmar. Revisa el aviso antes de volver a asignar.';
+        const _st = window._lastImportSaveState;
+        if (status) status.textContent = (_st && _st.code === 'LOG_INIT_PENDING') ? 'Guardado sin confirmar — plan asignado con bitácora pendiente de revisión.' : 'Guardado sin confirmar. Revisa el aviso antes de volver a asignar.';
         return;
+      }
+      if (mode === 'json' && _modalClassified) {
+        if (_modalClassified.nutrition) {
+          try { await updateDoc(doc(db, 'clients', clientId), { nutritionPlan: _nutritionJsonToPlan(_modalClassified.nutrition), nutritionRaw: _modalClassified.nutrition }); } catch(e){ console.warn('nutrition save failed:', e.message); }
+        }
+        if (_modalClassified.supplements) {
+          try { const sp = _supplementsJsonToPlan(_modalClassified.supplements); if (sp) await updateDoc(doc(db, 'clients', clientId), { supplementPlan: sp, supplementsRaw: _modalClassified.supplements }); } catch(e){ console.warn('supplement save failed:', e.message); }
+        }
       }
       // T111-H: refresh modal so Plan tab reflects the newly saved plan.
       // showClientDetail resets the whole modal body, so clearing _importPlanArea
