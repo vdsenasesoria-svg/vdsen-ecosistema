@@ -10157,16 +10157,24 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
       return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
     };
+    const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
     const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
       if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
       const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
       const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
+      const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
       for (const k of Object.keys(rootDoc)) {
         if (_rootMeta.includes(k)) continue;
-        if (!Object.prototype.hasOwnProperty.call(archiveDoc, k) || !_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
+        if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
+          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
+          return false;
+        }
+        if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
       }
       for (const k of Object.keys(archiveDoc)) {
-        if (!Object.prototype.hasOwnProperty.call(rootDoc, k) && !_archiveCanonical.includes(k)) return false;
+        if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
+        if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
+        return false;
       }
       return true;
     };
@@ -10245,16 +10253,24 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
         return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
       };
+      const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
       const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
         if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
         const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
         const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
+        const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
         for (const k of Object.keys(rootDoc)) {
           if (_rootMeta.includes(k)) continue;
-          if (!Object.prototype.hasOwnProperty.call(archiveDoc, k) || !_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
+          if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
+            if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
+            return false;
+          }
+          if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
         }
         for (const k of Object.keys(archiveDoc)) {
-          if (!Object.prototype.hasOwnProperty.call(rootDoc, k) && !_archiveCanonical.includes(k)) return false;
+          if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
+          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
+          return false;
         }
         return true;
       };

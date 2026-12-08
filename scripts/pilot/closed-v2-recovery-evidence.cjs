@@ -12,20 +12,62 @@ const REPO = 'vdsenasesoria-svg/vdsen-ecosistema';
 const BRANCH = 'codex/client-app-next';
 const RUN_ID = /^[1-9][0-9]*$/;
 
-const PROTECTED_RECOVERY_BASELINE = Object.freeze({
-  runId: '47605468065',
-  stageRunId: '47604511294',
-  runtimeSha: 'b23811aaba38df6505010ddcd54ddb9bf729a9d5',
-  packageTree: 'a5f2c52b5692a59a0b7db9bd871a455679a44559',
-  verifiedExportFiles: 1150,
-  deployment: 'dpl_9g4czYfWT4rkgswTuheXKNkDuzhv',
-  previousDeployment: 'dpl_65fvhavKWae5aEhjRkSmZa8ciapK',
-  operationId: 'v2-closed-stage-ec8f7aa8701c49929c670ed9d27c66b1',
-  seal: '96fc0d561932e22910278d3c3000812c23a0bbe3ee82a50f30799b5096e79c19',
-  stageArtifact: Object.freeze({ id: '15968064240', digest: 'sha256:60cc9654282043211f7953ef30449be4980ad54ad63190c3775883a3aa6a9cff' }),
-  reportArtifact: Object.freeze({ id: '15968574772', digest: 'sha256:c847701011bea8a64bdeda33019343564efe7c47de0a32bacc6a576fa0cf6088' }),
-  claimArtifact: Object.freeze({ id: '15968796840', digest: 'sha256:e17922cde7e23b9da91302c5fc9504f3e0a6a5b1f1326113f6c87110a44db719' }),
-});
+const PROTECTED_RECOVERY_BASELINES = Object.freeze([
+  Object.freeze({
+    runId: '47605468065',
+    stageRunId: '47604511294',
+    runtimeSha: 'b23811aaba38df6505010ddcd54ddb9bf729a9d5',
+    packageTree: 'a5f2c52b5692a59a0b7db9bd871a455679a44559',
+    verifiedExportFiles: 1150,
+    deployment: 'dpl_9g4czYfWT4rkgswTuheXKNkDuzhv',
+    previousDeployment: 'dpl_65fvhavKWae5aEhjRkSmZa8ciapK',
+    operationId: 'v2-closed-stage-ec8f7aa8701c49929c670ed9d27c66b1',
+    seal: '96fc0d561932e22910278d3c3000812c23a0bbe3ee82a50f30799b5096e79c19',
+    readerVersion: 0,
+    expectedLivePids: 803,
+    expectedHistoricalPids: 803,
+    stageArtifact: Object.freeze({ id: '15968064240', digest: 'sha256:60cc9654282043211f7953ef30449be4980ad54ad63190c3775883a3aa6a9cff' }),
+    reportArtifact: Object.freeze({ id: '15968574772', digest: 'sha256:c847701011bea8a64bdeda33019343564efe7c47de0a32bacc6a576fa0cf6088' }),
+    claimArtifact: Object.freeze({ id: '15968796840', digest: 'sha256:e17922cde7e23b9da91302c5fc9504f3e0a6a5b1f1326113f6c87110a44db719' }),
+  }),
+  Object.freeze({
+    runId: '47971144005',
+    stageRunId: '47970047978',
+    runtimeSha: '25ca6c0bc317f8d4287d0f2dce5b58eab9661a22',
+    packageTree: '1160ce17cc105588cf2ce83086876ccc894daa36',
+    verifiedExportFiles: 1159,
+    deployment: 'dpl_6hZrtrN6dc7L3sgHieonKEgBdoMw',
+    previousDeployment: 'dpl_9g4czYfWT4rkgswTuheXKNkDuzhv',
+    operationId: 'v2-closed-stage-575816ba6d466da420d16d14240d6f44',
+    seal: '7b9d4515989958f2a24fa00e004904b3ebf7bf0030a8c9c0c3d68117da6f281d',
+    readerVersion: 1,
+    expectedLivePids: 790,
+    expectedHistoricalPids: 803,
+    stageArtifact: Object.freeze({ id: '16126663491', digest: 'sha256:e4900843eaacbf50ef2ae46293a7dae7286892d402525a88cfd8bdcafde6ae71' }),
+    reportArtifact: Object.freeze({ id: '16126384987', digest: 'sha256:7f1036af6c1a6fd3f7eb5b75a55e0b552ebb022c44831229f671826248eecd43' }),
+    claimArtifact: Object.freeze({ id: '16127074160', digest: 'sha256:36aafbe185f0615bf9ec83df3dea35f906f3e7b3fe5431576a37eb0603530f80' }),
+  }),
+]);
+
+const PROTECTED_RECOVERY_BASELINE = PROTECTED_RECOVERY_BASELINES[1];
+
+function findProtectedRecoveryBaseline(deploymentId) {
+  return PROTECTED_RECOVERY_BASELINES.find(entry => entry.deployment === deploymentId) || null;
+}
+
+function isBaselineChainAnchoredToState(baseline, stateDeployment) {
+  if (!baseline || !stateDeployment) return false;
+  if (baseline.deployment === stateDeployment || baseline.previousDeployment === stateDeployment) return true;
+  const visited = new Set([baseline.deployment]);
+  let cursor = baseline;
+  while (cursor?.previousDeployment) {
+    if (cursor.previousDeployment === stateDeployment) return true;
+    if (visited.has(cursor.previousDeployment)) break;
+    visited.add(cursor.previousDeployment);
+    cursor = findProtectedRecoveryBaseline(cursor.previousDeployment);
+  }
+  return false;
+}
 
 
 function gh(...args) {
@@ -105,8 +147,7 @@ function readStageEvidence(runId, runtimeSha, pin) {
 
 // Validates historical provenance only. Protected callers still have to
 // verify the alias, READY deployment metadata, and fresh Numeric Guard state.
-function verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree }) {
-  const expected = PROTECTED_RECOVERY_BASELINE;
+function verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree, expected = PROTECTED_RECOVERY_BASELINE }) {
   assert.equal(gitTree, expected.packageTree, 'RECOVERY_BASELINE_TREE_MISMATCH');
   assert.ok(stage?.schema === 'vdsen-fleet-recovery-stage-v1' && stage.status === 'STAGED_NOT_PROMOTED' &&
     stage.recoveryMode === 'CLOSED_V2' && stage.runtimeSha === expected.runtimeSha &&
@@ -135,12 +176,12 @@ function verifyProtectedRecoveryBaseline({ stage, claim, report, gitTree }) {
     cohorts.every(co => /^[a-f0-9]{64}$/.test(co.shardSetDigest) && /^[a-f0-9]{64}$/.test(co.windowsDigest)) &&
     isDeepStrictEqual(cohorts, att.attestedCohorts) && isDeepStrictEqual(cohorts, report.cohorts) &&
     stage.clientCount === 24 && report.rosterSummary?.eligibleCount === 24 && report.rosterSummary.cohortCount === 3 &&
-    stage.pidCount === 803 && report.rosterSummary.totalEligiblePids === 803, 'RECOVERY_BASELINE_SHARDS_MISMATCH');
+    (stage.pidCount === (expected.expectedLivePids ?? 803) || stage.pidCount === (expected.expectedHistoricalPids ?? 803)) &&
+    (report.rosterSummary.totalEligiblePids === (expected.expectedLivePids ?? 803) || report.rosterSummary.totalEligiblePids === (expected.expectedHistoricalPids ?? 803)), 'RECOVERY_BASELINE_SHARDS_MISMATCH');
   return { status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...expected, attestedCohorts: structuredClone(cohorts) };
 }
 
-function readProtectedRecoveryBaseline() {
-  const expected = PROTECTED_RECOVERY_BASELINE;
+function readProtectedRecoveryBaseline(expected = PROTECTED_RECOVERY_BASELINE) {
   assertPromotionClaims(promotionClaims(expected.stageRunId), { stageRunId: expected.stageRunId,
     artifactId: expected.claimArtifact.id, runId: expected.runId, runtimeSha: expected.runtimeSha });
   const stage = readStageEvidence(expected.stageRunId, expected.runtimeSha, expected.stageArtifact);
@@ -167,4 +208,5 @@ function preparePromotionClaim(env) {
 }
 
 module.exports = { assertPromotionClaims, preparePromotionClaim, readStageEvidence, verifyPromotionClaim,
-  verifyProtectedRecoveryBaseline, readProtectedRecoveryBaseline, PROTECTED_RECOVERY_BASELINE };
+  verifyProtectedRecoveryBaseline, readProtectedRecoveryBaseline, findProtectedRecoveryBaseline,
+  isBaselineChainAnchoredToState, PROTECTED_RECOVERY_BASELINE, PROTECTED_RECOVERY_BASELINES };
