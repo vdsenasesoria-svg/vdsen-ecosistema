@@ -131,6 +131,7 @@ function createIndependentBrowser(backend, opts = {}) {
       fnSrc('_journalWrite'),
       fnSrc('_assignJournalClearByPlan'),
       fnSrc('_matchingInitializedLogs'),
+      fnSrc('_hasVerifiedLogPredecessor'),
       fnSrc('_recoverAmbiguousLogInitialization'),
       fnSrc('_showActivePlanIntegrationState'),
       fnSrc('_recoverActivePlanIntegration'),

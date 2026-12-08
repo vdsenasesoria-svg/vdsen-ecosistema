@@ -135,6 +135,9 @@ test('_submitModalImport captures and checks saveImportedPlan(clientId) result',
   var varName = m[1];
   var checkRe = new RegExp('if\\s*\\(\\s*!' + varName + '\\s*\\)\\s*\\{[\\s\\S]{0,300}?return;');
   assert.ok(checkRe.test(body), '_submitModalImport must guard the post-save reload with "if (!' + varName + ') { ... return; }"');
+  var failure = body.match(checkRe)[0];
+  assert.match(failure, /Guardado sin confirmar/);
+  assert.doesNotMatch(failure, /cancelado|no se guardó/i);
 });
 
 console.log('\n' + PASS + '/' + (PASS + FAIL) + ' passed' + (FAIL ? ' — ' + FAIL + ' FAILED' : ''));
