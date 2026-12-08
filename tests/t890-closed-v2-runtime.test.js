@@ -98,3 +98,122 @@ test('protected recovery provenance binds exact package, one-use claim, alias an
     assert.throws(() => verify(substitute), new RegExp('RECOVERY_BASELINE_' + stage + '_MISMATCH'));
   }
 });
+
+test('inspectClosedV2Fleet preserves frozen V2 shards across legitimate closed-fence plan drift and rejects tampering', () => {
+  const C = require('../api/_numericPilotContract.js');
+  const { computeWindowInventoryDigest } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const { inspectClosedV2Fleet, projectClosedV2Fleet } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const coachId = 'coach-closed-v2-unit';
+  const cohortId = 'cohort-03';
+  const opId = 't890-v2-cohort-03-01';
+  const runtimeSha = '1'.repeat(40);
+  const startsAt = '2026-12-05T00:00:00Z';
+  const expiresAt = '2027-01-04T00:00:00Z';
+  const makeWindow = (uid, planId, pids, contentSeed) => {
+    const planContentHash = C.computePlanContentHash({ seed: contentSeed });
+    return {
+      schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: true,
+      coachId, cohortId, operationId: opId, fenceGeneration: 7, uid, planId,
+      planContentHash, planVersion: 'training-sha256-v1:' + planContentHash,
+      pids, pidsHash: C.computePidsHash(pids), pidCount: pids.length,
+      runtimeSha, startsAt, expiresAt,
+    };
+  };
+  const uidReplaced = 'client-replaced';
+  const uidPidsChanged = 'client-pids-changed';
+  const uidHashEdited = 'client-hash-edited';
+  const uidStable = 'client-stable';
+  const uids = [uidReplaced, uidPidsChanged, uidHashEdited, uidStable];
+  const histWindows = {
+    [uidReplaced]: makeWindow(uidReplaced, 'plan-old-1', ['pid-a1', 'pid-a2', 'pid-a3'], 'hist-1'),
+    [uidPidsChanged]: makeWindow(uidPidsChanged, 'plan-same-2', ['pid-b1', 'pid-b2'], 'hist-2'),
+    [uidHashEdited]: makeWindow(uidHashEdited, 'plan-same-3', ['pid-c1'], 'hist-3'),
+    [uidStable]: makeWindow(uidStable, 'plan-same-4', ['pid-d1'], 'hist-4'),
+  };
+  const scope = { coachId, cohortId, operationId: opId, fenceGeneration: 7 };
+  const allHistPids = [...new Set(Object.values(histWindows).flatMap(w => w.pids))].sort();
+  const baseCohorts = [{
+    cohortId,
+    fences: {
+      releaseFence: { ...scope, bindingVersion: 2, enabled: false, clientIds: uids, expiresAt },
+      numericFence: {
+        ...scope, bindingVersion: 2, enabled: false, expiresAt, windows: histWindows,
+        windowInventory: {
+          ...scope, bindingVersion: 2, schema: 'vdsen-window-inventory-v1',
+          windowIds: uids, digest: computeWindowInventoryDigest(scope, uids),
+        },
+      },
+      coachCanaryCohort: { ...scope, bindingVersion: 2, enabled: false, clientIds: uids, expiresAt, prescriptionExerciseIds: allHistPids },
+      coachCanaryEnabled: false,
+    },
+  }];
+  const baseEligible = [
+    { uid: uidReplaced, coachId, planId: 'plan-new-1', pids: ['pid-new-1'], pidsHash: C.computePidsHash(['pid-new-1']), pidCount: 1, planContentHash: C.computePlanContentHash({ seed: 'live-1' }) },
+    { uid: uidPidsChanged, coachId, planId: 'plan-same-2', pids: ['pid-b1'], pidsHash: C.computePidsHash(['pid-b1']), pidCount: 1, planContentHash: C.computePlanContentHash({ seed: 'live-2' }) },
+    { uid: uidHashEdited, coachId, planId: 'plan-same-3', pids: ['pid-c1'], pidsHash: C.computePidsHash(['pid-c1']), pidCount: 1, planContentHash: C.computePlanContentHash({ seed: 'live-3-edited' }) },
+    { uid: uidStable, coachId, planId: 'plan-same-4', pids: ['pid-d1'], pidsHash: C.computePidsHash(['pid-d1']), pidCount: 1, planContentHash: histWindows[uidStable].planContentHash },
+  ];
+
+  const inspection = inspectClosedV2Fleet(baseEligible, baseCohorts, coachId);
+  assert.equal(inspection.historicalPidCount, 7);
+  assert.equal(inspection.livePidCount, 4);
+  assert.equal(inspection.pendingPlanAuthorizations.length, 3);
+  assert.deepEqual(
+    inspection.pendingPlanAuthorizations.map(p => [p.uid, p.reason, p.operationalAuthority]),
+    [
+      [uidHashEdited, 'PLAN_PRESCRIPTION_MODIFIED', 'PENDING_AUTHORIZATION'],
+      [uidPidsChanged, 'PLAN_PIDS_MODIFIED', 'PENDING_AUTHORIZATION'],
+      [uidReplaced, 'PLAN_REPLACED', 'PENDING_AUTHORIZATION'],
+    ],
+  );
+  const projected = projectClosedV2Fleet(baseEligible, baseCohorts, coachId);
+  assert.deepEqual(projected, inspection.shards);
+  const shardWindows = projected.flatMap(s => s.windows);
+  assert.equal(shardWindows.length, 4);
+  for (const w of shardWindows) {
+    const hist = histWindows[w.uid];
+    assert.ok(C.windowFieldsMatch(w, hist));
+    assert.equal(w.planId, hist.planId);
+    assert.equal(w.pidsHash, hist.pidsHash);
+    assert.equal(w.pidCount, hist.pidCount);
+    assert.equal(w.planContentHash, hist.planContentHash);
+    assert.notEqual(w.planId, 'plan-new-1');
+  }
+
+  // Fail-closed tampering checks
+  const cases = [
+    ['corrupted inventory', c => { c[0].fences.numericFence.windowInventory.digest = '0'.repeat(64); }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['corrupted window pidsHash', c => { c[0].fences.numericFence.windows[uidStable].pidsHash = 'f'.repeat(64); }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['tampered coach pids', c => { c[0].fences.coachCanaryCohort.prescriptionExerciseIds.push('pid-new-1'); }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['revoked window', c => { c[0].fences.numericFence.windows[uidStable].revoked = true; }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['open fence', c => { c[0].fences.numericFence.enabled = true; }, /RECOVERY_V2_FENCES_NOT_CLOSED/],
+    ['generation mismatch', c => { c[0].fences.releaseFence.fenceGeneration = 99; }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['operation mismatch', c => { c[0].fences.coachCanaryCohort.operationId = 'other-op'; }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+    ['expiry mismatch', c => { c[0].fences.numericFence.expiresAt = '2027-02-01T00:00:00Z'; }, /RECOVERY_V2_AUTHORIZATION_DRIFT/],
+  ];
+  for (const [label, mutate, expectedErr] of cases) {
+    const copy = structuredClone(baseCohorts);
+    mutate(copy);
+    assert.throws(() => inspectClosedV2Fleet(baseEligible, copy, coachId), expectedErr, label);
+  }
+  // Uncovered / out-of-roster checks
+  assert.throws(
+    () => inspectClosedV2Fleet([...baseEligible, { ...baseEligible[3], uid: 'extra-uncovered' }], baseCohorts, coachId),
+    /RECOVERY_V2_COVERAGE_INCOMPLETE/,
+  );
+  assert.throws(
+    () => inspectClosedV2Fleet(baseEligible.slice(0, 3), baseCohorts, coachId),
+    /RECOVERY_V2_AUTHORIZATION_DRIFT/,
+  );
+  // Duplicate member across two cohorts
+  const dupCohorts = [
+    baseCohorts[0],
+    { ...structuredClone(baseCohorts[0]), cohortId: 'cohort-04' },
+  ];
+  dupCohorts[1].fences.releaseFence.cohortId = 'cohort-04';
+  dupCohorts[1].fences.numericFence.cohortId = 'cohort-04';
+  dupCohorts[1].fences.numericFence.windowInventory.cohortId = 'cohort-04';
+  dupCohorts[1].fences.numericFence.windowInventory.digest = computeWindowInventoryDigest({ coachId, cohortId: 'cohort-04', operationId: opId, fenceGeneration: 7 }, uids);
+  for (const u of uids) dupCohorts[1].fences.numericFence.windows[u].cohortId = 'cohort-04';
+  assert.throws(() => inspectClosedV2Fleet(baseEligible, dupCohorts, coachId), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
+});
