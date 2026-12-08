@@ -907,3 +907,187 @@ test('closed cohort migration and later-generation rollback preserve historical 
     assert.deepEqual(preserved[i].updateTime, immutable[i].updateTime);
   }
 });
+
+test('protected operational control provision, V1-to-V2 custody reconciliation, closed migration and rollback via REST tx adapter', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const emuProjectId = projectId + '-protected-ops';
+  const app = initializeApp({ projectId: emuProjectId }, 'fictional-protected-ops-rest');
+  const db = getFirestore(app);
+  const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const {
+    executeProtectedOperationalControlProvision,
+    reconcileClosedCohortCustodyTransaction,
+    executeProtectedClosedCohortMigration,
+    executeProtectedClosedCohortRollback,
+    executeProtectedIncompatibleReaderCheck,
+  } = require('../scripts/pilot/operational-source-migration.cjs');
+  const { paths, cohortId, uid } = require('./helpers/operational-shadow.cjs');
+  const { seed, runtime, coachId, lockPath } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), iso = ms => new Date(ms).toISOString();
+  const docs = seed(now);
+  const previous = structuredClone(docs[paths.num]);
+  delete previous.operationalSource;
+  previous.windows[uid].enabled = false;
+  docs[paths.num] = previous;
+  docs[paths.global].enabled = false;
+  delete docs[paths.stop];
+  delete docs[paths.runtime];
+  const staleDigest = 'a'.repeat(64);
+  docs[paths.op] = {
+    ...docs[paths.op],
+    transitionFromV1: true,
+    coverageWindowsDigest: staleDigest,
+  };
+  const migrationId = 'protected-rest-mig-01';
+  const rollbackId = 'protected-rest-rb-01';
+  const prefix = 'releaseControl/numericPilot/';
+  const policyPath = prefix + 'operationalPolicies/' + coachId;
+  const grantPath = prefix + 'operationalMigrationAuthorizations/' + migrationId;
+  const receiptPath = prefix + 'operationalMigrationReceipts/' + migrationId;
+  const rollbackGrant = prefix + 'operationalMigrationAuthorizations/' + rollbackId;
+  const rollbackLedger = prefix + 'operations/' + rollbackId;
+  const cleanup = [...Object.keys(docs), paths.stop, paths.runtime, policyPath, receiptPath, grantPath, rollbackGrant, rollbackLedger];
+  t.after(async () => {
+    await Promise.all(cleanup.map(p => db.doc(p).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [p, d] of Object.entries(docs)) batch.set(db.doc(p), d);
+  await batch.commit();
+
+  const restDb = createFirestoreRestTxDb({ projectId: emuProjectId });
+
+  // 1. Provision closed operational runtime, stopped control, standing policy, and migration grant
+  const prov = await executeProtectedOperationalControlProvision({
+    db: restDb,
+    coachId,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    approvedBy: 'owner-protected-test',
+    policyCohorts: { [cohortId]: { enabled: true, clientIds: [uid] } },
+    policyStartsAt: iso(now - 60000),
+    policyExpiresAt: iso(now + 3600000),
+    migrationGrant: {
+      migrationId,
+      cohortId,
+      operationId: previous.operationId,
+      generation: previous.fenceGeneration,
+      startsAt: iso(now - 1000),
+      expiresAt: iso(now + 60000),
+    },
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(prov.status, 'PROVISIONED_CLOSED');
+  assert.equal((await db.doc(paths.stop).get()).data().stopped, true);
+  assert.equal((await db.doc(paths.stop).get()).data().enabled, false);
+  assert.equal((await db.doc(paths.runtime).get()).data().deploymentId, runtime.deploymentId);
+  assert.equal((await db.doc(policyPath).get()).data().status, 'APPROVED');
+
+  // 2. Reconcile V1-to-V2 custody digest mismatch + verify idempotent replay
+  const rec1 = await reconcileClosedCohortCustodyTransaction({
+    db: restDb,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    generation: previous.fenceGeneration,
+    approvedBy: 'owner-protected-test',
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(rec1.status, 'RECONCILED_CLOSED');
+  assert.equal(rec1.previousCoverageWindowsDigest, staleDigest);
+  assert.equal(rec1.inventoryDigest, previous.windowInventory.digest);
+  const rec2 = await reconcileClosedCohortCustodyTransaction({
+    db: restDb,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    generation: previous.fenceGeneration,
+    approvedBy: 'owner-protected-test',
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(rec2.status, 'ALREADY_RECONCILED');
+
+  // 3. Execute protected closed migration + idempotent replay
+  const mig1 = await executeProtectedClosedCohortMigration({
+    db: restDb,
+    migrationId,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    generation: previous.fenceGeneration,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(mig1.status, 'MIGRATED_CLOSED');
+  assert.deepEqual((await db.doc(paths.num).get()).data().operationalSource, { schema: 'vdsen-operational-source-v1', readerVersion: 1 });
+  const mig2 = await executeProtectedClosedCohortMigration({
+    db: restDb,
+    migrationId,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    generation: previous.fenceGeneration,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(mig2.status, 'ALREADY_MIGRATED');
+
+  // 4. Read-only incompatible-reader check over REST tx adapter
+  const chk = await executeProtectedIncompatibleReaderCheck({
+    db: restDb,
+    candidateReaderVersion: 0,
+    allowEmulator: true,
+  });
+  assert.equal(chk.status, 'CLOSED_FOR_INCOMPATIBLE_READER_REHEARSAL');
+
+  // 5. Provision rollback grant + execute protected closed rollback + idempotent replay
+  await executeProtectedOperationalControlProvision({
+    db: restDb,
+    coachId,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    approvedBy: 'owner-protected-test',
+    rollbackGrant: {
+      migrationId,
+      rollbackId,
+      cohortId,
+      generation: previous.fenceGeneration,
+      startsAt: iso(now - 1000),
+      expiresAt: iso(now + 60000),
+    },
+    clock: () => now,
+    allowEmulator: true,
+  });
+  const rb1 = await executeProtectedClosedCohortRollback({
+    db: restDb,
+    migrationId,
+    rollbackId,
+    coachId,
+    cohortId,
+    generation: previous.fenceGeneration,
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(rb1.status, 'ROLLED_BACK_CLOSED');
+  assert.equal(rb1.generation, docs[lockPath].version + 1);
+  const rb2 = await executeProtectedClosedCohortRollback({
+    db: restDb,
+    migrationId,
+    rollbackId,
+    coachId,
+    cohortId,
+    generation: previous.fenceGeneration,
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(rb2.status, 'ALREADY_ROLLED_BACK');
+});

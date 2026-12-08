@@ -34,194 +34,212 @@ function assertEmulator(db) {
     /^127\.0\.0\.1:[0-9]{1,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST || ''), 'MIGRATION_EMULATOR_REQUIRED');
 }
 
+function assertProtectedProductionDb(db, opts = {}) {
+  if (opts && opts.allowEmulator === true) {
+    assertEmulator(db);
+    return;
+  }
+  assert.ok(db?.projectId === 'vdsen-ecosistema' && !process.env.FIRESTORE_EMULATOR_HOST,
+    'MIGRATION_PROTECTED_PROJECT_REQUIRED');
+}
+
 function closedFleet(stop, global, lock, generation) {
   return stop?.stopped === true && global?.enabled === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
     lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null &&
     Number.isSafeInteger(lock.version) && lock.version >= generation && Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0;
 }
 
-function createClosedCohortMigrationRehearsal({ db, verifyIdToken, clock = Date.now }) {
-  return async ({ idToken, migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId } = {}) => {
-    assertEmulator(db);
-    assert.ok(ID.test(migrationId || '') && ID.test(coachId || '') && ID.test(operationId || '') &&
-      /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
-      SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || ''), 'MIGRATION_IDENTITY_INVALID');
-    assert.ok(typeof idToken === 'string' && (await verifyIdToken(idToken))?.uid === coachId, 'MIGRATION_ACTOR_INVALID');
-    const identity = { migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId };
-    return db.runTransaction(async tx => {
-      const numericRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
-      const receiptRef = db.doc(PILOT + 'operationalMigrationReceipts/' + migrationId);
-      const [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap, runtimeSnap, grantSnap, receiptSnap] =
-        await Promise.all([
-          tx.get(numericRef), tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId)), tx.get(db.doc('coaches/' + coachId)),
-          tx.get(db.doc(PILOT + 'operations/' + operationId)), tx.get(db.doc(ROOT + 'numericPilotGlobalLock')),
-          tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
-          tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(db.doc(PILOT + 'operationalMigrationAuthorizations/' + migrationId)),
-          tx.get(receiptRef),
-        ]);
-      const [num, rel, coach, op, lock, stop, global, runtime, grant, receipt] =
-        [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap, runtimeSnap, grantSnap, receiptSnap].map(data);
-      if (receipt) {
-        assert.ok(receipt.schema === 'vdsen-operational-migration-receipt-v1' && isDeepStrictEqual(receipt.identity, identity),
-          'MIGRATION_RECEIPT_CONFLICT');
-        return { status: 'ALREADY_MIGRATED', migrationId };
-      }
-      const now = clock();
-      assert.ok(Number.isFinite(now) && grantCovers(grant, identity, now), 'MIGRATION_AUTHORIZATION_INVALID');
-      assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
-      assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
-        runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
-      'MIGRATION_RUNTIME_INCOMPATIBLE');
-      const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
-      assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
-        !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
-        num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
-        rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
-      'MIGRATION_COHORT_NOT_CLOSED');
-      const inv = num.windowInventory;
-      const ids = Object.keys(num.windows || {}).sort();
-      assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
-        ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid &&
-          num.windows[uid].operationId === operationId && num.windows[uid].fenceGeneration === generation),
-      'MIGRATION_WINDOW_IDENTITY_INVALID');
-      const inventory = evaluateIndependentWindowInventory({
-        scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
-        independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: C.snapshotVersion(numSnap),
-          acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
-        observedWindowIds: ids, releaseMembers: rel.clientIds, coachMembers: coachFence.clientIds, v2ScopeMembers: op?.scope?.clientIds,
-      });
-      assert.ok(inventory.status === 'EXACT_MATCH_UNATTESTED' && inv?.schema === 'vdsen-window-inventory-v1' &&
-        inv.coachId === coachId && inv.cohortId === cohortId && inv.operationId === operationId &&
-        inv.fenceGeneration === generation && inv.digest === inventory.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
-        op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
-        op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
-        op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && op.coverageWindowsDigest === inv.digest &&
-        DIGEST.test(op.coverageCustodyDigest || ''), 'MIGRATION_COVERAGE_UNVERIFIED');
-      const witnesses = await Promise.all(ids.map(async uid => {
-        const window = num.windows[uid];
-        assert.ok(typeof window.planId === 'string' && ID.test(window.planId), 'MIGRATION_PLAN_IDENTITY_INVALID');
-        const [client, plan] = (await Promise.all([
-          tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + window.planId)),
-        ])).map(data);
-        return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
-          client.coachId === coachId && client.activePlanId === window.planId && plan.coachId === coachId &&
-          plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === window.planContentHash &&
-          C.livePlanPidsMatch(window, plan);
-      }));
-      assert.ok(witnesses.every(Boolean), 'MIGRATION_PLAN_IDENTITY_INVALID');
-      const others = await Promise.all(COHORTS.filter(id => id !== cohortId).map(async id => {
-        const [numeric, release] = (await Promise.all([
-          tx.get(db.doc(ROOT + 'numericPilot_cohort_' + id)), tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + id)),
-        ])).map(data);
-        return [numeric, release, coach?.autoApplyCanary?.cohorts?.[id]];
-      }));
-      assert.ok(!others.flat().some(fence => ids.some(uid => Object.hasOwn(fence?.windows || {}, uid) ||
-        [fence?.clientIds, fence?.windowInventory?.windowIds].some(members => Array.isArray(members) && members.includes(uid)))),
-      'MIGRATION_MEMBERSHIP_AMBIGUOUS');
-      const beforeWrite = clock();
-      assert.ok(grantCovers(grant, identity, beforeWrite), 'MIGRATION_AUTHORIZATION_EXPIRED');
-      tx.update(numericRef, { operationalSource: SOURCE });
-      tx.create(receiptRef, { schema: 'vdsen-operational-migration-receipt-v1', identity,
-        inventoryDigest: inv.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
-        approvedBy: grant.approvedBy, approvalRevision: C.snapshotVersion(grantSnap), committedAt: new Date(beforeWrite).toISOString() });
-      return { status: 'MIGRATED_CLOSED', migrationId };
+async function migrateClosedCohortCore(db, { migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId, clock = Date.now } = {}) {
+  assert.ok(ID.test(migrationId || '') && ID.test(coachId || '') && ID.test(operationId || '') &&
+    /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
+    SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || ''), 'MIGRATION_IDENTITY_INVALID');
+  const identity = { migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId };
+  return db.runTransaction(async tx => {
+    const numericRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+    const receiptRef = db.doc(PILOT + 'operationalMigrationReceipts/' + migrationId);
+    const [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap, runtimeSnap, grantSnap, receiptSnap] =
+      await Promise.all([
+        tx.get(numericRef), tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId)), tx.get(db.doc('coaches/' + coachId)),
+        tx.get(db.doc(PILOT + 'operations/' + operationId)), tx.get(db.doc(ROOT + 'numericPilotGlobalLock')),
+        tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
+        tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(db.doc(PILOT + 'operationalMigrationAuthorizations/' + migrationId)),
+        tx.get(receiptRef),
+      ]);
+    const [num, rel, coach, op, lock, stop, global, runtime, grant, receipt] =
+      [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap, runtimeSnap, grantSnap, receiptSnap].map(data);
+    if (receipt) {
+      assert.ok(receipt.schema === 'vdsen-operational-migration-receipt-v1' && isDeepStrictEqual(receipt.identity, identity),
+        'MIGRATION_RECEIPT_CONFLICT');
+      return { status: 'ALREADY_MIGRATED', migrationId };
+    }
+    const now = clock();
+    assert.ok(Number.isFinite(now) && grantCovers(grant, identity, now), 'MIGRATION_AUTHORIZATION_INVALID');
+    assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
+    assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+      runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
+    'MIGRATION_RUNTIME_INCOMPATIBLE');
+    const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
+    assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+      !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
+      num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
+      rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
+    'MIGRATION_COHORT_NOT_CLOSED');
+    const inv = num.windowInventory;
+    const ids = Object.keys(num.windows || {}).sort();
+    assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid &&
+        num.windows[uid].operationId === operationId && num.windows[uid].fenceGeneration === generation),
+    'MIGRATION_WINDOW_IDENTITY_INVALID');
+    const inventory = evaluateIndependentWindowInventory({
+      scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
+      independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: C.snapshotVersion(numSnap),
+        acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
+      observedWindowIds: ids, releaseMembers: rel.clientIds, coachMembers: coachFence.clientIds, v2ScopeMembers: op?.scope?.clientIds,
     });
+    assert.ok(inventory.status === 'EXACT_MATCH_UNATTESTED' && inv?.schema === 'vdsen-window-inventory-v1' &&
+      inv.coachId === coachId && inv.cohortId === cohortId && inv.operationId === operationId &&
+      inv.fenceGeneration === generation && inv.digest === inventory.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
+      op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
+      op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
+      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && op.coverageWindowsDigest === inv.digest &&
+      DIGEST.test(op.coverageCustodyDigest || ''), 'MIGRATION_COVERAGE_UNVERIFIED');
+    const witnesses = await Promise.all(ids.map(async uid => {
+      const window = num.windows[uid];
+      assert.ok(typeof window.planId === 'string' && ID.test(window.planId), 'MIGRATION_PLAN_IDENTITY_INVALID');
+      const [client, plan] = (await Promise.all([
+        tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + window.planId)),
+      ])).map(data);
+      return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
+        client.coachId === coachId && client.activePlanId === window.planId && plan.coachId === coachId &&
+        plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === window.planContentHash &&
+        C.livePlanPidsMatch(window, plan);
+    }));
+    assert.ok(witnesses.every(Boolean), 'MIGRATION_PLAN_IDENTITY_INVALID');
+    const others = await Promise.all(COHORTS.filter(id => id !== cohortId).map(async id => {
+      const [numeric, release] = (await Promise.all([
+        tx.get(db.doc(ROOT + 'numericPilot_cohort_' + id)), tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + id)),
+      ])).map(data);
+      return [numeric, release, coach?.autoApplyCanary?.cohorts?.[id]];
+    }));
+    assert.ok(!others.flat().some(fence => ids.some(uid => Object.hasOwn(fence?.windows || {}, uid) ||
+      [fence?.clientIds, fence?.windowInventory?.windowIds].some(members => Array.isArray(members) && members.includes(uid)))),
+    'MIGRATION_MEMBERSHIP_AMBIGUOUS');
+    const beforeWrite = clock();
+    assert.ok(grantCovers(grant, identity, beforeWrite), 'MIGRATION_AUTHORIZATION_EXPIRED');
+    tx.update(numericRef, { operationalSource: SOURCE });
+    tx.create(receiptRef, { schema: 'vdsen-operational-migration-receipt-v1', identity,
+      inventoryDigest: inv.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
+      approvedBy: grant.approvedBy, approvalRevision: C.snapshotVersion(grantSnap), committedAt: new Date(beforeWrite).toISOString() });
+    return { status: 'MIGRATED_CLOSED', migrationId };
+  });
+}
+
+function createClosedCohortMigrationRehearsal({ db, verifyIdToken, clock = Date.now }) {
+  return async (args = {}) => {
+    assertEmulator(db);
+    assert.ok(typeof args.idToken === 'string' && ID.test(args.coachId || '') &&
+      (await verifyIdToken(args.idToken))?.uid === args.coachId, 'MIGRATION_ACTOR_INVALID');
+    return migrateClosedCohortCore(db, { ...args, clock });
   };
 }
 
-function createClosedCohortRollbackRehearsal({ db, verifyIdToken, clock = Date.now }) {
-  return async ({ idToken, migrationId, rollbackId, coachId, cohortId, generation } = {}) => {
-    assertEmulator(db);
-    assert.ok([migrationId, rollbackId, coachId].every(id => typeof id === 'string' && ID.test(id)) &&
-      /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0,
-    'MIGRATION_ROLLBACK_IDENTITY_INVALID');
-    assert.ok(typeof idToken === 'string' && (await verifyIdToken(idToken))?.uid === coachId, 'MIGRATION_ACTOR_INVALID');
-    const identity = { migrationId, rollbackId, coachId, cohortId, generation };
-    return db.runTransaction(async tx => {
-      const grantRef = db.doc(PILOT + 'operationalMigrationAuthorizations/' + rollbackId);
-      const migrationRef = db.doc(PILOT + 'operationalMigrationReceipts/' + migrationId);
-      const rollbackRef = db.doc(PILOT + 'operations/' + rollbackId);
-      const numericRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
-      const releaseRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
-      const coachRef = db.doc('coaches/' + coachId);
-      const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
-      const [grant, migration, replay, num, rel, coach, lock, stop, global, runtime] = (await Promise.all([
-        ...[grantRef, migrationRef, rollbackRef, numericRef, releaseRef, coachRef, lockRef].map(ref => tx.get(ref)),
-        tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
-        tx.get(db.doc(ROOT + 'numericOperationalRuntime')),
+async function rollbackClosedCohortCore(db, { migrationId, rollbackId, coachId, cohortId, generation, clock = Date.now } = {}) {
+  assert.ok([migrationId, rollbackId, coachId].every(id => typeof id === 'string' && ID.test(id)) &&
+    /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0,
+  'MIGRATION_ROLLBACK_IDENTITY_INVALID');
+  const identity = { migrationId, rollbackId, coachId, cohortId, generation };
+  return db.runTransaction(async tx => {
+    const grantRef = db.doc(PILOT + 'operationalMigrationAuthorizations/' + rollbackId);
+    const migrationRef = db.doc(PILOT + 'operationalMigrationReceipts/' + migrationId);
+    const rollbackRef = db.doc(PILOT + 'operations/' + rollbackId);
+    const numericRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+    const releaseRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
+    const coachRef = db.doc('coaches/' + coachId);
+    const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
+    const [grant, migration, replay, num, rel, coach, lock, stop, global, runtime] = (await Promise.all([
+      ...[grantRef, migrationRef, rollbackRef, numericRef, releaseRef, coachRef, lockRef].map(ref => tx.get(ref)),
+      tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
+      tx.get(db.doc(ROOT + 'numericOperationalRuntime')),
+    ])).map(data);
+    if (replay) {
+      assert.ok(replay.status === 'CLOSED_MIGRATION_ROLLBACK' &&
+        isDeepStrictEqual(replay.operationalRollback?.identity, identity), 'MIGRATION_ROLLBACK_CONFLICT');
+      return { status: 'ALREADY_ROLLED_BACK', rollbackId, generation: replay.fenceGeneration };
+    }
+    const approved = now => grant?.schema === 'vdsen-operational-migration-rollback-v1' && grant.status === 'APPROVED' &&
+      grant.revoked === false && isDeepStrictEqual(grant.identity, identity) && ID.test(grant.approvedBy || '') &&
+      grant.approvedBy !== coachId && Date.parse(grant.startsAt) <= now && now < Date.parse(grant.expiresAt);
+    assert.ok(approved(clock()), 'MIGRATION_ROLLBACK_AUTHORIZATION_INVALID');
+    assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
+    const original = migration?.identity;
+    assert.ok(migration?.schema === 'vdsen-operational-migration-receipt-v1' && original?.migrationId === migrationId &&
+      original.coachId === coachId && original.cohortId === cohortId && original.generation <= generation &&
+      ID.test(original.operationId || '') &&
+      runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+      runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === original.runtimeSha &&
+      runtime.deploymentId === original.deploymentId, 'MIGRATION_ROLLBACK_SOURCE_INVALID');
+    const scope = coach?.autoApplyCanary?.cohorts?.[cohortId];
+    assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+      num.fenceGeneration === generation && num.cohortId === cohortId &&
+      isDeepStrictEqual(num.operationalSource, SOURCE) && closedBinding(num, num) &&
+      rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(scope, num),
+    'MIGRATION_COHORT_NOT_CLOSED');
+    const prior = data(await tx.get(db.doc(PILOT + 'operations/' + original.operationId)));
+    const ids = Object.keys(num.windows || {}).sort();
+    assert.ok(prior?.operationId === original.operationId && prior.coachUid === coachId && prior.cohortId === cohortId &&
+      prior.fenceGeneration === original.generation && prior.status === 'RESERVED' && prior.coverageStatus === 'EXACT' &&
+      prior.exactCoverageVerified === true && prior.coverageWindowsDigest === migration.inventoryDigest &&
+      ids.length >= 1 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      [Object.keys(prior.windows || {}).sort(), [...rel.clientIds].sort(), [...scope.clientIds].sort()]
+        .every(candidate => isDeepStrictEqual(candidate, ids)) &&
+      migration.windowsDigest === computeServedCohortDigestV2(Object.values(prior.windows)), 'MIGRATION_ROLLBACK_COVERAGE_MISMATCH');
+    const sourceWindow = prior.windows[ids[0]];
+    const valid = await Promise.all(ids.map(async uid => {
+      const w = prior.windows[uid], current = num.windows[uid];
+      assert.ok(ID.test(uid) && ID.test(w?.planId || '') && w.uid === uid &&
+        w.startsAt === sourceWindow.startsAt && w.expiresAt === sourceWindow.expiresAt &&
+        SHA.test(prior.runtimeSha || '') && w.runtimeSha === prior.runtimeSha &&
+        w.revoked === current.revoked && w.revokedAt === current.revokedAt, 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
+      const [client, plan] = (await Promise.all([
+        tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + w.planId)),
       ])).map(data);
-      if (replay) {
-        assert.ok(replay.status === 'CLOSED_MIGRATION_ROLLBACK' &&
-          isDeepStrictEqual(replay.operationalRollback?.identity, identity), 'MIGRATION_ROLLBACK_CONFLICT');
-        return { status: 'ALREADY_ROLLED_BACK', rollbackId, generation: replay.fenceGeneration };
-      }
-      const approved = now => grant?.schema === 'vdsen-operational-migration-rollback-v1' && grant.status === 'APPROVED' &&
-        grant.revoked === false && isDeepStrictEqual(grant.identity, identity) && ID.test(grant.approvedBy || '') &&
-        grant.approvedBy !== coachId && Date.parse(grant.startsAt) <= now && now < Date.parse(grant.expiresAt);
-      assert.ok(approved(clock()), 'MIGRATION_ROLLBACK_AUTHORIZATION_INVALID');
-      assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
-      const original = migration?.identity;
-      assert.ok(migration?.schema === 'vdsen-operational-migration-receipt-v1' && original?.migrationId === migrationId &&
-        original.coachId === coachId && original.cohortId === cohortId && original.generation <= generation &&
-        ID.test(original.operationId || '') &&
-        runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
-        runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === original.runtimeSha &&
-        runtime.deploymentId === original.deploymentId, 'MIGRATION_ROLLBACK_SOURCE_INVALID');
-      const scope = coach?.autoApplyCanary?.cohorts?.[cohortId];
-      assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
-        num.fenceGeneration === generation && num.cohortId === cohortId &&
-        isDeepStrictEqual(num.operationalSource, SOURCE) && closedBinding(num, num) &&
-        rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(scope, num),
-      'MIGRATION_COHORT_NOT_CLOSED');
-      const prior = data(await tx.get(db.doc(PILOT + 'operations/' + original.operationId)));
-      const ids = Object.keys(num.windows || {}).sort();
-      assert.ok(prior?.operationId === original.operationId && prior.coachUid === coachId && prior.cohortId === cohortId &&
-        prior.fenceGeneration === original.generation && prior.status === 'RESERVED' && prior.coverageStatus === 'EXACT' &&
-        prior.exactCoverageVerified === true && prior.coverageWindowsDigest === migration.inventoryDigest &&
-        ids.length >= 1 && ids.length <= C.COHORT_MAX_CLIENTS &&
-        [Object.keys(prior.windows || {}).sort(), [...rel.clientIds].sort(), [...scope.clientIds].sort()]
-          .every(candidate => isDeepStrictEqual(candidate, ids)) &&
-        migration.windowsDigest === computeServedCohortDigestV2(Object.values(prior.windows)), 'MIGRATION_ROLLBACK_COVERAGE_MISMATCH');
-      const sourceWindow = prior.windows[ids[0]];
-      const valid = await Promise.all(ids.map(async uid => {
-        const w = prior.windows[uid], current = num.windows[uid];
-        assert.ok(ID.test(uid) && ID.test(w?.planId || '') && w.uid === uid &&
-          w.startsAt === sourceWindow.startsAt && w.expiresAt === sourceWindow.expiresAt &&
-          SHA.test(prior.runtimeSha || '') && w.runtimeSha === prior.runtimeSha &&
-          w.revoked === current.revoked && w.revokedAt === current.revokedAt, 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
-        const [client, plan] = (await Promise.all([
-          tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + w.planId)),
-        ])).map(data);
-        return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
-          client.coachId === coachId && client.activePlanId === w.planId && plan.coachId === coachId &&
-          plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === w.planContentHash && C.livePlanPidsMatch(w, plan);
-      }));
-      assert.ok(valid.every(Boolean), 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
-      const next = lock.version + 1;
-      const beforeWrite = clock();
-      assert.ok(approved(beforeWrite) && Number.isSafeInteger(next), 'MIGRATION_ROLLBACK_AUTHORIZATION_EXPIRED');
-      const fence = { bindingVersion: 2, cohortId, operationId: rollbackId, fenceGeneration: next, enabled: false,
-        startsAt: sourceWindow.startsAt, expiresAt: sourceWindow.expiresAt };
-      const windows = Object.fromEntries(ids.map(uid => [uid, { ...prior.windows[uid], ...fence }]));
-      const inventory = proposeInventory({ ...fence, coachId }, ids);
-      const committedAt = new Date(beforeWrite).toISOString();
-      tx.set(numericRef, { ...num, ...fence, runtimeSha: prior.runtimeSha, windows, windowInventory: { ...inventory, schema: 'vdsen-window-inventory-v1' } });
-      tx.set(releaseRef, { ...rel, ...fence });
-      tx.set(coachRef, { autoApplyCanary: { ...coach.autoApplyCanary, cohorts: { ...coach.autoApplyCanary.cohorts,
-        [cohortId]: { ...scope, ...fence } } } }, { merge: true });
-      tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
-      tx.create(rollbackRef, { schema: 'vdsen-numeric-operations-ledger-v1', ...fence, coachUid: coachId,
-        status: 'CLOSED_MIGRATION_ROLLBACK', runtimeSha: prior.runtimeSha, scope: { enabled: false, clientIds: ids }, windows,
-        operationalRollback: { identity, previousOperationId: num.operationId, restoredFromOperationId: prior.operationId,
-          inventoryDigest: inventory.digest, approvedBy: grant.approvedBy, committedAt } });
-      return { status: 'ROLLED_BACK_CLOSED', rollbackId, generation: next };
-    });
+      return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
+        client.coachId === coachId && client.activePlanId === w.planId && plan.coachId === coachId &&
+        plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === w.planContentHash && C.livePlanPidsMatch(w, plan);
+    }));
+    assert.ok(valid.every(Boolean), 'MIGRATION_ROLLBACK_PLAN_MISMATCH');
+    const next = lock.version + 1;
+    const beforeWrite = clock();
+    assert.ok(approved(beforeWrite) && Number.isSafeInteger(next), 'MIGRATION_ROLLBACK_AUTHORIZATION_EXPIRED');
+    const fence = { bindingVersion: 2, cohortId, operationId: rollbackId, fenceGeneration: next, enabled: false,
+      startsAt: sourceWindow.startsAt, expiresAt: sourceWindow.expiresAt };
+    const windows = Object.fromEntries(ids.map(uid => [uid, { ...prior.windows[uid], ...fence }]));
+    const inventory = proposeInventory({ ...fence, coachId }, ids);
+    const committedAt = new Date(beforeWrite).toISOString();
+    tx.set(numericRef, { ...num, ...fence, runtimeSha: prior.runtimeSha, windows, windowInventory: { ...inventory, schema: 'vdsen-window-inventory-v1' } });
+    tx.set(releaseRef, { ...rel, ...fence });
+    tx.set(coachRef, { autoApplyCanary: { ...coach.autoApplyCanary, cohorts: { ...coach.autoApplyCanary.cohorts,
+      [cohortId]: { ...scope, ...fence } } } }, { merge: true });
+    tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
+    tx.create(rollbackRef, { schema: 'vdsen-numeric-operations-ledger-v1', ...fence, coachUid: coachId,
+      status: 'CLOSED_MIGRATION_ROLLBACK', runtimeSha: prior.runtimeSha, scope: { enabled: false, clientIds: ids }, windows,
+      operationalRollback: { identity, previousOperationId: num.operationId, restoredFromOperationId: prior.operationId,
+        inventoryDigest: inventory.digest, approvedBy: grant.approvedBy, committedAt } });
+    return { status: 'ROLLED_BACK_CLOSED', rollbackId, generation: next };
+  });
+}
+
+function createClosedCohortRollbackRehearsal({ db, verifyIdToken, clock = Date.now }) {
+  return async (args = {}) => {
+    assertEmulator(db);
+    assert.ok(typeof args.idToken === 'string' && ID.test(args.coachId || '') &&
+      (await verifyIdToken(args.idToken))?.uid === args.coachId, 'MIGRATION_ACTOR_INVALID');
+    return rollbackClosedCohortCore(db, { ...args, clock });
   };
 }
 
 // Read-only proof for the rehearsal. This does not select or restore software.
-async function verifyClosedBeforeIncompatibleSoftwareRehearsal(db, candidateReaderVersion) {
-  assertEmulator(db);
+async function verifyClosedBeforeIncompatibleSoftwareCore(db, candidateReaderVersion) {
   assert.ok(Number.isSafeInteger(candidateReaderVersion) && candidateReaderVersion >= 0 &&
     candidateReaderVersion !== SOURCE.readerVersion, 'MIGRATION_INCOMPATIBLE_READER_EXPECTED');
   return db.runTransaction(async tx => {
@@ -255,5 +273,225 @@ async function verifyClosedBeforeIncompatibleSoftwareRehearsal(db, candidateRead
   }, { readOnly: true });
 }
 
-module.exports = { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
-  verifyClosedBeforeIncompatibleSoftwareRehearsal };
+async function verifyClosedBeforeIncompatibleSoftwareRehearsal(db, candidateReaderVersion) {
+  assertEmulator(db);
+  return verifyClosedBeforeIncompatibleSoftwareCore(db, candidateReaderVersion);
+}
+
+async function executeProtectedOperationalControlProvision({
+  db, coachId, runtimeSha, deploymentId, approvedBy,
+  policyCohorts, policyStartsAt, policyExpiresAt,
+  migrationGrant, rollbackGrant, clock = Date.now, allowEmulator = false,
+} = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
+    SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || ''), 'CONTROL_PROVISION_IDENTITY_INVALID');
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'CONTROL_PROVISION_CLOCK_INVALID');
+    const nowIso = new Date(now).toISOString();
+    const globalRef = db.doc(ROOT + 'autonomousProgression');
+    const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
+    const stopRef = db.doc(ROOT + 'autoCohortRenewalControl');
+    const runtimeRef = db.doc(ROOT + 'numericOperationalRuntime');
+    const policyRef = db.doc(PILOT + 'operationalPolicies/' + coachId);
+    const migGrantRef = migrationGrant ? db.doc(PILOT + 'operationalMigrationAuthorizations/' + migrationGrant.migrationId) : null;
+    const rbGrantRef = rollbackGrant ? db.doc(PILOT + 'operationalMigrationAuthorizations/' + rollbackGrant.rollbackId) : null;
+    const [globalSnap, lockSnap, stopSnap, _rtSnap, _polSnap, migSnap, rbSnap] = await Promise.all([
+      tx.get(globalRef), tx.get(lockRef), tx.get(stopRef), tx.get(runtimeRef), tx.get(policyRef),
+      migGrantRef ? tx.get(migGrantRef) : Promise.resolve(null),
+      rbGrantRef ? tx.get(rbGrantRef) : Promise.resolve(null),
+    ]);
+    const [global, lock, stop, existingMig, existingRb] = [globalSnap, lockSnap, stopSnap, migSnap, rbSnap].map(data);
+    assert.ok(global?.enabled === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
+      lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null &&
+      Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0, 'CONTROL_PROVISION_FLEET_NOT_IDLE');
+    assert.ok(!stop || (stop.stopped === true && stop.enabled === false), 'CONTROL_PROVISION_RENEWAL_NOT_STOPPED');
+
+    const provisioned = ['numericOperationalRuntime', 'autoCohortRenewalControl'];
+    tx.set(runtimeRef, {
+      schema: 'vdsen-operational-runtime-v1', enabled: true, readerVersion: SOURCE.readerVersion,
+      runtimeSha, deploymentId, approvedBy, updatedAt: nowIso,
+    });
+    tx.set(stopRef, {
+      schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true, updatedAt: nowIso,
+    });
+
+    if (policyCohorts !== undefined) {
+      assert.ok(policyCohorts && typeof policyCohorts === 'object' && !Array.isArray(policyCohorts) &&
+        Number.isFinite(Date.parse(policyStartsAt)) && Number.isFinite(Date.parse(policyExpiresAt)) &&
+        Date.parse(policyStartsAt) < Date.parse(policyExpiresAt), 'CONTROL_PROVISION_POLICY_INVALID');
+      for (const [cId, scope] of Object.entries(policyCohorts)) {
+        assert.ok(/^cohort-(0[1-9]|10)$/.test(cId) && typeof scope?.enabled === 'boolean' &&
+          Array.isArray(scope.clientIds) && scope.clientIds.length > 0 && scope.clientIds.length <= C.COHORT_MAX_CLIENTS &&
+          scope.clientIds.every(uid => typeof uid === 'string' && ID.test(uid)) &&
+          new Set(scope.clientIds).size === scope.clientIds.length &&
+          (scope.enrollmentClientIds === undefined || (Array.isArray(scope.enrollmentClientIds) &&
+            scope.enrollmentClientIds.every(uid => typeof uid === 'string' && ID.test(uid)) &&
+            new Set(scope.enrollmentClientIds).size === scope.enrollmentClientIds.length)),
+        'CONTROL_PROVISION_POLICY_INVALID');
+      }
+      tx.set(policyRef, {
+        schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false,
+        coachId, approvedBy, startsAt: policyStartsAt, expiresAt: policyExpiresAt,
+        cohorts: policyCohorts, updatedAt: nowIso,
+      });
+      provisioned.push('operationalPolicies/' + coachId);
+    }
+
+    if (migrationGrant) {
+      const { migrationId, cohortId, operationId, generation, startsAt, expiresAt } = migrationGrant;
+      assert.ok(ID.test(migrationId || '') && /^cohort-(0[1-9]|10)$/.test(cohortId || '') &&
+        ID.test(operationId || '') && Number.isSafeInteger(generation) && generation > 0 &&
+        Number.isFinite(Date.parse(startsAt)) && Number.isFinite(Date.parse(expiresAt)) &&
+        Date.parse(startsAt) < Date.parse(expiresAt), 'CONTROL_PROVISION_MIGRATION_GRANT_INVALID');
+      const identity = { migrationId, coachId, cohortId, operationId, generation, runtimeSha, deploymentId };
+      const grantDoc = {
+        schema: 'vdsen-operational-migration-approval-v1', status: 'APPROVED', revoked: false,
+        identity, approvedBy, startsAt, expiresAt, createdAt: nowIso,
+      };
+      if (existingMig) {
+        assert.ok(existingMig.schema === grantDoc.schema && existingMig.status === 'APPROVED' &&
+          existingMig.revoked === false && isDeepStrictEqual(existingMig.identity, identity),
+        'CONTROL_PROVISION_MIGRATION_GRANT_CONFLICT');
+      } else {
+        tx.create(migGrantRef, grantDoc);
+      }
+      provisioned.push('operationalMigrationAuthorizations/' + migrationId);
+    }
+
+    if (rollbackGrant) {
+      const { migrationId, rollbackId, cohortId, generation, startsAt, expiresAt } = rollbackGrant;
+      assert.ok(ID.test(migrationId || '') && ID.test(rollbackId || '') &&
+        /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
+        Number.isFinite(Date.parse(startsAt)) && Number.isFinite(Date.parse(expiresAt)) &&
+        Date.parse(startsAt) < Date.parse(expiresAt), 'CONTROL_PROVISION_ROLLBACK_GRANT_INVALID');
+      const identity = { migrationId, rollbackId, coachId, cohortId, generation };
+      const rbDoc = {
+        schema: 'vdsen-operational-migration-rollback-v1', status: 'APPROVED', revoked: false,
+        identity, approvedBy, startsAt, expiresAt, createdAt: nowIso,
+      };
+      if (existingRb) {
+        assert.ok(existingRb.schema === rbDoc.schema && existingRb.status === 'APPROVED' &&
+          existingRb.revoked === false && isDeepStrictEqual(existingRb.identity, identity),
+        'CONTROL_PROVISION_ROLLBACK_GRANT_CONFLICT');
+      } else {
+        tx.create(rbGrantRef, rbDoc);
+      }
+      provisioned.push('operationalMigrationAuthorizations/' + rollbackId);
+    }
+
+    return { status: 'PROVISIONED_CLOSED', runtimeSha, deploymentId, provisioned };
+  });
+}
+
+async function reconcileClosedCohortCustodyTransaction({
+  db, coachId, cohortId, operationId, generation, approvedBy, clock = Date.now, allowEmulator = false,
+} = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
+    ID.test(operationId || '') && /^cohort-(0[1-9]|10)$/.test(cohortId || '') &&
+    Number.isSafeInteger(generation) && generation > 0, 'CUSTODY_RECONCILE_IDENTITY_INVALID');
+  return db.runTransaction(async tx => {
+    const opRef = db.doc(PILOT + 'operations/' + operationId);
+    const numRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+    const [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap] = await Promise.all([
+      tx.get(numRef), tx.get(db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId)),
+      tx.get(db.doc('coaches/' + coachId)), tx.get(opRef),
+      tx.get(db.doc(ROOT + 'numericPilotGlobalLock')), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')),
+      tx.get(db.doc(ROOT + 'autonomousProgression')),
+    ]);
+    const [num, rel, coach, op, lock, stop, global] =
+      [numSnap, relSnap, coachSnap, opSnap, lockSnap, stopSnap, globalSnap].map(data);
+    assert.ok(closedFleet(stop, global, lock, generation), 'CUSTODY_RECONCILE_FLEET_NOT_CLOSED');
+    const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
+    assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+      !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
+      num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
+      rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
+    'CUSTODY_RECONCILE_COHORT_NOT_CLOSED');
+    const inv = num.windowInventory;
+    const ids = Object.keys(num.windows || {}).sort();
+    assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid &&
+        num.windows[uid].operationId === operationId && num.windows[uid].fenceGeneration === generation),
+    'CUSTODY_RECONCILE_INVENTORY_INVALID');
+    const inventory = evaluateIndependentWindowInventory({
+      scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
+      independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: C.snapshotVersion(numSnap),
+        acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
+      observedWindowIds: ids, releaseMembers: rel.clientIds, coachMembers: coachFence.clientIds, v2ScopeMembers: op?.scope?.clientIds,
+    });
+    assert.ok(inventory.status === 'EXACT_MATCH_UNATTESTED' && inv?.schema === 'vdsen-window-inventory-v1' &&
+      inv.coachId === coachId && inv.cohortId === cohortId && inv.operationId === operationId &&
+      inv.fenceGeneration === generation && inv.digest === inventory.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
+      op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
+      op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
+      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && DIGEST.test(op.coverageCustodyDigest || ''),
+    'CUSTODY_RECONCILE_INVENTORY_INVALID');
+    if (op.coverageWindowsDigest === inv.digest && op.custodyReconciliation?.schema === 'vdsen-custody-reconciliation-v1') {
+      return { status: 'ALREADY_RECONCILED', operationId, cohortId, inventoryDigest: inv.digest };
+    }
+    assert.ok(op.transitionFromV1 === true && op.coverageWindowsDigest !== inv.digest, 'CUSTODY_RECONCILE_NOT_REQUIRED');
+    assert.ok(computeServedCohortDigestV2(Object.values(num.windows)) === computeServedCohortDigestV2(Object.values(op.windows || {})),
+      'CUSTODY_RECONCILE_WITNESS_INVALID');
+    const witnesses = await Promise.all(ids.map(async uid => {
+      const window = num.windows[uid];
+      assert.ok(typeof window.planId === 'string' && ID.test(window.planId), 'CUSTODY_RECONCILE_WITNESS_INVALID');
+      const [client, plan] = (await Promise.all([
+        tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + window.planId)),
+      ])).map(data);
+      return eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
+        client.coachId === coachId && client.activePlanId === window.planId && plan.coachId === coachId &&
+        plan.clientId === uid && C.computeTrainingPrescriptionHash(plan) === window.planContentHash &&
+        C.livePlanPidsMatch(window, plan);
+    }));
+    assert.ok(witnesses.every(Boolean), 'CUSTODY_RECONCILE_WITNESS_INVALID');
+    const reconciledAt = new Date(clock()).toISOString();
+    tx.update(opRef, {
+      coverageWindowsDigest: inv.digest,
+      preTransitionCoverageWindowsDigest: op.coverageWindowsDigest,
+      custodyReconciliation: {
+        schema: 'vdsen-custody-reconciliation-v1',
+        previousCoverageWindowsDigest: op.coverageWindowsDigest,
+        reconciledCoverageWindowsDigest: inv.digest,
+        sourceRevision: C.snapshotVersion(numSnap),
+        approvedBy,
+        reconciledAt,
+      },
+    });
+    return {
+      status: 'RECONCILED_CLOSED',
+      operationId,
+      cohortId,
+      previousCoverageWindowsDigest: op.coverageWindowsDigest,
+      inventoryDigest: inv.digest,
+    };
+  });
+}
+
+async function executeProtectedClosedCohortMigration({ allowEmulator = false, ...args } = {}) {
+  assertProtectedProductionDb(args.db, { allowEmulator });
+  return migrateClosedCohortCore(args.db, args);
+}
+
+async function executeProtectedClosedCohortRollback({ allowEmulator = false, ...args } = {}) {
+  assertProtectedProductionDb(args.db, { allowEmulator });
+  return rollbackClosedCohortCore(args.db, args);
+}
+
+async function executeProtectedIncompatibleReaderCheck({ db, candidateReaderVersion, allowEmulator = false } = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  return verifyClosedBeforeIncompatibleSoftwareCore(db, candidateReaderVersion);
+}
+
+module.exports = {
+  createClosedCohortMigrationRehearsal,
+  createClosedCohortRollbackRehearsal,
+  verifyClosedBeforeIncompatibleSoftwareRehearsal,
+  executeProtectedOperationalControlProvision,
+  reconcileClosedCohortCustodyTransaction,
+  executeProtectedClosedCohortMigration,
+  executeProtectedClosedCohortRollback,
+  executeProtectedIncompatibleReaderCheck,
+};

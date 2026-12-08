@@ -2063,6 +2063,85 @@ async function main() {
     console.log(JSON.stringify(evidence));
     return;
   }
+  if (['provision-operational-controls', 'reconcile-cohort-custody', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
+    require('./numeric-pilot-ops.cjs').invocation(env, cmd);
+    assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
+    verifyClosedRecoveryCI(env.GITHUB_SHA);
+    const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
+    const observedAlias = await A.currentApp(state);
+    const recovery = require('./closed-v2-recovery-evidence.cjs');
+    const matchedBaseline = recovery.findProtectedRecoveryBaseline(observedAlias);
+    assert.ok(matchedBaseline && (matchedBaseline.readerVersion ?? 0) >= 1, 'OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE');
+    const baselineProof = recovery.readProtectedRecoveryBaseline(matchedBaseline);
+    const dpl = await A.deployment(state, observedAlias);
+    assertProtectedRecoveryTarget(dpl, state, baselineProof, matchedBaseline);
+    const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
+    assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'RECOVERY_ENV_LIST_INCOMPLETE');
+    assert.equal(G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status,
+      'DISARMED', 'PROJECT_NUMERIC_GUARD_NOT_DISARMED');
+    assert.equal(await A.currentApp(state), observedAlias, 'OPERATIONAL_MIGRATION_ALIAS_DRIFTED');
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const migration = require('./operational-source-migration.cjs');
+    const db = createFirestoreRestTxDb({ projectId, googleToken });
+    const generation = Number(env.INPUT_TARGET_GENERATION || 0);
+    let result;
+    if (cmd === 'provision-operational-controls') {
+      const payload = env.INPUT_CONTROL_PAYLOAD_JSON ? JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON) : {};
+      result = await migration.executeProtectedOperationalControlProvision({
+        db,
+        coachId: env.INPUT_COACH,
+        runtimeSha: matchedBaseline.runtimeSha,
+        deploymentId: matchedBaseline.deployment,
+        approvedBy: env.INPUT_APPROVED_BY,
+        policyCohorts: payload.policyCohorts,
+        policyStartsAt: payload.policyStartsAt,
+        policyExpiresAt: payload.policyExpiresAt,
+        migrationGrant: payload.migrationGrant,
+        rollbackGrant: payload.rollbackGrant,
+      });
+    } else if (cmd === 'reconcile-cohort-custody') {
+      result = await migration.reconcileClosedCohortCustodyTransaction({
+        db,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        generation,
+        approvedBy: env.INPUT_APPROVED_BY,
+      });
+    } else if (cmd === 'migrate-cohort-operational') {
+      result = await migration.executeProtectedClosedCohortMigration({
+        db,
+        migrationId: env.INPUT_MIGRATION_ID,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        generation,
+        runtimeSha: matchedBaseline.runtimeSha,
+        deploymentId: matchedBaseline.deployment,
+      });
+    } else {
+      result = await migration.executeProtectedClosedCohortRollback({
+        db,
+        migrationId: env.INPUT_MIGRATION_ID,
+        rollbackId: env.INPUT_OPERATION,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        generation,
+      });
+    }
+    const evidence = {
+      schema: 'vdsen-protected-operational-migration-v1',
+      action: cmd,
+      runtimeSha: matchedBaseline.runtimeSha,
+      baselineDeployment: matchedBaseline.deployment,
+      ...result,
+    };
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, cmd + '.json'), JSON.stringify(evidence, null, 2) + '\n');
+    console.log(JSON.stringify(evidence));
+    return;
+  }
   if (cmd === 'audit-fleet') {
     const rep = await auditFleet({ projectId, googleToken, coachId: env.INPUT_COACH, outFile: path.join(reportDir, 'fleet-audit.json') });
     console.log(JSON.stringify(rep, null, 2));

@@ -204,11 +204,12 @@ function createFirestoreRestTxDb(opts = {}) {
     };
   }
 
-  async function runTransaction(fn) {
+  async function runTransaction(fn, txOpts = {}) {
+    const readOnly = Boolean(txOpts && txOpts.readOnly);
     const beginRes = await fetcher(`${rootBase}:beginTransaction`, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({ options: { readWrite: {} } }),
+      body: JSON.stringify({ options: readOnly ? { readOnly: {} } : { readWrite: {} } }),
       redirect: 'error',
       signal: AbortSignal.timeout(30000),
     });
@@ -221,6 +222,7 @@ function createFirestoreRestTxDb(opts = {}) {
     const tx = {
       get: (ref) => readDocRaw(ref.path, txId),
       set: (ref, val, setOpts = {}) => {
+        if (readOnly) throw new Error('FS_TX_READONLY_WRITE_FORBIDDEN');
         const write = {
           update: {
             name: docName(ref.path),
@@ -234,7 +236,19 @@ function createFirestoreRestTxDb(opts = {}) {
         }
         writes.push(write);
       },
+      update: (ref, val) => {
+        if (readOnly) throw new Error('FS_TX_READONLY_WRITE_FORBIDDEN');
+        writes.push({
+          update: {
+            name: docName(ref.path),
+            fields: toFsFields(val),
+          },
+          updateMask: { fieldPaths: Object.keys(val || {}) },
+          currentDocument: { exists: true },
+        });
+      },
       create: (ref, val) => {
+        if (readOnly) throw new Error('FS_TX_READONLY_WRITE_FORBIDDEN');
         writes.push({
           update: {
             name: docName(ref.path),
@@ -250,7 +264,7 @@ function createFirestoreRestTxDb(opts = {}) {
       const commitRes = await fetcher(`${rootBase}:commit`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ transaction: txId, writes }),
+        body: JSON.stringify(readOnly ? { transaction: txId } : { transaction: txId, writes }),
         redirect: 'error',
         signal: AbortSignal.timeout(30000),
       });
@@ -271,7 +285,7 @@ function createFirestoreRestTxDb(opts = {}) {
     }
   }
 
-  return { doc, listCollection, runTransaction };
+  return { projectId, doc, listCollection, runTransaction };
 }
 
 // ── PR #271 Contract Empty Week-1 Logbook Initializer ──────────────────────────────────────────
