@@ -103,7 +103,6 @@ async function migrateClosedCohortCore(db, { migrationId, coachId, cohortId, ope
     }
     const now = clock();
     assert.ok(Number.isFinite(now) && grantCovers(grant, identity, now), 'MIGRATION_AUTHORIZATION_INVALID');
-    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
     assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
     assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
       runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
@@ -156,6 +155,7 @@ async function migrateClosedCohortCore(db, { migrationId, coachId, cohortId, ope
     'MIGRATION_MEMBERSHIP_AMBIGUOUS');
     const beforeWrite = clock();
     assert.ok(grantCovers(grant, identity, beforeWrite), 'MIGRATION_AUTHORIZATION_EXPIRED');
+    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now: beforeWrite }) : null;
     tx.update(numericRef, { operationalSource: SOURCE });
     tx.create(receiptRef, { schema: 'vdsen-operational-migration-receipt-v1', identity,
       inventoryDigest: inv.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
@@ -213,7 +213,6 @@ async function rollbackClosedCohortCore(db, { migrationId, rollbackId, coachId, 
     };
     const nowInit = clock();
     assert.ok(approved(nowInit), 'MIGRATION_ROLLBACK_AUTHORIZATION_INVALID');
-    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now: nowInit }) : null;
     assert.ok(closedFleet(stop, global, lock, generation), 'MIGRATION_FLEET_NOT_CLOSED');
     const original = migration?.identity;
     assert.ok(migration?.schema === 'vdsen-operational-migration-receipt-v1' && original?.migrationId === migrationId &&
@@ -255,6 +254,7 @@ async function rollbackClosedCohortCore(db, { migrationId, rollbackId, coachId, 
     const next = lock.version + 1;
     const beforeWrite = clock();
     assert.ok(approved(beforeWrite) && Number.isSafeInteger(next), 'MIGRATION_ROLLBACK_AUTHORIZATION_EXPIRED');
+    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now: beforeWrite }) : null;
     const fence = { bindingVersion: 2, cohortId, operationId: rollbackId, fenceGeneration: next, enabled: false,
       startsAt: sourceWindow.startsAt, expiresAt: sourceWindow.expiresAt };
     const windows = Object.fromEntries(ids.map(uid => [uid, { ...prior.windows[uid], ...fence }]));
@@ -336,8 +336,6 @@ async function executeProtectedOperationalControlProvision({
   return db.runTransaction(async tx => {
     const now = clock();
     assert.ok(Number.isFinite(now), 'CONTROL_PROVISION_CLOCK_INVALID');
-    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
-    const gov = governanceFields(approvalContext, consumed);
     const nowIso = new Date(now).toISOString();
     const globalRef = db.doc(ROOT + 'autonomousProgression');
     const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
@@ -356,6 +354,8 @@ async function executeProtectedOperationalControlProvision({
       lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null &&
       Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0, 'CONTROL_PROVISION_FLEET_NOT_IDLE');
     assert.ok(!stop || (stop.stopped === true && stop.enabled === false), 'CONTROL_PROVISION_RENEWAL_NOT_STOPPED');
+    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
+    const gov = governanceFields(approvalContext, consumed);
 
     const provisioned = ['numericOperationalRuntime', 'autoCohortRenewalControl'];
     tx.set(runtimeRef, {
