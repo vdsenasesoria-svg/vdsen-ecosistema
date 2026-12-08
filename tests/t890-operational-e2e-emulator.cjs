@@ -98,7 +98,8 @@ test('E2E synthetic operational lifecycle: single-owner governance, cohort migra
     assert.match(projectId || '', /^demo-/);
     assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
 
-    const app = initializeApp({ projectId }, 'fictional-operational-e2e');
+    const emuProjectId = projectId + '-op-e2e';
+    const app = initializeApp({ projectId: emuProjectId }, 'fictional-operational-e2e');
     const db = getFirestore(app);
     const now = Date.now();
     const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
