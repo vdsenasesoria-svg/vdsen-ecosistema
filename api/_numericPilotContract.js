@@ -529,6 +529,10 @@ async function readOperationalRehearsalAuthority(db, tx, input) {
   return readOperationalSource(db, tx, input, true);
 }
 
+async function readOperationalAuthority(db, tx, input) {
+  return readOperationalSource(db, tx, input, true);
+}
+
 async function readOperationalSource(db, tx, input, effective) {
   var { clientId: uid, planId, pid, clock, runtime, legacyEnv } = input;
   if (typeof uid !== 'string' || !ID_RE.test(uid)) return shadowComparison('CLIENT_IDENTITY_INVALID', 'CLIENT_IDENTITY_INVALID');
@@ -713,6 +717,7 @@ module.exports = {
   legacySourceBlocked: legacySourceBlocked,
   readOperationalShadow: readOperationalShadow,
   readOperationalRehearsalAuthority: readOperationalRehearsalAuthority,
+  readOperationalAuthority: readOperationalAuthority,
   windowValid: windowValid,
   scopeValid: scopeValid,
   runtimeAuthorization: runtimeAuthorization,

@@ -45,10 +45,41 @@ async function rehearsalTargets(db, rehearsal) {
   }, { readOnly: true });
 }
 
+async function operationalAuthorityTargets(db, authority) {
+  if (!executor.operationalAuthorityAllowed(db, authority)) return [];
+  return db.runTransaction(async tx => {
+    const control = db.collection('releaseControl');
+    const [stopSnap, runtimeSnap] = await Promise.all([
+      tx.get(control.doc('autoCohortRenewalControl')),
+      tx.get(control.doc('numericOperationalRuntime')),
+    ]);
+    const stop = _data(stopSnap), runtime = _data(runtimeSnap);
+    if (stop?.enabled !== true || stop.stopped !== false) return [];
+    if (runtime?.schema !== 'vdsen-operational-runtime-v1' || runtime.enabled !== true ||
+        runtime.readerVersion !== 1 || runtime.runtimeSha !== authority.runtime.sha ||
+        runtime.deploymentId !== authority.runtime.deploymentId) return [];
+    const refs = Array.from({ length: 10 }, (_, i) => control.doc('numericPilot_cohort_cohort-' + String(i + 1).padStart(2, '0')));
+    const docs = await Promise.all(refs.map(ref => tx.get(ref)));
+    return [...new Set(docs.map(_data).filter(doc => doc?.enabled === true &&
+      doc.operationalSource?.schema === 'vdsen-operational-source-v1' && doc.operationalSource.readerVersion === 1)
+      .flatMap(doc => Object.keys(doc.windows || {}).slice(0, 10)))];
+  }, { readOnly: true });
+}
+
 async function runSweep(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
-  var targets = input.operationalRehearsal ? await rehearsalTargets(input.db, input.operationalRehearsal) : await canaryTargets(input.db, input.clock);
+  var targets;
+  if (input.operationalRehearsal) {
+    targets = await rehearsalTargets(input.db, input.operationalRehearsal);
+  } else if (input.operationalAuthority) {
+    targets = Array.from(new Set([
+      ...(await operationalAuthorityTargets(input.db, input.operationalAuthority)),
+      ...(await canaryTargets(input.db, input.clock)),
+    ]));
+  } else {
+    targets = await canaryTargets(input.db, input.clock);
+  }
   var results = [];
   if (!targets.length) return { status: 'SWEPT', processed: 0, results: [] };
 
@@ -154,7 +185,8 @@ async function runSweep(input) {
         enabled: true, numericApplyEnabled: input.numericApplyEnabled === true, clock: input.clock,
         enforceActiveEligibility: true,
         starts: target.starts,
-        operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal
+        operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal,
+        operationalAuthority: input.operationalAuthority
       });
       resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
     } catch (_) {
@@ -190,7 +222,7 @@ function makeHandler(deps) {
     }
     try {
       var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
-        operationalRehearsal: deps.operationalRehearsal, clock: deps.clock });
+        operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, clock: deps.clock });
       return res.status(out.status === 'DISARMED' ? 202 : 200).json({ status: out.status, processed: out.processed });
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
@@ -204,7 +236,8 @@ async function defaultHandler(req, res) {
   return makeHandler({ db: firebaseAdmin.firestore(app), cronSecret: process.env.CRON_SECRET,
     enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true',
     numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true',
-    operationalShadow: executor.operationalShadowOptions(process.env) })(req, res);
+    operationalShadow: executor.operationalShadowOptions(process.env),
+    operationalAuthority: executor.operationalAuthorityOptions(process.env) })(req, res);
 }
 
 module.exports = defaultHandler;
