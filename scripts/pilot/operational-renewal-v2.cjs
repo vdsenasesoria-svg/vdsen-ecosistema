@@ -10,6 +10,7 @@ const { proposeInventory } = require('./window-inventory-proposal.cjs');
 const { OPERATIONAL_RENEWAL } = C;
 const { assertOperationalPolicy, createOperationalGrantIssuer, createOperationalCoverageVerifier, enrollmentCohort, evaluateOperationalCoverage, POLICY } =
   require('./operational-authorization.cjs');
+const { assertApprovalMetadata } = require('./operational-governance.cjs');
 const { requestOperationalActivation } = require('./renewal-fence-v2.cjs');
 
 const ROOT = 'releaseControl/';
@@ -37,6 +38,7 @@ function assertApproval(grant, context, now) {
     grant.runtimeSha === runtimeSha && grant.deploymentId === deploymentId &&
     Date.parse(grant.startsAt) <= now && now < Date.parse(grant.expiresAt),
   'OPERATIONAL_GRANT_UNVERIFIED');
+  assertApprovalMetadata(grant, { coachId, allowLegacy: true });
 }
 
 function hasMembership(fence, uid) {
@@ -196,7 +198,8 @@ async function commitOperationalRenewal(db, input) {
     const evidence = { ...identity, coachId, schema: 'vdsen-operational-evidence-v1', planRevisions,
       inventoryDigest: inventory.proposal.digest, windowsDigest: computeServedCohortDigestV2(Object.values(windows)) };
     const receipt = { identity: context, previousOperationId: previousId, committedAt,
-      windowsDigest: evidence.windowsDigest, inventoryDigest: evidence.inventoryDigest, approvedBy: grant.approvedBy };
+      windowsDigest: evidence.windowsDigest, inventoryDigest: evidence.inventoryDigest, approvedBy: grant.approvedBy,
+      ...(grant.approvalModel ? { approvalModel: grant.approvalModel } : {}) };
     tx.set(relRef, releases);
     tx.set(numRef, { ...num, ...nextFence, runtimeSha: runtime.sha, windows,
       windowInventory: { ...inventory.proposal, schema: 'vdsen-window-inventory-v1' } });

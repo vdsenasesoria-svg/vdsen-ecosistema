@@ -5,6 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { evaluateIndependentWindowInventory, proposeInventory } = require('./window-inventory-proposal.cjs');
+const { assertApprovalMetadata } = require('./operational-governance.cjs');
 
 const CONTROL = 'releaseControl/';
 const PREFIX = CONTROL + 'numericPilot/';
@@ -41,9 +42,15 @@ function evaluateOperationalCoverage({ scope, snapshotVersion, members, releaseM
 function assertOperationalPolicy(snapshot, { coachId, cohortId, approvedBy, windows, now, newcomer }) {
   const policy = data(snapshot);
   const scope = policy?.cohorts && Object.hasOwn(policy.cohorts, cohortId) ? policy.cohorts[cohortId] : null;
+  let approvalMeta = null;
+  try {
+    approvalMeta = assertApprovalMetadata(policy, { coachId, allowLegacy: true });
+  } catch (_) {
+    approvalMeta = null;
+  }
   assert.ok(C.snapshotVersion(snapshot) && policy?.schema === 'vdsen-operational-policy-v1' &&
     policy.status === 'APPROVED' && policy.revoked === false && policy.coachId === coachId &&
-    typeof policy.approvedBy === 'string' && ID.test(policy.approvedBy) && policy.approvedBy !== coachId &&
+    approvalMeta !== null &&
     (approvedBy === undefined || policy.approvedBy === approvedBy) &&
     Date.parse(policy.startsAt) <= now && now < Date.parse(policy.expiresAt) &&
     scope?.enabled === true && Array.isArray(scope.clientIds) && scope.clientIds.length <= C.COHORT_MAX_CLIENTS &&
@@ -53,7 +60,12 @@ function assertOperationalPolicy(snapshot, { coachId, cohortId, approvedBy, wind
       Date.parse(policy.startsAt) <= Date.parse(window.startsAt) && Date.parse(window.expiresAt) <= Date.parse(policy.expiresAt)),
   'OPERATIONAL_STANDING_POLICY_DENIED');
   if (newcomer !== undefined) assert.equal(enrollmentCohort(policy, newcomer), cohortId, 'OPERATIONAL_ENROLLMENT_NOT_AUTHORIZED');
-  return { approvedBy: policy.approvedBy, revision: C.snapshotVersion(snapshot) };
+  return {
+    approvedBy: policy.approvedBy,
+    approvalModel: approvalMeta.approvalModel,
+    approvalEvidence: policy.approvalEvidence || null,
+    revision: C.snapshotVersion(snapshot),
+  };
 }
 
 // An existing server-owned policy can issue a narrowly bound, single-use
@@ -97,7 +109,7 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
           w.fenceGeneration === request.fenceGeneration && w.runtimeSha === identity.runtimeSha &&
           typeof w.uid === 'string' && ID.test(w.uid) && typeof w.planId === 'string' && ID.test(w.planId)) &&
         windows.some(w => w.uid === request.operationalActivation.clientId), 'OPERATIONAL_GRANT_WINDOWS_INVALID');
-      const { approvedBy, revision } = assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now, newcomer: request.operationalEnrollment });
+      const { approvedBy, approvalModel, approvalEvidence, revision } = assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now, newcomer: request.operationalEnrollment });
       assert.equal(request.operationalPolicyRevision, revision, 'OPERATIONAL_GRANT_POLICY_CHANGED');
       const members = await Promise.all(windows.map(async window => {
         const [client, plan] = await Promise.all([
@@ -121,7 +133,8 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
       const expiresAt = windows.reduce((max, w) => Date.parse(w.expiresAt) > Date.parse(max) ? w.expiresAt : max, windows[0].expiresAt);
       const grant = { schema: 'vdsen-operational-authorization-v1', bindingVersion: 2, status: 'APPROVED', revoked: false,
         operationId, cohortId: request.cohortId, fenceGeneration: request.fenceGeneration, coachId, requesterUid: coachId,
-        approvedBy, policyRevision: revision, startsAt, expiresAt, members: Object.fromEntries(members),
+        approvedBy, ...(approvalModel ? { approvalModel, approvalEvidence } : {}),
+        policyRevision: revision, startsAt, expiresAt, members: Object.fromEntries(members),
         runtimeSha: identity.runtimeSha, deploymentId: identity.deploymentId };
       if (currentGrant) {
         assert.deepEqual(currentGrant, grant, 'OPERATIONAL_GRANT_IDENTITY_CONFLICT');

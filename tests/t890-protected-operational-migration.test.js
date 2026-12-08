@@ -6,31 +6,82 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { invocation } = require('../scripts/pilot/numeric-pilot-ops.cjs');
 const migration = require('../scripts/pilot/operational-source-migration.cjs');
+const {
+  APPROVAL_MODELS,
+  ACCREDITED_OWNER,
+  CANONICAL_REPO,
+  CANONICAL_BRANCH,
+  CANONICAL_WORKFLOW_PATH,
+  CANONICAL_ENVIRONMENT,
+  CANONICAL_WIF_SA,
+  computeActionPayloadDigest,
+  formatOperationalApprovalToken,
+} = require('../scripts/pilot/operational-governance.cjs');
 const { fakeDb } = require('./helpers/t890-v2-fence-fixture.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHA = '3ddc1aa845e231c902e2610d3b8c299467c11b40';
+const DPL = 'dpl_7DSPzuzx65chanyNY4XGYp8SVPgr';
 
 function baseEnv(action, overrides = {}) {
   const op = 'prot-op-20261208-01';
+  const uid = overrides.INPUT_UID !== undefined ? overrides.INPUT_UID : 'COHORT:cohort-02';
+  const scope = action === 'provision-operational-controls' ? 'FLEET:CONTROL-PLANE' : uid;
+  const genRaw = overrides.INPUT_TARGET_GENERATION !== undefined ? overrides.INPUT_TARGET_GENERATION : '6';
+  const generation = action === 'provision-operational-controls' ? 0 : Number(genRaw || 0);
+  const migId = overrides.INPUT_MIGRATION_ID !== undefined ? overrides.INPUT_MIGRATION_ID : 'mig-20261208-01';
+  const ctrlJson = overrides.INPUT_CONTROL_PAYLOAD_JSON !== undefined ? overrides.INPUT_CONTROL_PAYLOAD_JSON : '';
+  const payloadDigest = Number.isSafeInteger(generation) && generation >= 0 &&
+    (scope === 'FLEET:CONTROL-PLANE' || /^COHORT:cohort-(0[1-9]|10)$/.test(scope))
+    ? computeActionPayloadDigest(action, {
+        controlPayloadJson: ctrlJson,
+        cohortScope: scope,
+        operationId: overrides.INPUT_OPERATION || op,
+        migrationId: migId,
+        generation,
+      })
+    : '0'.repeat(64);
+  const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString();
+  const approval = formatOperationalApprovalToken({
+    runtimeSha: overrides.GITHUB_SHA || SHA,
+    deploymentId: DPL,
+    action,
+    operationId: overrides.INPUT_OPERATION || op,
+    scope: scope === 'FLEET:CONTROL-PLANE' || /^COHORT:cohort-(0[1-9]|10)$/.test(scope) ? scope : 'COHORT:cohort-02',
+    generation: Number.isSafeInteger(generation) && generation >= 0 ? generation : 0,
+    payloadDigest,
+    approvedBy: ACCREDITED_OWNER.derivedApprovedBy,
+    nonce: 'nonce-prot-20261208-01',
+    expiresAt,
+  });
   return {
     GITHUB_ACTIONS: 'true',
-    GITHUB_REPOSITORY: 'vdsenasesoria-svg/vdsen-ecosistema',
-    GITHUB_REF: 'refs/heads/codex/client-app-next',
+    GITHUB_REPOSITORY: CANONICAL_REPO,
+    GITHUB_REF: CANONICAL_BRANCH,
     GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_RUN_ID: '48090852871',
+    GITHUB_WORKFLOW_REF: `${CANONICAL_REPO}/${CANONICAL_WORKFLOW_PATH}@${CANONICAL_BRANCH}`,
+    GITHUB_ENVIRONMENT: CANONICAL_ENVIRONMENT,
+    GCP_RELEASE_SERVICE_ACCOUNT: CANONICAL_WIF_SA,
+    GITHUB_ACTOR: ACCREDITED_OWNER.githubLogin,
+    GITHUB_ACTOR_ID: ACCREDITED_OWNER.githubActorId,
+    GITHUB_TRIGGERING_ACTOR: ACCREDITED_OWNER.githubLogin,
     GITHUB_SHA: SHA,
     INPUT_ACTION: action,
     INPUT_RUNTIME: SHA,
     INPUT_OPERATION: op,
-    INPUT_UID: 'COHORT:cohort-02',
-    INPUT_COACH: 'coach-vdsen-test',
-    INPUT_MIGRATION_ID: 'mig-20261208-01',
-    INPUT_APPROVED_BY: 'owner-vdsen-test',
+    INPUT_UID: uid,
+    INPUT_COACH: ACCREDITED_OWNER.coachId,
+    INPUT_MIGRATION_ID: migId,
+    INPUT_TARGET_GENERATION: genRaw,
+    INPUT_CONTROL_PAYLOAD_JSON: ctrlJson,
+    INPUT_APPROVAL_MODEL: APPROVAL_MODELS.SINGLE_OWNER_PROTECTED_CHANNEL,
+    INPUT_APPROVED_BY: '',
     VDSEN_NUMERIC_PILOT_RELEASE_ENABLED: 'false',
     VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: 'false',
     VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'false',
-    VDSEN_OPERATIONAL_MIGRATION_APPROVAL: `${SHA}:${action}:${op}`,
+    VDSEN_OPERATIONAL_MIGRATION_APPROVAL: approval,
     ...overrides,
   };
 }
@@ -43,7 +94,11 @@ test('protected operational migration actions enforce strict fail-closed workflo
     'migrate-cohort-operational',
     'rollback-cohort-operational',
   ]) {
-    assert.deepEqual(invocation(baseEnv(action), action), { authorized: true, action });
+    const res = invocation(baseEnv(action), action);
+    assert.equal(res.authorized, true);
+    assert.equal(res.action, action);
+    assert.equal(res.approvalModel, APPROVAL_MODELS.SINGLE_OWNER_PROTECTED_CHANNEL);
+    assert.equal(res.approvedBy, ACCREDITED_OWNER.derivedApprovedBy);
     assert.throws(() => invocation(baseEnv(action, { VDSEN_OPERATIONAL_MIGRATION_APPROVAL: '' }), action),
       /OPERATIONAL_MIGRATION_NOT_APPROVED/);
     assert.throws(() => invocation(baseEnv(action, { INPUT_RUNTIME: 'b'.repeat(40) }), action),
@@ -61,8 +116,8 @@ test('protected operational migration actions enforce strict fail-closed workflo
     /OPERATIONAL_MIGRATION_ID_REQUIRED/);
   assert.throws(() => invocation(baseEnv('migrate-cohort-operational', { INPUT_MIGRATION_ID: '' }), 'migrate-cohort-operational'),
     /OPERATIONAL_MIGRATION_ID_REQUIRED/);
-  assert.throws(() => invocation(baseEnv('provision-operational-controls', { INPUT_APPROVED_BY: 'coach-vdsen-test' }), 'provision-operational-controls'),
-    /OPERATIONAL_MIGRATION_APPROVER_INVALID/);
+  assert.throws(() => invocation(baseEnv('provision-operational-controls', { INPUT_APPROVED_BY: 'arbitrary-free-text' }), 'provision-operational-controls'),
+    /OPERATIONAL_APPROVER_FREE_TEXT_FORBIDDEN/);
 });
 
 test('workflow YAML exposes the 5 protected migration actions in vdsen-production concurrency', () => {
@@ -79,6 +134,9 @@ test('workflow YAML exposes the 5 protected migration actions in vdsen-productio
     assert.ok(wf.includes(`inputs.action == '${action}'`));
   }
   assert.ok(wf.includes('VDSEN_OPERATIONAL_MIGRATION_APPROVAL'));
+  assert.ok(wf.includes('SINGLE_OWNER_PROTECTED_CHANNEL'));
+  assert.ok(wf.includes('GITHUB_WORKFLOW_REF'));
+  assert.ok(wf.includes('GITHUB_ACTOR_ID'));
 });
 
 test('verifyProtectedOperationalDeployment accepts pinned readerVersion>=1 and anchored CLOSED_V2 promoted HEAD only', () => {
