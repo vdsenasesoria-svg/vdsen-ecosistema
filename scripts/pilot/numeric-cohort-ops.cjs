@@ -721,35 +721,74 @@ function validateRecoveryScope(manifest, co, fences, runtimeSha, expiresAt, now)
 }
 
 // Preserve the closed authorization byte-for-byte in its V2 shard projection.
-// Old windows retain their original runtime, generation and expiry.
-function projectClosedV2Fleet(eligible, cohorts, coachId) {
+// Old windows retain their original runtime, generation and expiry, while live
+// plan changes made while fences are closed are reported as pending authorization
+// instead of blocking software recovery or implicitly authorizing new PIDs.
+function inspectClosedV2Fleet(eligible, cohorts, coachId) {
   const { computeWindowInventoryDigest } = require('./renewal-fence-v2.cjs');
   const { buildV2CohortEnvShards } = require('./v2-transition-runner.cjs');
   const byUid = new Map(eligible.map(client => [client.uid, client]));
   const covered = new Set();
   const windows = [];
+  const pendingPlanAuthorizations = [];
   for (const { cohortId, fences } of cohorts) {
     const { releaseFence, numericFence, coachCanaryCohort, coachCanaryEnabled } = fences;
     assert.ok(releaseFence?.enabled === false && numericFence?.enabled === false &&
       coachCanaryCohort?.enabled === false && !coachCanaryEnabled, 'RECOVERY_V2_FENCES_NOT_CLOSED');
-    const result = _verifyV2CohortAuthorizationExact(cohortId, fences, byUid, null, null, computeWindowInventoryDigest, { closed: true });
+    const result = _verifyV2CohortAuthorizationExact(cohortId, fences, byUid, null, null, computeWindowInventoryDigest, { closed: true, allowLivePlanDrift: true });
     assert.ok(result.mismatches.length === 0 && result.outOfRosterClients.length === 0, 'RECOVERY_V2_AUTHORIZATION_DRIFT');
     for (const uid of result.clientIds) {
       const w = numericFence.windows[uid];
       const client = byUid.get(uid);
       assert.ok(!covered.has(uid) && w.uid === uid && w.coachId === coachId && client.coachId === coachId &&
-        w.mode === 'NUMERIC_APPLY' && w.planContentHash === client.planContentHash &&
-        Number.isFinite(Date.parse(w.startsAt)) && Date.parse(w.startsAt) < Date.parse(w.expiresAt),
+        w.mode === 'NUMERIC_APPLY' &&
+        Number.isFinite(Date.parse(w.startsAt)) && Date.parse(w.startsAt) < Date.parse(w.expiresAt) &&
+        typeof client.planId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(client.planId) &&
+        Array.isArray(client.pids) && Number.isInteger(client.pidCount) && client.pidCount >= 1 &&
+        client.pids.length === client.pidCount && C.computePidsHash(client.pids) === client.pidsHash &&
+        typeof client.planContentHash === 'string' && /^[a-f0-9]{64}$/.test(client.planContentHash),
       'RECOVERY_V2_AUTHORIZATION_DRIFT');
+      const planIdChanged = w.planId !== client.planId;
+      const pidsChanged = w.pidsHash !== client.pidsHash || w.pidCount !== client.pidCount || !_sameSortedArray(w.pids, client.pids);
+      const contentHashChanged = w.planContentHash !== client.planContentHash;
+      if (planIdChanged || pidsChanged || contentHashChanged) {
+        pendingPlanAuthorizations.push({
+          cohortId,
+          uid,
+          reason: planIdChanged ? 'PLAN_REPLACED' : (pidsChanged ? 'PLAN_PIDS_MODIFIED' : 'PLAN_PRESCRIPTION_MODIFIED'),
+          historicalPlanId: w.planId,
+          livePlanId: client.planId,
+          historicalPidCount: w.pidCount,
+          livePidCount: client.pidCount,
+          historicalPidsHash: w.pidsHash,
+          livePidsHash: client.pidsHash,
+          historicalPlanContentHash: w.planContentHash,
+          livePlanContentHash: client.planContentHash,
+          historicalOperationId: w.operationId,
+          historicalFenceGeneration: w.fenceGeneration,
+          historicalExpiresAt: w.expiresAt,
+          operationalAuthority: 'PENDING_AUTHORIZATION',
+        });
+      }
       covered.add(uid);
       windows.push(w);
     }
   }
   assert.ok(covered.size > 0 && covered.size === byUid.size, 'RECOVERY_V2_COVERAGE_INCOMPLETE');
-  return buildV2CohortEnvShards(windows).map(({ name, json }) => ({ name, windows: JSON.parse(json) }));
+  const shards = buildV2CohortEnvShards(windows).map(({ name, json }) => ({ name, windows: JSON.parse(json) }));
+  return {
+    shards,
+    historicalPidCount: windows.reduce((sum, w) => sum + w.pidCount, 0),
+    livePidCount: eligible.reduce((sum, client) => sum + client.pidCount, 0),
+    pendingPlanAuthorizations,
+  };
 }
 
-async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, { legacyReader = false } = {}) {
+function projectClosedV2Fleet(eligible, cohorts, coachId) {
+  return inspectClosedV2Fleet(eligible, cohorts, coachId).shards;
+}
+
+async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, { legacyReader = false, includeMetadata = false } = {}) {
   const [discovery, releaseControl, numericPilot, coach] = await Promise.all([
     discoverOpenCohortIds(projectId, token, coachId, fetcher),
     fsGet(projectId, token, 'releaseControl/autonomousProgression', fetcher),
@@ -764,7 +803,8 @@ async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, 
   })));
   if (legacyReader) assert.ok(cohorts.every(({ fences }) => fences.numericFence &&
     !Object.hasOwn(fences.numericFence, 'operationalSource')), 'RECOVERY_BASELINE_READER_INCOMPATIBLE');
-  return projectClosedV2Fleet(eligible, cohorts, coachId);
+  const projection = inspectClosedV2Fleet(eligible, cohorts, coachId);
+  return includeMetadata ? projection : projection.shards;
 }
 
 function assertProtectedRecoveryTarget(deployment, state, proof) {
@@ -876,8 +916,12 @@ async function prepareFleetRuntime(opts) {
   const manifest = await loadRoster();
   assert.ok(manifest.cohortCount >= 1 && manifest.cohortCount <= 20, 'INVALID_COHORT_COUNT_' + manifest.cohortCount);
   const eligible = manifest.cohorts.flatMap(co => co.clients);
-  const readClosed = roster => readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher, { legacyReader: recognized });
-  const expectedShards = closedV2 ? await readClosed(eligible) : (stageOnly || stagedRecoveryId ? manifest.cohorts.flatMap(co => co.envShards) : null);
+  const readClosed = (roster, includeMetadata = false) =>
+    readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher, { legacyReader: recognized, includeMetadata });
+  const closedProjection = closedV2 ? await readClosed(eligible, true) : null;
+  const expectedShards = closedProjection
+    ? closedProjection.shards
+    : (stageOnly || stagedRecoveryId ? manifest.cohorts.flatMap(co => co.envShards) : null);
   const allShardNames = expectedShards ? expectedShards.map(shard => shard.name) : manifest.cohorts.flatMap(co => co.envVarNames);
   const probeOpts = closedV2 ? { requireClosedRuntime: true } : null;
   const attestBaseline = async () => {
@@ -1049,7 +1093,13 @@ async function prepareFleetRuntime(opts) {
       schema: 'vdsen-fleet-recovery-stage-v1', status: 'STAGED_NOT_PROMOTED',
       expectedLive, baselineDeployment, stagedId, stagedHost: staged && staged.url ? staged.url : null,
       reusedCandidate, runtimeSha, operationId, startsAt, expiresAt,
-      ...(closedV2 ? { recoveryMode: 'CLOSED_V2', ...packageIdentity } : {}),
+      ...(closedV2 ? {
+        recoveryMode: 'CLOSED_V2',
+        ...packageIdentity,
+        historicalAuthorizedPidCount: closedProjection.historicalPidCount,
+        pendingPlanAuthorizationCount: closedProjection.pendingPlanAuthorizations.length,
+        pendingPlanAuthorizations: closedProjection.pendingPlanAuthorizations,
+      } : {}),
       digest, clientCount: manifest.eligibleCount, pidCount: manifest.totalEligiblePids, shardCount: allShardNames.length,
       attestedCohorts: live.attestedCohorts || [],
     };
@@ -1081,7 +1131,14 @@ async function prepareFleetRuntime(opts) {
       operationId,
       runtimeSha,
       baselineDeployment,
-      ...(closedV2 ? { recoveryMode: 'CLOSED_V2', ...packageIdentity, recoveryStageRunId } : {}),
+      ...(closedV2 ? {
+        recoveryMode: 'CLOSED_V2',
+        ...packageIdentity,
+        recoveryStageRunId,
+        historicalAuthorizedPidCount: closedProjection.historicalPidCount,
+        pendingPlanAuthorizationCount: closedProjection.pendingPlanAuthorizations.length,
+        pendingPlanAuthorizations: closedProjection.pendingPlanAuthorizations,
+      } : {}),
       fleetDeployment: stagedId,
       fleetUrl: staged.url,
       verifiedPublicPaths: verifiedPaths.length,
@@ -1481,7 +1538,7 @@ function _verifyCohortAuthorizationExact(co, f, activeSet, expectedRuntimeSha) {
   };
 }
 
-function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest, { closed = false } = {}) {
+function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expectedRuntimeSha, computeWindowInventoryDigest, { closed = false, allowLivePlanDrift = false } = {}) {
   const mismatches = [];
   const outOfRoster = new Set();
   const rel = f.releaseFence;
@@ -1547,10 +1604,22 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
     if (w.bindingVersion !== 2 || w.schema !== C.COHORT_SCHEMA_V2 || w.fenceGeneration !== gen || w.cohortId !== cohortId) {
       mismatches.push('WINDOW_V2_CONTRACT_MISMATCH_' + uid);
     }
-    if (w.planId !== client.planId) mismatches.push('PLAN_ID_MISMATCH_' + uid);
-    if (w.pidsHash !== client.pidsHash) mismatches.push('PIDS_HASH_MISMATCH_' + uid);
-    if (w.pidCount !== client.pidCount) mismatches.push('PID_COUNT_MISMATCH_' + uid);
-    if (!_sameSortedArray(w.pids, client.pids)) mismatches.push('PIDS_LIST_MISMATCH_' + uid);
+    if (w.revoked === true || w.revokedAt) {
+      mismatches.push('WINDOW_REVOKED_' + uid);
+    }
+    if (typeof w.planId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(w.planId)) {
+      mismatches.push('WINDOW_PLAN_ID_INVALID_' + uid);
+    }
+    if (!Array.isArray(w.pids) || !Number.isInteger(w.pidCount) || w.pidCount < 1 ||
+        w.pids.length !== w.pidCount || C.computePidsHash(w.pids) !== w.pidsHash) {
+      mismatches.push('WINDOW_PIDS_INTEGRITY_INVALID_' + uid);
+    }
+    if (!(closed && allowLivePlanDrift)) {
+      if (w.planId !== client.planId) mismatches.push('PLAN_ID_MISMATCH_' + uid);
+      if (w.pidsHash !== client.pidsHash) mismatches.push('PIDS_HASH_MISMATCH_' + uid);
+      if (w.pidCount !== client.pidCount) mismatches.push('PID_COUNT_MISMATCH_' + uid);
+      if (!_sameSortedArray(w.pids, client.pids)) mismatches.push('PIDS_LIST_MISMATCH_' + uid);
+    }
     if (typeof w.planContentHash !== 'string' || !/^[a-f0-9]{64}$/.test(w.planContentHash) ||
         w.planVersion !== 'training-sha256-v1:' + w.planContentHash) {
       mismatches.push('PLAN_VERSION_HASH_INVALID_' + uid);
@@ -1572,7 +1641,9 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
     mismatches.push('WINDOW_RUNTIME_SHA_INCONSISTENT');
   }
 
-  const cohortAllPids = [...new Set(matchedClients.flatMap(c => c.pids || []))];
+  const cohortAllPids = closed && allowLivePlanDrift
+    ? [...new Set(winKeys.flatMap(uid => Array.isArray(winMap[uid]?.pids) ? winMap[uid].pids : []))]
+    : [...new Set(matchedClients.flatMap(c => c.pids || []))];
   if ((ccEnabled || closed) && !_sameSortedArray(cc.prescriptionExerciseIds, cohortAllPids)) mismatches.push('COACH_PIDS_MISMATCH');
 
   return {
@@ -3471,6 +3542,7 @@ module.exports = {
   loadLiveRoster,
   discoverOpenCohortIds,
   prepareFleetRuntime,
+  inspectClosedV2Fleet,
   projectClosedV2Fleet,
   validateRecoveryScope,
   verifyFleetDeploymentLive,

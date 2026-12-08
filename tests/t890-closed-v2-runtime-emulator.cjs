@@ -219,3 +219,251 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     await deleteApp(firestoreApp);
   }
 });
+
+test('closed V2 recovery isolates legitimate plan drift/PID retirement without granting authority', { timeout: 30000 }, async () => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  const host = process.env.FIRESTORE_EMULATOR_HOST;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(host || '', /^127\.0\.0\.1:\d+$/);
+  const databaseId = 'closed-v2-plan-drift-fixture';
+  const firestoreApp = initializeApp({ projectId }, databaseId);
+  const db = getFirestore(firestoreApp, databaseId);
+  const { auditFleet } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const { buildServedCohortProbePayload } = require('../api/_planActivationSync.js');
+  const state = { production_deployment: 'dpl_baseline', runtime_sha: 'a'.repeat(40) };
+  const runtimeSha = 'd'.repeat(40);
+  const operationId = 'v2-closed-drift-01';
+  const projectIdVercel = 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN';
+  const teamId = 'team_VZc5H7Q1DBIJ3g0mwrSBz1o8';
+  const coachId = 'emu-drift-coach';
+  const uidDrifted = 'emu-drift-client-1', uidExpired = 'emu-drift-client-2';
+  const c1 = 'cohort-01', c3 = 'cohort-03';
+  const oldPid1 = 'emu-drift-pid-old-1', oldPid2 = 'emu-drift-pid-old-2', newPid1 = 'emu-drift-pid-new-1';
+  const expPid = 'emu-drift-pid-exp-1';
+  const oldPlanDrifted = {
+    coachId, clientId: uidDrifted, status: 'superseded', updatedAt: '2026-12-01T00:00:00Z',
+    days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: oldPid1, sets: [{ repsTarget: 8 }] }, { prescriptionExerciseId: oldPid2, sets: [{ repsTarget: 10 }] }] }],
+  };
+  const newPlanDrifted = {
+    coachId, clientId: uidDrifted, status: 'active', updatedAt: '2026-12-07T12:00:00Z',
+    days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: newPid1, sets: [{ repsTarget: 10 }] }] }],
+  };
+  const activePlanExpired = {
+    coachId, clientId: uidExpired, status: 'active', updatedAt: '2026-12-01T00:00:00Z',
+    days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: expPid, sets: [{ repsTarget: 8 }] }] }],
+  };
+  const hOldDrifted = C.computeTrainingPrescriptionHash(oldPlanDrifted);
+  const hExp = C.computeTrainingPrescriptionHash(activePlanExpired);
+  const scope1 = { coachId, cohortId: c1, operationId: 'hist-op-c1', fenceGeneration: 5 };
+  const scope3 = { coachId, cohortId: c3, operationId: 'hist-op-c3', fenceGeneration: 7 };
+  const winExpired = {
+    ...scope1, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: true,
+    uid: uidExpired, planId: 'plan-exp', planContentHash: hExp, planVersion: 'training-sha256-v1:' + hExp,
+    pids: [expPid], pidsHash: C.computePidsHash([expPid]), pidCount: 1, runtimeSha: state.runtime_sha,
+    startsAt: '2026-11-01T00:00:00Z', expiresAt: '2026-11-30T00:00:00Z',
+  };
+  const winDrifted = {
+    ...scope3, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: true,
+    uid: uidDrifted, planId: 'plan-old-drifted', planContentHash: hOldDrifted, planVersion: 'training-sha256-v1:' + hOldDrifted,
+    pids: [oldPid1, oldPid2], pidsHash: C.computePidsHash([oldPid1, oldPid2]), pidCount: 2, runtimeSha: state.runtime_sha,
+    startsAt: '2026-12-05T00:00:00Z', expiresAt: '2027-01-04T00:00:00Z',
+  };
+  const fence1 = { ...scope1, clientIds: [uidExpired], bindingVersion: 2, enabled: false, expiresAt: winExpired.expiresAt };
+  const fence3 = { ...scope3, clientIds: [uidDrifted], bindingVersion: 2, enabled: false, expiresAt: winDrifted.expiresAt };
+  const logDrifted = { planId: 'plan-new-drifted', currentWeek: 1, entries: { log_1_0_0_s0: { reps: 10, carga: 50 } } };
+  const logExpired = { planId: 'plan-exp', currentWeek: 1, entries: { log_1_0_0_s0: { reps: 8, carga: 40 } } };
+  const documents = {
+    ['clients/' + uidDrifted]: { coachId, status: 'active', activePlanId: 'plan-new-drifted', updatedAt: '2026-12-07T12:00:00Z' },
+    ['clients/' + uidExpired]: { coachId, status: 'active', activePlanId: 'plan-exp', updatedAt: '2026-12-01T00:00:00Z' },
+    'plans/plan-old-drifted': oldPlanDrifted,
+    'plans/plan-new-drifted': newPlanDrifted,
+    'plans/plan-exp': activePlanExpired,
+    ['logs/' + uidDrifted]: logDrifted,
+    ['logs/' + uidDrifted + '/mesos/plan-new-drifted']: logDrifted,
+    ['logs/' + uidExpired]: logExpired,
+    ['logs/' + uidExpired + '/mesos/plan-exp']: logExpired,
+    ['releaseControl/autonomousProgression_cohort_' + c1]: fence1,
+    ['releaseControl/numericPilot_cohort_' + c1]: {
+      ...fence1, windows: { [uidExpired]: winExpired }, windowInventory: {
+        ...scope1, bindingVersion: 2, schema: 'vdsen-window-inventory-v1',
+        windowIds: [uidExpired], digest: computeWindowInventoryDigest(scope1, [uidExpired]),
+      },
+    },
+    ['releaseControl/autonomousProgression_cohort_' + c3]: fence3,
+    ['releaseControl/numericPilot_cohort_' + c3]: {
+      ...fence3, windows: { [uidDrifted]: winDrifted }, windowInventory: {
+        ...scope3, bindingVersion: 2, schema: 'vdsen-window-inventory-v1',
+        windowIds: [uidDrifted], digest: computeWindowInventoryDigest(scope3, [uidDrifted]),
+      },
+    },
+    ['releaseControl/numericPilot/operations/' + scope1.operationId]: {
+      schema: 'vdsen-numeric-operations-ledger-v1', ...scope1, bindingVersion: 2, coachUid: coachId,
+      status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', runtimeSha: state.runtime_sha,
+      scope: { enabled: true, clientIds: [uidExpired], prescriptionExerciseIds: [expPid] },
+      windows: { [uidExpired]: winExpired }, exactCoverageVerified: true, coverageStatus: 'EXACT',
+    },
+    ['releaseControl/numericPilot/operations/' + scope3.operationId]: {
+      schema: 'vdsen-numeric-operations-ledger-v1', ...scope3, bindingVersion: 2, coachUid: coachId,
+      status: 'RESERVED', renewalStatus: 'RENEWED_VERIFIED', runtimeSha: state.runtime_sha,
+      scope: { enabled: true, clientIds: [uidDrifted], prescriptionExerciseIds: [oldPid1, oldPid2] },
+      windows: { [uidDrifted]: winDrifted }, exactCoverageVerified: true, coverageStatus: 'EXACT',
+    },
+    ['coaches/' + coachId]: {
+      autoApplyCanary: {
+        enabled: false,
+        cohorts: {
+          [c1]: { ...fence1, prescriptionExerciseIds: [expPid] },
+          [c3]: { ...fence3, prescriptionExerciseIds: [oldPid1, oldPid2] },
+        },
+      },
+    },
+    'releaseControl/numericPilotGlobalLock': { status: 'IDLE', activeOperationId: null, pendingQueue: [], version: 8 },
+  };
+
+  let alias = state.production_deployment;
+  let staged;
+  const env = {};
+  const deploymentId = 'dpl_driftStaged01';
+  const mockApp = {
+    currentApp: async () => alias,
+    deployment: async () => staged,
+    verifyProductIdentity: sha => assert.equal(sha, runtimeSha),
+    servedSurface: () => ['vdsen-cliente.html'],
+    verifyExportedTree: () => {},
+    verifyCompleteExport: () => 1147,
+    completeExportIdentity: () => ({ packageTree: 'e'.repeat(40), verifiedExportFiles: 1147 }),
+    exportCandidateTree: () => {},
+    runVercelCli: async args => {
+      const meta = {};
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] !== '-e' && args[i] !== '-m') continue;
+        const flag = args[i++], at = args[i].indexOf('=');
+        (flag === '-e' ? env : meta)[args[i].slice(0, at)] = args[i].slice(at + 1);
+      }
+      env.VERCEL_DEPLOYMENT_ID = deploymentId;
+      staged = { id: deploymentId, projectId: projectIdVercel, teamId, readyState: 'READY', target: 'production',
+        url: 'private-test-drift-staged.vercel.app', meta, env: Object.keys(env) };
+      return { code: 0, out: 'https://' + staged.url };
+    },
+    promote: async (_, id) => { alias = id; },
+    revertApp: async (_, id) => { alias = id; },
+    verifyPublicBytes: async () => ['vdsen-cliente.html'],
+  };
+  const fetcher = async (url, options = {}) => {
+    const u = new URL(url);
+    if (u.hostname === 'firestore.googleapis.com') {
+      assert.ok(!options.method || options.method === 'GET', 'recovery/audit must not write Firestore');
+      const fixturePath = u.pathname.replace('/databases/(default)/', '/databases/' + databaseId + '/');
+      return fetch('http://' + host + fixturePath + u.search, { headers: { authorization: 'Bearer owner' } });
+    }
+    if (u.pathname.endsWith('/env')) return Response.json({ envs: [] });
+    if (u.pathname === '/v9/projects/' + projectIdVercel) return Response.json({});
+    if (u.pathname.startsWith('/v6/deployments')) return Response.json({ deployments: [] });
+    if (u.pathname.startsWith('/v13/deployments')) return Response.json(staged);
+    if (u.pathname.startsWith('/v2/aliases')) return Response.json({ deploymentId: alias });
+    if (u.hostname === 'private-test-drift-staged.vercel.app') {
+      return Response.json(buildServedCohortProbePayload(env, u.searchParams.get('cohortId'), true));
+    }
+    throw new Error('unexpected mock endpoint');
+  };
+  const outFile = require('node:path').join(require('node:os').tmpdir(), 'vdsen-closed-drift-' + process.pid + '.json');
+  const opts = {
+    projectId, coachId, runtimeSha, operationId, app: mockApp, fetcher, releaseState: state,
+    commercialRegistry: { activeSet: new Set([uidDrifted, uidExpired]), inactiveSet: new Set() },
+    recoverClosedV2: true, approvedRecoverySha: runtimeSha, verifyClosedCI: () => {},
+    verifyClosedBaseline: async () => {}, acquireProbeIdentity: async () => 'mock-token', outFile,
+  };
+
+  try {
+    await Promise.all(Object.entries(documents).map(([key, data]) => db.doc(key).set(data)));
+    const stageReport = await prepareFleetRuntime({ ...opts, stageOnly: true, expectedDeploymentId: alias });
+    assert.equal(stageReport.status, 'STAGED_NOT_PROMOTED');
+    assert.equal(stageReport.historicalAuthorizedPidCount, 3);
+    assert.equal(stageReport.pidCount, 2);
+    assert.equal(stageReport.pendingPlanAuthorizationCount, 1);
+    assert.equal(stageReport.pendingPlanAuthorizations[0].uid, uidDrifted);
+    assert.equal(stageReport.pendingPlanAuthorizations[0].reason, 'PLAN_REPLACED');
+    assert.equal(stageReport.pendingPlanAuthorizations[0].operationalAuthority, 'PENDING_AUTHORIZATION');
+    assert.equal(env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED, 'false');
+    assert.equal(env.VDSEN_AUTO_COHORT_RENEWAL_ENABLED, 'false');
+    assert.equal(env.VDSEN_AUTO_COHORT_RENEWAL_MODE, 'disabled');
+
+    const promoteReport = await prepareFleetRuntime({
+      ...opts, stagedRecoveryId: deploymentId, recoveryStageRunId: '9001',
+      readClosedStageEvidence: () => stageReport, verifyClosedPromotionClaim: () => {},
+    });
+    assert.equal(promoteReport.status, 'FLEET_RUNTIME_READY_FENCES_CLOSED');
+    assert.equal(promoteReport.pendingPlanAuthorizationCount, 1);
+    assert.equal(alias, deploymentId);
+
+    // Zero unauthorized PIDs gain authority: closed env yields null, and even hypothetical open checks fail closed.
+    assert.equal(C.runtimeAuthorization(env, Date.parse('2026-12-08T00:00:00Z'), uidDrifted), null);
+    assert.equal(C.runtimeAuthorization(env, Date.parse('2026-12-08T00:00:00Z'), uidExpired), null);
+    const hypotheticalOpenEnv = {
+      ...env,
+      AUTONOMOUS_PROGRESSION_ENABLED: 'true',
+      AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED: 'true',
+      VDSEN_NUMERIC_PILOT_ENABLED: 'true',
+      VDSEN_NUMERIC_PILOT_RUNTIME_SHA: state.runtime_sha,
+    };
+    assert.equal(C.runtimeAuthorization(hypotheticalOpenEnv, Date.parse('2026-12-08T00:00:00Z'), uidExpired), null);
+    const servedWinDrifted = C.runtimeAuthorization(hypotheticalOpenEnv, Date.parse('2026-12-08T00:00:00Z'), uidDrifted);
+    assert.equal(servedWinDrifted.planId, 'plan-old-drifted');
+    const bindingNewPlan = C.validateFencedBindingV2({
+      now: Date.parse('2026-12-08T00:00:00Z'),
+      window: servedWinDrifted,
+      fence: servedWinDrifted,
+      release: { ...fence3, enabled: true },
+      operation: documents['releaseControl/numericPilot/operations/' + scope3.operationId],
+      client: documents['clients/' + uidDrifted],
+      plan: newPlanDrifted,
+      root: logDrifted,
+      meso: logDrifted,
+      planVersion: '1700000000:000000001',
+    });
+    assert.deepEqual(bindingNewPlan, { ok: false, reason: 'PLAN_BINDING_MISMATCH' });
+
+    // Audit still truthfully reports drift while cohorts remain closed.
+    const rosterPath = require('node:path').join(require('node:os').tmpdir(), 'vdsen-drift-roster-' + process.pid + '.json');
+    require('node:fs').writeFileSync(rosterPath, JSON.stringify({
+      schema: 'vdsen-commercial-roster-v1',
+      firebaseProject: 'vdsen-ecosistema',
+      confirmedBy: 'owner',
+      confirmedAt: '2026-12-07T00:00:00Z',
+      activeUids: [uidDrifted, uidExpired],
+      inactiveUids: [],
+    }));
+    const audit = await auditFleet({
+      projectId, coachId, fetcher,
+      commercialRosterPath: rosterPath,
+    });
+    require('node:fs').unlinkSync(rosterPath);
+    assert.equal(audit.status, 'FLEET_AUDIT_SUCCESS');
+    assert.equal(audit.exactCoverageVerified, false);
+    const c3Audit = audit.cohorts.find(x => x.cohortId === c3);
+    assert.ok(c3Audit.mismatches.includes('PLAN_ID_MISMATCH_' + uidDrifted));
+    assert.ok(c3Audit.mismatches.includes('PIDS_HASH_MISMATCH_' + uidDrifted));
+
+    // Real discrepancies still fail closed during recovery stage.
+    alias = state.production_deployment;
+    await db.doc('releaseControl/numericPilotGlobalLock').update({ status: 'REQUESTED', activeOperationId: 'other-op' });
+    await assert.rejects(prepareFleetRuntime({ ...opts, stageOnly: true, expectedDeploymentId: alias }), /RECOVERY_LOCK_NOT_IDLE/);
+    await db.doc('releaseControl/numericPilotGlobalLock').set(documents['releaseControl/numericPilotGlobalLock']);
+
+    await db.doc('releaseControl/numericPilot_cohort_' + c3).update({ enabled: true });
+    await assert.rejects(prepareFleetRuntime({ ...opts, stageOnly: true, expectedDeploymentId: alias }), /RECOVERY_V2_FENCES_NOT_CLOSED/);
+    await db.doc('releaseControl/numericPilot_cohort_' + c3).set(documents['releaseControl/numericPilot_cohort_' + c3]);
+
+    await db.doc('coaches/' + coachId).update({
+      ['autoApplyCanary.cohorts.' + c3 + '.prescriptionExerciseIds']: [newPid1],
+    });
+    await assert.rejects(prepareFleetRuntime({ ...opts, stageOnly: true, expectedDeploymentId: alias }), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
+    await db.doc('coaches/' + coachId).set(documents['coaches/' + coachId]);
+
+    for (const [key, value] of Object.entries(documents)) assert.deepEqual((await db.doc(key).get()).data(), value, key);
+    require('node:fs').unlinkSync(outFile);
+  } finally {
+    await Promise.all(Object.keys(documents).map(key => db.doc(key).delete()));
+    await deleteApp(firestoreApp);
+  }
+});
