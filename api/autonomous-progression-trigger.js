@@ -169,7 +169,7 @@ function makeHandler(deps) {
     if (req.method === 'GET' && (deps.pilotWindow !== undefined || deps.numericPilotWindow !== undefined)) return res.status(403).json({ error: 'PILOT_CRON_DISABLED' });
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,
       numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
-      operationalRehearsal: deps.operationalRehearsal, clock: deps.clock })(req, res);
+      operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, clock: deps.clock })(req, res);
     var trace = { requestId: randomUUID(), authentication: 'NOT_CHECKED' };
     var send = function(code, body) { return reply(res, code, body, trace, deps); };
     if (req.method !== 'POST') return send(405, { error: 'METHOD_NOT_ALLOWED' });
@@ -212,6 +212,7 @@ function makeHandler(deps) {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
         operationalShadow: deps.operationalShadow, operationalRehearsal: deps.operationalRehearsal,
+        operationalAuthority: deps.operationalAuthority,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;
@@ -233,6 +234,15 @@ async function defaultHandler(req, res) {
     return reply(res, 503, { error: 'RUNTIME_NOT_CONFIGURED' }, {}, { enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true', numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true' });
   }
   var v2Fence = require('../scripts/pilot/renewal-fence-v2.cjs');
+  var operationalAuthority = executor.operationalAuthorityOptions(process.env);
+  var coordinateOperationalActivation = operationalAuthority && process.env.VDSEN_OPERATIONAL_ACTIVATION_ENABLED === 'true'
+    ? require('../scripts/pilot/operational-renewal-v2.cjs').createOperationalActivationCoordinator({
+        db: firebaseAdmin.firestore(app),
+        verifyIdToken: admin.verifyIdToken,
+        runtime: operationalAuthority.runtime,
+        enabled: true,
+      })
+    : null;
   return makeHandler({ db: firebaseAdmin.firestore(app), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     pilotWindow: process.env.VDSEN_PILOT_WINDOW,
     numericPilotWindow: process.env.VDSEN_NUMERIC_PILOT_WINDOW,
@@ -244,6 +254,8 @@ async function defaultHandler(req, res) {
     autoRenewalMode: process.env.VDSEN_AUTO_COHORT_RENEWAL_MODE,
     singleCoachDynamicOnboarding: process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true',
     operationalShadow: executor.operationalShadowOptions(process.env),
+    operationalAuthority: operationalAuthority,
+    coordinateOperationalActivation: coordinateOperationalActivation,
     pilotScope: process.env.VDSEN_AUTO_COHORT_RENEWAL_PILOT_SCOPE,
     runtimeSha: process.env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA || process.env.VERCEL_GIT_COMMIT_SHA || null,
     dispatchRenewalWorkflow: planSyncLib.createGitHubActionsRenewalDispatcher(process.env),
