@@ -225,5 +225,34 @@ test('Coach Web SDK _assignPlanTxn + log init + JSON import isolation in real Fi
       }),
       err => err && err.assignCode === 'LOG_INIT_PENDING'
     );
+
+    // Phase 5 exact pending mesocycle shape: new active plan, missing logs/{uid}/mesos/{newPlanId},
+    // root log pointing to superseded plan with empty exerciseUnits: {}, and 178-entry historical archive omitting exerciseUnits.
+    const cPend = 'c-pending-meso-178';
+    const oldEntries178 = Object.fromEntries(
+      Array.from({ length: 178 }, (_, idx) => ['log_6_' + Math.floor(idx / 30) + '_' + (idx % 30) + '_s0', { done: true, carga: 60 + (idx % 10), reps: 10 }])
+    );
+    await db.doc('clients/' + cPend).set({ coachId, status: 'active', activePlanId: 'plan-pend-new' });
+    await db.doc('plans/plan-pend-old').set({ coachId, clientId: cPend, status: 'superseded', supersededBy: 'plan-pend-new' });
+    await db.doc('plans/plan-pend-new').set({ coachId, clientId: cPend, status: 'active' });
+    await db.doc('logs/' + cPend).set({
+      planId: 'plan-pend-old', currentWeek: 6, entries: oldEntries178,
+      exerciseHistory: { exPrev: [{ load: 60 }] }, exerciseUnits: {},
+    });
+    await db.doc('logs/' + cPend + '/mesos/plan-pend-old').set({
+      planId: 'plan-pend-old', currentWeek: 6, entries: oldEntries178,
+      exerciseHistory: { exPrev: [{ load: 60 }] },
+    });
+    const recoverCtx = new Function('db', 'doc', 'runTransaction', 'currentCoach',
+      [' _matchingInitializedLogs', '_hasVerifiedLogPredecessor', '_recoverAmbiguousLogInitialization']
+        .map(n => n.trim()).map(fnSrc).join('\n') + '\nreturn { _recoverAmbiguousLogInitialization };'
+    )(coachDb, doc, runTransaction, { uid: coachId });
+    const recStatus = await recoverCtx._recoverAmbiguousLogInitialization(cPend, 'plan-pend-new');
+    assert.equal(recStatus, 'READY');
+    assert.equal((await db.doc('clients/' + cPend).get()).data().activePlanId, 'plan-pend-new');
+    assert.equal(Object.keys((await db.doc('logs/' + cPend + '/mesos/plan-pend-old').get()).data().entries).length, 178);
+    assert.equal((await db.doc('logs/' + cPend + '/mesos/plan-pend-new').get()).data().planId, 'plan-pend-new');
+    assert.equal((await db.doc('logs/' + cPend).get()).data().planId, 'plan-pend-new');
+    assert.deepEqual((await db.doc('logs/' + cPend).get()).data().exerciseHistory, { exPrev: [{ load: 60 }] });
   } finally { await Promise.all([deleteWeb(webApp), deleteApp(app)]); }
 });

@@ -470,6 +470,184 @@ async function reconcileClosedCohortCustodyTransaction({
   });
 }
 
+function isValidLogMirrorPair(activePlanId, root, meso) {
+  const validDoc = (d) => {
+    if (!d || d.planId !== activePlanId || !Number.isSafeInteger(d.currentWeek) || d.currentWeek < 1) return false;
+    return ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => C.normalizeLogMap(d[k]) !== null);
+  };
+  if (!validDoc(root) || !validDoc(meso) || root.currentWeek !== meso.currentWeek) return false;
+  return Boolean(
+    isDeepStrictEqual(C.stripEntryServerStamps(C.normalizeLogMap(root.entries)), C.stripEntryServerStamps(C.normalizeLogMap(meso.entries))) &&
+    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k])))
+  );
+}
+
+function extractUniquePlanPids(planDoc) {
+  const pids = new Set();
+  for (const day of (Array.isArray(planDoc?.days) ? planDoc.days : [])) {
+    for (const ex of (Array.isArray(day?.exercises) ? day.exercises : [])) {
+      if (typeof ex?.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
+        pids.add(ex.prescriptionExerciseId.trim());
+      }
+    }
+  }
+  return Array.from(pids);
+}
+
+async function alignClosedCohortWindowsTransaction({
+  db, coachId, cohortId, operationId, newOperationId, generation, runtimeSha, approvedBy,
+  startsAt, expiresAt, clock = Date.now, allowEmulator = false,
+} = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
+    ID.test(operationId || '') && ID.test(newOperationId || '') && newOperationId !== operationId &&
+    /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
+    SHA.test(runtimeSha || ''), 'ALIGN_CLOSED_IDENTITY_INVALID');
+  return db.runTransaction(async tx => {
+    const numRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+    const relRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
+    const coachRef = db.doc('coaches/' + coachId);
+    const oldOpRef = db.doc(PILOT + 'operations/' + operationId);
+    const newOpRef = db.doc(PILOT + 'operations/' + newOperationId);
+    const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
+    const [numSnap, relSnap, coachSnap, oldOpSnap, newOpSnap, lockSnap, stopSnap, globalSnap] = await Promise.all([
+      tx.get(numRef), tx.get(relRef), tx.get(coachRef), tx.get(oldOpRef), tx.get(newOpRef),
+      tx.get(lockRef), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
+    ]);
+    const [num, rel, coach, op, newOp, lock, stop, global] =
+      [numSnap, relSnap, coachSnap, oldOpSnap, newOpSnap, lockSnap, stopSnap, globalSnap].map(data);
+    if (newOp) {
+      assert.ok(newOp.status === 'RESERVED' && newOp.operationalAlignment?.previousOperationId === operationId &&
+        newOp.cohortId === cohortId && newOp.coachUid === coachId &&
+        newOp.runtimeSha === runtimeSha, 'ALIGN_CLOSED_OPERATION_CONFLICT');
+      return {
+        status: 'ALREADY_ALIGNED',
+        operationId: newOperationId,
+        previousOperationId: operationId,
+        cohortId,
+        generation: newOp.fenceGeneration,
+      };
+    }
+    assert.ok(closedFleet(stop, global, lock, generation), 'ALIGN_CLOSED_FLEET_NOT_CLOSED');
+    const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
+    assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+      !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
+      num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
+      rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
+    'ALIGN_CLOSED_COHORT_NOT_CLOSED');
+    const inv = num.windowInventory;
+    const ids = Object.keys(num.windows || {}).sort();
+    assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid),
+    'ALIGN_CLOSED_INVENTORY_INVALID');
+    const inventoryCheck = evaluateIndependentWindowInventory({
+      scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
+      independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: C.snapshotVersion(numSnap),
+        acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
+      observedWindowIds: ids, releaseMembers: rel.clientIds, coachMembers: coachFence.clientIds, v2ScopeMembers: op?.scope?.clientIds,
+    });
+    assert.ok(inventoryCheck.status === 'EXACT_MATCH_UNATTESTED' && inv?.schema === 'vdsen-window-inventory-v1' &&
+      inv.digest === inventoryCheck.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
+      op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
+      op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
+      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && DIGEST.test(op.coverageCustodyDigest || ''),
+    'ALIGN_CLOSED_INVENTORY_INVALID');
+
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'ALIGN_CLOSED_CLOCK_INVALID');
+    const firstPrior = num.windows[ids[0]];
+    const effStartsAt = startsAt || num.startsAt || firstPrior?.startsAt;
+    const effExpiresAt = expiresAt || num.expiresAt || firstPrior?.expiresAt;
+    assert.ok(Number.isFinite(Date.parse(effStartsAt)) && Number.isFinite(Date.parse(effExpiresAt)) &&
+      Date.parse(effStartsAt) < Date.parse(effExpiresAt), 'ALIGN_CLOSED_WINDOW_INVALID');
+
+    const next = lock.version + 1;
+    assert.ok(Number.isSafeInteger(next) && next > generation, 'ALIGN_CLOSED_GENERATION_INVALID');
+
+    const memberSnaps = await Promise.all(ids.map(async uid => {
+      const clientSnap = await tx.get(db.doc('clients/' + uid));
+      const client = data(clientSnap);
+      assert.ok(eligibility.isClientStatusValid(client) && client.coachId === coachId &&
+        typeof client.activePlanId === 'string' && ID.test(client.activePlanId), 'ALIGN_CLOSED_PLAN_INVALID');
+      const [planSnap, rootSnap, mesoSnap] = await Promise.all([
+        tx.get(db.doc('plans/' + client.activePlanId)),
+        tx.get(db.doc('logs/' + uid)),
+        tx.get(db.doc('logs/' + uid + '/mesos/' + client.activePlanId)),
+      ]);
+      const plan = data(planSnap);
+      assert.ok(eligibility.isPlanStatusValid(plan, client) && plan.coachId === coachId && plan.clientId === uid,
+        'ALIGN_CLOSED_PLAN_INVALID');
+      assert.ok(isValidLogMirrorPair(client.activePlanId, data(rootSnap), data(mesoSnap)), 'ALIGN_CLOSED_LOG_MIRROR_REQUIRED');
+      const pids = extractUniquePlanPids(plan);
+      assert.ok(pids.length > 0, 'ALIGN_CLOSED_PLAN_INVALID');
+      const built = C.buildV2Window({
+        uid, coachId, cohortId, operationId: newOperationId, planId: client.activePlanId, pids,
+        fenceGeneration: next, now, startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
+      });
+      return { uid, planId: client.activePlanId, pids, window: { ...built, enabled: false } };
+    }));
+
+    const windows = Object.fromEntries(memberSnaps.map(m => [m.uid, m.window]));
+    const allPids = [...new Set(memberSnaps.flatMap(m => m.pids))].sort();
+    const closedFence = {
+      bindingVersion: 2, cohortId, operationId: newOperationId, fenceGeneration: next,
+      enabled: false, startsAt: effStartsAt, expiresAt: effExpiresAt,
+    };
+    const nextInventory = proposeInventory({ ...closedFence, coachId }, ids);
+    const custodyDigest = require('node:crypto').createHash('sha256').update(JSON.stringify({
+      previousOperationId: operationId, newOperationId, cohortId, fenceGeneration: next,
+      inventoryDigest: nextInventory.digest, planIds: Object.fromEntries(memberSnaps.map(m => [m.uid, m.planId])),
+    })).digest('hex');
+    const committedAt = new Date(clock()).toISOString();
+
+    tx.set(numRef, {
+      ...num, ...closedFence, runtimeSha, windows,
+      windowInventory: { ...nextInventory, schema: 'vdsen-window-inventory-v1' },
+    });
+    tx.set(relRef, { ...rel, ...closedFence, clientIds: ids });
+    tx.set(coachRef, {
+      autoApplyCanary: {
+        ...coach.autoApplyCanary,
+        cohorts: {
+          ...coach.autoApplyCanary.cohorts,
+          [cohortId]: { ...coachFence, ...closedFence, clientIds: ids, prescriptionExerciseIds: allPids },
+        },
+      },
+    }, { merge: true });
+    tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
+    tx.create(newOpRef, {
+      schema: 'vdsen-numeric-operations-ledger-v1',
+      ...closedFence,
+      coachUid: coachId,
+      status: 'RESERVED',
+      runtimeSha,
+      scope: { enabled: false, cohort: true, cohortId, clientIds: ids, prescriptionExerciseIds: allPids },
+      windows,
+      coverageStatus: 'EXACT',
+      exactCoverageVerified: true,
+      coverageWindowsDigest: nextInventory.digest,
+      coverageCustodyDigest: custodyDigest,
+      operationalAlignment: {
+        schema: 'vdsen-closed-cohort-alignment-v1',
+        previousOperationId: operationId,
+        previousFenceGeneration: generation,
+        approvedBy,
+        alignedAt: committedAt,
+      },
+    });
+    return {
+      status: 'ALIGNED_CLOSED',
+      operationId: newOperationId,
+      previousOperationId: operationId,
+      cohortId,
+      generation: next,
+      inventoryDigest: nextInventory.digest,
+      clientCount: ids.length,
+      pidCount: allPids.length,
+    };
+  });
+}
+
 async function executeProtectedClosedCohortMigration({ allowEmulator = false, ...args } = {}) {
   assertProtectedProductionDb(args.db, { allowEmulator });
   return migrateClosedCohortCore(args.db, args);
@@ -491,6 +669,7 @@ module.exports = {
   verifyClosedBeforeIncompatibleSoftwareRehearsal,
   executeProtectedOperationalControlProvision,
   reconcileClosedCohortCustodyTransaction,
+  alignClosedCohortWindowsTransaction,
   executeProtectedClosedCohortMigration,
   executeProtectedClosedCohortRollback,
   executeProtectedIncompatibleReaderCheck,

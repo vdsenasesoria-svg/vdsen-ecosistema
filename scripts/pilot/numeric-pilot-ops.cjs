@@ -57,7 +57,7 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
-  if (['provision-operational-controls', 'reconcile-cohort-custody', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
+  if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
     assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'OPERATIONAL_MIGRATION_DISPATCH_REQUIRED');
     assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
     assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'OPERATIONAL_MIGRATION_CANONICAL_SHA_REQUIRED');
@@ -71,10 +71,10 @@ function invocation(env, action) {
     if (action !== 'provision-operational-controls') {
       assert.match(env.INPUT_UID || '', /^COHORT:cohort-(0[1-9]|10)$/, 'OPERATIONAL_MIGRATION_COHORT_REQUIRED');
     }
-    if (action === 'migrate-cohort-operational' || action === 'rollback-cohort-operational') {
+    if (['align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
       assert.match(env.INPUT_MIGRATION_ID || '', /^[A-Za-z0-9_-]{8,80}$/, 'OPERATIONAL_MIGRATION_ID_REQUIRED');
     }
-    if (action === 'provision-operational-controls' || action === 'reconcile-cohort-custody') {
+    if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort'].includes(action)) {
       assert.ok(/^[A-Za-z0-9_-]{3,80}$/.test(env.INPUT_APPROVED_BY || '') && env.INPUT_APPROVED_BY !== env.INPUT_COACH,
         'OPERATIONAL_MIGRATION_APPROVER_INVALID');
     }
