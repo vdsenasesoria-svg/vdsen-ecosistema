@@ -57,6 +57,30 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  if (['provision-operational-controls', 'reconcile-cohort-custody', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
+    assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'OPERATIONAL_MIGRATION_DISPATCH_REQUIRED');
+    assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
+    assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'OPERATIONAL_MIGRATION_CANONICAL_SHA_REQUIRED');
+    assert.equal(env.INPUT_RUNTIME, env.GITHUB_SHA, 'OPERATIONAL_MIGRATION_SHA_MISMATCH');
+    assert.match(env.INPUT_OPERATION || '', /^[A-Za-z0-9_-]{8,80}$/, 'OPERATIONAL_MIGRATION_OPERATION_INVALID');
+    assert.equal(env.VDSEN_OPERATIONAL_MIGRATION_APPROVAL, env.GITHUB_SHA + ':' + action + ':' + env.INPUT_OPERATION,
+      'OPERATIONAL_MIGRATION_NOT_APPROVED');
+    assert.ok(env.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED === 'false' &&
+      env.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED === 'false' && env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'false',
+    'OPERATIONAL_MIGRATION_REQUIRES_OFF');
+    if (action !== 'provision-operational-controls') {
+      assert.match(env.INPUT_UID || '', /^COHORT:cohort-(0[1-9]|10)$/, 'OPERATIONAL_MIGRATION_COHORT_REQUIRED');
+    }
+    if (action === 'migrate-cohort-operational' || action === 'rollback-cohort-operational') {
+      assert.match(env.INPUT_MIGRATION_ID || '', /^[A-Za-z0-9_-]{8,80}$/, 'OPERATIONAL_MIGRATION_ID_REQUIRED');
+    }
+    if (action === 'provision-operational-controls' || action === 'reconcile-cohort-custody') {
+      assert.ok(/^[A-Za-z0-9_-]{3,80}$/.test(env.INPUT_APPROVED_BY || '') && env.INPUT_APPROVED_BY !== env.INPUT_COACH,
+        'OPERATIONAL_MIGRATION_APPROVER_INVALID');
+    }
+    return { authorized: true, action };
+  }
+
   if (action === 'stop' || action === 'restore-off-runtime') {
     // STOP and restore-off-runtime are emergency safety disarm/rollback actions.
     // They do NOT require the activation release switch and are never blocked by job re-runs.

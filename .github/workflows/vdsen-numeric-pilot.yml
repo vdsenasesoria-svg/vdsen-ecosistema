@@ -18,6 +18,10 @@ on:
           - reconcile-v2-lock
           - v1-to-v2-transition
           - initialize-empty-logbooks
+          - provision-operational-controls
+          - reconcile-cohort-custody
+          - migrate-cohort-operational
+          - rollback-cohort-operational
       operation_id:
         description: Approved operation ID (8-80 chars). For reconcile-v2-lock, use the ID of the completed V2 renewal.
         required: true
@@ -74,6 +78,26 @@ on:
         description: Allow empty Week-1 logbook mirror creation for verified virgin cohort members during v1-to-v2-transition
         default: false
         type: boolean
+      migration_id:
+        description: Operational migration ID (for migrate-cohort-operational and rollback-cohort-operational)
+        required: false
+        default: ''
+        type: string
+      approved_by:
+        description: Independent approver ID (distinct from coach_id)
+        required: false
+        default: ''
+        type: string
+      target_generation:
+        description: Target cohort fenceGeneration integer for custody reconciliation, migration, or rollback
+        required: false
+        default: ''
+        type: string
+      control_payload_json:
+        description: JSON payload for provision-operational-controls (policyCohorts, policyStartsAt, policyExpiresAt, migrationGrant, rollbackGrant)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -83,7 +107,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock' || inputs.action == 'provision-operational-controls' || inputs.action == 'reconcile-cohort-custody' || inputs.action == 'migrate-cohort-operational' || inputs.action == 'rollback-cohort-operational') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:
@@ -102,7 +126,12 @@ jobs:
       VDSEN_NUMERIC_PILOT_STOP_ENABLED: ${{ vars.VDSEN_NUMERIC_PILOT_STOP_ENABLED }}
       VDSEN_V2_PROTECTED_RENEWAL_ENABLED: ${{ vars.VDSEN_V2_PROTECTED_RENEWAL_ENABLED || 'false' }}
       VDSEN_V2_LOCK_RECONCILIATION_APPROVAL: ${{ vars.VDSEN_V2_LOCK_RECONCILIATION_APPROVAL }}
+      VDSEN_OPERATIONAL_MIGRATION_APPROVAL: ${{ vars.VDSEN_OPERATIONAL_MIGRATION_APPROVAL }}
       INPUT_ALLOW_EMPTY_LOGBOOK_INIT: ${{ inputs.allow_empty_logbook_init }}
+      INPUT_MIGRATION_ID: ${{ inputs.migration_id }}
+      INPUT_APPROVED_BY: ${{ inputs.approved_by }}
+      INPUT_TARGET_GENERATION: ${{ inputs.target_generation }}
+      INPUT_CONTROL_PAYLOAD_JSON: ${{ inputs.control_payload_json }}
       GCP_PROJECT_ID: vdsen-ecosistema
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       GH_TOKEN: ${{ github.token }}
@@ -239,6 +268,30 @@ jobs:
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: node scripts/pilot/numeric-cohort-ops.cjs reconcile-v2-lock
+
+      - name: Provision closed operational runtime, standing policy, and migration/rollback authorizations
+        if: inputs.action == 'provision-operational-controls'
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs provision-operational-controls
+
+      - name: Reconcile V1-to-V2 cohort custody digest in operations ledger
+        if: inputs.action == 'reconcile-cohort-custody' && startsWith(inputs.pilot_uid, 'COHORT:')
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs reconcile-cohort-custody
+
+      - name: Execute protected closed cohort operational migration
+        if: inputs.action == 'migrate-cohort-operational' && startsWith(inputs.pilot_uid, 'COHORT:')
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs migrate-cohort-operational
+
+      - name: Execute protected closed cohort operational rollback
+        if: inputs.action == 'rollback-cohort-operational' && startsWith(inputs.pilot_uid, 'COHORT:')
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs rollback-cohort-operational
 
       - name: Per-cohort preflight verification (GO required)
         if: inputs.action == 'preflight-check' && startsWith(inputs.pilot_uid, 'COHORT:')
