@@ -198,8 +198,11 @@ test('closed V2 stage, authorized promote and rollback preserve Firestore state'
     await assert.rejects(prepareFleetRuntime({ ...recognizedStage, expectedDeploymentId: state.production_deployment }),
       /LIVE_ALIAS_NOT_ON_BASELINE/);
     const cohortRef = db.doc('releaseControl/numericPilot_cohort_' + cohortId);
-    await cohortRef.update({ operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 } });
+    await cohortRef.update({ operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 2 } });
     await assert.rejects(prepareFleetRuntime(recognizedStage), /RECOVERY_BASELINE_READER_INCOMPATIBLE/);
+    await cohortRef.update({ operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 } });
+    saved = await prepareFleetRuntime(recognizedStage);
+    assert.equal(saved.baselineDeployment, known.deployment);
     await cohortRef.set(documents[cohortRef.path]);
     saved = await prepareFleetRuntime(recognizedStage);
     assert.equal(saved.baselineDeployment, known.deployment);

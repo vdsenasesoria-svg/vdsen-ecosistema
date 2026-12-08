@@ -788,7 +788,7 @@ function projectClosedV2Fleet(eligible, cohorts, coachId) {
   return inspectClosedV2Fleet(eligible, cohorts, coachId).shards;
 }
 
-async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, { legacyReader = false, includeMetadata = false } = {}) {
+async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, { legacyReader = false, maxReaderVersion = 1, includeMetadata = false } = {}) {
   const [discovery, releaseControl, numericPilot, coach] = await Promise.all([
     discoverOpenCohortIds(projectId, token, coachId, fetcher),
     fsGet(projectId, token, 'releaseControl/autonomousProgression', fetcher),
@@ -803,17 +803,21 @@ async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, 
   })));
   if (legacyReader) assert.ok(cohorts.every(({ fences }) => fences.numericFence &&
     !Object.hasOwn(fences.numericFence, 'operationalSource')), 'RECOVERY_BASELINE_READER_INCOMPATIBLE');
+  else assert.ok(cohorts.every(({ fences }) => !Object.hasOwn(fences.numericFence || {}, 'operationalSource') ||
+    (Number.isInteger(fences.numericFence.operationalSource?.readerVersion) && fences.numericFence.operationalSource.readerVersion <= maxReaderVersion)),
+  'RECOVERY_BASELINE_READER_INCOMPATIBLE');
   const projection = inspectClosedV2Fleet(eligible, cohorts, coachId);
   return includeMetadata ? projection : projection.shards;
 }
 
-function assertProtectedRecoveryTarget(deployment, state, proof) {
-  const { PROTECTED_RECOVERY_BASELINE: expected } = require('./closed-v2-recovery-evidence.cjs');
+function assertProtectedRecoveryTarget(deployment, state, proof, expectedBaseline) {
+  const { PROTECTED_RECOVERY_BASELINE, isBaselineChainAnchoredToState } = require('./closed-v2-recovery-evidence.cjs');
+  const expected = expectedBaseline || PROTECTED_RECOVERY_BASELINE;
   assert.ok(proof?.status === 'VERIFIED_CLOSED_V2_PROVENANCE' && proof.runId === expected.runId &&
     proof.runtimeSha === expected.runtimeSha && proof.packageTree === expected.packageTree &&
     proof.deployment === expected.deployment && proof.seal === expected.seal, 'RECOVERY_BASELINE_PROVENANCE_UNVERIFIED');
   assert.ok(state.production_project === DEFAULT_PROJECT_ID && state.vercel_team === DEFAULT_TEAM_ID &&
-    state.numeric_apply_enabled === false && state.production_deployment === expected.previousDeployment,
+    state.numeric_apply_enabled === false && isBaselineChainAnchoredToState(expected, state.production_deployment),
   'RECOVERY_BASELINE_STATE_MISMATCH');
   assert.ok((deployment?.id || deployment?.uid) === expected.deployment && deployment.projectId === state.production_project &&
     (deployment.teamId || deployment.ownerId) === state.vercel_team && deployment.readyState === 'READY' &&
@@ -867,9 +871,10 @@ async function prepareFleetRuntime(opts) {
   }
   const recovery = require('./closed-v2-recovery-evidence.cjs');
   const observedAlias = await app.currentApp(s);
-  const recognized = closedV2 && observedAlias === recovery.PROTECTED_RECOVERY_BASELINE.deployment;
+  const matchedBaseline = closedV2 ? recovery.findProtectedRecoveryBaseline(observedAlias) : null;
+  const recognized = Boolean(matchedBaseline);
   const baselineDeployment = recognized ? observedAlias : s.production_deployment;
-  const baselineSha = recognized ? recovery.PROTECTED_RECOVERY_BASELINE.runtimeSha : s.runtime_sha;
+  const baselineSha = recognized ? matchedBaseline.runtimeSha : s.runtime_sha;
   const expectedLive = stageOnly ? expectedDeploymentId : baselineDeployment;
   if (stagedRecoveryId) assert.match(stagedRecoveryId, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
   if (stageOnly) assert.match(expectedLive, /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_DEPLOYMENT_REQUIRED');
@@ -890,8 +895,8 @@ async function prepareFleetRuntime(opts) {
     'RECOVERY_PACKAGE_IDENTITY_UNAVAILABLE');
     (opts.verifyClosedCI || verifyClosedRecoveryCI)(runtimeSha);
     if (recognized) {
-      baselineProof = (opts.readProtectedRecoveryBaseline || recovery.readProtectedRecoveryBaseline)();
-      assertProtectedRecoveryTarget(await app.deployment(s, baselineDeployment), s, baselineProof);
+      baselineProof = (opts.readProtectedRecoveryBaseline || recovery.readProtectedRecoveryBaseline)(matchedBaseline);
+      assertProtectedRecoveryTarget(await app.deployment(s, baselineDeployment), s, baselineProof, matchedBaseline);
       assert.ok((await app.verifyPublicBytes(s, baselineSha, app.servedSurface())).length > 0, 'RECOVERY_BASELINE_BYTES_UNVERIFIED');
       assert.equal(await app.currentApp(s), baselineDeployment, 'LIVE_ALIAS_NOT_ON_BASELINE');
     } else {
@@ -917,7 +922,11 @@ async function prepareFleetRuntime(opts) {
   assert.ok(manifest.cohortCount >= 1 && manifest.cohortCount <= 20, 'INVALID_COHORT_COUNT_' + manifest.cohortCount);
   const eligible = manifest.cohorts.flatMap(co => co.clients);
   const readClosed = (roster, includeMetadata = false) =>
-    readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher, { legacyReader: recognized, includeMetadata });
+    readClosedV2Shards(projectId, googleToken, coachId, roster, fetcher, {
+      legacyReader: Boolean(matchedBaseline && (matchedBaseline.readerVersion ?? 0) < 1),
+      maxReaderVersion: matchedBaseline ? (matchedBaseline.readerVersion ?? 0) : 1,
+      includeMetadata,
+    });
   const closedProjection = closedV2 ? await readClosed(eligible, true) : null;
   const expectedShards = closedProjection
     ? closedProjection.shards

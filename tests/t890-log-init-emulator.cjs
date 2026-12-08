@@ -174,5 +174,56 @@ test('Coach Web SDK _assignPlanTxn + log init + JSON import isolation in real Fi
     const retry2 = await ctx._assignPlanTxn(req2);
     assert.equal(retry2.outcome, 'ALREADY_ASSIGNED');
     assert.equal(retry2.planId, res2.planId);
+
+    // Client with matching archive except empty exerciseUnits: {} on root log succeeds; non-empty missing map fails closed.
+    const cEmpty = 'c-empty-map';
+    await db.doc('clients/' + cEmpty).set({ coachId, status: 'active', activePlanId: 'c-empty-old' });
+    await db.doc('plans/c-empty-old').set({ coachId, clientId: cEmpty, status: 'active', days: [] });
+    await db.doc('logs/' + cEmpty).set({
+      planId: 'c-empty-old', currentWeek: 6, entries: { log_6_0_0_s0: { reps: 8, carga: 80 } },
+      exerciseHistory: {}, exerciseUnits: {},
+    });
+    await db.doc('logs/' + cEmpty + '/mesos/c-empty-old').set({
+      planId: 'c-empty-old', currentWeek: 6, entries: { log_6_0_0_s0: { reps: 8, carga: 80 } },
+      exerciseHistory: {},
+    });
+    const resEmpty = await ctx._assignPlanTxn({
+      kind: 'import',
+      sourceKey: ctx._importSourceKey(basePlan) + '-empty-map',
+      clientId: cEmpty,
+      expectedPrevPlanId: 'c-empty-old',
+      buildPlanDoc: (_id, nowIso) => ({
+        ...basePlan,
+        days: ctx._stampPrescriptionIds(basePlan.days),
+        coachId, clientId: cEmpty, status: 'active', generatedBy: 'import', createdAt: nowIso, updatedAt: nowIso,
+      }),
+    });
+    assert.equal(resEmpty.outcome, 'COMMITTED');
+    assert.equal((await db.doc('logs/' + cEmpty + '/mesos/c-empty-old').get()).data().entries.log_6_0_0_s0.carga, 80);
+
+    const cNonEmpty = 'c-nonempty-map';
+    await db.doc('clients/' + cNonEmpty).set({ coachId, status: 'active', activePlanId: 'c-nonempty-old' });
+    await db.doc('plans/c-nonempty-old').set({ coachId, clientId: cNonEmpty, status: 'active', days: [] });
+    await db.doc('logs/' + cNonEmpty).set({
+      planId: 'c-nonempty-old', currentWeek: 6, entries: { log_6_0_0_s0: { reps: 8, carga: 80 } },
+      exerciseUnits: { ex1: 'lb' },
+    });
+    await db.doc('logs/' + cNonEmpty + '/mesos/c-nonempty-old').set({
+      planId: 'c-nonempty-old', currentWeek: 6, entries: { log_6_0_0_s0: { reps: 8, carga: 80 } },
+    });
+    await assert.rejects(
+      ctx._assignPlanTxn({
+        kind: 'import',
+        sourceKey: ctx._importSourceKey(basePlan) + '-nonempty-map',
+        clientId: cNonEmpty,
+        expectedPrevPlanId: 'c-nonempty-old',
+        buildPlanDoc: (_id, nowIso) => ({
+          ...basePlan,
+          days: ctx._stampPrescriptionIds(basePlan.days),
+          coachId, clientId: cNonEmpty, status: 'active', generatedBy: 'import', createdAt: nowIso, updatedAt: nowIso,
+        }),
+      }),
+      err => err && err.assignCode === 'LOG_INIT_PENDING'
+    );
   } finally { await Promise.all([deleteWeb(webApp), deleteApp(app)]); }
 });
