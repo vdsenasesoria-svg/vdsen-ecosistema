@@ -810,6 +810,45 @@ async function readClosedV2Shards(projectId, token, coachId, eligible, fetcher, 
   return includeMetadata ? projection : projection.shards;
 }
 
+function verifyProtectedOperationalDeployment(dpl, state, {
+  githubSha,
+  recovery = require('./closed-v2-recovery-evidence.cjs'),
+  assertTarget = assertProtectedRecoveryTarget,
+} = {}) {
+  const observedAlias = dpl?.id || dpl?.uid || '';
+  assert.ok(/^dpl_[A-Za-z0-9]+$/.test(observedAlias), 'OPERATIONAL_MIGRATION_TARGET_INVALID');
+  const matchedBaseline = recovery.findProtectedRecoveryBaseline(observedAlias);
+  if (matchedBaseline) {
+    assert.ok((matchedBaseline.readerVersion ?? 0) >= 1, 'OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE');
+    const baselineProof = recovery.readProtectedRecoveryBaseline(matchedBaseline);
+    assertTarget(dpl, state, baselineProof, matchedBaseline);
+    return {
+      deployment: matchedBaseline.deployment,
+      runtimeSha: matchedBaseline.runtimeSha,
+      readerVersion: matchedBaseline.readerVersion,
+      provenanceMode: 'VERIFIED_PINNED_BASELINE',
+    };
+  }
+  assert.ok(state?.production_project === DEFAULT_PROJECT_ID && state?.vercel_team === DEFAULT_TEAM_ID &&
+    state?.numeric_apply_enabled === false, 'OPERATIONAL_MIGRATION_STATE_MISMATCH');
+  assert.ok(/^[a-f0-9]{40}$/.test(githubSha || ''), 'OPERATIONAL_MIGRATION_CANONICAL_SHA_REQUIRED');
+  assert.ok(dpl?.projectId === state.production_project && (dpl?.teamId || dpl?.ownerId) === state.vercel_team &&
+    dpl?.readyState === 'READY' && dpl?.target === 'production' && dpl?.meta?.githubCommitSha === githubSha &&
+    dpl?.meta?.vdsenRecoveryMode === 'CLOSED_V2' && /^[a-f0-9]{64}$/.test(dpl?.meta?.vdsenRecoverySeal || '') &&
+    /^[A-Za-z0-9_-]{8,80}$/.test(dpl?.meta?.vdsenPilotOperation || ''),
+  'OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE');
+  const parent = recovery.findProtectedRecoveryBaseline(dpl.meta?.vdsenBaselineDeployment || '');
+  assert.ok(parent && recovery.isBaselineChainAnchoredToState(parent, state.production_deployment),
+  'OPERATIONAL_MIGRATION_BASELINE_UNANCHORED');
+  return {
+    deployment: observedAlias,
+    runtimeSha: githubSha,
+    readerVersion: 1,
+    provenanceMode: 'VERIFIED_CLOSED_V2_PROMOTED_HEAD',
+    parentBaseline: parent.deployment,
+  };
+}
+
 function assertProtectedRecoveryTarget(deployment, state, proof, expectedBaseline) {
   const { PROTECTED_RECOVERY_BASELINE, isBaselineChainAnchoredToState } = require('./closed-v2-recovery-evidence.cjs');
   const expected = expectedBaseline || PROTECTED_RECOVERY_BASELINE;
@@ -2063,19 +2102,15 @@ async function main() {
     console.log(JSON.stringify(evidence));
     return;
   }
-  if (['provision-operational-controls', 'reconcile-cohort-custody', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
+  if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
     assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
     verifyClosedRecoveryCI(env.GITHUB_SHA);
     const state = JSON.parse(fs.readFileSync('.release/vdsen-client.json', 'utf8'));
     const observedAlias = await A.currentApp(state);
-    const recovery = require('./closed-v2-recovery-evidence.cjs');
-    const matchedBaseline = recovery.findProtectedRecoveryBaseline(observedAlias);
-    assert.ok(matchedBaseline && (matchedBaseline.readerVersion ?? 0) >= 1, 'OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE');
-    const baselineProof = recovery.readProtectedRecoveryBaseline(matchedBaseline);
     const dpl = await A.deployment(state, observedAlias);
-    assertProtectedRecoveryTarget(dpl, state, baselineProof, matchedBaseline);
+    const verifiedRuntime = verifyProtectedOperationalDeployment(dpl, state, { githubSha: env.GITHUB_SHA });
     const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
     assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'RECOVERY_ENV_LIST_INCOMPLETE');
     assert.equal(G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status,
@@ -2091,8 +2126,8 @@ async function main() {
       result = await migration.executeProtectedOperationalControlProvision({
         db,
         coachId: env.INPUT_COACH,
-        runtimeSha: matchedBaseline.runtimeSha,
-        deploymentId: matchedBaseline.deployment,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deployment,
         approvedBy: env.INPUT_APPROVED_BY,
         policyCohorts: payload.policyCohorts,
         policyStartsAt: payload.policyStartsAt,
@@ -2109,6 +2144,19 @@ async function main() {
         generation,
         approvedBy: env.INPUT_APPROVED_BY,
       });
+    } else if (cmd === 'align-closed-cohort') {
+      result = await migration.alignClosedCohortWindowsTransaction({
+        db,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        newOperationId: env.INPUT_MIGRATION_ID,
+        generation,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        approvedBy: env.INPUT_APPROVED_BY,
+        startsAt: env.INPUT_STARTS || undefined,
+        expiresAt: env.INPUT_EXPIRES || undefined,
+      });
     } else if (cmd === 'migrate-cohort-operational') {
       result = await migration.executeProtectedClosedCohortMigration({
         db,
@@ -2117,8 +2165,8 @@ async function main() {
         cohortId,
         operationId: env.INPUT_OPERATION,
         generation,
-        runtimeSha: matchedBaseline.runtimeSha,
-        deploymentId: matchedBaseline.deployment,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deployment,
       });
     } else {
       result = await migration.executeProtectedClosedCohortRollback({
@@ -2133,8 +2181,9 @@ async function main() {
     const evidence = {
       schema: 'vdsen-protected-operational-migration-v1',
       action: cmd,
-      runtimeSha: matchedBaseline.runtimeSha,
-      baselineDeployment: matchedBaseline.deployment,
+      provenanceMode: verifiedRuntime.provenanceMode,
+      runtimeSha: verifiedRuntime.runtimeSha,
+      baselineDeployment: verifiedRuntime.deployment,
       ...result,
     };
     fs.mkdirSync(reportDir, { recursive: true });
@@ -3636,6 +3685,7 @@ module.exports = {
   verifyFleetDeploymentLive,
   attestRecoveryShards,
   assertProtectedRecoveryTarget,
+  verifyProtectedOperationalDeployment,
   readVercelAutomationBypass,
   findReusableRecoveryCandidate,
   recoverySealBaseline,

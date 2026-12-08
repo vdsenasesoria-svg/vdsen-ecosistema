@@ -39,6 +39,7 @@ test('protected operational migration actions enforce strict fail-closed workflo
   for (const action of [
     'provision-operational-controls',
     'reconcile-cohort-custody',
+    'align-closed-cohort',
     'migrate-cohort-operational',
     'rollback-cohort-operational',
   ]) {
@@ -56,17 +57,20 @@ test('protected operational migration actions enforce strict fail-closed workflo
   }
   assert.throws(() => invocation(baseEnv('reconcile-cohort-custody', { INPUT_UID: 'FLEET:ALL' }), 'reconcile-cohort-custody'),
     /OPERATIONAL_MIGRATION_COHORT_REQUIRED/);
+  assert.throws(() => invocation(baseEnv('align-closed-cohort', { INPUT_MIGRATION_ID: '' }), 'align-closed-cohort'),
+    /OPERATIONAL_MIGRATION_ID_REQUIRED/);
   assert.throws(() => invocation(baseEnv('migrate-cohort-operational', { INPUT_MIGRATION_ID: '' }), 'migrate-cohort-operational'),
     /OPERATIONAL_MIGRATION_ID_REQUIRED/);
   assert.throws(() => invocation(baseEnv('provision-operational-controls', { INPUT_APPROVED_BY: 'coach-vdsen-test' }), 'provision-operational-controls'),
     /OPERATIONAL_MIGRATION_APPROVER_INVALID/);
 });
 
-test('workflow YAML exposes the 4 protected migration actions in vdsen-production concurrency', () => {
+test('workflow YAML exposes the 5 protected migration actions in vdsen-production concurrency', () => {
   const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/vdsen-numeric-pilot.yml'), 'utf8');
   for (const action of [
     'provision-operational-controls',
     'reconcile-cohort-custody',
+    'align-closed-cohort',
     'migrate-cohort-operational',
     'rollback-cohort-operational',
   ]) {
@@ -75,6 +79,69 @@ test('workflow YAML exposes the 4 protected migration actions in vdsen-productio
     assert.ok(wf.includes(`inputs.action == '${action}'`));
   }
   assert.ok(wf.includes('VDSEN_OPERATIONAL_MIGRATION_APPROVAL'));
+});
+
+test('verifyProtectedOperationalDeployment accepts pinned readerVersion>=1 and anchored CLOSED_V2 promoted HEAD only', () => {
+  const { verifyProtectedOperationalDeployment, DEFAULT_PROJECT_ID, DEFAULT_TEAM_ID } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const { PROTECTED_RECOVERY_BASELINES } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
+  const entry0 = PROTECTED_RECOVERY_BASELINES[0];
+  const entry1 = PROTECTED_RECOVERY_BASELINES[1];
+  const state = {
+    production_project: DEFAULT_PROJECT_ID,
+    vercel_team: DEFAULT_TEAM_ID,
+    numeric_apply_enabled: false,
+    production_deployment: entry1.previousDeployment,
+  };
+  const fakeRecovery = {
+    findProtectedRecoveryBaseline: id => PROTECTED_RECOVERY_BASELINES.find(b => b.deployment === id) || null,
+    readProtectedRecoveryBaseline: b => ({ status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...b }),
+    isBaselineChainAnchoredToState: (b, s) => b.deployment === entry1.deployment && s === entry1.previousDeployment,
+  };
+  const pinnedOut = verifyProtectedOperationalDeployment({
+    id: entry1.deployment,
+    projectId: DEFAULT_PROJECT_ID,
+    teamId: DEFAULT_TEAM_ID,
+    readyState: 'READY',
+    target: 'production',
+    meta: {
+      githubCommitSha: entry1.runtimeSha,
+      vdsenRecoveryMode: 'CLOSED_V2',
+      vdsenBaselineDeployment: entry1.previousDeployment,
+      vdsenPilotOperation: entry1.operationId,
+      vdsenRecoverySeal: entry1.seal,
+    },
+  }, state, { githubSha: SHA, recovery: fakeRecovery });
+  assert.equal(pinnedOut.provenanceMode, 'VERIFIED_PINNED_BASELINE');
+  assert.equal(pinnedOut.deployment, entry1.deployment);
+
+  const promotedHead = {
+    id: 'dpl_PromotedHead01',
+    projectId: DEFAULT_PROJECT_ID,
+    teamId: DEFAULT_TEAM_ID,
+    readyState: 'READY',
+    target: 'production',
+    meta: {
+      githubCommitSha: SHA,
+      vdsenRecoveryMode: 'CLOSED_V2',
+      vdsenBaselineDeployment: entry1.deployment,
+      vdsenPilotOperation: 'v2-closed-stage-consolidated-01',
+      vdsenRecoverySeal: 'a'.repeat(64),
+    },
+  };
+  const promotedOut = verifyProtectedOperationalDeployment(promotedHead, state, { githubSha: SHA, recovery: fakeRecovery });
+  assert.equal(promotedOut.provenanceMode, 'VERIFIED_CLOSED_V2_PROMOTED_HEAD');
+  assert.equal(promotedOut.deployment, 'dpl_PromotedHead01');
+  assert.equal(promotedOut.runtimeSha, SHA);
+  assert.equal(promotedOut.parentBaseline, entry1.deployment);
+
+  assert.throws(() => verifyProtectedOperationalDeployment({ id: entry0.deployment }, state, { githubSha: SHA, recovery: fakeRecovery }),
+    /OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE/);
+  assert.throws(() => verifyProtectedOperationalDeployment({
+    ...promotedHead, meta: { ...promotedHead.meta, vdsenBaselineDeployment: 'dpl_Foreign' },
+  }, state, { githubSha: SHA, recovery: fakeRecovery }), /OPERATIONAL_MIGRATION_BASELINE_UNANCHORED/);
+  assert.throws(() => verifyProtectedOperationalDeployment({
+    ...promotedHead, meta: { ...promotedHead.meta, githubCommitSha: 'b'.repeat(40) },
+  }, state, { githubSha: SHA, recovery: fakeRecovery }), /OPERATIONAL_MIGRATION_BASELINE_INCOMPATIBLE/);
 });
 
 test('protected production migration entrypoints reject synthetic/non-production DBs without allowEmulator', async () => {

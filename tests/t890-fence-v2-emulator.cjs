@@ -1203,3 +1203,149 @@ test('protected operationalAuthority executes two successive renewals and progre
   assert.equal((await runSweep({ db, enabled: true, numericApplyEnabled: true, operationalAuthority, clock })).processed, 0);
   assert.deepEqual(external, []);
 });
+
+test('alignClosedCohortWindowsTransaction aligns drifted closed cohort over REST without redeploy and stays closed', { timeout: 30000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const emuProjectId = projectId + '-align-closed';
+  const app = initializeApp({ projectId: emuProjectId }, 'fictional-align-closed-rest');
+  const db = getFirestore(app);
+  const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
+  const {
+    executeProtectedOperationalControlProvision,
+    alignClosedCohortWindowsTransaction,
+    executeProtectedClosedCohortMigration,
+  } = require('../scripts/pilot/operational-source-migration.cjs');
+  const { paths, cohortId, uid, pid } = require('./helpers/operational-shadow.cjs');
+  const { seed, runtime, coachId, lockPath } = require('./helpers/operational-writer.cjs');
+  const now = Date.now(), iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const docs = seed(now);
+  const previous = structuredClone(docs[paths.num]);
+  delete previous.operationalSource;
+  previous.windows[uid].enabled = false;
+  docs[paths.num] = previous;
+  docs[paths.global].enabled = false;
+  delete docs[paths.stop];
+  delete docs[paths.runtime];
+
+  const newPlanId = 'aligned-active-plan-01';
+  const newPid = 'aligned-pid-01';
+  docs[paths.client] = { coachId, status: 'active', activePlanId: newPlanId };
+  docs['plans/' + newPlanId] = {
+    coachId, clientId: uid, status: 'active', updatedAt: iso(now), weeks: 4,
+    days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: newPid, exerciseId: 'shadow-ex', sets: [{ setIndex: 0, repsTarget: 10, rirTarget: 2, restSeconds: 90 }] }] }],
+  };
+  const alignedOpId = 'aligned-closed-op-01';
+  const migrationId = 'aligned-closed-mig-01';
+  const prefix = 'releaseControl/numericPilot/';
+  const alignedOpPath = prefix + 'operations/' + alignedOpId;
+  const grantPath = prefix + 'operationalMigrationAuthorizations/' + migrationId;
+  const receiptPath = prefix + 'operationalMigrationReceipts/' + migrationId;
+  const cleanup = [...Object.keys(docs), 'plans/' + newPlanId, paths.stop, paths.runtime, alignedOpPath, grantPath, receiptPath, 'logs/' + uid + '/mesos/' + newPlanId];
+  t.after(async () => {
+    await Promise.all(cleanup.map(p => db.doc(p).delete()));
+    await deleteApp(app);
+  });
+  const batch = db.batch();
+  for (const [p, d] of Object.entries(docs)) batch.set(db.doc(p), d);
+  await batch.commit();
+
+  const restDb = createFirestoreRestTxDb({ projectId: emuProjectId });
+  await executeProtectedOperationalControlProvision({
+    db: restDb,
+    coachId,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    approvedBy: 'owner-align-test',
+    clock: () => now,
+    allowEmulator: true,
+  });
+
+  // Fails closed when active plan lacks a valid logbook mirror
+  await assert.rejects(
+    alignClosedCohortWindowsTransaction({
+      db: restDb,
+      coachId,
+      cohortId,
+      operationId: previous.operationId,
+      newOperationId: alignedOpId,
+      generation: previous.fenceGeneration,
+      runtimeSha: runtime.sha,
+      approvedBy: 'owner-align-test',
+      clock: () => now,
+      allowEmulator: true,
+    }),
+    /ALIGN_CLOSED_LOG_MIRROR_REQUIRED/,
+  );
+
+  // Recover logbook mirror -> align succeeds, fences stay closed, replay is idempotent, and closed migration succeeds
+  const cleanMirror = { planId: newPlanId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  await db.doc('logs/' + uid).set(cleanMirror);
+  await db.doc('logs/' + uid + '/mesos/' + newPlanId).set(cleanMirror);
+  const aligned1 = await alignClosedCohortWindowsTransaction({
+    db: restDb,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    newOperationId: alignedOpId,
+    generation: previous.fenceGeneration,
+    runtimeSha: runtime.sha,
+    approvedBy: 'owner-align-test',
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(aligned1.status, 'ALIGNED_CLOSED');
+  assert.equal(aligned1.generation, docs[lockPath].version + 1);
+  const numAfter = (await db.doc(paths.num).get()).data();
+  assert.equal(numAfter.enabled, false);
+  assert.equal(numAfter.windows[uid].enabled, false);
+  assert.equal(numAfter.windows[uid].planId, newPlanId);
+  assert.deepEqual(numAfter.windows[uid].pids, [newPid]);
+  assert.notEqual(pid, newPid);
+
+  const aligned2 = await alignClosedCohortWindowsTransaction({
+    db: restDb,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    newOperationId: alignedOpId,
+    generation: previous.fenceGeneration,
+    runtimeSha: runtime.sha,
+    approvedBy: 'owner-align-test',
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(aligned2.status, 'ALREADY_ALIGNED');
+
+  await executeProtectedOperationalControlProvision({
+    db: restDb,
+    coachId,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    approvedBy: 'owner-align-test',
+    migrationGrant: {
+      migrationId,
+      cohortId,
+      operationId: alignedOpId,
+      generation: aligned1.generation,
+      startsAt: iso(now - 1000),
+      expiresAt: iso(now + 60000),
+    },
+    clock: () => now,
+    allowEmulator: true,
+  });
+  const migrated = await executeProtectedClosedCohortMigration({
+    db: restDb,
+    migrationId,
+    coachId,
+    cohortId,
+    operationId: alignedOpId,
+    generation: aligned1.generation,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    clock: () => now,
+    allowEmulator: true,
+  });
+  assert.equal(migrated.status, 'MIGRATED_CLOSED');
+});
