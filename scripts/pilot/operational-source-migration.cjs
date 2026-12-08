@@ -219,8 +219,10 @@ async function rollbackClosedCohortCore(db, { migrationId, rollbackId, coachId, 
       original.coachId === coachId && original.cohortId === cohortId && original.generation <= generation &&
       ID.test(original.operationId || '') &&
       runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
-      runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === original.runtimeSha &&
-      runtime.deploymentId === original.deploymentId, 'MIGRATION_ROLLBACK_SOURCE_INVALID');
+      runtime.readerVersion === SOURCE.readerVersion && SHA.test(runtime.runtimeSha || '') &&
+      /^dpl_[A-Za-z0-9]+$/.test(runtime.deploymentId || '') &&
+      SHA.test(original.runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(original.deploymentId || ''),
+    'MIGRATION_ROLLBACK_SOURCE_INVALID');
     const scope = coach?.autoApplyCanary?.cohorts?.[cohortId];
     assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
       num.fenceGeneration === generation && num.cohortId === cohortId &&
@@ -269,6 +271,10 @@ async function rollbackClosedCohortCore(db, { migrationId, rollbackId, coachId, 
       status: 'CLOSED_MIGRATION_ROLLBACK', runtimeSha: prior.runtimeSha, scope: { enabled: false, clientIds: ids }, windows,
       operationalRollback: { identity, previousOperationId: num.operationId, restoredFromOperationId: prior.operationId,
         inventoryDigest: inventory.digest, approvedBy: grant.approvedBy,
+        originalMigrationRuntimeSha: original.runtimeSha,
+        originalMigrationDeploymentId: original.deploymentId,
+        rollbackRuntimeSha: runtime.runtimeSha,
+        rollbackDeploymentId: runtime.deploymentId,
         ...(grant.approvalModel ? { grantApprovalModel: grant.approvalModel } : {}),
         ...governanceFields(approvalContext, consumed),
         committedAt } });
@@ -534,6 +540,61 @@ function isValidLogMirrorPair(activePlanId, root, meso) {
   );
 }
 
+function stableCanonical(val) {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(stableCanonical);
+  const out = {};
+  for (const k of Object.keys(val).sort()) {
+    if (val[k] !== undefined) out[k] = stableCanonical(val[k]);
+  }
+  return out;
+}
+
+function normalizeOptionalLogMap(v) {
+  if (v === undefined || v === null) return {};
+  return C.normalizeLogMap(v);
+}
+
+function archivePreservesRoot(root, archive, oldPlanId) {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return false;
+  if (!archive || typeof archive !== 'object' || Array.isArray(archive)) return false;
+  if (!ID.test(oldPlanId || '') || root.planId !== oldPlanId || archive.planId !== oldPlanId) return false;
+  if (!Number.isSafeInteger(root.currentWeek) || root.currentWeek < 1 || archive.currentWeek !== root.currentWeek) return false;
+  const rootEntries = normalizeOptionalLogMap(root.entries);
+  const archiveEntries = normalizeOptionalLogMap(archive.entries);
+  const rootHistory = normalizeOptionalLogMap(root.exerciseHistory);
+  const archiveHistory = normalizeOptionalLogMap(archive.exerciseHistory);
+  const rootUnits = normalizeOptionalLogMap(root.exerciseUnits);
+  const archiveUnits = normalizeOptionalLogMap(archive.exerciseUnits);
+  if (!rootEntries || !archiveEntries || !rootHistory || !archiveHistory || !rootUnits || !archiveUnits) return false;
+  if (!isDeepStrictEqual(
+    stableCanonical(C.stripEntryServerStamps(rootEntries)),
+    stableCanonical(C.stripEntryServerStamps(archiveEntries))
+  )) return false;
+  if (!isDeepStrictEqual(stableCanonical(rootHistory), stableCanonical(archiveHistory))) return false;
+  if (!isDeepStrictEqual(stableCanonical(rootUnits), stableCanonical(archiveUnits))) return false;
+  return true;
+}
+
+function classifyClosedAlignmentLogState({ activePlanId, root, meso, priorArchive = null } = {}) {
+  if (isValidLogMirrorPair(activePlanId, root, meso)) {
+    return { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null };
+  }
+  if (
+    meso === null &&
+    root !== null &&
+    typeof root === 'object' &&
+    !Array.isArray(root) &&
+    ID.test(root.planId || '') &&
+    root.planId !== activePlanId &&
+    priorArchive !== null &&
+    archivePreservesRoot(root, priorArchive, root.planId)
+  ) {
+    return { status: 'UNSTARTED_MESOCYCLE', archivedPredecessorPlanId: root.planId };
+  }
+  return { status: 'INVALID', archivedPredecessorPlanId: null };
+}
+
 function extractUniquePlanPids(planDoc) {
   const pids = new Set();
   for (const day of (Array.isArray(planDoc?.days) ? planDoc.days : [])) {
@@ -548,7 +609,7 @@ function extractUniquePlanPids(planDoc) {
 
 async function alignClosedCohortWindowsTransaction({
   db, coachId, cohortId, operationId, newOperationId, generation, runtimeSha, approvedBy, approvalContext,
-  startsAt, expiresAt, clock = Date.now, allowEmulator = false,
+  startsAt, expiresAt, allowUnstartedMesocycle = false, clock = Date.now, allowEmulator = false,
 } = {}) {
   assertProtectedProductionDb(db, { allowEmulator });
   assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
@@ -629,18 +690,45 @@ async function alignClosedCohortWindowsTransaction({
       const plan = data(planSnap);
       assert.ok(eligibility.isPlanStatusValid(plan, client) && plan.coachId === coachId && plan.clientId === uid,
         'ALIGN_CLOSED_PLAN_INVALID');
-      assert.ok(isValidLogMirrorPair(client.activePlanId, data(rootSnap), data(mesoSnap)), 'ALIGN_CLOSED_LOG_MIRROR_REQUIRED');
+      const root = data(rootSnap);
+      const meso = data(mesoSnap);
+      let priorArchive = null;
+      if (allowUnstartedMesocycle && meso === null && root && typeof root === 'object' && !Array.isArray(root) &&
+          ID.test(root.planId || '') && root.planId !== client.activePlanId) {
+        priorArchive = data(await tx.get(db.doc('logs/' + uid + '/mesos/' + root.planId)));
+      }
+      const logState = allowUnstartedMesocycle
+        ? classifyClosedAlignmentLogState({ activePlanId: client.activePlanId, root, meso, priorArchive })
+        : (isValidLogMirrorPair(client.activePlanId, root, meso)
+          ? { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null }
+          : { status: 'INVALID', archivedPredecessorPlanId: null });
+      assert.ok(logState.status !== 'INVALID', 'ALIGN_CLOSED_LOG_MIRROR_REQUIRED');
       const pids = extractUniquePlanPids(plan);
       assert.ok(pids.length > 0, 'ALIGN_CLOSED_PLAN_INVALID');
       const built = C.buildV2Window({
         uid, coachId, cohortId, operationId: newOperationId, planId: client.activePlanId, pids,
         fenceGeneration: next, now, startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
       });
-      return { uid, planId: client.activePlanId, pids, window: { ...built, enabled: false } };
+      return {
+        uid,
+        planId: client.activePlanId,
+        pids,
+        logState: {
+          status: logState.status,
+          activePlanId: client.activePlanId,
+          archivedPredecessorPlanId: logState.archivedPredecessorPlanId,
+          confirmedMirror: logState.status === 'CONFIRMED_MIRROR',
+        },
+        window: { ...built, enabled: false },
+      };
     }));
 
     const windows = Object.fromEntries(memberSnaps.map(m => [m.uid, m.window]));
     const allPids = [...new Set(memberSnaps.flatMap(m => m.pids))].sort();
+    const memberLogStates = Object.fromEntries(memberSnaps.map(m => [m.uid, m.logState]));
+    const unstartedMesocycleClients = memberSnaps
+      .filter(m => m.logState.status === 'UNSTARTED_MESOCYCLE')
+      .map(m => m.uid);
     const closedFence = {
       bindingVersion: 2, cohortId, operationId: newOperationId, fenceGeneration: next,
       enabled: false, startsAt: effStartsAt, expiresAt: effExpiresAt,
@@ -686,6 +774,8 @@ async function alignClosedCohortWindowsTransaction({
         previousOperationId: operationId,
         previousFenceGeneration: generation,
         approvedBy,
+        memberLogStates,
+        unstartedMesocycleClients,
         ...governanceFields(approvalContext, consumed),
         alignedAt: committedAt,
       },
@@ -699,6 +789,7 @@ async function alignClosedCohortWindowsTransaction({
       inventoryDigest: nextInventory.digest,
       clientCount: ids.length,
       pidCount: allPids.length,
+      unstartedMesocycleClients,
     };
   });
 }
@@ -719,6 +810,9 @@ async function executeProtectedIncompatibleReaderCheck({ db, candidateReaderVers
 }
 
 module.exports = {
+  isValidLogMirrorPair,
+  archivePreservesRoot,
+  classifyClosedAlignmentLogState,
   createClosedCohortMigrationRehearsal,
   createClosedCohortRollbackRehearsal,
   verifyClosedBeforeIncompatibleSoftwareRehearsal,
