@@ -195,6 +195,7 @@ jobs:
       - name: Validate contracts and operational unit tests
         env:
           GCP_PROJECT_ID: ''
+          GITHUB_ENVIRONMENT: ''
           GCLOUD_PROJECT: demo-vdsen-ops-test
           FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
           VERCEL_TOKEN: ''

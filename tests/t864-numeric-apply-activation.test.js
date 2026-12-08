@@ -264,6 +264,7 @@ test('T864.6 Workflow & static invariants: vdsen-numeric-pilot.yml exposes arm-f
   assert.ok(wf.includes("default: 'yoQVsI7drVJbcHOg4sZQ'"));
   assert.ok(wf.includes("default: '506fb437-f151-499a-bbdb-512cd4d0b7c6'"));
   assert.ok(wf.includes("GCP_PROJECT_ID: ''"), 'unit test step must isolate from job-level production GCP_PROJECT_ID');
+  assert.ok(wf.includes("GITHUB_ENVIRONMENT: ''"), 'unit test step must isolate from job-level production GITHUB_ENVIRONMENT');
   assert.ok(wf.includes('node scripts/pilot/numeric-pilot-ops.cjs arm-fences'));
   assert.equal(shadow.NUMERIC_APPLY_ENABLED, false);
   assert.equal(consumer.NUMERIC_APPLY_ENABLED, false);
