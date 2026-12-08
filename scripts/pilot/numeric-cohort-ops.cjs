@@ -2118,6 +2118,8 @@ async function main() {
     assert.equal(await A.currentApp(state), observedAlias, 'OPERATIONAL_MIGRATION_ALIAS_DRIFTED');
     const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
     const migration = require('./operational-source-migration.cjs');
+    const { resolveProtectedWorkflowGovernance } = require('./operational-governance.cjs');
+    const governance = resolveProtectedWorkflowGovernance(env, cmd, { expectedDeploymentId: verifiedRuntime.deployment });
     const db = createFirestoreRestTxDb({ projectId, googleToken });
     const generation = Number(env.INPUT_TARGET_GENERATION || 0);
     let result;
@@ -2128,7 +2130,8 @@ async function main() {
         coachId: env.INPUT_COACH,
         runtimeSha: verifiedRuntime.runtimeSha,
         deploymentId: verifiedRuntime.deployment,
-        approvedBy: env.INPUT_APPROVED_BY,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
         policyCohorts: payload.policyCohorts,
         policyStartsAt: payload.policyStartsAt,
         policyExpiresAt: payload.policyExpiresAt,
@@ -2142,7 +2145,8 @@ async function main() {
         cohortId,
         operationId: env.INPUT_OPERATION,
         generation,
-        approvedBy: env.INPUT_APPROVED_BY,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
       });
     } else if (cmd === 'align-closed-cohort') {
       result = await migration.alignClosedCohortWindowsTransaction({
@@ -2153,7 +2157,8 @@ async function main() {
         newOperationId: env.INPUT_MIGRATION_ID,
         generation,
         runtimeSha: verifiedRuntime.runtimeSha,
-        approvedBy: env.INPUT_APPROVED_BY,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
         startsAt: env.INPUT_STARTS || undefined,
         expiresAt: env.INPUT_EXPIRES || undefined,
       });
@@ -2167,6 +2172,7 @@ async function main() {
         generation,
         runtimeSha: verifiedRuntime.runtimeSha,
         deploymentId: verifiedRuntime.deployment,
+        approvalContext: governance,
       });
     } else {
       result = await migration.executeProtectedClosedCohortRollback({
@@ -2176,6 +2182,7 @@ async function main() {
         coachId: env.INPUT_COACH,
         cohortId,
         generation,
+        approvalContext: governance,
       });
     }
     const evidence = {
@@ -2184,6 +2191,9 @@ async function main() {
       provenanceMode: verifiedRuntime.provenanceMode,
       runtimeSha: verifiedRuntime.runtimeSha,
       baselineDeployment: verifiedRuntime.deployment,
+      approvalModel: governance.approvalModel,
+      approvedBy: governance.approvedBy,
+      authorizationNonce: governance.authorizationNonce,
       ...result,
     };
     fs.mkdirSync(reportDir, { recursive: true });

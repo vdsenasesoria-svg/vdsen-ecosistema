@@ -85,10 +85,18 @@ on:
         default: ''
         type: string
       approved_by:
-        description: Independent approver ID (distinct from coach_id)
+        description: Independent approver ID (only for DUAL_PERSON_REVIEW; leave empty for SINGLE_OWNER_PROTECTED_CHANNEL)
         required: false
         default: ''
         type: string
+      approval_model:
+        description: Governance approval model for protected operational controls and migrations
+        required: false
+        default: 'SINGLE_OWNER_PROTECTED_CHANNEL'
+        type: choice
+        options:
+          - SINGLE_OWNER_PROTECTED_CHANNEL
+          - DUAL_PERSON_REVIEW
       target_generation:
         description: Target cohort fenceGeneration integer for custody reconciliation, migration, or rollback
         required: false
@@ -131,8 +139,14 @@ jobs:
       INPUT_ALLOW_EMPTY_LOGBOOK_INIT: ${{ inputs.allow_empty_logbook_init }}
       INPUT_MIGRATION_ID: ${{ inputs.migration_id }}
       INPUT_APPROVED_BY: ${{ inputs.approved_by }}
+      INPUT_APPROVAL_MODEL: ${{ inputs.approval_model }}
       INPUT_TARGET_GENERATION: ${{ inputs.target_generation }}
       INPUT_CONTROL_PAYLOAD_JSON: ${{ inputs.control_payload_json }}
+      GITHUB_ENVIRONMENT: Production
+      GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+      GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+      GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      GITHUB_ACTOR_ID: ${{ github.actor_id }}
       GCP_PROJECT_ID: vdsen-ecosistema
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       GH_TOKEN: ${{ github.token }}
@@ -188,6 +202,7 @@ jobs:
           node scripts/release/check.cjs
           node --test tests/t699-numeric-contract.test.js tests/t699-numeric-ops.test.js tests/t864-numeric-apply-activation.test.js
           node --test tests/t890-drift-evidence.test.js tests/t890-drift-custody.test.js tests/t890-protected-v2-transition.test.js
+          node --test tests/t890-single-owner-governance.test.js tests/t890-protected-operational-migration.test.js
 
       - id: google
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
