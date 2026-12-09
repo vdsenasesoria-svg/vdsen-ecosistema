@@ -2149,6 +2149,7 @@ async function main() {
         approvalContext: governance,
       });
     } else if (cmd === 'align-closed-cohort') {
+      const alignPayload = env.INPUT_CONTROL_PAYLOAD_JSON ? JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON) : {};
       result = await migration.alignClosedCohortWindowsTransaction({
         db,
         coachId: env.INPUT_COACH,
@@ -2161,6 +2162,7 @@ async function main() {
         approvalContext: governance,
         startsAt: env.INPUT_STARTS || undefined,
         expiresAt: env.INPUT_EXPIRES || undefined,
+        allowUnstartedMesocycle: alignPayload.allowUnstartedMesocycle === true,
       });
     } else if (cmd === 'migrate-cohort-operational') {
       result = await migration.executeProtectedClosedCohortMigration({

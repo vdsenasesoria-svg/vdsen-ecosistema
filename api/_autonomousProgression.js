@@ -196,6 +196,9 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     if (!scope.enabled || scope.clientIds.indexOf(clientId) < 0) return { status: 'OUT_OF_CANARY' };
     var snaps = await Promise.all([tx.get(refs.plan), tx.get(refs.meso), tx.get(refs.root)]);
     var plan = _data(snaps[0]), meso = _data(snaps[1]), root = _data(snaps[2]);
+    if (meso === null && root && typeof root.planId === 'string' && root.planId !== requestedPlanId) {
+      return { status: 'UNSTARTED_MESOCYCLE', reason: 'MESOCYCLE_NOT_INITIALIZED', created: [], applied: [], consumed: [], written: false };
+    }
     if (!plan || !root || !eligibility.isPlanStatusValid(plan, client) || (plan.clientId && plan.clientId !== clientId) || root.planId !== requestedPlanId || (meso && meso.planId !== requestedPlanId)) return { status: 'SOURCE_INVALID' };
     var activeFenceForClient = dynamic?.window || null;
     if (numericMode && !dynamic) {
