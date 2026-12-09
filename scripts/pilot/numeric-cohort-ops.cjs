@@ -464,18 +464,38 @@ async function attestRecoveryShards(deployment, expectedShards, runtimeSha, idTo
   assert.ok(/^[a-z0-9-]+\.vercel\.app$/i.test(deployment.url || '') &&
     deployment.url.toLowerCase() !== EXPECTED_ALIAS, 'RECOVERY_PROBE_DEPLOYMENT_HOST_INVALID');
   const { computeServedCohortDigest, computeServedCohortDigestV2, computeServedShardSetDigest } = require('../../api/_planActivationSync.js');
-  const shardSetDigest = opts.requireClosedRuntime ? computeServedShardSetDigest(Object.fromEntries(
-    expectedShards.map(shard => [shard.name, JSON.stringify(shard.windows)]))) : null;
-  const windows = expectedShards.flatMap(shard => shard.windows);
-  const ids = [...new Set(windows.map(window => window.cohortId))];
+  const pinnedCohorts = Array.isArray(opts.expectedAttestedCohorts) && opts.expectedAttestedCohorts.length > 0
+    ? opts.expectedAttestedCohorts
+    : null;
+  const computedShardSetDigest = !pinnedCohorts && opts.requireClosedRuntime
+    ? computeServedShardSetDigest(Object.fromEntries(expectedShards.map(shard => [shard.name, JSON.stringify(shard.windows)])))
+    : null;
+  const windows = pinnedCohorts ? [] : expectedShards.flatMap(shard => shard.windows);
+  const cohortTargets = pinnedCohorts
+    ? pinnedCohorts.map(entry => ({
+        cohortId: entry.cohortId,
+        expected: null,
+        expectedWindowCount: entry.windowCount,
+        expectedDigest: entry.windowsDigest,
+        shardSetDigest: entry.shardSetDigest || null,
+      }))
+    : [...new Set(windows.map(window => window.cohortId))].map(cohortId => {
+        const expected = windows.filter(window => window.cohortId === cohortId);
+        return {
+          cohortId,
+          expected,
+          expectedWindowCount: expected.length,
+          expectedDigest: computeServedCohortDigest(expected),
+          shardSetDigest: computedShardSetDigest,
+        };
+      });
   const headers = { authorization: 'Bearer ' + idToken };
   if (opts && typeof opts.protectionBypassSecret === 'string' && /^\S+$/.test(opts.protectionBypassSecret)) {
     headers['x-vercel-protection-bypass'] = opts.protectionBypassSecret;
   }
   const attestedCohorts = [];
-  for (const cohortId of ids) {
-    const expected = windows.filter(window => window.cohortId === cohortId);
-    const expectedDigest = computeServedCohortDigest(expected);
+  for (const targetCohort of cohortTargets) {
+    const { cohortId, expected, expectedWindowCount, expectedDigest, shardSetDigest } = targetCohort;
     const url = new URL('https://' + deployment.url + '/api/autonomous-progression-trigger');
     url.search = new URLSearchParams({check:'cohort-shard', auth:'workflow-oidc', cohortId});
     const diag = {
@@ -483,7 +503,7 @@ async function attestRecoveryShards(deployment, expectedShards, runtimeSha, idTo
       deploymentId: deployment.id || deployment.uid || null,
       deploymentHost: deployment.url || null,
       expectedRuntimeSha: runtimeSha,
-      expectedWindowCount: expected.length,
+      expectedWindowCount,
       automationBypassUsed: Boolean(opts && opts.protectionBypassSecret),
       ssoProtectionType: (opts && opts.ssoProtectionType) || null,
       oidcClaims: summarizeOidcClaimsRedacted(idToken),
@@ -585,11 +605,14 @@ async function attestRecoveryShards(deployment, expectedShards, runtimeSha, idTo
     if (parsed.deploymentId !== (deployment.id || deployment.uid)) fail('RECOVERY_PROBE_DEPLOYMENT_ID_MISMATCH');
     if (parsed.cohortId !== cohortId) fail('RECOVERY_PROBE_COHORT_ID_MISMATCH');
     if (parsed.runtimeSha !== runtimeSha) fail('RECOVERY_PROBE_RUNTIME_SHA_MISMATCH');
-    if (parsed.windowCount !== expected.length) fail('RECOVERY_PROBE_WINDOW_COUNT_MISMATCH');
+    if (parsed.windowCount !== expectedWindowCount) fail('RECOVERY_PROBE_WINDOW_COUNT_MISMATCH');
     if (parsed.windowsDigest !== expectedDigest) fail('RECOVERY_PROBE_DIGEST_MISMATCH');
-    if (expected.some(window => window.schema === C.COHORT_SCHEMA_V2) &&
+    if (expected && expected.some(window => window.schema === C.COHORT_SCHEMA_V2) &&
         (parsed.bindingVersion !== 2 || parsed.v2ContractConsistent !== true ||
          parsed.v2WindowsDigest !== computeServedCohortDigestV2(expected))) fail('RECOVERY_PROBE_V2_DIGEST_MISMATCH');
+    if (!expected && opts.requireClosedRuntime &&
+        (parsed.bindingVersion !== 2 || parsed.v2ContractConsistent !== true ||
+         !/^[a-f0-9]{64}$/.test(parsed.v2WindowsDigest || ''))) fail('RECOVERY_PROBE_V2_DIGEST_MISMATCH');
     if (opts.requireClosedRuntime && (parsed.numericRuntimeOff !== true || parsed.automaticRenewalOff !== true)) fail('RECOVERY_PROBE_RUNTIME_NOT_OFF');
     if (shardSetDigest && parsed.shardSetDigest !== shardSetDigest) fail('RECOVERY_PROBE_SHARD_SET_DIGEST_MISMATCH');
     attestedCohorts.push({
@@ -980,7 +1003,10 @@ async function prepareFleetRuntime(opts) {
       opts.acquireProbeIdentity(baselineDeployment), readVercelAutomationBypass(vercelToken, fetcher),
     ]);
     const attested = await attestRecoveryShards(target, expectedShards, baselineSha, token, fetcher, {
-      ...probeOpts, protectionBypassSecret: bypass.secret, ssoProtectionType: bypass.ssoProtectionType,
+      ...probeOpts,
+      expectedAttestedCohorts: baselineProof.attestedCohorts,
+      protectionBypassSecret: bypass.secret,
+      ssoProtectionType: bypass.ssoProtectionType,
     });
     assert.deepEqual(attested, baselineProof.attestedCohorts, 'RECOVERY_BASELINE_SHARD_ATTESTATION_CHANGED');
   };
