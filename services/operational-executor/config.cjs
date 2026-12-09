@@ -82,6 +82,7 @@ function readRuntimeConfig(env = process.env) {
   return {
     enabled: env.VDSEN_EXECUTOR_ENABLED === 'true',
     numericApplyEnabled: env.NUMERIC_APPLY_ENABLED === 'true',
+    checkFirebaseRevoked: env.VDSEN_EXECUTOR_CHECK_FIREBASE_REVOKED === 'true',
     emergencyKill: env.VDSEN_EXECUTOR_EMERGENCY_KILL === 'true',
     port: Number(env.PORT || EXECUTOR_DEPLOY_SPEC.port),
     projectId: env.GCP_PROJECT_ID || env.GCLOUD_PROJECT || 'vdsen-ecosistema',

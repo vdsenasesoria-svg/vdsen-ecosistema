@@ -538,3 +538,55 @@ test('Cloud Run executor enforces NUMERIC_APPLY_ENABLED=false, exposes /v1/healt
     await new Promise(resolve => srv.close(resolve));
   }
 });
+
+test('Cloud Run executor defaults checkRevoked=false and maps auth/insufficient-permission to 503 FIREBASE_AUTH_UNAVAILABLE', async () => {
+  const { createOperationalExecutorServer } = require('../services/operational-executor/server.cjs');
+  const seenOpts = [];
+  const srv = createOperationalExecutorServer({
+    db: { collection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({}) }) }) }) },
+    config: {
+      enabled: true,
+      numericApplyEnabled: false,
+      emergencyKill: false,
+      projectId: 'vdsen-ecosistema',
+      expectedRuntimeSha: RUNTIME_SHA,
+      expectedDeploymentId: DEPLOYMENT_ID,
+      expectedServiceAudience: 'https://exec.example.run.app',
+      allowedCallerServiceAccounts: new Set(['vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com']),
+      allowedSchedulerServiceAccounts: new Set(['vdsen-progression-scheduler@vdsen-ecosistema.iam.gserviceaccount.com']),
+      requestTimeoutMs: 5000,
+      maxBodyBytes: 65536,
+    },
+    verifyServiceOidcToken: async () => ({
+      iss: 'https://accounts.google.com',
+      aud: 'https://exec.example.run.app',
+      exp: Math.floor(Date.now() / 1000) + 300,
+      email: 'vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com',
+      email_verified: true,
+    }),
+    verifyFirebaseIdToken: async (_tok, opts) => {
+      seenOpts.push(opts);
+      const err = new Error('Credential implementation provided to initializeApp() has insufficient permission');
+      err.code = 'auth/insufficient-permission';
+      throw err;
+    },
+  });
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address();
+  try {
+    const r = await fetch(`http://127.0.0.1:${addr.port}/v1/execute`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer oidc-tok',
+        'X-Vdsen-Firebase-Token': 'fb-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ verb: 'materialize-progression', clientId: 'c1', planId: 'p1' }),
+    });
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error, 'FIREBASE_AUTH_UNAVAILABLE');
+    assert.equal(seenOpts[0].checkRevoked, false);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+  }
+});
