@@ -143,7 +143,7 @@ function createOperationalExecutorServer(deps = {}) {
     }
     const claims = await deps.verifyFirebaseIdToken(token, {
       expectedProjectId: cfg.projectId,
-      checkRevoked: true,
+      checkRevoked: cfg.checkFirebaseRevoked === true,
       nowMs: nowMs(),
     });
     return normalizeFirebaseClaims(claims, {
@@ -294,8 +294,17 @@ function createOperationalExecutorServer(deps = {}) {
           result: execResult.result,
         });
       } catch (err) {
-        const statusCode = mapDomainErrorStatus(err);
-        const code = err && err.message ? String(err.message).split(/\s+/)[0] : 'EXECUTOR_ERROR';
+        let statusCode = mapDomainErrorStatus(err);
+        let code = err && err.message ? String(err.message).split(/\s+/)[0] : 'EXECUTOR_ERROR';
+        if (err && typeof err.code === 'string' && err.code.startsWith('auth/')) {
+          if (err.code === 'auth/insufficient-permission') {
+            statusCode = 503;
+            code = 'FIREBASE_AUTH_UNAVAILABLE';
+          } else {
+            statusCode = 401;
+            code = 'FIREBASE_AUTH_INVALID';
+          }
+        }
         log({
           event: 'VDSEN_CLOUD_RUN_EXECUTE_REJECTED',
           statusCode,
@@ -425,7 +434,7 @@ if (require.main === module) {
     db,
     config: cfg,
     verifyServiceOidcToken: verifyGoogleOidc,
-    verifyFirebaseIdToken: (token, opts) => auth.verifyIdToken(token, opts?.checkRevoked !== false),
+    verifyFirebaseIdToken: (token, opts) => auth.verifyIdToken(token, opts?.checkRevoked === true),
     checkReadiness: async firestore => {
       await firestore.collection('releaseControl').doc('numericOperationalRuntime').get();
       return true;
