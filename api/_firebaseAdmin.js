@@ -46,7 +46,7 @@ async function _fetchJwks() {
 }
 function _b64(s) { return Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64'); }
 // -> verified payload or null. Never throws, never logs the token.
-async function verifyOidcToken(token, opts) {
+async function _verifyVercelOidcJwt(token, opts) {
   try {
     opts = opts || {};
     if (typeof token !== 'string' || token.length < 40 || token.length > 8192) return null;
@@ -59,10 +59,130 @@ async function verifyOidcToken(token, opts) {
     var ok = crypto.verify('RSA-SHA256', Buffer.from(parts[0] + '.' + parts[1]), crypto.createPublicKey({ key: jwk, format: 'jwk' }), _b64(parts[2]));
     if (!ok) return null;
     var now = Math.floor((opts.now || Date.now()) / 1000);
-    if (payload.iss !== OIDC_ISSUER || payload.aud !== OIDC_AUDIENCE || payload.project_id !== STAGING_VERCEL_PROJECT_ID) return null;
+    if (payload.iss !== OIDC_ISSUER || payload.aud !== OIDC_AUDIENCE) return null;
     if (typeof payload.exp !== 'number' || payload.exp <= now + 30 || (typeof payload.nbf === 'number' && payload.nbf > now + 5)) return null;
     return payload;
   } catch (_) { return null; }
+}
+async function verifyOidcToken(token, opts) {
+  var payload = await _verifyVercelOidcJwt(token, opts);
+  return payload && payload.project_id === STAGING_VERCEL_PROJECT_ID ? payload : null;
+}
+
+// ---- Production Executor OIDC (Vercel Production OIDC -> Google STS -> vdsen-vercel-executor-invoker:generateIdToken) ------
+var PROD_VERCEL_PROJECT_ID = 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN';
+var PROD_EXECUTOR_WIF_DEFAULTS = {
+  GCP_PROJECT_NUMBER: '1066774387899',
+  GCP_EXECUTOR_WIF_POOL_ID: 'vdsen-vercel-prod-pool',
+  GCP_EXECUTOR_WIF_PROVIDER_ID: 'vdsen-vercel-prod-oidc',
+  GCP_EXECUTOR_INVOKER_SA: 'vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com'
+};
+var EXECUTOR_FORBIDDEN_SAS = [
+  'vdsen-vercel-runtime',
+  'vdsen-operational-executor',
+  'vdsen-release-bot',
+  'vdsen-pilot-window-bot',
+  'vdsen-storage-readonly',
+  'firebase-adminsdk-fbsvc'
+];
+var _executorIdTokenCache = new Map();
+
+async function verifyProductionExecutorOidcToken(token, opts) {
+  var payload = await _verifyVercelOidcJwt(token, opts);
+  if (!payload || payload.project_id !== PROD_VERCEL_PROJECT_ID || payload.environment !== 'production') return null;
+  return payload;
+}
+
+function buildExecutorInvokerWifConfig(env) {
+  var e = Object.assign({}, PROD_EXECUTOR_WIF_DEFAULTS, env || {});
+  var projectNumber = String(e.GCP_PROJECT_NUMBER || '').trim();
+  var poolId = String(e.GCP_EXECUTOR_WIF_POOL_ID || '').trim();
+  var providerId = String(e.GCP_EXECUTOR_WIF_PROVIDER_ID || '').trim();
+  var invokerSa = String(e.GCP_EXECUTOR_INVOKER_SA || '').trim();
+  if (!/^\d{6,20}$/.test(projectNumber) || !/^[a-z0-9-]{4,32}$/.test(poolId) || !/^[a-z0-9-]{4,32}$/.test(providerId)) {
+    throw new Error('EXECUTOR_WIF_BAD_IDENTIFIER');
+  }
+  if (!/^[a-z0-9-]+@vdsen-ecosistema\.iam\.gserviceaccount\.com$/.test(invokerSa)) {
+    throw new Error('EXECUTOR_WIF_INVALID_SERVICE_ACCOUNT');
+  }
+  var saPrefix = invokerSa.split('@')[0];
+  if (EXECUTOR_FORBIDDEN_SAS.indexOf(saPrefix) >= 0) {
+    throw new Error('EXECUTOR_WIF_FORBIDDEN_SERVICE_ACCOUNT');
+  }
+  return {
+    projectId: 'vdsen-ecosistema',
+    stsAudience: '//iam.googleapis.com/projects/' + projectNumber + '/locations/global/workloadIdentityPools/' + poolId + '/providers/' + providerId,
+    stsUrl: 'https://sts.googleapis.com/v1/token',
+    impersonationIdTokenUrl: 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + invokerSa + ':generateIdToken',
+    invokerSa: invokerSa
+  };
+}
+
+function _normalizeExecutorAudience(targetAudience) {
+  if (typeof targetAudience !== 'string' || !targetAudience.trim()) throw new Error('EXECUTOR_AUDIENCE_INVALID');
+  var u;
+  try { u = new URL(targetAudience.trim()); } catch (_) { throw new Error('EXECUTOR_AUDIENCE_INVALID'); }
+  if (u.protocol !== 'https:' || u.search || u.hash) throw new Error('EXECUTOR_AUDIENCE_INVALID');
+  return u.toString().replace(/\/+$/, '');
+}
+
+async function getExecutorServiceOidcToken(targetAudience, requestOidcToken, opts) {
+  opts = opts || {};
+  var normalizedAudience = _normalizeExecutorAudience(targetAudience);
+  var nowSec = Math.floor((opts.now || Date.now()) / 1000);
+  var cached = _executorIdTokenCache.get(normalizedAudience);
+  if (cached && cached.exp > nowSec + 60) return cached.token;
+
+  var verified = await verifyProductionExecutorOidcToken(requestOidcToken, opts);
+  if (!verified) throw new Error('EXECUTOR_VERCEL_OIDC_INVALID');
+
+  var cfg = buildExecutorInvokerWifConfig(opts.env || process.env);
+  var fetchFn = opts.fetch || fetch;
+
+  var stsBody = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+    audience: cfg.stsAudience,
+    scope: 'https://www.googleapis.com/auth/cloud-platform',
+    requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+    subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+    subject_token: requestOidcToken
+  }).toString();
+
+  var stsRes = await fetchFn(cfg.stsUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: stsBody
+  });
+  if (!stsRes.ok) throw new Error('EXECUTOR_STS_EXCHANGE_FAILED_' + stsRes.status);
+  var stsData = await stsRes.json();
+  if (!stsData || typeof stsData.access_token !== 'string' || !stsData.access_token) {
+    throw new Error('EXECUTOR_STS_TOKEN_MISSING');
+  }
+
+  var idRes = await fetchFn(cfg.impersonationIdTokenUrl, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + stsData.access_token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ audience: normalizedAudience, includeEmail: true })
+  });
+  if (!idRes.ok) throw new Error('EXECUTOR_ID_TOKEN_EXCHANGE_FAILED_' + idRes.status);
+  var idData = await idRes.json();
+  if (!idData || typeof idData.token !== 'string' || !idData.token) {
+    throw new Error('EXECUTOR_ID_TOKEN_MISSING');
+  }
+
+  var exp = nowSec + 3000;
+  try {
+    var idParts = idData.token.split('.');
+    if (idParts.length === 3) {
+      var idPayload = JSON.parse(_b64(idParts[1]).toString('utf8'));
+      if (typeof idPayload.exp === 'number') exp = idPayload.exp;
+    }
+  } catch (_) {}
+  _executorIdTokenCache.set(normalizedAudience, { token: idData.token, exp: exp });
+  return idData.token;
 }
 // Accepts a request's token only if verified; keeps whichever verified token expires last. Returns whether a usable token is now held.
 async function acceptRequestOidcToken(token, opts) {
@@ -79,7 +199,7 @@ function _writeSubjectToken(tokenPath) {
   fs.renameSync(tmp, tokenPath);
   _writtenToken = _oidcToken;
 }
-function _resetOidcStateForTest() { _oidcToken = null; _oidcExp = 0; _writtenToken = null; _jwksCache = { at: 0, keys: null }; _app = null; }
+function _resetOidcStateForTest() { _oidcToken = null; _oidcExp = 0; _writtenToken = null; _jwksCache = { at: 0, keys: null }; _executorIdTokenCache.clear(); _app = null; }
 
 // Pure: validates the environment and returns the external-account configuration (public identifiers only).
 function buildFederatedConfig(env, tokenPath) {
@@ -177,5 +297,8 @@ module.exports = {
   buildFederatedConfig: buildFederatedConfig,
   getAdminApp:       getAdminApp,
   verifyIdToken:      verifyIdToken,
-  isAuthorizedCoach:  isAuthorizedCoach
+  isAuthorizedCoach:  isAuthorizedCoach,
+  verifyProductionExecutorOidcToken: verifyProductionExecutorOidcToken,
+  buildExecutorInvokerWifConfig: buildExecutorInvokerWifConfig,
+  getExecutorServiceOidcToken: getExecutorServiceOidcToken
 };

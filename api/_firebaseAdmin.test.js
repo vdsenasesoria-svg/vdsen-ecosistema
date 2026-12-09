@@ -194,6 +194,55 @@ test('OIDC: tokens and temp-file paths never appear in console output or error m
   return all.indexOf(tok.slice(0, 40)) < 0 && all.indexOf('vdsen-wif-subject-token') < 0;
 });
 
+test('executor OIDC: verifies production project_id & environment only, rejects staging/preview', async function() {
+  var mod = freshModule(); mod._internal.resetForTest();
+  var prodTok = mint({ project_id: 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN', environment: 'production' });
+  var previewTok = mint({ project_id: 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN', environment: 'preview' });
+  var stagingTok = mint({ environment: 'production' });
+  var ok = await mod.verifyProductionExecutorOidcToken(prodTok, { jwks: JWKS });
+  var rejPreview = await mod.verifyProductionExecutorOidcToken(previewTok, { jwks: JWKS });
+  var rejStaging = await mod.verifyProductionExecutorOidcToken(stagingTok, { jwks: JWKS });
+  return !!ok && ok.project_id === 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN' && rejPreview === null && rejStaging === null;
+});
+
+test('executor WIF config: builds invoker config and rejects Firestore/release SAs', function() {
+  var mod = freshModule();
+  var cfg = mod.buildExecutorInvokerWifConfig({});
+  var ok = cfg.projectId === 'vdsen-ecosistema' &&
+    cfg.invokerSa === 'vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com' &&
+    cfg.stsAudience === '//iam.googleapis.com/projects/1066774387899/locations/global/workloadIdentityPools/vdsen-vercel-prod-pool/providers/vdsen-vercel-prod-oidc' &&
+    cfg.impersonationIdTokenUrl.indexOf(':generateIdToken') > 0;
+  var blocked = ['vdsen-vercel-runtime', 'vdsen-operational-executor', 'vdsen-release-bot'].every(function(sa) {
+    try { mod.buildExecutorInvokerWifConfig({ GCP_EXECUTOR_INVOKER_SA: sa + '@vdsen-ecosistema.iam.gserviceaccount.com' }); return false; }
+    catch (e) { return e.message === 'EXECUTOR_WIF_FORBIDDEN_SERVICE_ACCOUNT'; }
+  });
+  return ok && blocked;
+});
+
+test('executor OIDC: exchanges STS + generateIdToken, caches by audience, isolates audiences', async function() {
+  var mod = freshModule(); mod._internal.resetForTest();
+  var prodTok = mint({ project_id: 'prj_ZHTPi2U4f8cgpL9YpAi86bVX3FRN', environment: 'production' });
+  var calls = [];
+  var fakeFetch = async function(url, init) {
+    calls.push({ url: url, body: init.body });
+    if (url.indexOf('sts.googleapis.com') >= 0) {
+      return { ok: true, status: 200, json: async function() { return { access_token: 'sts-access-1' }; } };
+    }
+    var reqBody = JSON.parse(init.body);
+    var idJwt = mint({ aud: reqBody.audience, email: 'vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com' });
+    return { ok: true, status: 200, json: async function() { return { token: idJwt }; } };
+  };
+  var badAud = false;
+  try { await mod.getExecutorServiceOidcToken('http://insecure.example.com', prodTok, { jwks: JWKS, fetch: fakeFetch }); }
+  catch (e) { badAud = e.message === 'EXECUTOR_AUDIENCE_INVALID'; }
+  var t1 = await mod.getExecutorServiceOidcToken('https://exec-a.run.app/', prodTok, { jwks: JWKS, fetch: fakeFetch });
+  var t1Cached = await mod.getExecutorServiceOidcToken('https://exec-a.run.app', prodTok, { jwks: JWKS, fetch: fakeFetch });
+  var t2 = await mod.getExecutorServiceOidcToken('https://exec-b.run.app', prodTok, { jwks: JWKS, fetch: fakeFetch });
+  return badAud && t1 === t1Cached && t1 !== t2 && calls.length === 4 &&
+    JSON.parse(calls[1].body).audience === 'https://exec-a.run.app' &&
+    JSON.parse(calls[3].body).audience === 'https://exec-b.run.app';
+});
+
 // ─── Run ─────────────────────────────────────────────────────────────────────
 
 async function runTests() {
