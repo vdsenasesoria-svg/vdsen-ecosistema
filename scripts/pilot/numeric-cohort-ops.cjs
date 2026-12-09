@@ -1648,7 +1648,7 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
       continue;
     }
     matchedClients.push(client);
-    if (!w || w.enabled !== true) { mismatches.push('WINDOW_DISABLED_' + uid); continue; }
+    if (!w || (!closed && w.enabled !== true) || (closed && typeof w.enabled !== 'boolean')) { mismatches.push('WINDOW_DISABLED_' + uid); continue; }
     if (w.bindingVersion !== 2 || w.schema !== C.COHORT_SCHEMA_V2 || w.fenceGeneration !== gen || w.cohortId !== cohortId) {
       mismatches.push('WINDOW_V2_CONTRACT_MISMATCH_' + uid);
     }
