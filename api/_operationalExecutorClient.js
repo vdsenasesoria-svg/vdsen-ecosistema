@@ -23,6 +23,19 @@ function isOperationalExecutorEnabled(env = process.env, opts = {}) {
   return isValidExecutorUrl(env.VDSEN_OPERATIONAL_EXECUTOR_URL, Boolean(opts.allowLocalHttp));
 }
 
+const MATERIALIZE_TERMINAL_STATUSES = new Set([
+  'MATERIALIZED',
+  'NO_CHANGE',
+  'DISARMED',
+  'OUT_OF_ALLOWLIST',
+  'OUT_OF_CANARY',
+  'OUT_OF_NUMERIC_PILOT',
+  'UNSTARTED_MESOCYCLE',
+  'PLAN_MISMATCH',
+  'SOURCE_INVALID',
+  'NOT_ELIGIBLE',
+]);
+
 function hasConfirmedReceipt(verb, result) {
   if (!result || typeof result !== 'object') return false;
   if (verb === 'activate-plan') {
@@ -33,14 +46,21 @@ function hasConfirmedReceipt(verb, result) {
        result.status === 'ALREADY_COMMITTED' ||
        result.status === 'OPERATIONAL_ENROLLED') &&
       typeof result.operationId === 'string' &&
-      result.operationId.length > 0
+      result.operationId.length > 0 &&
+      typeof result.planRevision === 'string' &&
+      result.planRevision.trim().length > 0
     );
   }
   if (verb === 'materialize-progression') {
-    return typeof result.status === 'string' && result.status.length > 0;
+    return Boolean(
+      typeof result.status === 'string' &&
+      MATERIALIZE_TERMINAL_STATUSES.has(result.status) &&
+      (result.created === undefined || Array.isArray(result.created))
+    );
   }
   if (verb === 'apply-pending' || verb === 'consume-pending') {
-    return Array.isArray(result);
+    return Array.isArray(result) &&
+      result.every(item => item && typeof item === 'object' && typeof item.written === 'boolean');
   }
   return false;
 }
@@ -120,16 +140,26 @@ function createOperationalExecutorClient({
         };
       }
 
-      if (!res.ok) {
+      if (res.status !== 200) {
         return {
           ok: false,
           confirmed: false,
-          status: res.status,
-          code: (data && data.error) || 'EXECUTOR_REJECTED',
+          status: res.status || 502,
+          code: (data && data.error) || 'EXECUTOR_INDETERMINATE',
         };
       }
 
       // Never treat HTTP 200/202 as confirmed without verified receipt/result and exact revision if requested
+      if (verb === 'activate-plan' && data && data.ok === true && data.verb === verb &&
+          data.result && typeof data.result.operationId === 'string' && data.result.operationId.length > 0 &&
+          (typeof data.result.planRevision !== 'string' || data.result.planRevision.trim().length === 0)) {
+        return {
+          ok: false,
+          confirmed: false,
+          status: 502,
+          code: 'EXECUTOR_REVISION_MISSING',
+        };
+      }
       if (!data || data.ok !== true || data.verb !== verb || !hasConfirmedReceipt(verb, data.result)) {
         return {
           ok: false,
@@ -138,15 +168,16 @@ function createOperationalExecutorClient({
           code: 'EXECUTOR_INDETERMINATE',
         };
       }
-      if (expectedPlanRevision !== undefined && verb === 'activate-plan' &&
-          data.result && data.result.planRevision !== undefined &&
-          data.result.planRevision !== expectedPlanRevision) {
-        return {
-          ok: false,
-          confirmed: false,
-          status: 409,
-          code: 'EXECUTOR_REVISION_MISMATCH',
-        };
+      if (verb === 'activate-plan' && expectedPlanRevision !== undefined) {
+        if (typeof expectedPlanRevision !== 'string' || expectedPlanRevision.trim().length === 0 ||
+            data.result.planRevision !== expectedPlanRevision) {
+          return {
+            ok: false,
+            confirmed: false,
+            status: 409,
+            code: 'EXECUTOR_REVISION_MISMATCH',
+          };
+        }
       }
 
       return {
