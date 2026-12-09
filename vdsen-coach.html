@@ -4054,7 +4054,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const coachDoc = await getDoc(doc(db, "coaches", user.uid));
         if (coachDoc.exists()) {
           currentCoach = user;
-          initCoachUI();
+          initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
         } else {
           await setDoc(doc(db, "coaches", user.uid), {
             displayName: user.displayName || user.email.split("@")[0],
@@ -4064,12 +4064,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           });
           currentCoach = user;
           showToast("Perfil de coach creado. Bienvenido.");
-          initCoachUI();
+          initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
         }
       } catch (_coachAuthErr) {
         console.warn('[AUTH] coaches/{uid} init warning:', _coachAuthErr && (_coachAuthErr.code || _coachAuthErr.message));
         currentCoach = user;
-        initCoachUI();
+        initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
       }
     } else {
       // T129: full session-scoped reset — the coach app never reloads on logout, so without
@@ -10157,59 +10157,110 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
       return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
     };
-    const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
+    const _isPlainMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val));
+    const _isEmptyLogMap = (val) => _isPlainMap(val) && Object.keys(val).length === 0;
+    const _LOG_MAPS = ['entries', 'exerciseHistory', 'exerciseUnits'];
+    const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
+    const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
+    // Strict equality between the root and its archive (the "fast path": nothing to merge).
     const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
       if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
-      const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
-      const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
-      const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
       for (const k of Object.keys(rootDoc)) {
         if (_rootMeta.includes(k)) continue;
         if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
-          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
+          if (_LOG_MAPS.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
           return false;
         }
         if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
       }
       for (const k of Object.keys(archiveDoc)) {
         if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
-        if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
+        if (_LOG_MAPS.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
         return false;
       }
       return true;
     };
+    // Additive merge of a verified predecessor root into its archive: only keys the archive lacks are added; nothing existing is
+    // overwritten. Same-key disagreements keep the archive value and are listed (the verbatim root also goes to a backup document).
+    const _mergeRootIntoArchive = (rootDoc, archiveDoc) => {
+      const add = {}, conflicts = [];
+      for (const k of Object.keys(rootDoc)) {
+        if (_rootMeta.includes(k) || k === 'planId') continue;
+        if (_LOG_MAPS.includes(k) && _isPlainMap(rootDoc[k])) {
+          const am = _isPlainMap(archiveDoc[k]) ? archiveDoc[k] : {};
+          if (archiveDoc[k] !== undefined && !_isPlainMap(archiveDoc[k])) { conflicts.push(k); continue; }
+          const missing = {};
+          for (const ek of Object.keys(rootDoc[k])) {
+            if (!Object.prototype.hasOwnProperty.call(am, ek)) missing[ek] = rootDoc[k][ek];
+            else if (!_sameDoc(rootDoc[k][ek], am[ek], k === 'entries')) conflicts.push(k + '.' + ek);
+          }
+          if (Object.keys(missing).length) add[k] = missing;
+        } else if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) add[k] = rootDoc[k];
+        else if (!_sameDoc(rootDoc[k], archiveDoc[k], false)) conflicts.push(k);
+      }
+      return { add, conflicts };
+    };
+    const _hasLogEvidence = (d) => !!d && (_LOG_MAPS.some(k => _isPlainMap(d[k]) && Object.keys(d[k]).length > 0));
     try {
       return await runTransaction(db, async function(tx) {
         const client = await tx.get(doc(db, 'clients', clientId));
         if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return 'PENDING';
         const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
+        const rdAny = root.exists() ? root.data() : null;
+        const rootUnbound = !!rdAny && !(typeof rdAny.planId === 'string' && rdAny.planId !== '') && _hasLogEvidence(rdAny);
         if (root.exists() && meso.exists()) {
-          return _matchingInitializedLogs(root.data(), meso.data(), planId) ? 'READY' : 'PENDING';
+          const md = meso.data();
+          if (_matchingInitializedLogs(rdAny, md, planId)) return 'READY';
+          // LEGACY_UNBOUND root evidence is never rewritten or adopted (T553): the plan-bound meso is the log of this plan.
+          return (rootUnbound && md && md.planId === planId && Number.isSafeInteger(md.currentWeek) && md.currentWeek > 0 &&
+            _LOG_MAPS.every(k => _isPlainMap(md[k]))) ? 'READY' : 'PENDING';
         }
         if (root.exists() && !meso.exists()) {
-          const rd = root.data();
-          if (!rd || rd.planId === planId) return 'PENDING';
+          const rd = rdAny;
+          if (!rd || rd.planId === planId || !_safeComparable(rd)) return 'PENDING';
+          // Omitted map fields behave like empty maps; only a present, non-map value is invalid.
+          if (_LOG_MAPS.some(k => rd[k] !== undefined && !_isPlainMap(rd[k]))) return 'PENDING';
+          const histOf = (d) => (d && _isPlainMap(d.exerciseHistory)) ? d.exerciseHistory : {};
+          if (rootUnbound) {
+            // Leave the legacy root untouched; start the plan-bound mesocycle only.
+            tx.set(mesoRef, { entries: {}, currentWeek: 1, planId, exerciseHistory: Object.assign({}, histOf(rd)), exerciseUnits: {}, updatedAt: Date.now() });
+            return 'READY';
+          }
           const oldId = rd.planId;
           if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
           const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
           const oldSnap = await tx.get(oldRef);
           const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (oldSnap.exists()) {
-            if (!_archivePreservesRoot(rd, old, oldId)) return 'PENDING';
-          } else if (!rd.entries || typeof rd.entries !== 'object' || Array.isArray(rd.entries) || !_safeComparable(rd) ||
-            !await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId)) {
-            return 'PENDING';
+          // Whatever the archive state, the root must belong to a verified predecessor of this plan (same tenant, supersededBy chain).
+          if (!await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId)) {
+            // An exact archive of the root is itself sufficient evidence, as before.
+            if (!(old && _archivePreservesRoot(rd, old, oldId))) return 'PENDING';
           }
-          const prevHist = Object.assign(
-            {},
-            (old && old.exerciseHistory && typeof old.exerciseHistory === 'object' && !Array.isArray(old.exerciseHistory)) ? old.exerciseHistory : {},
-            (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {}
-          );
+          if (old && old.planId !== oldId) return 'PENDING';
+          if (old && !_safeComparable(old)) return 'PENDING';
+          const prevHist = Object.assign({}, histOf(old), histOf(rd));
           const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
           const fields = Object.keys(payload);
-          // Preserve a root-only predecessor before rotating, in the same transaction.
-          if (!oldSnap.exists()) tx.set(oldRef, rd);
+          if (!old) {
+            tx.set(oldRef, rd);   // root-only predecessor: archived verbatim before rotating
+          } else if (!_archivePreservesRoot(rd, old, oldId)) {
+            // Divergent root/archive (e.g. a root write that never reached the archive): keep a verbatim copy of the root and add only the
+            // missing keys to the archive; no existing archive value is changed or removed.
+            const merged = _mergeRootIntoArchive(rd, old);
+            tx.set(doc(db, 'plans_backup', 'logroot__' + oldId + '__to__' + planId), {
+              kind: 'log_root_snapshot', coachId: client.data().coachId, clientId, fromPlanId: oldId, toPlanId: planId,
+              conflicts: merged.conflicts, root: rd, createdAt: Date.now() });
+            const addFields = Object.keys(merged.add);
+            if (addFields.length) {
+              const patch = {}, mf = [];
+              for (const k of addFields) {
+                if (_LOG_MAPS.includes(k)) { patch[k] = merged.add[k]; for (const ek of Object.keys(merged.add[k])) { if (!/^[A-Za-z0-9_-]{1,200}$/.test(ek)) return 'PENDING'; mf.push(k + '.' + ek); } }
+                else { patch[k] = merged.add[k]; mf.push(k); }
+              }
+              tx.set(oldRef, patch, { mergeFields: mf });
+            }
+          }
           tx.set(mesoRef, payload, { mergeFields: fields });
           tx.set(rootRef, payload, { mergeFields: fields });
           return 'READY';
@@ -10226,111 +10277,29 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  // T891: automatic recovery of attempts whose plan is already active but whose log initialization was left unconfirmed (no re-import,
+  // no re-assignment). It only runs the idempotent transactional routine on the EXISTING active plan: it never creates plans, never
+  // touches an attempt whose plan is no longer the client's active one, and writes nothing when the logs are already READY.
+  async function _recoverPendingLogInitializations() {
+    const coach = currentCoach; if (!coach || !coach.uid) return [];
+    const j = _journalRead(), done = [];
+    for (const k of Object.keys(j)) {
+      const e = j[k], clientId = k.split(':')[1];
+      if (!e || e.coach !== coach.uid || e.logInitializationPending !== true || typeof e.planId !== 'string' || !clientId) continue;
+      try {
+        const c = await getDoc(doc(db, 'clients', clientId));
+        if (currentCoach !== coach || !c.exists() || c.data().coachId !== coach.uid || c.data().activePlanId !== e.planId) continue;
+        done.push({ clientId, planId: e.planId, logInitialization: await _recoverAmbiguousLogInitialization(clientId, e.planId) });
+      } catch (err) { console.warn('[T891] log recovery deferred:', err && (err.code || err.message)); }
+    }
+    return done;
+  }
+
   async function _initNewPlanWeekOne(clientId, newPlanId, prevPlanId) {
     if (!clientId || !newPlanId) return 'PENDING';
-    if (newPlanId === prevPlanId) return _recoverAmbiguousLogInitialization(clientId, newPlanId);
-    try {
-      const logsRef = doc(db, 'logs', clientId);
-      const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
-      const _hasLoggedSets = (d) => !!(d && d.planId === newPlanId &&
-        Object.keys(d.entries || {}).length > 0);
-      const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
-      const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
-      const _safeComparable = (v) => {
-        if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
-        if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
-        if (_isTimestamp(v)) return true;
-        if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
-        if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
-        return Object.keys(v).every(k => _safeComparable(v[k]));
-      };
-      const _sameDoc = (a, b, ignoreSts) => {
-        if (_isTimestamp(a) || _isTimestamp(b)) return _isTimestamp(a) && _isTimestamp(b) && _tsMillis(a) === _tsMillis(b);
-        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
-        if (Array.isArray(a) !== Array.isArray(b)) return false;
-        if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i], ignoreSts));
-        const ak = Object.keys(a).filter(k => !(ignoreSts && k === 'sts')).sort();
-        const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
-        return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
-      };
-      const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
-      const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
-        if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
-        const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
-        const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
-        const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
-        for (const k of Object.keys(rootDoc)) {
-          if (_rootMeta.includes(k)) continue;
-          if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
-            if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
-            return false;
-          }
-          if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
-        }
-        for (const k of Object.keys(archiveDoc)) {
-          if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
-          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
-          return false;
-        }
-        return true;
-      };
-      return await runTransaction(db, async function(tx) {
-        // Activation and initialization are separate transactions. A newer
-        // activation may have won before this transaction starts or retries.
-        const clientSnap = await tx.get(doc(db, 'clients', clientId));
-        if (!clientSnap.exists() || clientSnap.data().activePlanId !== newPlanId ||
-            !currentCoach || clientSnap.data().coachId !== currentCoach.uid) return 'PENDING';
-        const logsSnap = await tx.get(logsRef);
-        const mesoSnap = await tx.get(mesoRef);
-        const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
-        const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
-        if (existingRoot && existingRoot.planId !== newPlanId &&
-            (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
-        // A previous root can rotate once its evidence is archived in this transaction.
-        let prevArchive = null;
-        let missingArchiveRef = null;
-        if (existingRoot && existingRoot.planId !== newPlanId) {
-          const oldId = existingRoot.planId;
-          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
-          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
-          const oldSnap = await tx.get(oldRef);
-          if (oldSnap.exists()) {
-            prevArchive = oldSnap.data();
-            if (!_archivePreservesRoot(existingRoot, prevArchive, oldId)) return 'PENDING';
-          } else {
-            if (existingMeso || !_safeComparable(existingRoot) ||
-              !await _hasVerifiedLogPredecessor(tx, clientId, clientSnap.data().coachId, oldId, newPlanId)) return 'PENDING';
-            missingArchiveRef = oldRef;
-          }
-        }
-        const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
-        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
-          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
-            matchingEntries ? 'READY' : 'PENDING';
-        }
-        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
-          return matchingEntries ? 'READY' : 'PENDING';
-        }
-        // Existing mesocycle data may contain history or units even when its
-        // entries are empty; never replace it during initialization.
-        if (existingMeso) return 'PENDING';
-        if (existingRoot && existingRoot.planId === newPlanId) return 'PENDING';
-        const prevHist = Object.assign(
-          {},
-          (prevArchive && prevArchive.exerciseHistory && typeof prevArchive.exerciseHistory === 'object' && !Array.isArray(prevArchive.exerciseHistory)) ? prevArchive.exerciseHistory : {},
-          (existingRoot && existingRoot.exerciseHistory && typeof existingRoot.exerciseHistory === 'object' && !Array.isArray(existingRoot.exerciseHistory)) ? existingRoot.exerciseHistory : {}
-        );
-        const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
-        const fields = Object.keys(payload);
-        if (missingArchiveRef) tx.set(missingArchiveRef, existingRoot);
-        tx.set(mesoRef, payload, { mergeFields: fields });
-        tx.set(logsRef, payload, { mergeFields: fields });
-        return 'READY';
-      });
-    } catch (e) {
-      console.warn('[T858] initNewPlanWeekOne non-fatal:', e && e.message);
-      return 'PENDING';
-    }
+    // Single transactional path shared with recovery: the activation commit and this initialization are separate transactions, so the
+    // same idempotent routine serves the first attempt, retries and automatic recovery (prevPlanId is not trusted; the root is).
+    return _recoverAmbiguousLogInitialization(clientId, newPlanId);
   }
 
   // T878/T882: Truthful rendering of real server-confirmed progression engine integration status.
