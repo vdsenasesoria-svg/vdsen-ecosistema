@@ -103,7 +103,13 @@ async function commitOperationalRenewal(db, input) {
       const receipt = op.operationalReceipt;
       assert.ok(isDeepStrictEqual(receipt.identity, context) && isDeepStrictEqual(grant?.receipt, receipt) &&
         grant.status === 'CONSUMED', 'OPERATIONAL_RECEIPT_MISMATCH');
-      return { status: 'ALREADY_COMMITTED', operationId, generation };
+      return {
+        status: 'ALREADY_COMMITTED',
+        operationId,
+        generation,
+        ...(op.operationalActivation?.planRevision ? { planRevision: op.operationalActivation.planRevision } : {}),
+        ...(op.operationalEvidence?.planRevisions ? { planRevisions: op.operationalEvidence.planRevisions } : {}),
+      };
     }
     const coverage = op.operationalCoverage;
     const verifiedCoverage = coverage ? coverage.schema === 'vdsen-operational-coverage-v1' &&
@@ -212,7 +218,13 @@ async function commitOperationalRenewal(db, input) {
     tx.set(lockRef, { ...lock, activeOperationId: null, leaseExpiresAt: null,
       status: lock.pendingQueue.length ? 'RENEWED_VERIFIED' : 'IDLE', lastCompletedOperationId: operationId,
       lastFinalState: 'RENEWED_VERIFIED', releasedAt: committedAt, updatedAt: committedAt });
-    return { status: 'COMMITTED', operationId, generation };
+    return {
+      status: 'COMMITTED',
+      operationId,
+      generation,
+      ...(op.operationalActivation?.planRevision ? { planRevision: op.operationalActivation.planRevision } : {}),
+      planRevisions,
+    };
   });
 }
 

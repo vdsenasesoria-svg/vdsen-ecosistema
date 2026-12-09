@@ -347,3 +347,106 @@ test('HTTP transport rejects all 29 negative security, authority, integrity, and
   assert.equal(indetRes.confirmed, false);
   assert.equal(indetRes.code, 'EXECUTOR_INDETERMINATE');
 });
+
+test('operationalExecutorClient rejects missing/mismatched planRevision, HTTP 202, and ambiguous progression/apply results', async () => {
+  const baseUrl = 'https://vdsen-operational-executor-us-central1.a.run.app';
+  const mkClient = responseFactory => createOperationalExecutorClient({
+    baseUrl,
+    getServiceOidcToken: async () => 'synth-oidc-caller',
+    fetchImpl: async () => responseFactory(),
+  });
+
+  // 1. Missing planRevision on activate-plan -> EXECUTOR_REVISION_MISSING
+  for (const rev of [undefined, null, '', '   ']) {
+    const c = mkClient(() => new Response(JSON.stringify({
+      ok: true,
+      verb: 'activate-plan',
+      result: { status: 'COMMITTED', operationId: 'op-1', ...(rev !== undefined ? { planRevision: rev } : {}) },
+    }), { status: 200 }));
+    const res = await c.execute({
+      verb: 'activate-plan',
+      payload: { coachId: 'coach_1' },
+      firebaseIdToken: 'synth-fb-coach',
+      expectedPlanRevision: '200:000000000',
+    });
+    assert.equal(res.confirmed, false);
+    assert.equal(res.code, 'EXECUTOR_REVISION_MISSING');
+  }
+
+  // 2. Incompatible planRevision on activate-plan -> EXECUTOR_REVISION_MISMATCH
+  const mismatchRes = await mkClient(() => new Response(JSON.stringify({
+    ok: true,
+    verb: 'activate-plan',
+    result: { status: 'COMMITTED', operationId: 'op-1', planRevision: '100:000000000' },
+  }), { status: 200 })).execute({
+    verb: 'activate-plan',
+    payload: { coachId: 'coach_1' },
+    firebaseIdToken: 'synth-fb-coach',
+    expectedPlanRevision: '200:000000000',
+  });
+  assert.equal(mismatchRes.confirmed, false);
+  assert.equal(mismatchRes.code, 'EXECUTOR_REVISION_MISMATCH');
+
+  // 3. HTTP 202 Accepted without definitive 200 confirmation -> EXECUTOR_INDETERMINATE
+  const acceptedRes = await mkClient(() => new Response(JSON.stringify({
+    ok: true,
+    verb: 'activate-plan',
+    result: { status: 'COMMITTED', operationId: 'op-1', planRevision: '200:000000000' },
+  }), { status: 202 })).execute({
+    verb: 'activate-plan',
+    payload: { coachId: 'coach_1' },
+    firebaseIdToken: 'synth-fb-coach',
+    expectedPlanRevision: '200:000000000',
+  });
+  assert.equal(acceptedRes.confirmed, false);
+  assert.equal(acceptedRes.code, 'EXECUTOR_INDETERMINATE');
+
+  // 4. Ambiguous materialize-progression status -> EXECUTOR_INDETERMINATE
+  for (const status of ['MAYBE', 'READ_FAILED', 'PARTIAL', '']) {
+    const r = await mkClient(() => new Response(JSON.stringify({
+      ok: true,
+      verb: 'materialize-progression',
+      result: { status, created: [] },
+    }), { status: 200 })).execute({
+      verb: 'materialize-progression',
+      payload: { clientId: 'client_1', planId: 'plan_1' },
+      firebaseIdToken: 'synth-fb-client',
+    });
+    assert.equal(r.confirmed, false);
+    assert.equal(r.code, 'EXECUTOR_INDETERMINATE');
+  }
+
+  // 5. Malformed apply-pending / consume-pending arrays -> EXECUTOR_INDETERMINATE
+  for (const verb of ['apply-pending', 'consume-pending']) {
+    for (const bad of [[{}], [null], [{ written: 'yes' }]]) {
+      const r = await mkClient(() => new Response(JSON.stringify({
+        ok: true,
+        verb,
+        result: bad,
+      }), { status: 200 })).execute({
+        verb,
+        payload: { clientId: 'client_1', planId: 'plan_1' },
+        firebaseIdToken: 'synth-fb-client',
+      });
+      assert.equal(r.confirmed, false);
+      assert.equal(r.code, 'EXECUTOR_INDETERMINATE');
+    }
+  }
+
+  // 6. Valid activate-plan with exact matching planRevision -> confirmed: true
+  const okRes = await mkClient(() => new Response(JSON.stringify({
+    ok: true,
+    verb: 'activate-plan',
+    runtimeSha: RUNTIME_SHA,
+    deploymentId: DEPLOYMENT_ID,
+    result: { status: 'COMMITTED', operationId: 'op-1', planRevision: '200:000000000' },
+  }), { status: 200 })).execute({
+    verb: 'activate-plan',
+    payload: { coachId: 'coach_1' },
+    firebaseIdToken: 'synth-fb-coach',
+    expectedPlanRevision: '200:000000000',
+  });
+  assert.equal(okRes.confirmed, true);
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.result.planRevision, '200:000000000');
+});
