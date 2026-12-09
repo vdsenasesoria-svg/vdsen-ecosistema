@@ -256,3 +256,52 @@ test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 
   assert.equal(isBaselineChainAnchoredToState(PROTECTED_RECOVERY_BASELINE, 'dpl_65fvhavKWae5aEhjRkSmZa8ciapK'), true);
   assert.equal(isBaselineChainAnchoredToState(PROTECTED_RECOVERY_BASELINE, 'dpl_foreign'), false);
 });
+
+test('inspectClosedV2Fleet accepts aligned closed inner windows (enabled: false) while rejecting non-boolean enabled', () => {
+  const C = require('../api/_numericPilotContract.js');
+  const { computeWindowInventoryDigest } = require('../scripts/pilot/renewal-fence-v2.cjs');
+  const { inspectClosedV2Fleet } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const coachId = 'coach-closed-aligned-unit';
+  const cohortId = 'cohort-03';
+  const opId = 't890-v2-cohort-03-03';
+  const uid = 'client-aligned-1';
+  const pids = ['pid-1'];
+  const planContentHash = C.computePlanContentHash({ seed: 'aligned-1' });
+  const startsAt = '2026-12-08T00:00:00Z';
+  const expiresAt = '2027-01-04T00:00:00Z';
+  const scope = { coachId, cohortId, operationId: opId, fenceGeneration: 10 };
+  const cohorts = [{
+    cohortId,
+    fences: {
+      releaseFence: { ...scope, bindingVersion: 2, enabled: false, clientIds: [uid], expiresAt },
+      numericFence: {
+        ...scope, bindingVersion: 2, enabled: false, expiresAt,
+        windows: {
+          [uid]: {
+            schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', bindingVersion: 2, enabled: false,
+            coachId, cohortId, operationId: opId, fenceGeneration: 10, uid, planId: 'plan-1',
+            planContentHash, planVersion: 'training-sha256-v1:' + planContentHash,
+            pids, pidsHash: C.computePidsHash(pids), pidCount: 1,
+            runtimeSha: '8'.repeat(40), startsAt, expiresAt,
+          },
+        },
+        windowInventory: {
+          ...scope, bindingVersion: 2, schema: 'vdsen-window-inventory-v1',
+          windowIds: [uid], digest: computeWindowInventoryDigest(scope, [uid]),
+        },
+      },
+      coachCanaryCohort: { ...scope, bindingVersion: 2, enabled: false, clientIds: [uid], expiresAt, prescriptionExerciseIds: pids },
+      coachCanaryEnabled: false,
+    },
+  }];
+  const eligible = [{
+    uid, coachId, planId: 'plan-1', pids, pidsHash: C.computePidsHash(pids), pidCount: 1, planContentHash,
+  }];
+  const out = inspectClosedV2Fleet(eligible, cohorts, coachId);
+  assert.equal(out.historicalPidCount, 1);
+  assert.equal(out.livePidCount, 1);
+  assert.equal(out.shards.length, 1);
+  const bad = structuredClone(cohorts);
+  delete bad[0].fences.numericFence.windows[uid].enabled;
+  assert.throws(() => inspectClosedV2Fleet(eligible, bad, coachId), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
+});
