@@ -181,12 +181,13 @@ function createOperationalExecutorServer(deps = {}) {
   const server = http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
 
-    if (urlPath === '/healthz') {
+    if (urlPath === '/healthz' || urlPath === '/livez' || urlPath === '/v1/health') {
       if (req.method !== 'GET') return jsonReply(res, 405, { error: 'METHOD_NOT_ALLOWED' });
       return jsonReply(res, 200, {
         ok: true,
         service: 'vdsen-operational-executor',
         enabled: cfg.enabled,
+        numericApplyEnabled: cfg.numericApplyEnabled,
         emergencyKill: cfg.emergencyKill,
         runtimeSha: cfg.expectedRuntimeSha,
       });
@@ -260,6 +261,9 @@ function createOperationalExecutorServer(deps = {}) {
         }
         if (body.verb !== 'activate-plan' && Object.hasOwn(body, 'cohortId')) {
           return jsonReply(res, 400, { error: 'FORBIDDEN_OVERRIDE_KEY', key: 'cohortId' });
+        }
+        if ((body.verb === 'apply-pending' || body.verb === 'consume-pending') && !cfg.numericApplyEnabled) {
+          return jsonReply(res, 503, { ok: false, error: 'NUMERIC_APPLY_DISABLED' });
         }
 
         const isolatedExecute = createIsolatedOperationalExecutor({
@@ -360,7 +364,7 @@ function createOperationalExecutorServer(deps = {}) {
             () => runSweep({
               db: deps.db,
               enabled: true,
-              numericApplyEnabled: true,
+              numericApplyEnabled: cfg.numericApplyEnabled,
               operationalAuthority: { enabled: true, runtime },
               clock: () => new Date(nowMs()).toISOString(),
             }),

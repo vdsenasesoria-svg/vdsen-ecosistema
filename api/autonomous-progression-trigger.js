@@ -164,6 +164,40 @@ function makeHandler(deps) {
       if (!/^cohort-\d{2}$/.test(cid)) return res.status(400).json({ error: 'COHORT_ID_INVALID' });
       return res.status(200).json(planSyncLib.buildServedCohortProbePayload(deps.runtimeEnv || process.env, cid, req.query.auth === 'workflow-oidc'));
     }
+    if (req.method === 'GET' && req.query && req.query.check === 'executor-ready') {
+      if (typeof res.setHeader === 'function') res.setHeader('Cache-Control', 'no-store');
+      var erToken = /^Bearer\s+(\S+)$/.exec(String(req.headers && req.headers.authorization || '').trim());
+      if (!erToken) return res.status(401).json({ error: 'AUTH_MISSING' });
+      if (req.query.auth === 'workflow-oidc') {
+        var erDeploymentId = (deps.runtimeEnv || process.env).VERCEL_DEPLOYMENT_ID || '';
+        if (!/^dpl_[A-Za-z0-9]+$/.test(erDeploymentId)) return res.status(403).json({ error: 'DEPLOYMENT_ID_UNAVAILABLE' });
+        var erReceipt = await (deps.verifyA4OidcToken || verifyGithubA4OidcToken)(erToken[1], {
+          recovery: true, expectedAudience: 'vdsen-executor-ready:' + erDeploymentId,
+          jwks: deps.githubJwks, now: deps.now,
+        });
+        if (!erReceipt.ok) return res.status(erReceipt.error === 'OIDC_JWKS_UNAVAILABLE' ? 503 : 403).json({ error: erReceipt.error });
+      } else {
+        try { await deps.verifyIdToken(erToken[1]); } catch (_) { return res.status(401).json({ error: 'AUTH_INVALID' }); }
+      }
+      if (!deps.operationalExecutorClient || typeof deps.operationalExecutorClient.checkReady !== 'function') {
+        return res.status(200).json({ ok: false, executorEnabled: false, ready: false, status: 503, error: 'EXECUTOR_CLIENT_DISABLED' });
+      }
+      try {
+        var readyRes = await deps.operationalExecutorClient.checkReady();
+        return res.status(readyRes.ready ? 200 : 503).json({
+          ok: readyRes.ok === true,
+          executorEnabled: true,
+          ready: readyRes.ready === true,
+          status: readyRes.status || (readyRes.ready ? 200 : 503),
+          error: readyRes.error || null,
+          runtimeSha: readyRes.runtimeSha || null,
+          deploymentId: readyRes.deploymentId || null,
+        });
+      } catch (readyErr) {
+        var readyCode = readyErr && readyErr.message ? String(readyErr.message).split(/\s+/)[0] : 'EXECUTOR_READY_PROBE_FAILED';
+        return res.status(502).json({ ok: false, executorEnabled: true, ready: false, status: 502, error: readyCode });
+      }
+    }
     if (req.method === 'GET' && req.query && req.query.check === 'plan-activation-status') {
       return planSyncLib.makeStatusHandler({ db: deps.db, verifyIdToken: deps.verifyIdToken, clock: deps.clock, log: deps.log })(req, res);
     }

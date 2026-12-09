@@ -72,6 +72,7 @@ test('Cloud Run HTTP executor E2E: Coach activations + renewals, MATERIALIZED->A
     db,
     config: {
       enabled: true,
+      numericApplyEnabled: true,
       emergencyKill: false,
       projectId: emuProjectId,
       expectedRuntimeSha: runtime.sha,

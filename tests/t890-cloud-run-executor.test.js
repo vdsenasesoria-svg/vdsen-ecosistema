@@ -450,3 +450,91 @@ test('operationalExecutorClient rejects missing/mismatched planRevision, HTTP 20
   assert.equal(okRes.status, 200);
   assert.equal(okRes.result.planRevision, '200:000000000');
 });
+
+test('Cloud Run executor enforces NUMERIC_APPLY_ENABLED=false, exposes /v1/health & /livez, and supports checkReady + ?check=executor-ready', async () => {
+  const { createOperationalExecutorServer } = require('../services/operational-executor/server.cjs');
+  const { createOperationalExecutorClient } = require('../api/_operationalExecutorClient.js');
+  const trigger = require('../api/autonomous-progression-trigger.js');
+
+  const srv = createOperationalExecutorServer({
+    db: { collection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({}) }) }) }) },
+    config: {
+      enabled: true,
+      numericApplyEnabled: false,
+      emergencyKill: false,
+      projectId: 'vdsen-ecosistema',
+      expectedRuntimeSha: RUNTIME_SHA,
+      expectedDeploymentId: DEPLOYMENT_ID,
+      expectedServiceAudience: 'https://exec.example.run.app',
+      allowedCallerServiceAccounts: new Set(['vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com']),
+      allowedSchedulerServiceAccounts: new Set(['vdsen-progression-scheduler@vdsen-ecosistema.iam.gserviceaccount.com']),
+      requestTimeoutMs: 5000,
+      maxBodyBytes: 65536,
+    },
+    verifyServiceOidcToken: async () => ({
+      iss: 'https://accounts.google.com',
+      aud: 'https://exec.example.run.app',
+      exp: Math.floor(Date.now() / 1000) + 300,
+      email: 'vdsen-vercel-executor-invoker@vdsen-ecosistema.iam.gserviceaccount.com',
+      email_verified: true,
+    }),
+    verifyFirebaseIdToken: async () => ({ uid: 'coach_1', email: 'coach@example.com' }),
+  });
+
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const addr = srv.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  try {
+    for (const p of ['/healthz', '/livez', '/v1/health']) {
+      const r = await fetch(baseUrl + p);
+      assert.equal(r.status, 200);
+      const b = await r.json();
+      assert.equal(b.ok, true);
+      assert.equal(b.enabled, true);
+      assert.equal(b.numericApplyEnabled, false);
+    }
+
+    const blockedApply = await fetch(baseUrl + '/v1/execute', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer oidc-tok',
+        'X-Vdsen-Firebase-Token': 'fb-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ verb: 'apply-pending', clientId: 'c1', planId: 'p1' }),
+    });
+    assert.equal(blockedApply.status, 503);
+    assert.equal((await blockedApply.json()).error, 'NUMERIC_APPLY_DISABLED');
+
+    const seenHeaders = [];
+    const client = createOperationalExecutorClient({
+      baseUrl,
+      allowLocalHttp: true,
+      getServiceOidcToken: async () => 'oidc-tok-ready',
+      fetchImpl: (u, init) => { seenHeaders.push(init.headers); return fetch(u, init); },
+    });
+    const readyOut = await client.checkReady();
+    assert.equal(readyOut.ok, true);
+    assert.equal(readyOut.ready, true);
+    assert.equal(readyOut.status, 200);
+    assert.equal(seenHeaders[0].Authorization, 'Bearer oidc-tok-ready');
+
+    const resMock = {
+      statusCode: 0,
+      body: null,
+      setHeader() {},
+      status(c) { this.statusCode = c; return this; },
+      json(b) { this.body = b; return this; },
+    };
+    await trigger.makeHandler({
+      verifyIdToken: async () => ({ uid: 'coach_1' }),
+      operationalExecutorClient: client,
+    })({ method: 'GET', query: { check: 'executor-ready' }, headers: { authorization: 'Bearer fb-tok' } }, resMock);
+    assert.equal(resMock.statusCode, 200);
+    assert.equal(resMock.body.ok, true);
+    assert.equal(resMock.body.executorEnabled, true);
+    assert.equal(resMock.body.ready, true);
+  } finally {
+    await new Promise(resolve => srv.close(resolve));
+  }
+});

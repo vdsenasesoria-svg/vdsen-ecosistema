@@ -1946,6 +1946,30 @@ async function auditFleet(opts) {
     } : { status: 'UNAVAILABLE' },
   };
 
+  let executorReadinessProbe = null;
+  const probeDeploymentId = process.env.INPUT_DEPLOYMENT || '';
+  if (process.env.ACTIONS_ID_TOKEN_REQUEST_URL && process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN &&
+      /^dpl_[A-Za-z0-9]+$/.test(probeDeploymentId)) {
+    try {
+      const { acquireExecutorReadyProbeIdentity } = require('./recovery-probe-identity.cjs');
+      const probeToken = await acquireExecutorReadyProbeIdentity(process.env, probeDeploymentId, fetcher);
+      const probeRes = await fetcher('https://' + EXPECTED_ALIAS + '/api/autonomous-progression-trigger?check=executor-ready&auth=workflow-oidc', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + probeToken, 'Cache-Control': 'no-store' },
+        redirect: 'error',
+      });
+      const probeBody = await probeRes.json().catch(() => null);
+      executorReadinessProbe = probeBody && typeof probeBody === 'object'
+        ? { httpStatus: probeRes.status, ...probeBody }
+        : { ok: false, httpStatus: probeRes.status, error: 'EXECUTOR_PROBE_INVALID_JSON' };
+    } catch (probeErr) {
+      executorReadinessProbe = {
+        ok: false,
+        error: probeErr && probeErr.message ? String(probeErr.message).split(/\s+/)[0] : 'EXECUTOR_PROBE_FAILED',
+      };
+    }
+  }
+
   const report = {
     schema: 'vdsen-fleet-audit-v1',
     status: discovery.complete ? 'FLEET_AUDIT_SUCCESS' : 'FLEET_AUDIT_INCOMPLETE',
@@ -1968,6 +1992,7 @@ async function auditFleet(opts) {
     outOfRosterClients,
     discoveryErrors: discovery.discoveryErrors,
     numericGuard,
+    executorReadinessProbe,
     cohorts: cohortStates,
     auditedAt: new Date().toISOString(),
   };
