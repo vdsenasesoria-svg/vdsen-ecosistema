@@ -60,13 +60,22 @@ for (const route of ['_initNewPlanWeekOne', '_recoverAmbiguousLogInitialization'
     const before = JSON.stringify(m.data), c = m.commits(); assert.equal(await run(m), 'READY'); assert.equal(JSON.stringify(m.data), before); assert.equal(m.commits(), c);
   });
 
-  T('ADDITIVE difference (root holds records and a field the archive lacks) is merged; nothing existing changes; mirror valid', async () => {
-    const arch = root({ entries: E }), r = root({ entries: E2, ciWeekly: { a: 1 }, seguimientoSummary: { x: 1 }, updatedAt: 99 });
+  T('ADDITIVE difference in plan-bound entries (root holds records the archive lacks; independent metadata differs) is merged; nothing existing changes; mirror valid', async () => {
+    const arch = root({ entries: E }), r = root({ entries: E2, seguimientoSummary: { x: 1 }, updatedAt: 99 });
     const m = makeDb(base({ 'logs/cl': r, 'logs/cl/mesos/OLD': Object.assign({ updatedAt: 1 }, arch) }));
     assert.equal(await run(m), 'READY'); mirrorOk(m);
     const a = m.data['logs/cl/mesos/OLD'];
-    assert.deepEqual(a.entries, E2); assert.deepEqual(a.ciWeekly, { a: 1 }); assert.deepEqual(a.exerciseHistory, arch.exerciseHistory); assert.equal(a.updatedAt, 1);
+    assert.deepEqual(a.entries, E2); assert.equal(a.seguimientoSummary, undefined); assert.deepEqual(a.exerciseHistory, arch.exerciseHistory); assert.equal(a.updatedAt, 1);
     assert.equal(Object.keys(m.data).some(k => k.startsWith('plans_backup/')), false, 'no plans_backup usage');
+  });
+
+  T('additive difference OUTSIDE entries (units, history, canonical or extra keys) fails closed with zero writes, even with a verified chain', async () => {
+    for (const [label, r] of [['units', root({ exerciseUnits: { Press: 'kg', Remo: 'lb' } })], ['history', root({ exerciseHistory: { Press: [1], Remo: [2] } })],
+      ['canonical', root({ progressionApplications: { k: { state: 'APPLIED' } } })], ['extra', root({ ciWeekly: { a: 1 } })]]) {
+      const m = makeDb(base({ 'logs/cl': r, 'logs/cl/mesos/OLD': root({ exerciseUnits: { Press: 'kg' }, exerciseHistory: { Press: [1] } }) }));
+      await pendingNoWrites(m, run, 'ADDITIVE_NON_ENTRY_DIFFERENCE'); assert.ok(label);
+    }
+    await pendingNoWrites(makeDb(base({ 'logs/cl': root({ exerciseUnits: { ex1: 'lb' } }), 'logs/cl/mesos/OLD': { planId: 'OLD', currentWeek: 3, entries: E } })), run, 'ADDITIVE_NON_ENTRY_DIFFERENCE');
   });
 
   T('archive that is a SUPERSET of the root is accepted as is', async () => {
@@ -117,8 +126,7 @@ for (const route of ['_initNewPlanWeekOne', '_recoverAmbiguousLogInitialization'
   T('legitimate exercise keys (spaces, dots, accents, slashes, parentheses) are preserved verbatim; no field path is built from them', async () => {
     const keys = ['Curl 21.5 (mancuernas)', 'Sentadilla búlgara', 'Press a/b', 'Remo.v2 ñ', 'a b.c.d'];
     const hist = Object.fromEntries(keys.map(k => [k, [{ load: 10 }]])), units = Object.fromEntries(keys.map(k => [k, 'kg']));
-    const archHist = { 'Curl 21.5 (mancuernas)': hist['Curl 21.5 (mancuernas)'] };
-    const m = makeDb(base({ 'logs/cl': root({ entries: E2, exerciseHistory: hist, exerciseUnits: units }), 'logs/cl/mesos/OLD': root({ exerciseHistory: archHist, exerciseUnits: units }) }));
+    const m = makeDb(base({ 'logs/cl': root({ entries: E2, exerciseHistory: hist, exerciseUnits: units }), 'logs/cl/mesos/OLD': root({ exerciseHistory: hist, exerciseUnits: units }) }));
     assert.equal(await run(m), 'READY'); mirrorOk(m);
     assert.deepEqual(m.data['logs/cl/mesos/OLD'].exerciseHistory, hist); assert.deepEqual(m.data['logs/cl/mesos/NEW'].exerciseHistory, hist);
   });

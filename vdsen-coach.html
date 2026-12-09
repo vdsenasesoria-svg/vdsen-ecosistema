@@ -10174,22 +10174,24 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     // Root vs archive of the SAME previous plan. Additive differences (something only the root holds) are recoverable; the same record
     // with two different values is a material conflict that nothing may resolve silently. Metadata of the root is independent.
     const _compareRootToArchive = (rd, old) => {
-      const conflicts = [], merged = Object.assign({}, old); let changed = false;
+      // Only plan-bound execution records (entries) may be recovered additively. Anything else the root holds and the archive lacks
+      // (exercise history / units are position-bound, canonical progression fields, extra keys) fails closed in nonEntryAdditive.
+      const conflicts = [], nonEntryAdditive = [], merged = Object.assign({}, old); let changed = false;
       for (const k of Object.keys(rd)) {
         if (_rootMeta.includes(k) || k === 'planId') continue;
         if (_LOG_MAPS.includes(k)) {
           if (rd[k] === undefined) continue;
-          if (old[k] === undefined) { if (Object.keys(rd[k]).length) { merged[k] = rd[k]; changed = true; } continue; }
+          if (old[k] === undefined) { if (Object.keys(rd[k]).length) { if (k === 'entries') { merged[k] = rd[k]; changed = true; } else nonEntryAdditive.push(k); } continue; }
           const add = {};
           for (const ek of Object.keys(rd[k])) {
             if (!_has(old[k], ek)) add[ek] = rd[k][ek];
             else if (!_sameDoc(rd[k][ek], old[k][ek], k === 'entries')) conflicts.push(k + '/' + ek);
           }
-          if (Object.keys(add).length) { merged[k] = Object.assign({}, old[k], add); changed = true; }
-        } else if (!_has(old, k)) { merged[k] = rd[k]; changed = true; }
+          if (Object.keys(add).length) { if (k === 'entries') { merged[k] = Object.assign({}, old[k], add); changed = true; } else nonEntryAdditive.push(k); }
+        } else if (!_has(old, k)) nonEntryAdditive.push(k);
         else if (!_sameDoc(rd[k], old[k], false)) conflicts.push(k);
       }
-      return { conflicts, merged, exact: !changed };
+      return { conflicts, nonEntryAdditive, merged, exact: !changed };
     };
     try {
       return await runTransaction(db, async function(tx) {
@@ -10237,6 +10239,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           if (!_safeComparable(old) || !_mapsValid(old)) return _pending('INVALID_ARCHIVE');
           const cmp = _compareRootToArchive(rd, old);
           if (cmp.conflicts.length) return _pending('HISTORICAL_CONFLICT');
+          if (cmp.nonEntryAdditive.length) return _pending('ADDITIVE_NON_ENTRY_DIFFERENCE');
           if (!cmp.exact) {
             if (!chainOk) return _pending('PREDECESSOR_UNVERIFIED');
             writes.push({ ref: oldRef, data: cmp.merged });   // old archive + only the missing records; whole-object write: no field paths are built from user keys
@@ -15684,7 +15687,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   function _logInitReasonSuffix(clientId, planId) {
     const d = (typeof globalThis !== 'undefined') ? globalThis._lastLogInitDiagnostic : null;
     if (!d || d.clientId !== clientId || d.planId !== planId) return '';
-    const T = { LEGACY_UNBOUND_ROOT: 'bitácora raíz antigua sin plan asociado', HISTORICAL_CONFLICT: 'el histórico tiene dos versiones distintas de un mismo registro',
+    const T = { LEGACY_UNBOUND_ROOT: 'bitácora raíz antigua sin plan asociado', HISTORICAL_CONFLICT: 'el histórico tiene dos versiones distintas de un mismo registro', ADDITIVE_NON_ENTRY_DIFFERENCE: 'la raíz tiene historial, unidades u otros campos que el archivo no tiene',
       PREDECESSOR_UNVERIFIED: 'no se pudo verificar el plan anterior', INVALID_LOG_MAP: 'estructura de bitácora no válida', INVALID_ARCHIVE: 'archivo histórico no válido',
       ARCHIVE_BELONGS_TO_OTHER_PLAN: 'el archivo histórico pertenece a otro plan', MIRROR_MISMATCH: 'raíz y mesociclo del plan no coinciden',
       NEW_MESO_EXISTS_ROOT_NOT_ROTATED: 'el mesociclo nuevo ya existe y la raíz sigue en el plan anterior', NEW_MESO_WITHOUT_ROOT: 'falta la bitácora raíz',
