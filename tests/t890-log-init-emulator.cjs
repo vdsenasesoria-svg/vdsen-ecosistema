@@ -81,6 +81,23 @@ test('log initialization preserves previous evidence in a real emulator transact
     assert.equal((await rootRef.get()).data().planId, hopC);
     assert.deepEqual((await rootRef.get()).data().exerciseHistory, hopOld.exerciseHistory);
 
+    // T891 (real Rules): a root that diverged additively from its archive is recovered without losing anything; a material conflict stays PENDING with zero writes
+    await db.doc('clients/' + uid).set({ coachId, activePlanId: newId });
+    await db.doc('plans/' + oldId).set({ clientId: uid, coachId, status: 'superseded', supersededBy: newId });
+    await db.doc('plans/' + newId).set({ clientId: uid, coachId, status: 'active' });
+    const divArchive = { planId: oldId, currentWeek: 2, entries: { log_1_0_0_s0: { carga: 50, done: true } }, exerciseHistory: {}, exerciseUnits: {} };
+    const divRoot = { ...divArchive, entries: { ...divArchive.entries, log_2_0_0_s0: { carga: 55, done: true } } };
+    await newRef.delete(); await rootRef.set(divRoot); await oldRef.set(divArchive);
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'READY');
+    assert.deepEqual((await oldRef.get()).data().entries, divRoot.entries);
+    assert.equal((await rootRef.get()).data().planId, newId); assert.equal((await newRef.get()).data().planId, newId);
+    await newRef.delete();
+    await rootRef.set({ ...divArchive, entries: { log_1_0_0_s0: { carga: 40, done: true } } }); await oldRef.set(divArchive);
+    const conflictSnap = await rootRef.get();
+    assert.equal(await ctx._recoverAmbiguousLogInitialization(uid, newId), 'PENDING');
+    assert.deepEqual((await rootRef.get()).updateTime, conflictSnap.updateTime); assert.equal((await newRef.get()).exists, false);
+    assert.deepEqual((await oldRef.get()).data(), divArchive);
+
     await db.doc('clients/' + uid).update({ activePlanId: 'fictional-newer' });
     const before = (await rootRef.get()).data();
     assert.equal(await ctx._initNewPlanWeekOne(uid, newId, oldId), 'PENDING');

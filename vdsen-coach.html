@@ -4054,7 +4054,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const coachDoc = await getDoc(doc(db, "coaches", user.uid));
         if (coachDoc.exists()) {
           currentCoach = user;
-          initCoachUI();
+          initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
         } else {
           await setDoc(doc(db, "coaches", user.uid), {
             displayName: user.displayName || user.email.split("@")[0],
@@ -4064,12 +4064,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           });
           currentCoach = user;
           showToast("Perfil de coach creado. Bienvenido.");
-          initCoachUI();
+          initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
         }
       } catch (_coachAuthErr) {
         console.warn('[AUTH] coaches/{uid} init warning:', _coachAuthErr && (_coachAuthErr.code || _coachAuthErr.message));
         currentCoach = user;
-        initCoachUI();
+        initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
       }
     } else {
       // T129: full session-scoped reset — the coach app never reloads on logout, so without
@@ -9120,7 +9120,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   function _assignFailMessage(e) {
     const code = e && e.assignCode;
-    if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
+    if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión' + (typeof _logInitReasonSuffix === 'function' && e && e.clientId ? _logInitReasonSuffix(e.clientId, e.planId) : '') + '. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
     if (code === 'JOURNAL_UNAVAILABLE') return '⚠️ No se puede conservar el intento de activación en este dispositivo. No se guardó nada; revisa el almacenamiento antes de reintentar.';
     if (code === 'CONFLICT') return '⚠️ El plan activo de este cliente cambió mientras confirmabas (otra pestaña o dispositivo). NO se guardó nada: vuelve a abrir al cliente y repite la operación.';
     if (code === 'NOT_OWNER') return '❌ No tenés permiso sobre este cliente. No se guardó nada.';
@@ -9216,7 +9216,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
     if (logInitialization !== 'READY') {
       _assignJournalMarkPending(opKey);
-      throw _assignErr('LOG_INIT_PENDING', 'Inicialización pendiente');
+      throw Object.assign(_assignErr('LOG_INIT_PENDING', 'Inicialización pendiente'), { clientId: o.clientId, planId });
     }
     // An ambiguous commit can be retried as ALREADY_ASSIGNED. It still needs
     // the idempotent server reconciliation that the first attempt may have missed.
@@ -10137,7 +10137,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
 
   async function _recoverAmbiguousLogInitialization(clientId, planId) {
-    if (!clientId || !planId || !currentCoach || !currentCoach.uid) return 'PENDING';
+    // Every PENDING carries a specific diagnostic code (globalThis._lastLogInitDiagnostic) and, being decided BEFORE the first write is
+    // prepared, performs zero writes. READY means the pair root/mesocycle satisfies the engine mirror contract (_matchingInitializedLogs).
+    const _pending = (code) => { try { globalThis._lastLogInitDiagnostic = { clientId, planId, code }; } catch (_) { /* diagnostic only */ } return 'PENDING'; };
+    const _ready = () => { try { globalThis._lastLogInitDiagnostic = null; } catch (_) { /* diagnostic only */ } return 'READY'; };
+    if (!clientId || !planId || !currentCoach || !currentCoach.uid) return _pending('INVALID_INPUT');
     const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
     const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
     const _safeComparable = (v) => {
@@ -10157,180 +10161,128 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
       return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
     };
-    const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
-    const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
-      if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
-      const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
-      const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
-      const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
-      for (const k of Object.keys(rootDoc)) {
-        if (_rootMeta.includes(k)) continue;
-        if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
-          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
-          return false;
-        }
-        if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
+    const _has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const _isPlainMap = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v) && !_isTimestamp(v));
+    const _LOG_MAPS = ['entries', 'exerciseHistory', 'exerciseUnits'];
+    const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
+    // Firestore map keys: non-empty, <= 1500 bytes, not __name__; any other character (spaces, dots, accents) is a legitimate exercise key.
+    const _validKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 1500 && !/^__.*__$/.test(k);
+    const _mapsValid = (d) => _LOG_MAPS.every(k => d[k] === undefined || (_isPlainMap(d[k]) && Object.keys(d[k]).every(_validKey)));
+    const _hasLogEvidence = (d) => !!d && (_LOG_MAPS.some(k => _isPlainMap(d[k]) && Object.keys(d[k]).length > 0) ||
+      Object.keys(d).some(k => !_LOG_MAPS.includes(k) && !_rootMeta.includes(k) && k !== 'planId' && k !== 'currentWeek'));
+    const _histOf = (d) => (d && _isPlainMap(d.exerciseHistory)) ? d.exerciseHistory : {};
+    // Root vs archive of the SAME previous plan. Additive differences (something only the root holds) are recoverable; the same record
+    // with two different values is a material conflict that nothing may resolve silently. Metadata of the root is independent.
+    const _compareRootToArchive = (rd, old) => {
+      // Only plan-bound execution records (entries) may be recovered additively. Anything else the root holds and the archive lacks
+      // (exercise history / units are position-bound, canonical progression fields, extra keys) fails closed in nonEntryAdditive.
+      const conflicts = [], nonEntryAdditive = [], merged = Object.assign({}, old); let changed = false;
+      for (const k of Object.keys(rd)) {
+        if (_rootMeta.includes(k) || k === 'planId') continue;
+        if (_LOG_MAPS.includes(k)) {
+          if (rd[k] === undefined) continue;
+          if (old[k] === undefined) { if (Object.keys(rd[k]).length) { if (k === 'entries') { merged[k] = rd[k]; changed = true; } else nonEntryAdditive.push(k); } continue; }
+          const add = {};
+          for (const ek of Object.keys(rd[k])) {
+            if (!_has(old[k], ek)) add[ek] = rd[k][ek];
+            else if (!_sameDoc(rd[k][ek], old[k][ek], k === 'entries')) conflicts.push(k + '/' + ek);
+          }
+          if (Object.keys(add).length) { if (k === 'entries') { merged[k] = Object.assign({}, old[k], add); changed = true; } else nonEntryAdditive.push(k); }
+        } else if (!_has(old, k)) nonEntryAdditive.push(k);
+        else if (!_sameDoc(rd[k], old[k], false)) conflicts.push(k);
       }
-      for (const k of Object.keys(archiveDoc)) {
-        if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
-        if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
-        return false;
-      }
-      return true;
+      return { conflicts, nonEntryAdditive, merged, exact: !changed };
     };
     try {
       return await runTransaction(db, async function(tx) {
         const client = await tx.get(doc(db, 'clients', clientId));
-        if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return 'PENDING';
+        if (!client.exists() || client.data().coachId !== currentCoach.uid || client.data().activePlanId !== planId) return _pending('CLIENT_ACTIVE_PLAN_CHANGED_OR_NOT_OWNED');
         const rootRef = doc(db, 'logs', clientId), mesoRef = doc(db, 'logs', clientId, 'mesos', planId);
         const root = await tx.get(rootRef), meso = await tx.get(mesoRef);
-        if (root.exists() && meso.exists()) {
-          return _matchingInitializedLogs(root.data(), meso.data(), planId) ? 'READY' : 'PENDING';
+        const rd = root.exists() ? root.data() : null, md = meso.exists() ? meso.data() : null;
+        const writes = [];   // nothing is prepared on the transaction until EVERY validation below has passed
+        const payloadOf = (hist) => ({ entries: {}, currentWeek: 1, planId, exerciseHistory: hist, exerciseUnits: {}, updatedAt: Date.now() });
+        const flush = () => { writes.forEach(w => (w.opts ? tx.set(w.ref, w.data, w.opts) : tx.set(w.ref, w.data))); return _ready(); };
+        const unbound = !!rd && !(typeof rd.planId === 'string' && rd.planId !== '');
+        if (rd && md) {
+          if (_matchingInitializedLogs(rd, md, planId)) return _ready();
+          if (unbound && _hasLogEvidence(rd)) return _pending('LEGACY_UNBOUND_ROOT');
+          return _pending(rd.planId === planId ? 'MIRROR_MISMATCH' : 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
         }
-        if (root.exists() && !meso.exists()) {
-          const rd = root.data();
-          if (!rd || rd.planId === planId) return 'PENDING';
-          const oldId = rd.planId;
-          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
-          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
-          const oldSnap = await tx.get(oldRef);
-          const old = oldSnap.exists() ? oldSnap.data() : null;
-          if (oldSnap.exists()) {
-            if (!_archivePreservesRoot(rd, old, oldId)) return 'PENDING';
-          } else if (!rd.entries || typeof rd.entries !== 'object' || Array.isArray(rd.entries) || !_safeComparable(rd) ||
-            !await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId)) {
-            return 'PENDING';
+        if (!rd && md) return _pending('NEW_MESO_WITHOUT_ROOT');
+        if (!rd && !md) {
+          const payload = payloadOf({});
+          writes.push({ ref: mesoRef, data: payload }, { ref: rootRef, data: payload });
+          return flush();
+        }
+        // From here: the root exists and the mesocycle of the active plan does not.
+        if (rd.planId === planId) return _pending('ROOT_BOUND_WITHOUT_MESO');
+        if (!_safeComparable(rd)) return _pending('UNSAFE_ROOT_VALUES');
+        if (!_mapsValid(rd)) return _pending('INVALID_LOG_MAP');
+        const fields = ['entries', 'currentWeek', 'planId', 'exerciseHistory', 'exerciseUnits', 'updatedAt'];
+        if (unbound) {
+          // The engine mirror contract requires root.planId == active plan; a root without planId has no predecessor to archive under, so
+          // its evidence cannot be rotated atomically. Only a root with nothing to preserve may be initialized.
+          if (_hasLogEvidence(rd)) return _pending('LEGACY_UNBOUND_ROOT');
+          const payload = payloadOf({});
+          writes.push({ ref: mesoRef, data: payload, opts: { mergeFields: fields } }, { ref: rootRef, data: payload, opts: { mergeFields: fields } });
+          return flush();
+        }
+        const oldId = rd.planId;
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return _pending('INVALID_PREDECESSOR_ID');
+        const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
+        const oldSnap = await tx.get(oldRef);
+        const old = oldSnap.exists() ? oldSnap.data() : null;
+        const chainOk = await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId);
+        if (old) {
+          if (old.planId !== oldId) return _pending('ARCHIVE_BELONGS_TO_OTHER_PLAN');
+          if (!_safeComparable(old) || !_mapsValid(old)) return _pending('INVALID_ARCHIVE');
+          const cmp = _compareRootToArchive(rd, old);
+          if (cmp.conflicts.length) return _pending('HISTORICAL_CONFLICT');
+          if (cmp.nonEntryAdditive.length) return _pending('ADDITIVE_NON_ENTRY_DIFFERENCE');
+          if (!cmp.exact) {
+            if (!chainOk) return _pending('PREDECESSOR_UNVERIFIED');
+            writes.push({ ref: oldRef, data: cmp.merged });   // old archive + only the missing records; whole-object write: no field paths are built from user keys
           }
-          const prevHist = Object.assign(
-            {},
-            (old && old.exerciseHistory && typeof old.exerciseHistory === 'object' && !Array.isArray(old.exerciseHistory)) ? old.exerciseHistory : {},
-            (rd.exerciseHistory && typeof rd.exerciseHistory === 'object' && !Array.isArray(rd.exerciseHistory)) ? rd.exerciseHistory : {}
-          );
-          const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
-          const fields = Object.keys(payload);
-          // Preserve a root-only predecessor before rotating, in the same transaction.
-          if (!oldSnap.exists()) tx.set(oldRef, rd);
-          tx.set(mesoRef, payload, { mergeFields: fields });
-          tx.set(rootRef, payload, { mergeFields: fields });
-          return 'READY';
+        } else {
+          if (!chainOk) return _pending('PREDECESSOR_UNVERIFIED');
+          writes.push({ ref: oldRef, data: rd });   // root-only predecessor archived verbatim before rotating
         }
-        if (meso.exists()) return 'PENDING';
-        const payload = { entries: {}, currentWeek: 1, planId, exerciseHistory: {}, exerciseUnits: {}, updatedAt: Date.now() };
-        tx.set(mesoRef, payload);
-        tx.set(rootRef, payload);
-        return 'READY';
+        const payload = payloadOf(Object.assign({}, _histOf(old), _histOf(rd)));
+        writes.push({ ref: mesoRef, data: payload, opts: { mergeFields: fields } }, { ref: rootRef, data: payload, opts: { mergeFields: fields } });
+        return flush();
       });
     } catch (e) {
       console.warn('[T858] ambiguous log initialization pending:', e && e.message);
-      return 'PENDING';
+      return _pending('TRANSACTION_FAILED');
     }
+  }
+
+  // T891: automatic completion of unconfirmed assignments whose plan is already the client active plan (no re-import, no re-assignment,
+  // no new plan). Journal entries found on this device are completed through the SAME routine as the manual button
+  // (_recoverActivePlanIntegration: log initialization -> discovery -> idempotent sync -> journal confirmation -> UI). Attempts that
+  // have no journal (other device, cleared storage) are handled where the dossier is opened (_showActivePlanIntegrationState).
+  async function _recoverPendingLogInitializations() {
+    const coach = currentCoach; if (!coach || !coach.uid) return [];
+    const j = _journalRead(), done = [], seen = new Set();
+    for (const k of Object.keys(j)) {
+      const e = j[k], clientId = k.split(':')[1];
+      if (!e || e.coach !== coach.uid || e.logInitializationPending !== true || typeof e.planId !== 'string' || !clientId) continue;
+      const key = clientId + ':' + e.planId; if (seen.has(key)) continue; seen.add(key);
+      try {
+        const c = await getDoc(doc(db, 'clients', clientId));
+        if (currentCoach !== coach || !c.exists() || c.data().coachId !== coach.uid || c.data().activePlanId !== e.planId) continue;
+        done.push(Object.assign({ clientId, planId: e.planId }, await _recoverActivePlanIntegration(clientId, e.planId, coach.uid)));
+      } catch (err) { console.warn('[T891] recovery deferred:', err && (err.code || err.message)); }
+    }
+    return done;
   }
 
   async function _initNewPlanWeekOne(clientId, newPlanId, prevPlanId) {
     if (!clientId || !newPlanId) return 'PENDING';
-    if (newPlanId === prevPlanId) return _recoverAmbiguousLogInitialization(clientId, newPlanId);
-    try {
-      const logsRef = doc(db, 'logs', clientId);
-      const mesoRef = doc(db, 'logs', clientId, 'mesos', newPlanId);
-      const _hasLoggedSets = (d) => !!(d && d.planId === newPlanId &&
-        Object.keys(d.entries || {}).length > 0);
-      const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
-      const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
-      const _safeComparable = (v) => {
-        if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
-        if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) && (!Number.isInteger(v) || Number.isSafeInteger(v));
-        if (_isTimestamp(v)) return true;
-        if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => Object.prototype.hasOwnProperty.call(v, i) && _safeComparable(v[i])).every(Boolean);
-        if (!v || typeof v !== 'object' || (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)) return false;
-        return Object.keys(v).every(k => _safeComparable(v[k]));
-      };
-      const _sameDoc = (a, b, ignoreSts) => {
-        if (_isTimestamp(a) || _isTimestamp(b)) return _isTimestamp(a) && _isTimestamp(b) && _tsMillis(a) === _tsMillis(b);
-        if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b && a !== undefined;
-        if (Array.isArray(a) !== Array.isArray(b)) return false;
-        if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => _sameDoc(x, b[i], ignoreSts));
-        const ak = Object.keys(a).filter(k => !(ignoreSts && k === 'sts')).sort();
-        const bk = Object.keys(b).filter(k => !(ignoreSts && k === 'sts')).sort();
-        return ak.length === bk.length && ak.every((k, i) => k === bk[i] && _sameDoc(a[k], b[k], ignoreSts));
-      };
-      const _isEmptyLogMap = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0);
-      const _archivePreservesRoot = (rootDoc, archiveDoc, oldPlanId) => {
-        if (!rootDoc || !archiveDoc || archiveDoc.planId !== oldPlanId || !_safeComparable(rootDoc) || !_safeComparable(archiveDoc)) return false;
-        const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
-        const _archiveCanonical = ['progressionApplications', 'nextExposureOverlays', 'consumptionReceipts', 'progressionApplicationSummary', 'updatedAt'];
-        const _optionalEmptyMaps = ['entries', 'exerciseHistory', 'exerciseUnits'];
-        for (const k of Object.keys(rootDoc)) {
-          if (_rootMeta.includes(k)) continue;
-          if (!Object.prototype.hasOwnProperty.call(archiveDoc, k)) {
-            if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(rootDoc[k])) continue;
-            return false;
-          }
-          if (!_sameDoc(rootDoc[k], archiveDoc[k], k === 'entries')) return false;
-        }
-        for (const k of Object.keys(archiveDoc)) {
-          if (Object.prototype.hasOwnProperty.call(rootDoc, k) || _archiveCanonical.includes(k)) continue;
-          if (_optionalEmptyMaps.includes(k) && _isEmptyLogMap(archiveDoc[k])) continue;
-          return false;
-        }
-        return true;
-      };
-      return await runTransaction(db, async function(tx) {
-        // Activation and initialization are separate transactions. A newer
-        // activation may have won before this transaction starts or retries.
-        const clientSnap = await tx.get(doc(db, 'clients', clientId));
-        if (!clientSnap.exists() || clientSnap.data().activePlanId !== newPlanId ||
-            !currentCoach || clientSnap.data().coachId !== currentCoach.uid) return 'PENDING';
-        const logsSnap = await tx.get(logsRef);
-        const mesoSnap = await tx.get(mesoRef);
-        const existingRoot = logsSnap.exists() ? logsSnap.data() : null;
-        const existingMeso = mesoSnap.exists() ? mesoSnap.data() : null;
-        if (existingRoot && existingRoot.planId !== newPlanId &&
-            (!existingRoot.entries || typeof existingRoot.entries !== 'object' || Array.isArray(existingRoot.entries))) return 'PENDING';
-        // A previous root can rotate once its evidence is archived in this transaction.
-        let prevArchive = null;
-        let missingArchiveRef = null;
-        if (existingRoot && existingRoot.planId !== newPlanId) {
-          const oldId = existingRoot.planId;
-          if (typeof oldId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return 'PENDING';
-          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
-          const oldSnap = await tx.get(oldRef);
-          if (oldSnap.exists()) {
-            prevArchive = oldSnap.data();
-            if (!_archivePreservesRoot(existingRoot, prevArchive, oldId)) return 'PENDING';
-          } else {
-            if (existingMeso || !_safeComparable(existingRoot) ||
-              !await _hasVerifiedLogPredecessor(tx, clientId, clientSnap.data().coachId, oldId, newPlanId)) return 'PENDING';
-            missingArchiveRef = oldRef;
-          }
-        }
-        const matchingEntries = _matchingInitializedLogs(existingRoot, existingMeso, newPlanId);
-        if (_hasLoggedSets(existingMeso) || _hasLoggedSets(existingRoot)) {
-          return existingMeso && existingRoot && existingMeso.planId === newPlanId && existingRoot.planId === newPlanId &&
-            matchingEntries ? 'READY' : 'PENDING';
-        }
-        if (existingMeso && existingMeso.planId === newPlanId && existingRoot && existingRoot.planId === newPlanId) {
-          return matchingEntries ? 'READY' : 'PENDING';
-        }
-        // Existing mesocycle data may contain history or units even when its
-        // entries are empty; never replace it during initialization.
-        if (existingMeso) return 'PENDING';
-        if (existingRoot && existingRoot.planId === newPlanId) return 'PENDING';
-        const prevHist = Object.assign(
-          {},
-          (prevArchive && prevArchive.exerciseHistory && typeof prevArchive.exerciseHistory === 'object' && !Array.isArray(prevArchive.exerciseHistory)) ? prevArchive.exerciseHistory : {},
-          (existingRoot && existingRoot.exerciseHistory && typeof existingRoot.exerciseHistory === 'object' && !Array.isArray(existingRoot.exerciseHistory)) ? existingRoot.exerciseHistory : {}
-        );
-        const payload = { entries: {}, currentWeek: 1, planId: newPlanId, exerciseHistory: prevHist, exerciseUnits: {}, updatedAt: Date.now() };
-        const fields = Object.keys(payload);
-        if (missingArchiveRef) tx.set(missingArchiveRef, existingRoot);
-        tx.set(mesoRef, payload, { mergeFields: fields });
-        tx.set(logsRef, payload, { mergeFields: fields });
-        return 'READY';
-      });
-    } catch (e) {
-      console.warn('[T858] initNewPlanWeekOne non-fatal:', e && e.message);
-      return 'PENDING';
-    }
+    // Single transactional path shared with recovery: the activation commit and this initialization are separate transactions, so the
+    // same idempotent routine serves the first attempt, retries and automatic recovery (prevPlanId is not trusted; the root is).
+    return _recoverAmbiguousLogInitialization(clientId, newPlanId);
   }
 
   // T878/T882: Truthful rendering of real server-confirmed progression engine integration status.
@@ -15731,6 +15683,17 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  // Human-readable reason of the last PENDING (diagnostic code set by _recoverAmbiguousLogInitialization).
+  function _logInitReasonSuffix(clientId, planId) {
+    const d = (typeof globalThis !== 'undefined') ? globalThis._lastLogInitDiagnostic : null;
+    if (!d || d.clientId !== clientId || d.planId !== planId) return '';
+    const T = { LEGACY_UNBOUND_ROOT: 'bitácora raíz antigua sin plan asociado', HISTORICAL_CONFLICT: 'el histórico tiene dos versiones distintas de un mismo registro', ADDITIVE_NON_ENTRY_DIFFERENCE: 'la raíz tiene historial, unidades u otros campos que el archivo no tiene',
+      PREDECESSOR_UNVERIFIED: 'no se pudo verificar el plan anterior', INVALID_LOG_MAP: 'estructura de bitácora no válida', INVALID_ARCHIVE: 'archivo histórico no válido',
+      ARCHIVE_BELONGS_TO_OTHER_PLAN: 'el archivo histórico pertenece a otro plan', MIRROR_MISMATCH: 'raíz y mesociclo del plan no coinciden',
+      NEW_MESO_EXISTS_ROOT_NOT_ROTATED: 'el mesociclo nuevo ya existe y la raíz sigue en el plan anterior', NEW_MESO_WITHOUT_ROOT: 'falta la bitácora raíz',
+      ROOT_BOUND_WITHOUT_MESO: 'falta el mesociclo del plan', CLIENT_ACTIVE_PLAN_CHANGED_OR_NOT_OWNED: 'el plan activo cambió', TRANSACTION_FAILED: 'la transacción no se confirmó' };
+    return ' (' + (T[d.code] || d.code) + ')';
+  }
   let _recoveringIntegrationKey = null;
 
   async function _showActivePlanIntegrationState(clientId, planId, coachId) {
@@ -15763,6 +15726,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         } else if (response.status === 409 && data && data.error === 'LOG_EVIDENCE_MISMATCH') {
           target.textContent = 'Bitácora pendiente de inicialización o revisión.';
           setRecoverVisible(true);
+          // Server-derived (no local journal needed): one automatic attempt per dossier opening; failures keep the button and the reason.
+          if (typeof _recoverActivePlanIntegration === 'function' && globalThis._autoLogRecoveryKey !== coachId + ':' + clientId + ':' + planId) {
+            globalThis._autoLogRecoveryKey = coachId + ':' + clientId + ':' + planId;
+            void _recoverActivePlanIntegration(clientId, planId, coachId);
+          }
         } else {
           target.textContent = 'Integración bloqueada o no disponible.';
           setRecoverVisible(false);
@@ -15837,7 +15805,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       if (logInitialization !== 'READY') {
         const uiA = getUi();
         if (isCurrent() && uiA.target) {
-          uiA.target.textContent = '⚠️ Bitácora pendiente de revisión; no se modificaron registros ni se despachó sincronización.';
+          uiA.target.textContent = '⚠️ Bitácora pendiente de revisión' + (typeof _logInitReasonSuffix === 'function' ? _logInitReasonSuffix(clientId, planId) : '') + '; no se modificaron registros ni se despachó sincronización.';
           setRecoverVisible(uiA.btn, true, false);
         }
         return { ok: false, stage: 'LOG_INIT_PENDING', logInitialization, dispatched: false };
