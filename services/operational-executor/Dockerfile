@@ -13,6 +13,7 @@ COPY assets ./assets
 ENV NODE_ENV=production \
     PORT=8080 \
     VDSEN_EXECUTOR_ENABLED=false \
+    NUMERIC_APPLY_ENABLED=false \
     VDSEN_EXECUTOR_EMERGENCY_KILL=false
 
 USER node

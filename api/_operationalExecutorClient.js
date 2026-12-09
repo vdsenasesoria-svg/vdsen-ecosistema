@@ -189,6 +189,42 @@ function createOperationalExecutorClient({
         result: data.result,
       };
     },
+    async checkReady() {
+      const oidcToken = await getServiceOidcToken(normalizedBase);
+      if (typeof oidcToken !== 'string' || oidcToken.length === 0) {
+        throw new Error('EXECUTOR_OIDC_TOKEN_MISSING');
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetchImpl(normalizedBase + '/readyz', {
+          method: 'GET',
+          headers: {
+            'Authorization': 'Bearer ' + oidcToken,
+            'Cache-Control': 'no-store',
+          },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (_) {
+        data = null;
+      }
+      const ready = Boolean(res.ok && data && data.ready === true);
+      return {
+        ok: ready,
+        status: res.status || 502,
+        ready,
+        error: ready ? null : ((data && (data.reason || data.error)) || 'EXECUTOR_NOT_READY'),
+        runtimeSha: (data && data.runtimeSha) || null,
+        deploymentId: (data && data.deploymentId) || null,
+      };
+    },
   };
 }
 

@@ -16,10 +16,10 @@ function recoveryProbeRequest(env) {
   return request;
 }
 
-async function acquireRecoveryProbeIdentity(env, deploymentId, fetcher = globalThis.fetch) {
+async function acquireScopedRecoveryProbeIdentity(env, deploymentId, audiencePrefix, fetcher = globalThis.fetch) {
   assert.match(deploymentId || '', /^dpl_[A-Za-z0-9]+$/, 'RECOVERY_PROBE_DEPLOYMENT_REQUIRED');
   const request = recoveryProbeRequest(env);
-  request.searchParams.set('audience', 'vdsen-recovery-shards:' + deploymentId);
+  request.searchParams.set('audience', audiencePrefix + deploymentId);
   let assertion;
   try {
     const response = await fetcher(request.toString(), {
@@ -32,4 +32,12 @@ async function acquireRecoveryProbeIdentity(env, deploymentId, fetcher = globalT
   return assertion;
 }
 
-module.exports = { recoveryProbeRequest, acquireRecoveryProbeIdentity };
+function acquireRecoveryProbeIdentity(env, deploymentId, fetcher = globalThis.fetch) {
+  return acquireScopedRecoveryProbeIdentity(env, deploymentId, 'vdsen-recovery-shards:', fetcher);
+}
+
+function acquireExecutorReadyProbeIdentity(env, deploymentId, fetcher = globalThis.fetch) {
+  return acquireScopedRecoveryProbeIdentity(env, deploymentId, 'vdsen-executor-ready:', fetcher);
+}
+
+module.exports = { recoveryProbeRequest, acquireRecoveryProbeIdentity, acquireExecutorReadyProbeIdentity };
