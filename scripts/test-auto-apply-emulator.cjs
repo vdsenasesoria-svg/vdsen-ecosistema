@@ -66,6 +66,7 @@ const SUITES = [
   { name: 'T890 closed V2 runtime recovery', file: path.join('tests', 't890-closed-v2-runtime-emulator.cjs') },
   { name: 'T890 V1->V2 transition', file: path.join('tests', 't890-v1-to-v2-transition-emulator.cjs') },
   { name: 'T890 cohort-03 alignment', file: path.join('tests', 't890-cohort03-alignment-emulator.cjs') },
+  { name: 'T890 Cloud Run HTTP E2E', file: path.join('tests', 't890-cloud-run-e2e-emulator.cjs') },
   { name: 'operational E2E', file: path.join('tests', 't890-operational-e2e-emulator.cjs') }
 ].filter(x => fs.existsSync(path.join(__dirname, '..', x.file)));
 const ONLY = process.env.VDSEN_EMU_ONLY;   // e.g. "rules" to run a single suite (used for RED demonstrations)

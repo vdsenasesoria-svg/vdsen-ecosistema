@@ -3,6 +3,7 @@
 var executor = require('./_autonomousProgression');
 var sweepLib = require('./_autonomousProgressionSweep');
 var planSyncLib = require('./_planActivationSync');
+var operationalExecutorClientLib = require('./_operationalExecutorClient');
 var { errorCategoryOf } = require('./_progressionDiagnostics');
 var randomUUID = require('node:crypto').randomUUID;
 var PILOT_UID_HASH = 'fb6c056b17d798c07d06878a857c359aa70828ea44debb1bcab5eb644701fe12';
@@ -174,6 +175,30 @@ function makeHandler(deps) {
     var send = function(code, body) { return reply(res, code, body, trace, deps); };
     if (req.method !== 'POST') return send(405, { error: 'METHOD_NOT_ALLOWED' });
     if ((req.query && req.query.action === 'plan-activation-sync') || (req.body && req.body.action === 'plan-activation-sync')) {
+      var effectiveCoordinator = deps.coordinateOperationalActivation;
+      if (!effectiveCoordinator && deps.operationalExecutorClient) {
+        effectiveCoordinator = async function(args) {
+          var execRes = await deps.operationalExecutorClient.execute({
+            verb: 'activate-plan',
+            firebaseIdToken: args && args.idToken,
+            expectedPlanRevision: args && args.activation && args.activation.planRevision,
+            payload: {
+              coachId: args && args.coachId,
+              cohortId: args && args.cohortId,
+              members: args && args.members,
+              previousFenceGeneration: args && args.previousFenceGeneration,
+              startsAt: args && args.startsAt,
+              expiresAt: args && args.expiresAt,
+              enrollmentOnly: Boolean(args && args.enrollmentOnly),
+              activation: args && args.activation,
+            },
+          });
+          if (!execRes.confirmed) {
+            throw Object.assign(new Error(execRes.code || 'EXECUTOR_UNAVAILABLE'), { statusCode: execRes.status || 503 });
+          }
+          return execRes.result;
+        };
+      }
       return planSyncLib.makeHandler({
         db: deps.db,
         verifyIdToken: deps.verifyIdToken,
@@ -187,7 +212,7 @@ function makeHandler(deps) {
         dispatchRenewalWorkflow: deps.dispatchRenewalWorkflow,
         syncCohortRuntimeEnv: deps.syncCohortRuntimeEnv,
         createV2Request: deps.createV2Request,
-        coordinateOperationalActivation: deps.coordinateOperationalActivation,
+        coordinateOperationalActivation: effectiveCoordinator,
         log: deps.log,
       })(req, res);
     }
@@ -207,6 +232,85 @@ function makeHandler(deps) {
     if (deps.pilotWindow !== undefined && !inspectPilotWindow(deps.pilotWindow, uid, undefined, planId).allowed) {
       trace.outcome = 'OUT_OF_ALLOWLIST';
       return send(202, { status: 'OUT_OF_ALLOWLIST', created: [], applied: [], consumed: [] });
+    }
+    if (deps.operationalExecutorClient) {
+      var requestedAction = req.body && req.body.action;
+      if (requestedAction === 'materialize-progression' || requestedAction === 'apply-pending' || requestedAction === 'consume-pending') {
+        var singleRes = await deps.operationalExecutorClient.execute({
+          verb: requestedAction,
+          firebaseIdToken: token[1],
+          payload: {
+            clientId: uid,
+            planId: planId,
+            ...(requestedAction === 'materialize-progression' ? { enforceActiveEligibility: true } : {}),
+          },
+        });
+        if (!singleRes.confirmed) {
+          trace.errorCategory = singleRes.code || 'EXECUTOR_UNAVAILABLE';
+          return send(singleRes.status || 503, { error: singleRes.code || 'EXECUTOR_UNAVAILABLE' });
+        }
+        if (requestedAction === 'materialize-progression') {
+          trace.outcome = singleRes.result.status;
+          trace.created = (singleRes.result.created || []).length;
+          return send(singleRes.result.status === 'DISARMED' ? 202 : 200, {
+            status: singleRes.result.status,
+            created: singleRes.result.created || [],
+            applied: [],
+            consumed: [],
+          });
+        }
+        if (requestedAction === 'apply-pending') {
+          trace.outcome = 'APPLIED';
+          trace.applied = singleRes.result.filter(function(x) { return x && x.written === true; }).length;
+          return send(200, { status: 'APPLIED', created: [], applied: singleRes.result, consumed: [] });
+        }
+        trace.outcome = 'CONSUMED';
+        trace.consumed = singleRes.result.filter(function(x) { return x && x.written === true; }).length;
+        return send(200, { status: 'CONSUMED', created: [], applied: [], consumed: singleRes.result });
+      }
+      var matHttp = await deps.operationalExecutorClient.execute({
+        verb: 'materialize-progression',
+        firebaseIdToken: token[1],
+        payload: { clientId: uid, planId: planId, enforceActiveEligibility: true },
+      });
+      if (!matHttp.confirmed) {
+        trace.errorCategory = matHttp.code || 'EXECUTOR_UNAVAILABLE';
+        return send(matHttp.status || 503, { error: matHttp.code || 'EXECUTOR_UNAVAILABLE' });
+      }
+      var appList = [];
+      var conList = [];
+      if (deps.numericApplyEnabled === true && matHttp.result.status !== 'UNSTARTED_MESOCYCLE') {
+        var appHttp = await deps.operationalExecutorClient.execute({
+          verb: 'apply-pending',
+          firebaseIdToken: token[1],
+          payload: { clientId: uid, planId: planId },
+        });
+        if (!appHttp.confirmed) {
+          trace.errorCategory = appHttp.code || 'EXECUTOR_UNAVAILABLE';
+          return send(appHttp.status || 503, { error: appHttp.code || 'EXECUTOR_UNAVAILABLE' });
+        }
+        appList = appHttp.result;
+        var conHttp = await deps.operationalExecutorClient.execute({
+          verb: 'consume-pending',
+          firebaseIdToken: token[1],
+          payload: { clientId: uid, planId: planId },
+        });
+        if (!conHttp.confirmed) {
+          trace.errorCategory = conHttp.code || 'EXECUTOR_UNAVAILABLE';
+          return send(conHttp.status || 503, { error: conHttp.code || 'EXECUTOR_UNAVAILABLE' });
+        }
+        conList = conHttp.result;
+      }
+      trace.outcome = matHttp.result.status;
+      trace.created = (matHttp.result.created || []).length;
+      trace.applied = appList.filter(function(x) { return x && x.written === true; }).length;
+      trace.consumed = conList.filter(function(x) { return x && x.written === true; }).length;
+      return send(matHttp.result.status === 'DISARMED' ? 202 : 200, {
+        status: matHttp.result.status,
+        created: matHttp.result.created || [],
+        applied: appList,
+        consumed: conList,
+      });
     }
     try {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
@@ -243,7 +347,16 @@ async function defaultHandler(req, res) {
         enabled: true,
       })
     : null;
+  var operationalExecutorClient = operationalExecutorClientLib.isOperationalExecutorEnabled(process.env)
+    ? operationalExecutorClientLib.createOperationalExecutorClient({
+        baseUrl: process.env.VDSEN_OPERATIONAL_EXECUTOR_URL,
+        getServiceOidcToken: typeof admin.getExecutorServiceOidcToken === 'function'
+          ? function(aud) { return admin.getExecutorServiceOidcToken(aud, req.headers && req.headers['x-vercel-oidc-token']); }
+          : function() { throw new Error('EXECUTOR_OIDC_PROVIDER_UNAVAILABLE'); },
+      })
+    : null;
   return makeHandler({ db: firebaseAdmin.firestore(app), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
+    operationalExecutorClient: operationalExecutorClient,
     pilotWindow: process.env.VDSEN_PILOT_WINDOW,
     numericPilotWindow: process.env.VDSEN_NUMERIC_PILOT_WINDOW,
     allowProbe: admin.isFederatedMode(process.env, req.headers && req.headers['x-vercel-oidc-token']),
