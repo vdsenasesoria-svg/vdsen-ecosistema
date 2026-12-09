@@ -305,3 +305,49 @@ test('inspectClosedV2Fleet accepts aligned closed inner windows (enabled: false)
   delete bad[0].fences.numericFence.windows[uid].enabled;
   assert.throws(() => inspectClosedV2Fleet(eligible, bad, coachId), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
 });
+
+test('attestRecoveryShards verifies historical baseline against expectedAttestedCohorts even after Firestore cohort alignment', async () => {
+  const { attestRecoveryShards } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const deployment = { id: 'dpl_HistBaseline1', url: 'hist-baseline.vercel.app' };
+  const runtimeSha = '8'.repeat(40);
+  const expectedAttestedCohorts = [
+    { cohortId: 'cohort-01', windowCount: 9, windowsDigest: 'a'.repeat(64), shardSetDigest: 'f'.repeat(64) },
+    { cohortId: 'cohort-03', windowCount: 5, windowsDigest: 'b'.repeat(64), shardSetDigest: 'f'.repeat(64) },
+  ];
+  const makeFetcher = (tamperCohortId = null) => async (rawUrl) => {
+    const u = new URL(rawUrl);
+    const cId = u.searchParams.get('cohortId');
+    const entry = expectedAttestedCohorts.find(e => e.cohortId === cId);
+    return {
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({
+        schema: 'vdsen-served-cohort-probe-v1',
+        deploymentId: deployment.id,
+        cohortId: cId,
+        runtimeSha,
+        windowCount: entry.windowCount,
+        windowsDigest: entry.windowsDigest,
+        bindingVersion: 2,
+        v2ContractConsistent: true,
+        v2WindowsDigest: 'c'.repeat(64),
+        numericRuntimeOff: true,
+        automaticRenewalOff: true,
+        shardSetDigest: cId === tamperCohortId ? '0'.repeat(64) : entry.shardSetDigest,
+      }),
+    };
+  };
+  // Even with empty/changed current expectedShards, pinned baseline cohorts attest identically
+  const attested = await attestRecoveryShards(deployment, [], runtimeSha, 'oidc.token.here', makeFetcher(), {
+    requireClosedRuntime: true,
+    expectedAttestedCohorts,
+  });
+  assert.deepEqual(attested, expectedAttestedCohorts);
+  await assert.rejects(
+    attestRecoveryShards(deployment, [], runtimeSha, 'oidc.token.here', makeFetcher('cohort-03'), {
+      requireClosedRuntime: true,
+      expectedAttestedCohorts,
+    }),
+    /RECOVERY_PROBE_SHARD_SET_DIGEST_MISMATCH/,
+  );
+});
