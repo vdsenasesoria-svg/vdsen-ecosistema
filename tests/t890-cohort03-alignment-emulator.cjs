@@ -50,7 +50,7 @@ test('cohort-03 UNSTARTED_MESOCYCLE: aligns closed, migrates closed, preserves 1
   previous.windows[uid].enabled = false;
   docs[paths.num] = previous;
   docs[paths.global].enabled = false;
-  delete docs[paths.stop];
+  docs[paths.stop] = { schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true };
   delete docs[paths.runtime];
 
   const oldPlanId = docs[paths.client].activePlanId;
@@ -405,4 +405,154 @@ test('cohort-03 UNSTARTED_MESOCYCLE: aligns closed, migrates closed, preserves 1
   assert.equal(rbReceipt.operationalRollback.originalMigrationRuntimeSha, runtime.sha);
   assert.equal(rbReceipt.operationalRollback.rollbackRuntimeSha, nextRuntimeSha);
   assert.equal(rbReceipt.operationalRollback.rollbackDeploymentId, nextDeploymentId);
+});
+
+test('alignClosedCohortWindowsTransaction excludes cardio PIDs, fails closed on null buildV2Window, and recovers malformed alignment windows', { timeout: 45000 }, async t => {
+  const projectId = process.env.GCLOUD_PROJECT;
+  assert.match(projectId || '', /^demo-/);
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
+  const emuProjectId = projectId + '-c03-cardio';
+  const app = initializeApp({ projectId: emuProjectId }, 'c03-cardio-guard-emu');
+  const db = getFirestore(app);
+  t.after(() => deleteApp(app));
+
+  const now = Date.now();
+  const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const docs = seed(now);
+  const previous = structuredClone(docs[paths.num]);
+  delete previous.operationalSource;
+  previous.windows[uid].enabled = false;
+  docs[paths.num] = previous;
+  docs[paths.global].enabled = false;
+  docs[paths.stop] = { schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true };
+  delete docs[paths.runtime];
+
+  const planId = docs[paths.client].activePlanId;
+  const strengthPid = docs[paths.plan].days[0].exercises[0].prescriptionExerciseId;
+  const cardioPid = 'pid-cardio-ignored-1';
+  docs[paths.plan] = {
+    ...docs[paths.plan],
+    days: [
+      {
+        dayIndex: 1,
+        exercises: [
+          { name: 'Sentadilla', prescriptionExerciseId: strengthPid, sets: [{ reps: 8, weightKg: 80 }] },
+          { name: 'Bici estatica', exerciseType: 'cardio', prescriptionExerciseId: cardioPid, durationMin: 20 },
+        ],
+      },
+    ],
+  };
+
+  for (const [docPath, docData] of Object.entries(docs)) {
+    await db.doc(docPath).set(docData);
+  }
+  const prefix = 'releaseControl/numericPilot/';
+  await db.doc(lockPath).set({
+    schema: 'vdsen-numeric-global-lock-v1',
+    status: 'IDLE',
+    version: previous.fenceGeneration,
+    activeOperationId: null,
+    leaseExpiresAt: null,
+    pendingQueue: [],
+  });
+  await db.doc(prefix + 'operations/' + previous.operationId).set({
+    schema: 'vdsen-numeric-operations-ledger-v1',
+    bindingVersion: 2,
+    coachUid: coachId,
+    cohortId,
+    operationId: previous.operationId,
+    fenceGeneration: previous.fenceGeneration,
+    status: 'RESERVED',
+    coverageStatus: 'EXACT',
+    exactCoverageVerified: true,
+    coverageCustodyDigest: 'b'.repeat(64),
+    scope: { enabled: false, cohort: true, cohortId, clientIds: [uid] },
+  });
+
+  const restDb = createFirestoreRestTxDb({ projectId: emuProjectId, emulatorHost: process.env.FIRESTORE_EMULATOR_HOST });
+
+  // 1. Fail closed when buildV2Window returns null (window TTL > 31 days) without mutating Firestore
+  await assert.rejects(
+    alignClosedCohortWindowsTransaction({
+      db: restDb,
+      coachId,
+      cohortId,
+      operationId: previous.operationId,
+      newOperationId: 't890-c03-fail-ttl-01',
+      generation: previous.fenceGeneration,
+      runtimeSha: runtime.sha,
+      approvedBy: 'owner-c03-test',
+      startsAt: iso(now - 60000),
+      expiresAt: iso(now + 40 * 86400000),
+      allowUnstartedMesocycle: true,
+      clock: () => now,
+      allowEmulator: true,
+    }),
+    /ALIGN_CLOSED_WINDOW_BUILD_FAILED/,
+  );
+  const postFailNum = (await db.doc(paths.num).get()).data();
+  assert.equal(postFailNum.operationId, previous.operationId);
+  assert.equal(postFailNum.windows[uid].uid, uid);
+
+  // 2. Simulate prior alignment that wrote `{ enabled: false }` into windows[uid] and prove recovery + cardio exclusion
+  await db.doc(prefix + 'operations/' + previous.operationId).set({
+    operationalAlignment: { schema: 'vdsen-closed-cohort-alignment-v1' },
+  }, { merge: true });
+  await db.doc(paths.num).set({ windows: { [uid]: { enabled: false } } }, { merge: true });
+
+  const recoveredOpId = 't890-c03-recovered-cardio-01';
+  const recoveredAlign = await alignClosedCohortWindowsTransaction({
+    db: restDb,
+    coachId,
+    cohortId,
+    operationId: previous.operationId,
+    newOperationId: recoveredOpId,
+    generation: previous.fenceGeneration,
+    runtimeSha: runtime.sha,
+    approvedBy: 'owner-c03-test',
+    allowUnstartedMesocycle: true,
+    clock: () => now + 60000,
+    allowEmulator: true,
+  });
+  assert.equal(recoveredAlign.status, 'ALIGNED_CLOSED');
+  assert.equal(recoveredAlign.pidCount, 1);
+  const recoveredNum = (await db.doc(paths.num).get()).data();
+  assert.equal(recoveredNum.windows[uid].uid, uid);
+  assert.equal(recoveredNum.windows[uid].planId, planId);
+  assert.equal(recoveredNum.windows[uid].operationId, recoveredOpId);
+  assert.equal(recoveredNum.windows[uid].fenceGeneration, recoveredAlign.generation);
+  assert.deepEqual(recoveredNum.windows[uid].pids, [strengthPid]);
+
+  // 3. Recovered alignment migrates cleanly
+  const migId2 = 'mig-c03-recovered-01';
+  await executeProtectedOperationalControlProvision({
+    db: restDb,
+    coachId,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    migrationGrant: {
+      migrationId: migId2,
+      cohortId,
+      operationId: recoveredOpId,
+      generation: recoveredAlign.generation,
+      startsAt: iso(now),
+      expiresAt: iso(now + 7200000),
+    },
+    approvedBy: 'owner-c03-test',
+    clock: () => now + 90000,
+    allowEmulator: true,
+  });
+  const migrated2 = await executeProtectedClosedCohortMigration({
+    db: restDb,
+    migrationId: migId2,
+    coachId,
+    cohortId,
+    operationId: recoveredOpId,
+    generation: recoveredAlign.generation,
+    runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId,
+    clock: () => now + 120000,
+    allowEmulator: true,
+  });
+  assert.equal(migrated2.status, 'MIGRATED_CLOSED');
 });

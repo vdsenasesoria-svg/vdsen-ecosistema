@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const { evaluateIndependentWindowInventory, proposeInventory } = require('./window-inventory-proposal.cjs');
 const { assertApprovalMetadata, assertAndConsumeApprovalReceipt } = require('./operational-governance.cjs');
@@ -599,6 +600,7 @@ function extractUniquePlanPids(planDoc) {
   const pids = new Set();
   for (const day of (Array.isArray(planDoc?.days) ? planDoc.days : [])) {
     for (const ex of (Array.isArray(day?.exercises) ? day.exercises : [])) {
+      if (exerciseTypeOf(ex) === 'cardio') continue;
       if (typeof ex?.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
         pids.add(ex.prescriptionExerciseId.trim());
       }
@@ -650,8 +652,15 @@ async function alignClosedCohortWindowsTransaction({
     'ALIGN_CLOSED_COHORT_NOT_CLOSED');
     const inv = num.windowInventory;
     const ids = Object.keys(num.windows || {}).sort();
+    const priorAlignmentMalformedRecovery =
+      op?.operationalAlignment?.schema === 'vdsen-closed-cohort-alignment-v1' &&
+      !Object.hasOwn(num, 'operationalSource');
     assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
-      ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid),
+      ids.every(uid => ID.test(uid) && (
+        num.windows[uid]?.uid === uid ||
+        (priorAlignmentMalformedRecovery && num.windows[uid] && typeof num.windows[uid] === 'object' &&
+          !Array.isArray(num.windows[uid]) && num.windows[uid].enabled === false)
+      )),
     'ALIGN_CLOSED_INVENTORY_INVALID');
     const inventoryCheck = evaluateIndependentWindowInventory({
       scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
@@ -709,6 +718,8 @@ async function alignClosedCohortWindowsTransaction({
         uid, coachId, cohortId, operationId: newOperationId, planId: client.activePlanId, pids,
         fenceGeneration: next, now, startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
       });
+      assert.ok(built && built.uid === uid && built.operationId === newOperationId && built.fenceGeneration === next,
+        'ALIGN_CLOSED_WINDOW_BUILD_FAILED');
       return {
         uid,
         planId: client.activePlanId,
