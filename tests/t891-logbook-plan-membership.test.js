@@ -120,3 +120,57 @@ test('T891-P.6 prevention has no owner/UID-specific exceptions', () => {
     assert.ok(!/z82EDPvsCaabfMN3eGAP3rpxeMt1|ACCREDITED_OWNER|githubActorId/.test(t891));
   }
 });
+
+// ── T891-P.7 cross-device isolation of the shared root log (real _doSaveLogs, in-memory Firestore with transactions) ─────────────
+const { MERGE_HELPERS_SRC, withMergeSdk } = require('./helpers/client-log-merge.js');
+function saveHarness({ rootPlanId, devicePlan, txError = null, mesoRejects = false }) {
+  const store = { 'logs/c1': { planId: rootPlanId, entries: { log_1_0_0_s1: { done: true, prescriptionExerciseId: 'new-pid-1', reps: 9 } } } };
+  const setCalls = [], txSets = [], toasts = [];
+  const setDoc = (ref, data) => { setCalls.push(ref); if (mesoRejects && ref.includes('/mesos/')) return Promise.reject(Object.assign(new Error('denied'), { code: 'permission-denied' }));
+    store[ref] = Object.assign({}, store[ref] || {}, { planId: data.planId }); return Promise.resolve(); };
+  const runTransaction = async (_db, fn) => {
+    if (txError) throw Object.assign(new Error(txError), { code: txError });
+    return fn({ get: async (ref) => ({ exists: () => !!store[ref], data: () => structuredClone(store[ref]) }),
+      set: (ref, data) => { txSets.push(ref); store[ref] = Object.assign({}, store[ref] || {}, { planId: data.planId }); } });
+  };
+  const box = { USER: { uid: 'c1' }, ACTIVE_PLAN_ID: devicePlan, LOGS_PLAN_ID: devicePlan, LOGS: { log_1_0_0_s1: { done: true, prescriptionExerciseId: 'old-pid-1', reps: 12 } },
+    REAL_WEEK: 2, EXERCISE_UNITS: {}, EXERCISE_HISTORY: {}, _saveLogsTimer: null, _logsReqSeq: 0, _logsAckedSeq: 0, _logsWriteInFlight: 0, _logsAuthorityUpdatedAt: 0,
+    _rootLogUnbound: false, _sraSaveGeneration: 0, _sraPersisted: { version: 0, entries: {} }, console: { warn() {}, error() {} },
+    document: { getElementById: () => ({ style: {} }), createElement: () => ({ style: {}, addEventListener() {} }), body: { appendChild() {} } },
+    showToast: (m) => toasts.push(m), _showSaveOk() {}, _maybeConsumeOverlays() {}, _scheduleTrustedProgression() {}, _syncPending: 0, _WRITE_GRACE_MS: 500,
+    _renderSyncBadge() {}, _deferredWriteFailed() {}, localStorage: { setItem() {} }, navigator: { onLine: true }, setTimeout, clearTimeout,
+    FB: withMergeSdk({ db: {}, doc: (...a) => a.slice(1).join('/'), setDoc, runTransaction }) };
+  vm.createContext(box);
+  vm.runInContext([MERGE_HELPERS_SRC, clientFn('_acceptSraPersisted'), clientFn('_guardedRootWrite'), clientFn('_fbWriteOrQueue'), clientFn('_writeLocalBackup'), clientFn('_doSaveLogs')].join('\n'), box);
+  return { box, store, setCalls, txSets, toasts };
+}
+
+test('T891-P.7 a stale device (old plan) never relabels or overwrites the root the new plan owns; its records land in their own mesocycle', async () => {
+  const h = saveHarness({ rootPlanId: NEW, devicePlan: OLD });
+  assert.equal(await h.box._doSaveLogs(), true, 'the save is durable in the plan-bound mesocycle');
+  assert.deepEqual(h.setCalls, ['logs/c1/mesos/' + OLD], 'only the old plan\'s own mesocycle is written');
+  assert.deepEqual(h.txSets, [], 'the root is never written');
+  assert.equal(h.store['logs/c1'].planId, NEW, 'root stays bound to the new plan');
+  assert.equal(h.store['logs/c1'].entries.log_1_0_0_s1.prescriptionExerciseId, 'new-pid-1', 'the new plan\'s record is intact');
+  assert.equal(vm.runInContext('_logsHeal', h.box), true, 'the root is healed later, only if the binding is confirmed');
+});
+
+test('T891-P.8 the root is written when the server confirms it belongs to this save\'s plan', async () => {
+  const h = saveHarness({ rootPlanId: OLD, devicePlan: OLD });
+  assert.equal(await h.box._doSaveLogs(), true);
+  assert.deepEqual(h.txSets, ['logs/c1']);
+  assert.ok(h.setCalls.includes('logs/c1/mesos/' + OLD));
+});
+
+test('T891-P.9 offline (no server transaction possible): the meso copy is the durable save, the root is deferred and healed on the next save', async () => {
+  const h = saveHarness({ rootPlanId: NEW, devicePlan: OLD, txError: 'unavailable' });
+  assert.equal(await h.box._doSaveLogs(), true);
+  assert.deepEqual(h.txSets, []);
+  assert.equal(h.store['logs/c1'].planId, NEW);
+  assert.equal(vm.runInContext('_logsHeal', h.box), true);
+  // Without the plan-bound copy nothing durable exists: the save is reported as failed, never as success.
+  const f = saveHarness({ rootPlanId: NEW, devicePlan: OLD, mesoRejects: true });
+  assert.equal(await f.box._doSaveLogs(), false);
+  assert.ok(f.toasts.length > 0);
+  assert.equal(f.store['logs/c1'].planId, NEW);
+});

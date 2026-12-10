@@ -12672,7 +12672,7 @@ async function _doSaveLogs() {
     // T573: both writes are STARTED together so a set save is gated by the slowest acknowledgement, not by their sum (each used to wait for the other, up to 2 x the grace window).
     // Nothing changes in what counts as saved: the save still waits for BOTH to settle through _fbWriteOrQueue (acked / held locally / rejected); no optimistic success.
     // El fallo del path nuevo es no-fatal: datos seguros en legacy y localStorage.
-    var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null;
+    var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null, _rootOutcome = { deferred: false, fenced: false };
     if (ACTIVE_PLAN_ID) {
       _mesoP = _fbWriteOrQueue(FB.setDoc(FB.doc(FB.db, 'logs', _uidAtStart, 'mesos', ACTIVE_PLAN_ID), _mw.data, { mergeFields: _ownedFields }));
       _mesoP.catch(function() { /* settled and handled below; never an unhandled rejection */ });
@@ -12682,7 +12682,9 @@ async function _doSaveLogs() {
     // T441: the root write is only issued while the same athlete is still signed in (checked synchronously, no wait added).
     if (!_rootUnbound && USER && USER.uid === _uidAtStart) {
       const ref = FB.doc(FB.db, 'logs', _uidAtStart);
-      _rootP = _fbWriteOrQueue(FB.setDoc(ref, _mw.data, { mergeFields: _ownedFields }));
+      _rootP = _fbWriteOrQueue(typeof _guardedRootWrite === 'function'
+        ? _guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome)
+        : FB.setDoc(ref, _mw.data, { mergeFields: _ownedFields }));
       _rootP.catch(function() { /* settled and handled below */ });
     }
     if (_mesoP) {
@@ -12695,12 +12697,15 @@ async function _doSaveLogs() {
       if (USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     } else if (_rootP) {
       _rootWrite = await _rootP;
+      // T891: a fenced/deferred root leaves the plan-bound meso as the only durable copy; without it nothing durable was written.
+      if (_rootOutcome.deferred && USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     }
     if (!USER || USER.uid !== _uidAtStart) return false;
     // T593-R: the baseline advances by exactly what was sent, and only once the server confirmed it (a held write keeps it dirty so it is re-sent if it is ever rejected)
     var _authW = _rootWrite || _mesoWrite;
-    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) _commitSentToBaseline(_dE, _dU, _dH, _isHeal); }, function() { /* reported by the queue */ });
+    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) { _commitSentToBaseline(_dE, _dU, _dH, _isHeal); if (_rootOutcome.deferred) _logsHeal = true; } }, function() { /* reported by the queue */ });
     else if (_authW) _commitSentToBaseline(_dE, _dU, _dH, _isHeal);
+    if (_rootOutcome.deferred) _logsHeal = true;   // T891: the root missed this save; the next one rewrites every local key once the binding is confirmed
     if (ACTIVE_PLAN_ID === _payload.planId) _logsAuthorityUpdatedAt = _payload.updatedAt;
     if (_sraGenerationAtStart === _sraSaveGeneration) _acceptSraPersisted(_uidAtStart, _payload.planId, _safeEntries, _payload.updatedAt);
     if (typeof _logsAckedSeq === 'number') _logsAckedSeq = Math.max(_logsAckedSeq, _seqAtStart);   // T548: the server acknowledged every write requested up to this point
@@ -13191,6 +13196,31 @@ function _deferredWriteFailed(err) {
   try { _showSaveErrBadge(msg); } catch (e) { /* no-op */ }
 }
 // Resolves { state: 'acked' } when the server confirmed within the grace window, { state: 'queued', done } when the SDK holds the write (offline / slow); rejects on a real error.
+// T891: logs/{uid} is shared by every device of the athlete and is rebound to the new plan when the Coach switches plans. A device whose LOGS still
+// belong to the previous plan (not reloaded yet, or replaying an offline save) must never relabel or overwrite it: the root is written only inside a
+// server transaction that sees it still bound to THIS save's plan. The plan-bound meso write (logs/{uid}/mesos/{plan}) is never fenced, so the
+// legitimate records of the previous plan land in their own mesocycle. A fenced or offline root write is deferred (no SDK queue can replay it
+// blindly later); the next save heals the root by writing every local key once the server confirms the binding again.
+function _guardedRootWrite(ref, data, opts, planId, outcome) {
+  if (!FB || typeof FB.runTransaction !== 'function' || !planId) return FB.setDoc(ref, data, opts);
+  return FB.runTransaction(FB.db, async function(tx) {
+    var snap = await tx.get(ref);
+    var cur = snap && snap.exists() ? snap.data() : null;
+    if (cur && typeof cur.planId === 'string' && cur.planId !== '' && cur.planId !== planId) return 'FENCED';
+    tx.set(ref, data, opts);
+    return 'WRITTEN';
+  }).then(function(r) {
+    if (r === 'FENCED') {
+      if (outcome) { outcome.deferred = true; outcome.fenced = true; }
+      console.warn('ROOT_LOG_PLAN_FENCED', 'root log is bound to another plan; this save stays in its own mesocycle');
+    }
+    return r;
+  }, function(err) {
+    var code = err && err.code;
+    if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted') { if (outcome) outcome.deferred = true; return 'DEFERRED'; }
+    throw err;
+  });
+}
 function _fbWriteOrQueue(p) {
   return new Promise(function(resolve, reject) {
     var settled = false, offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
