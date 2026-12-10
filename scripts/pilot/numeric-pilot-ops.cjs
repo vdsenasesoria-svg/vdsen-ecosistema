@@ -57,6 +57,12 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  if (action === 'recover-pilot-plan-binding' || action === 'rollback-pilot-plan-binding') {
+    const PBR = require('./pilot-binding-recovery.cjs');
+    const request = action === PBR.ACTIONS.ROLLBACK ? PBR.parseRollbackRequest(env.INPUT_CONTROL_PAYLOAD_JSON) : PBR.parseRecoveryRequest(env.INPUT_CONTROL_PAYLOAD_JSON);
+    return PBR.resolveGovernance(env, action, request);
+  }
+
   if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
     const { resolveProtectedWorkflowGovernance } = require('./operational-governance.cjs');
     return resolveProtectedWorkflowGovernance(env, action);
