@@ -71,7 +71,7 @@ function docs() {
     // Production barriers: STOP active, renewal OFF, Numeric Apply GLOBAL OFF, no numeric operation in flight.
     'releaseControl/autoCohortRenewalControl': { enabled: false, stopped: true },
     'releaseControl/autonomousProgression': { enabled: false },
-    'releaseControl/numericPilotGlobalLock': { status: 'IDLE', pendingQueue: [] },
+    'releaseControl/numericPilotGlobalLock': { status: 'IDLE', activeOperationId: null, pendingQueue: [], leaseExpiresAt: null },
   };
 }
 

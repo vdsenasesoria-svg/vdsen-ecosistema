@@ -39,11 +39,12 @@ Estos datos no se escriben y se comprueba que quedan idénticos: `planId`, `exer
 
   El actor debe ser el propietario acreditado. El digest se calcula con `computeRequestDigest(action, operationId, request)`.
 - Idempotencia: si se reintenta una operación completada, el resultado es `ALREADY_RECOVERED` sin escrituras. Si el plan ya se entrenó tras recuperar, el resultado es `BLOCKED`.
-- Barreras productivas, leídas DENTRO de la misma transacción que los documentos que se escriben (dry-run, prepare, commit y rollback). Cualquier barrera fuera de estado devuelve `BLOCKED`:
+- Barreras productivas, leídas DENTRO de la misma transacción que los documentos que se escriben (dry-run, prepare, commit y rollback). Cualquier barrera fuera de estado devuelve `BLOCKED`. Un control ausente nunca cuenta como cerrado:
   - STOP activo y renovación automática OFF: `releaseControl/autoCohortRenewalControl` con `stopped: true` y `enabled: false`.
-  - Numeric Apply GLOBAL OFF: `releaseControl/autonomousProgression.enabled === false`, `releaseControl/numericPilot` sin `enabled: true` y `.release/vdsen-client.json` con `numeric_apply_enabled` distinto de `true`.
-  - Cohortes cerradas: al menos 3; para cada una, `autonomousProgression_cohort_<id>` y `numericPilot_cohort_<id>` con `enabled: false`, y `coaches/<coach>.autoApplyCanary` (global y por cohorte) sin `enabled: true`.
-  - Ninguna operación numérica en curso: `releaseControl/numericPilotGlobalLock` sin `activeOperationId` ni cola pendiente.
+  - Numeric Apply GLOBAL OFF: `releaseControl/autonomousProgression.enabled === false` y `.release/vdsen-client.json` con `numeric_apply_enabled === false`, ambos explícitos. La cerca retirada `releaseControl/numericPilot` (ausente en producción) solo puede faltar o no estar habilitada.
+  - Cohortes cerradas: exactamente `cohort-01`, `cohort-02` y `cohort-03`. Para cada una deben existir sus tres cercas con `enabled: false` explícito: `autonomousProgression_cohort_<id>`, `numericPilot_cohort_<id>` y `coaches/<coach>.autoApplyCanary.cohorts.<id>`. Además, `autoApplyCanary.enabled === false`.
+  - Lock numérico: `releaseControl/numericPilotGlobalLock` debe existir con `status: "IDLE"`, `activeOperationId: null`, `pendingQueue: []` y `leaseExpiresAt: null`, todos explícitos.
+- `exerciseUnits` se indexa por posición (`<día>_<ejercicio>`). El plan nuevo no está entrenado, así que cualquier clave en la raíz o en el meso nuevo proviene de otro plan y se aplicaría a otro ejercicio. Por eso bloquea con `PBR_EXERCISE_UNITS_FOREIGN_POSITIONS`. En producción hay 0 claves.
   - Numeric Guard DISARMED: entorno de producción de Vercel evaluado con `evaluateProductionEnv`, sondeado entre las lecturas transaccionales y el commit.
 
 ## 4. Custodia y rollback
@@ -60,7 +61,7 @@ Estos datos no se escriben y se comprueba que quedan idénticos: `planId`, `exer
 
 ## 5. Pruebas
 
-- `tests/t891-pilot-binding-recovery.test.js`: 18 casos (T891.17 barreras, T891.18 custodia publicada antes de escribir, T891.19 rollback tras postverificación fallida y escritura no demostrada). Cubren recuperación válida, cambio tras el dry-run, plan reemplazado antes y durante, registros concurrentes, archivo incompleto o en conflicto, digest erróneo, historial incompatible, reintento, fallo parcial y custodia, rollback exacto y rechazado, gobierno, separación historial/progresión, validación, custodia y contrato del workflow.
+- `tests/t891-pilot-binding-recovery.test.js`: 20 casos (T891.20 controles ausentes ≠ cerrados, T891.21 exerciseUnits posicional, T891.17 barreras, T891.18 custodia publicada antes de escribir, T891.19 rollback tras postverificación fallida y escritura no demostrada). Cubren recuperación válida, cambio tras el dry-run, plan reemplazado antes y durante, registros concurrentes, archivo incompleto o en conflicto, digest erróneo, historial incompatible, reintento, fallo parcial y custodia, rollback exacto y rechazado, gobierno, separación historial/progresión, validación, custodia y contrato del workflow.
 - `tests/t891-pilot-binding-emulator.cjs`: 3 casos (incluye barreras reales y rollback desde custodia) sobre el Firestore Emulator real, con el mismo transporte REST de producción. Cubren atomicidad multidocumento (una precondición obsoleta rechaza el commit completo), recuperación, reintento, rollback exacto y escritura concurrente sin pérdida.
 
 ## 6. Checkpoint T890/T891 (2026-12-09)

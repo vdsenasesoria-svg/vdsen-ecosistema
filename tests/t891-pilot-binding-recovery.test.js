@@ -380,7 +380,7 @@ test('T891.17 every production barrier is read in the transaction: any barrier o
     ['cohort fence missing', (db) => db.store.delete('releaseControl/numericPilot_cohort_cohort-01'), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
     ['fewer than three cohorts', (db) => { for (const id of ['cohort-01', 'cohort-02']) { db.store.delete('releaseControl/numericPilot_cohort_' + id); db.store.delete('releaseControl/autonomousProgression_cohort_' + id); }
       const c = M.decodeFields(fieldsOf(db, 'coaches/' + F.COACH)); delete c.autoApplyCanary.cohorts['cohort-01']; delete c.autoApplyCanary.cohorts['cohort-02']; db.put('coaches/' + F.COACH, c); }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
-    ['numeric operation in flight', (db) => db.patch('releaseControl/numericPilotGlobalLock', { activeOperationId: 'op-x' }), 'PBR_BARRIER_NUMERIC_OPERATION_IN_FLIGHT'],
+    ['numeric operation in flight', (db) => db.patch('releaseControl/numericPilotGlobalLock', { activeOperationId: 'op-x' }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
   ];
   for (const [name, mutate, code] of cases) {
     const db = F.createMemoryDb();
@@ -520,4 +520,69 @@ test('T891.19 rollback works from custody alone after a commit with failed post-
   // Material from another run is refused.
   assert.throws(() => M.validateMaterial(prep3.precommit.rollbackMaterial, M.parseRollbackRequest({ schema: M.ROLLBACK_SCHEMA, mode: 'dry-run', clientId: F.UID,
     coachId: F.COACH, newPlanId: F.NEW, archivePlanId: F.OLD, recoveryRunId: '999', materialSha256: prep3.precommit.rollbackMaterialSha256 })), /PBR_ROLLBACK_SOURCE_RUN_MISMATCH/);
+});
+
+// ── closing review: explicit controls only (absent != closed) ─────────────────────────────────────
+test('T891.20 lock, cohorts and fences must exist and be explicitly closed; a missing control never counts as closed', async () => {
+  const lockPath = 'releaseControl/numericPilotGlobalLock';
+  const replaceLock = (db, data) => db.put(lockPath, data);
+  const editCoach = (db, fn) => { const c = M.decodeFields(fieldsOf(db, 'coaches/' + F.COACH)); fn(c); db.put('coaches/' + F.COACH, c); };
+  const cases = [
+    ['lock missing', (db) => db.store.delete(lockPath), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock not IDLE', (db) => db.patch(lockPath, { status: 'PROMOTING' }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock without status', (db) => replaceLock(db, { activeOperationId: null, pendingQueue: [], leaseExpiresAt: null }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock without activeOperationId field', (db) => replaceLock(db, { status: 'IDLE', pendingQueue: [], leaseExpiresAt: null }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock without pendingQueue field', (db) => replaceLock(db, { status: 'IDLE', activeOperationId: null, leaseExpiresAt: null }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock with a queued operation', (db) => db.patch(lockPath, { pendingQueue: ['op-y'] }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['lock with a live lease', (db) => db.patch(lockPath, { leaseExpiresAt: '2026-12-10T00:00:00Z' }), 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE'],
+    ['unexpected fourth cohort (closed)', (db) => { db.put('releaseControl/numericPilot_cohort_cohort-04', { enabled: false }); db.put('releaseControl/autonomousProgression_cohort_cohort-04', { enabled: false });
+      editCoach(db, (c) => { c.autoApplyCanary.cohorts['cohort-04'] = { enabled: false }; }); }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['an expected cohort renamed', (db) => { for (const pre of ['numericPilot_cohort_', 'autonomousProgression_cohort_']) { db.store.set('releaseControl/' + pre + 'cohort-09', db.store.get('releaseControl/' + pre + 'cohort-02')); db.store.delete('releaseControl/' + pre + 'cohort-02'); } }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['release fence without enabled field', (db) => db.put('releaseControl/autonomousProgression_cohort_cohort-02', { cohortId: 'cohort-02' }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['numeric fence without enabled field', (db) => db.put('releaseControl/numericPilot_cohort_cohort-03', { cohortId: 'cohort-03' }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['canary cohort missing', (db) => editCoach(db, (c) => { delete c.autoApplyCanary.cohorts['cohort-01']; }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['canary cohort without enabled field', (db) => editCoach(db, (c) => { delete c.autoApplyCanary.cohorts['cohort-01'].enabled; }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['canary without global enabled field', (db) => editCoach(db, (c) => { delete c.autoApplyCanary.enabled; }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['coach without canary', (db) => editCoach(db, (c) => { delete c.autoApplyCanary; }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['renewal control without stopped', (db) => db.put('releaseControl/autoCohortRenewalControl', { enabled: false }), 'PBR_BARRIER_STOP_NOT_ACTIVE'],
+    ['renewal control without enabled', (db) => db.put('releaseControl/autoCohortRenewalControl', { stopped: true }), 'PBR_BARRIER_RENEWAL_NOT_OFF'],
+    ['global control without enabled', (db) => db.put('releaseControl/autonomousProgression', { note: 'x' }), 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF'],
+  ];
+  for (const [name, mutate, code] of cases) {
+    const db = F.createMemoryDb();
+    mutate(db);
+    const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
+    assert.equal(r.status, 'BLOCKED', name);
+    assert.ok(r.blockers.includes(code), name + ': ' + JSON.stringify(r.blockers));
+    assert.equal(db.commits, 0);
+  }
+  // The release contract must say false explicitly.
+  const db = F.createMemoryDb();
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: () => ({ numericGuard: 'DISARMED' }) });
+  assert.ok(r.blockers.includes('PBR_BARRIER_NUMERIC_APPLY_NOT_OFF'));
+  // The healthy fixture reports every fence of the three expected cohorts.
+  const ok = await dryRun(F.createMemoryDb());
+  assert.deepEqual(ok.barriers.expectedCohorts, ['cohort-01', 'cohort-02', 'cohort-03']);
+  for (const id of ok.barriers.expectedCohorts) assert.deepEqual(ok.barriers.cohortFences[id], { release: true, numeric: true, canary: true });
+});
+
+test('T891.21 positional exerciseUnits of another plan block the recovery (they would apply to a different exercise of the new plan)', async () => {
+  for (const [units, positional, matching] of [[{ '0_1': 'LB' }, 1, 1], [{ '7_9': 'LB' }, 1, 0], [{ press: 'LB' }, 0, 0]]) {
+    const db = F.createMemoryDb();
+    for (const p of ['logs/' + F.UID, 'logs/' + F.UID + '/mesos/' + F.NEW]) db.patch(p, { exerciseUnits: units });
+    const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
+    assert.equal(r.status, 'BLOCKED', JSON.stringify(units));
+    assert.ok(r.blockers.includes('PBR_EXERCISE_UNITS_FOREIGN_POSITIONS'));
+    assert.equal(r.exerciseUnits.positional, positional);
+    assert.equal(r.exerciseUnits.positionalMatchingNewPlan, matching);
+    assert.equal(r.checks.UNITS_COMPATIBLE_WITH_NEW_PLAN, false);
+  }
+  // Only in the new meso (root empty) also blocks: both copies are checked.
+  const db = F.createMemoryDb();
+  db.patch('logs/' + F.UID + '/mesos/' + F.NEW, { exerciseUnits: { '0_0': 'LB' } });
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
+  assert.ok(r.blockers.includes('PBR_EXERCISE_UNITS_FOREIGN_POSITIONS'));
+  const ok = await dryRun(F.createMemoryDb());
+  assert.equal(ok.checks.UNITS_COMPATIBLE_WITH_NEW_PLAN, true);
+  assert.equal(ok.exerciseUnits.keys, 0);
 });

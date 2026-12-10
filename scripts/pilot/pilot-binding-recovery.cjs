@@ -50,7 +50,9 @@ const PRECOMMIT_SCHEMA = 'vdsen-pilot-binding-precommit-v1';
 const BARRIER_DOCS = Object.freeze({ renewal: 'releaseControl/autoCohortRenewalControl', global: 'releaseControl/autonomousProgression',
   legacy: 'releaseControl/numericPilot', lock: 'releaseControl/numericPilotGlobalLock' });
 const COHORT_FENCE_PREFIXES = Object.freeze({ release: 'releaseControl/autonomousProgression_cohort_', numeric: 'releaseControl/numericPilot_cohort_' });
-const MIN_CLOSED_COHORTS = 3;
+// The three cohorts of the pilot. Exactly these, each closed in its three fences; a missing control is never read as a closed one.
+const EXPECTED_COHORTS = Object.freeze(['cohort-01', 'cohort-02', 'cohort-03']);
+const has = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
 const APPROVAL_ENV = Object.freeze({ [ACTIONS.RECOVER]: 'VDSEN_PILOT_BINDING_RECOVERY_APPROVAL', [ACTIONS.ROLLBACK]: 'VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL' });
 const TOKEN_VERSION = 'pbr1';
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -331,26 +333,31 @@ function evaluateBarriers(docs, releaseControlPaths, coachRaw, external) {
   const idsOf = (prefix) => releaseControlPaths.filter(p => p.startsWith(prefix)).map(p => p.slice(prefix.length)).sort();
   const relIds = idsOf(COHORT_FENCE_PREFIXES.release), numIds = idsOf(COHORT_FENCE_PREFIXES.numeric);
   const coach = docData(coachRaw);
-  const canary = (coach && coach.autoApplyCanary && typeof coach.autoApplyCanary === 'object') ? coach.autoApplyCanary : {};
-  const canaryCohorts = (canary.cohorts && typeof canary.cohorts === 'object') ? canary.cohorts : {};
+  const canary = coach && has(coach, 'autoApplyCanary') && coach.autoApplyCanary && typeof coach.autoApplyCanary === 'object' ? coach.autoApplyCanary : null;
+  const canaryCohorts = canary && canary.cohorts && typeof canary.cohorts === 'object' ? canary.cohorts : {};
   const cohortIds = [...new Set([...relIds, ...numIds, ...Object.keys(canaryCohorts)])].sort();
-  const openCohorts = cohortIds.filter(id => {
+  // Every fence must exist and say enabled === false: release fence, numeric fence and the coach canary cohort.
+  const cohortFences = Object.fromEntries(EXPECTED_COHORTS.map(id => {
     const rel = get(COHORT_FENCE_PREFIXES.release + id), num = get(COHORT_FENCE_PREFIXES.numeric + id), cc = canaryCohorts[id];
-    return !rel || !num || rel.enabled !== false || num.enabled !== false || !!(cc && cc.enabled === true);
-  });
+    return [id, { release: !!rel && rel.enabled === false, numeric: !!num && num.enabled === false, canary: !!cc && typeof cc === 'object' && cc.enabled === false }];
+  }));
+  const openCohorts = EXPECTED_COHORTS.filter(id => !(cohortFences[id].release && cohortFences[id].numeric && cohortFences[id].canary));
   const checks = {
     STOP_ACTIVE: !!renewal && renewal.stopped === true,
     RENEWAL_OFF: !!renewal && renewal.enabled === false,
+    // Explicit OFF in Firestore and in the release contract; the retired single-client fence may only be absent or not enabled.
     NUMERIC_APPLY_GLOBAL_OFF: !!global && global.enabled === false && !(legacy && legacy.enabled === true) &&
       !!external && external.releaseContractNumericApply === false,
     NUMERIC_GUARD_DISARMED: !!external && external.numericGuard === 'DISARMED',
-    NUMERIC_LOCK_IDLE: !lock || (!lock.activeOperationId && !(Array.isArray(lock.pendingQueue) && lock.pendingQueue.length > 0)),
-    COHORTS_CLOSED: cohortIds.length >= MIN_CLOSED_COHORTS && openCohorts.length === 0 && canary.enabled !== true,
+    // The lock must exist and state explicitly that nothing is in flight.
+    NUMERIC_LOCK_IDLE: !!lock && lock.status === 'IDLE' && has(lock, 'activeOperationId') && lock.activeOperationId === null &&
+      Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0 && has(lock, 'leaseExpiresAt') && lock.leaseExpiresAt === null,
+    COHORTS_CLOSED: isDeepStrictEqual(cohortIds, [...EXPECTED_COHORTS]) && openCohorts.length === 0 && !!canary && canary.enabled === false,
   };
   const codes = { STOP_ACTIVE: 'PBR_BARRIER_STOP_NOT_ACTIVE', RENEWAL_OFF: 'PBR_BARRIER_RENEWAL_NOT_OFF', NUMERIC_APPLY_GLOBAL_OFF: 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF',
-    NUMERIC_GUARD_DISARMED: 'PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED', NUMERIC_LOCK_IDLE: 'PBR_BARRIER_NUMERIC_OPERATION_IN_FLIGHT', COHORTS_CLOSED: 'PBR_BARRIER_COHORTS_NOT_CLOSED' };
-  return { checks, blockers: Object.keys(checks).filter(k => !checks[k]).map(k => codes[k]), cohorts: cohortIds, openCohorts,
-    numericGuard: external ? external.numericGuard || null : null };
+    NUMERIC_GUARD_DISARMED: 'PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED', NUMERIC_LOCK_IDLE: 'PBR_BARRIER_NUMERIC_LOCK_NOT_IDLE', COHORTS_CLOSED: 'PBR_BARRIER_COHORTS_NOT_CLOSED' };
+  return { checks, blockers: Object.keys(checks).filter(k => !checks[k]).map(k => codes[k]), expectedCohorts: [...EXPECTED_COHORTS], cohorts: cohortIds,
+    cohortFences, openCohorts, numericGuard: external ? external.numericGuard || null : null };
 }
 
 // ── evaluation (pure) ──────────────────────────────────────────────────────────────────────────
@@ -456,6 +463,21 @@ function evaluateRecovery(state, request, external) {
   // A PID-keyed history entry for the new plan can only come from executing it: the mesocycle has started.
   if (!alreadyRecovered && history.pidKeyedForNewPlan > 0) block('PBR_NEW_PLAN_HISTORY_PRESENT');
 
+  // exerciseUnits is keyed by POSITION (`<dayIndex>_<exerciseIndex>`, App Cliente getExUnit). The new plan has never been trained, so any
+  // key there was set for another plan's exercise at that position and would silently apply to a different exercise of the new plan.
+  // It is not rewritten by this action: its presence blocks the recovery (fail-closed).
+  const unitKeys = [...new Set([...Object.keys((root && root.exerciseUnits) || {}), ...Object.keys((newMeso && newMeso.exerciseUnits) || {})])].sort();
+  const newPositions = new Set();
+  ((newPlan && newPlan.days) || []).forEach((d, di) => ((d && d.exercises) || []).forEach((_, ei) => newPositions.add(di + '_' + ei)));
+  const units = {
+    keys: unitKeys.length,
+    positional: unitKeys.filter(k => /^\d+_\d+$/.test(k)).length,
+    positionalMatchingNewPlan: unitKeys.filter(k => newPositions.has(k)).length,
+    nonPositional: unitKeys.filter(k => !/^\d+_\d+$/.test(k)).length,
+  };
+  checks.UNITS_COMPATIBLE_WITH_NEW_PLAN = unitKeys.length === 0;
+  if (!alreadyRecovered && unitKeys.length) block('PBR_EXERCISE_UNITS_FOREIGN_POSITIONS');
+
   // Partial sessions remain available in the archive (never written by this action).
   const archivePartialSessions = Object.entries(archiveEntries).filter(([k, v]) => /^done_\d+_\d+$/.test(k) && v && typeof v === 'object' && v.partial === true).map(([k]) => k);
 
@@ -508,7 +530,7 @@ function evaluateRecovery(state, request, external) {
       rootPreservedFields: root ? Object.keys(root).filter(k => ROOT_PRESERVED_FIELDS.has(k)).sort() : [],
     },
     history,
-    exerciseUnits: { root: Object.keys((root && root.exerciseUnits) || {}).length, newMeso: Object.keys((newMeso && newMeso.exerciseUnits) || {}).length, unchangedByRecovery: true },
+    exerciseUnits: { root: Object.keys((root && root.exerciseUnits) || {}).length, newMeso: Object.keys((newMeso && newMeso.exerciseUnits) || {}).length, ...units, unchangedByRecovery: true },
     rollbackMaterial: status === 'READY' ? buildRollbackMaterial(request, raw, reconstruction, observed) : null,
   };
 }
@@ -770,7 +792,7 @@ async function runRollback(db, request, material, opts = {}) {
 }
 
 module.exports = {
-  ACTIONS, APPROVAL_ENV, REQUEST_SCHEMA, ROLLBACK_SCHEMA, MATERIAL_SCHEMA, PRECOMMIT_SCHEMA, EXPECTED_KEYS, BARRIER_DOCS, MIN_CLOSED_COHORTS,
+  ACTIONS, APPROVAL_ENV, REQUEST_SCHEMA, ROLLBACK_SCHEMA, MATERIAL_SCHEMA, PRECOMMIT_SCHEMA, EXPECTED_KEYS, BARRIER_DOCS, EXPECTED_COHORTS,
   canonicalJson, digest, decodeFields, createRawFirestore,
   parseRecoveryRequest, parseRollbackRequest, computeRequestDigest,
   formatApprovalToken, parseApprovalToken, resolveGovernance,
