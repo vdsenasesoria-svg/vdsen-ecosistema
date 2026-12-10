@@ -67,7 +67,10 @@ test('T892.U3 workflow and CLI wiring: guarded step, serialized concurrency, sin
   assert.match(wf, /inputs\.action == 'release-operational-stop' \|\| inputs\.action == 'reconcile-cohort-custody'/);
   const ops = fs.readFileSync(path.join(ROOT, 'scripts/pilot/numeric-cohort-ops.cjs'), 'utf8');
   assert.match(ops, /Object\.keys\(payload\)\.join\(','\) === 'releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID'/);
-  assert.match(ops, /if \(target === 'ALL'\) \{[\s\S]{0,500}engageOperationalStop\(/);
+  assert.match(ops, /const engageFleetStop = \(\) => \{[\s\S]{0,300}engageOperationalStop\(/);
+  // The logical STOP is re-engaged on success and also when closing the cohort fences throws.
+  assert.match(ops, /catch \(stopErr\) \{\s*if \(target === 'ALL'\) await engageFleetStop\(\);\s*throw stopErr;/);
+  assert.match(ops, /if \(target === 'ALL'\) rep\.operationalStop = await engageFleetStop\(\);/);
   const src = fs.readFileSync(path.join(ROOT, 'scripts/pilot/operational-source-migration.cjs'), 'utf8');
   const fn = src.slice(src.indexOf('async function executeProtectedOperationalStopRelease'), src.indexOf('async function engageOperationalStop'));
   assert.equal((fn.match(/tx\.(set|create|update|delete)\(/g) || []).length, 1, 'release writes exactly one document');

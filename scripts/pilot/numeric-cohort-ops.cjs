@@ -2412,19 +2412,27 @@ async function main() {
   if (cmd === 'stop-cohort') {
     const target = uidInput === 'FLEET:ALL' ? 'ALL' : cohortId;
     assert.ok(target, 'STOP_COHORT_TARGET_REQUIRED');
-    const rep = await stopCohorts({
-      projectId, googleToken, coachId: env.INPUT_COACH,
-      targetCohortId: target, reason: env.INPUT_STOP_REASON || 'OPERATOR_COHORT_STOP',
-      outFile: path.join(reportDir, 'cohort-stop.json'),
-    });
-    if (target === 'ALL') {
-      // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval).
+    // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval).
+    // It runs even when closing the cohort fences throws, so an emergency stop never leaves the control open.
+    const engageFleetStop = () => {
       const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
-      rep.operationalStop = await require('./operational-source-migration.cjs').engageOperationalStop({
+      return require('./operational-source-migration.cjs').engageOperationalStop({
         db: createFirestoreRestTxDb({ projectId, googleToken }),
         reason: ('FLEET_STOP_' + String(env.INPUT_STOP_REASON || 'OPERATOR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
       });
+    };
+    let rep;
+    try {
+      rep = await stopCohorts({
+        projectId, googleToken, coachId: env.INPUT_COACH,
+        targetCohortId: target, reason: env.INPUT_STOP_REASON || 'OPERATOR_COHORT_STOP',
+        outFile: path.join(reportDir, 'cohort-stop.json'),
+      });
+    } catch (stopErr) {
+      if (target === 'ALL') await engageFleetStop();
+      throw stopErr;
     }
+    if (target === 'ALL') rep.operationalStop = await engageFleetStop();
     console.log(JSON.stringify(rep, null, 2));
     if (rep.status !== 'STOPPED_VERIFIED') process.exitCode = 1;
     return;
