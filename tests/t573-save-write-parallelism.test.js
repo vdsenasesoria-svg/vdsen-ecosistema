@@ -26,7 +26,8 @@ function harness({ unbound = false } = {}) {
 test('T573-1 both canonical writes start before either acknowledgement and the save settles only after both', async () => {
   const h = harness(); let settled = false;
   const save = h.box._doSaveLogs().then((r) => { settled = true; return r; });
-  assert.equal(h.pending.length, 2, 'both writes begin synchronously from the same snapshot');
+  await tick(0);   // T891: the root write starts once the transaction has read the plan binding, before any acknowledgement
+  assert.equal(h.pending.length, 2, 'both writes begin before either acknowledgement, from the same snapshot');
   assert.deepEqual(h.refs.slice().sort(), ['logs/c1', 'logs/c1/mesos/plan1']);
   h.pending.find((p) => p.ref === 'logs/c1').resolve(); await tick(5);
   assert.equal(settled, false, 'root ack alone cannot report saved');
@@ -35,14 +36,14 @@ test('T573-1 both canonical writes start before either acknowledgement and the s
 });
 
 test('T573-2 a rejected root write still fails the save even when it rejects before the meso ack (no unhandled rejection, no false success)', async () => {
-  const h = harness(); const save = h.box._doSaveLogs();
+  const h = harness(); const save = h.box._doSaveLogs(); await tick(0);
   h.pending.find((p) => p.ref === 'logs/c1').reject(Object.assign(new Error('denied'), { code: 'permission-denied' })); await tick(5);
   h.pending.find((p) => p.ref !== 'logs/c1').resolve();
   assert.equal(await save, false); assert.ok(h.toasts.some((m) => /Error al guardar/.test(m)));
 });
 
 test('T573-3 a rejected meso write stays non-fatal while the root write is confirmed', async () => {
-  const h = harness(); const save = h.box._doSaveLogs();
+  const h = harness(); const save = h.box._doSaveLogs(); await tick(0);
   h.pending.find((p) => p.ref !== 'logs/c1').reject(Object.assign(new Error('x'), { code: 'unavailable' }));
   h.pending.find((p) => p.ref === 'logs/c1').resolve();
   assert.equal(await save, true);

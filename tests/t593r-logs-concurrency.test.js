@@ -32,10 +32,19 @@ function makeDevice(server, name, o) {
     showToast: (m) => calls.toasts.push(m), _showSaveOk() {}, _maybeConsumeOverlays() {}, _scheduleTrustedProgression() {}, _syncPending: 0, _WRITE_GRACE_MS: 15, _renderSyncBadge() {}, _deferredWriteFailed() {},
     localStorage: { setItem: (k, v) => { stored[k] = v; }, getItem: (k) => (k in stored ? stored[k] : null) }, navigator: { get onLine() { return online; } }, setTimeout, clearTimeout, Date,
     FB: { db: {}, doc: (_db, ...a) => a.join('/'), FieldPath, deleteField: () => DELETE,
-      setDoc: (ref, data, opts) => new Promise((resolve) => { const run = () => { server.apply(ref, data, opts); resolve(); }; if (online) run(); else queue.push(run); }) } };
+      setDoc: (ref, data, opts) => new Promise((resolve) => { const run = () => { server.apply(ref, data, opts); resolve(); }; if (online) run(); else queue.push(run); }),
+      // T891 test double: the binding transaction reads the server (clients/{uid} defaults to this device's plan when the sandbox has no client doc).
+      runTransaction: async (_db, fn) => {
+        if (!online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+        const writes = [];
+        const r = await fn({ get: async (ref) => { const d = server.docs[ref] || (/^clients\//.test(ref) ? { activePlanId: box.ACTIVE_PLAN_ID } : undefined); return { exists: () => !!d, data: () => J(d) }; },
+          set: (ref, data, opts) => writes.push([ref, data, opts]) });
+        writes.forEach(([ref, data, opts]) => server.apply(ref, data, opts));
+        return r;
+      } } };
   vm.createContext(box);
   const helpers = ['function _cloneJ(', 'function _deepEq(', 'function _hasKey(', 'function _logsMirrorDiverged(', 'function _noSts(', 'function _mapDiff(', 'function _setBaselines(', 'function _resetLogsConcurrencyState(', 'function _applyDiffToBaseline(', 'function _commitSentToBaseline(',
-    'function _overlayDirty(', 'function _journalLogConflicts(', 'function _adoptRemoteLogs(', 'function _remoteHasNews(', 'function _buildMergeWrite(', 'function _acceptSraPersisted(', 'function _fbWriteOrQueue(', 'function _writeLocalBackup(', 'async function _doSaveLogs('];
+    'function _overlayDirty(', 'function _journalLogConflicts(', 'function _adoptRemoteLogs(', 'function _remoteHasNews(', 'function _buildMergeWrite(', 'function _acceptSraPersisted(', 'function _guardedRootWrite(', 'function _fbWriteOrQueue(', 'function _writeLocalBackup(', 'async function _doSaveLogs('];
   vm.runInContext('var _logsBaseline = null, _unitsBaseline = null, _histBaseline = null, _logsHeal = true, _remoteWeekSeen = 0;\n' + helpers.map((h) => extract(client, h)).join('\n'), box);
   return { name, box, calls, stored, server,
     set online(v) { online = v; }, get online() { return online; },
@@ -71,6 +80,10 @@ test('T593R-2 REPRODUCED DEFECT: a device that was OFFLINE while another saved n
   b.log('log_2_0_1_s1', E(56, 40)); await b.save();                                     // B keeps training offline (held by the on-device queue)
   assert.ok(!serverKeys(s).includes('log_2_0_1_s1'), 'B is still pending');
   await b.reconnect();
+  // T891: the plan-bound meso write was held and replayed; the root write was DEFERRED (a binding transaction needs the server) and is healed by the next save.
+  assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planA'), ['log_1_0_0_s0', 'log_2_0_0_s1', 'log_2_0_1_s1'], 'replayed into the plan-bound meso');
+  assert.ok(!serverKeys(s, 'logs/ath').includes('log_2_0_1_s1'), 'never replayed blindly into the shared root');
+  await b.save();
   for (const p of ['logs/ath', 'logs/ath/mesos/planA']) assert.deepEqual(serverKeys(s, p), ['log_1_0_0_s0', 'log_2_0_0_s1', 'log_2_0_1_s1'], 'the entry saved by A survives B\'s reconnect (' + p + ')');
   assert.ok(s.log.every((w) => !w.fields.includes('entries')), 'no write ever replaces the whole entries map');
 });
@@ -96,7 +109,7 @@ test('T593R-4 offline device with pending writes + reconnection: pending entries
   const { s, a, b } = await twoDevices();
   b.online = false; b.log('log_2_0_1_s0', E(55, 20)); await b.save(); b.log('log_2_0_1_s1', E(56, 21)); await b.save();
   a.log('log_2_0_0_s0', E(101, 22)); await a.save();
-  await b.reconnect();
+  await b.reconnect(); await b.save();   // T891: the deferred root is healed by the next save once the binding is confirmed
   assert.deepEqual(serverKeys(s), ['log_1_0_0_s0', 'log_2_0_0_s0', 'log_2_0_1_s0', 'log_2_0_1_s1']);
   assert.equal(s.docs['logs/ath'].entries.log_2_0_0_s0.carga, '101'); assert.ok(s.docs['logs/ath'].progressionApplications.x, 'server-written progression fields are untouched');
   assert.ok(s.docs['logs/ath/mesos/planA'].summary && s.docs['logs/ath/mesos/planA'].progressionApplications.x);
@@ -114,13 +127,20 @@ test('T593R-5 edit and delete: a deletion made here is propagated; a stale devic
   b.remove('log_2_0_1_s0'); await b.save(); assert.ok(!serverKeys(s).includes('log_2_0_1_s0'));
 });
 
-test('T593R-6 plan switch while disconnected: the new plan starts clean and the old plan\'s entries are removed from the root log (no cross-plan evidence)', async () => {
+test('T593R-6 plan switch: the new plan starts clean in its own mesocycle; the device never relabels the old plan\'s root (no cross-plan evidence)', async () => {
   const s = makeServer(base()); const a = makeDevice(s, 'A'); a.load();
   a.log('log_2_0_0_s0', E(101, 10)); await a.save();
   // the coach assigned plan B: loadPlan clears LOGS (baseline = the old entries) and saves the clean week-1 state
+  s.docs['clients/ath'] = { activePlanId: 'planB' };
   a.box.ACTIVE_PLAN_ID = 'planB'; a.box.LOGS = {}; a.box.REAL_WEEK = 1; await a.save();
-  assert.deepEqual(serverKeys(s, 'logs/ath'), [], 'the root log holds no entry of the old plan'); assert.equal(s.docs['logs/ath'].planId, 'planB');
-  assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planA'), ['log_1_0_0_s0', 'log_2_0_0_s0'], 'the old mesocycle keeps its history'); assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planB'), []);
+  // T891: until the Coach rotates the root, it stays bound to plan A with plan A's records (never relabelled as plan B); plan B lives in its meso (T858 authority).
+  assert.equal(s.docs['logs/ath'].planId, 'planA', 'root not relabelled'); assert.deepEqual(serverKeys(s, 'logs/ath'), ['log_1_0_0_s0', 'log_2_0_0_s0']);
+  assert.equal(s.docs['logs/ath/mesos/planB'].planId, 'planB'); assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planB'), []);
+  assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planA'), ['log_1_0_0_s0', 'log_2_0_0_s0'], 'the old mesocycle keeps its history');
+  // The Coach rotates the root to plan B: the next save of plan B heals it, with no entry of the old plan.
+  s.docs['logs/ath'] = { planId: 'planB', currentWeek: 1, entries: {} };
+  a.log('log_1_0_0_s0', E(60, 20)); await a.save();
+  assert.equal(s.docs['logs/ath'].planId, 'planB'); assert.deepEqual(serverKeys(s, 'logs/ath'), ['log_1_0_0_s0']); assert.equal(s.docs['logs/ath'].entries.log_1_0_0_s0.carga, '60');
 });
 
 test('T593R-7 double tap and retries: concurrent saves create no duplicates; the baseline only advances once the server confirmed; a rejected write is re-sent', async () => {
@@ -129,7 +149,8 @@ test('T593R-7 double tap and retries: concurrent saves create no duplicates; the
   assert.deepEqual(serverKeys(s), ['log_1_0_0_s0', 'log_2_0_0_s0']);
   const n = s.log.length; a.log('log_2_0_0_s1', E(102, 11)); a.online = false; await a.save(); assert.equal(s.log.length, n, 'held offline');
   a.log('log_2_0_0_s2', E(103, 12)); await a.save();                                    // second save while the first is still held: s1 is re-sent together with s2 (idempotent)
-  await a.reconnect(); assert.deepEqual(serverKeys(s), ['log_1_0_0_s0', 'log_2_0_0_s0', 'log_2_0_0_s1', 'log_2_0_0_s2']);
+  await a.reconnect(); await a.save();   // T891: held meso writes replayed; the deferred root healed by this save
+  assert.deepEqual(serverKeys(s), ['log_1_0_0_s0', 'log_2_0_0_s0', 'log_2_0_0_s1', 'log_2_0_0_s2']);
   const m = s.log.length; await a.save(); const last = s.log.slice(m).flatMap((w) => w.fields).filter((f) => /^entries\./.test(f)); assert.deepEqual(last, [], 'once confirmed nothing is re-sent');
 });
 

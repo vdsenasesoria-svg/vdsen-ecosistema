@@ -30,8 +30,8 @@ function device(name) {
   const app = initializeApp({ projectId, apiKey: 'demo-key' }, name);
   const db = getFirestore(app);
   connectFirestoreEmulator(db, '127.0.0.1', Number(host.split(':')[1]), { mockUserToken: { sub: UID } });
-  const FB = { db, runTransaction, setDoc };
-  const guarded = new Function('FB', 'console', clientFn('_guardedRootWrite') + '\nreturn _guardedRootWrite;')(FB, { warn() {} });
+  const FB = { db, doc, runTransaction, setDoc };
+  const guarded = new Function('FB', 'USER', 'console', clientFn('_guardedRootWrite') + '\nreturn _guardedRootWrite;')(FB, { uid: UID }, { warn() {} });
   const rootRef = doc(db, 'logs', UID);
   const mesoRef = (plan) => doc(db, 'logs', UID, 'mesos', plan);
   // Same field-level merge shape the client save uses (T593-R): scalars + entries.<key>.
@@ -59,13 +59,23 @@ test('T891-EMU devices: a stale device never relabels the new plan\'s root, onli
     // Device A (previous plan) saves normally while the root is still its plan's.
     assert.equal(await A.saveRoot(OLD, 'log_1_0_0_s2', oldRec), 'WRITTEN');
 
-    // The Coach activates the new plan: the root rotates to the new plan, the previous one stays archived in its mesocycle.
+    // The Coach activates the new plan. INTERVAL: clients/{uid}.activePlanId is NEW but the root has not been rotated yet.
     await adb.doc('clients/' + UID).update({ activePlanId: NEW });
-    await adb.doc('logs/' + UID).set({ planId: NEW, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
     await adb.doc('logs/' + UID + '/mesos/' + NEW).set({ planId: NEW, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
+    const newRec = { done: true, prescriptionExerciseId: 'new-pid-1', reps: 8 };
+    const intervalA = {}, intervalB = {};
+    assert.equal(await A.saveRoot(OLD, 'log_1_0_0_s5', oldRec, intervalA), 'FENCED', 'A: not the credited active plan');
+    assert.equal(await B.saveRoot(NEW, 'log_1_0_0_s1', newRec, intervalB), 'FENCED', 'B: the root is still bound to the previous plan');
+    assert.deepEqual([intervalA, intervalB], [{ deferred: true, fenced: true }, { deferred: true, fenced: true }]);
+    await A.saveMeso(OLD, 'log_1_0_0_s5', oldRec);
+    await B.saveMeso(NEW, 'log_1_0_0_s1', newRec);
+    const mid = (await adb.doc('logs/' + UID).get()).data();
+    assert.equal(mid.planId, OLD, 'root never relabelled during the interval');
+    assert.deepEqual(Object.keys(mid.entries).sort(), ['log_1_0_0_s1', 'log_1_0_0_s2'], 'root untouched during the interval');
+    // Rotation of the root to the new plan (the previous one stays archived in its mesocycle).
+    await adb.doc('logs/' + UID).set({ planId: NEW, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} });
 
     // Device B trains the new plan.
-    const newRec = { done: true, prescriptionExerciseId: 'new-pid-1', reps: 8 };
     assert.equal(await B.saveRoot(NEW, 'log_1_0_0_s1', newRec), 'WRITTEN');
     await B.saveMeso(NEW, 'log_1_0_0_s1', newRec);
 
@@ -101,6 +111,7 @@ test('T891-EMU devices: a stale device never relabels the new plan\'s root, onli
     for (const [k, v] of Object.entries(root.entries)) assert.equal(v.prescriptionExerciseId, 'new-pid-1', 'no previous-plan record in the new root: ' + k);
     const oldMeso = (await adb.doc('logs/' + UID + '/mesos/' + OLD).get()).data();
     assert.equal(oldMeso.planId, OLD);
+    assert.deepEqual(oldMeso.entries.log_1_0_0_s5, oldRec, 'interval record preserved in its own mesocycle');
     assert.deepEqual(oldMeso.entries.log_1_0_0_s3, pending, 'pending record preserved in its own mesocycle');
     assert.deepEqual(oldMeso.entries.log_1_0_0_s4, pending, 'offline record replayed into its own mesocycle');
     const newMeso = (await adb.doc('logs/' + UID + '/mesos/' + NEW).get()).data();

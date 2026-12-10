@@ -61,7 +61,8 @@ test('T596-5 wiring: every write of the log documents goes through the queue-awa
   const save = extract(client, 'async function _doSaveLogs(');
   assert.equal((save.match(/_fbWriteOrQueue\(FB\.setDoc\(/g) || []).length, 1, 'meso write');
   // T891: the root write goes through the same queue-aware helper, fenced by a server transaction on the plan binding.
-  assert.equal((save.match(/_fbWriteOrQueue\(typeof _guardedRootWrite === 'function'/g) || []).length, 1, 'root write');
+  assert.equal((save.match(/_fbWriteOrQueue\(_guardedRootWrite\(/g) || []).length, 1, 'root write');
+  assert.ok(!/FB\.setDoc\(ref,/.test(save), 'no unguarded root write (no fallback)');
   assert.ok(!/await FB\.setDoc\(/.test(save), 'no direct await of setDoc left in the log save');
   assert.match(client, /id = 'syncPendingBadge'/); assert.match(client, /function _deferredWriteFailed\(err\)/);
   assert.match(extract(client, 'function saveLogs(') || '', /_writeLocalBackup\(\)/);

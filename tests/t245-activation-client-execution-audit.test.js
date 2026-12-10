@@ -120,7 +120,7 @@ ok(/if \(_saveLogsTimer\) \{ clearTimeout\(_saveLogsTimer\); _saveLogsTimer = nu
   'a pending debounced save is flushed to Firestore BEFORE the reset -- data already in LOGS is never silently dropped on a plan switch');
 ok(/LOGS\s*=\s*\{\};\s*\n\s*EXERCISE_UNITS = \{\};.*\n\s*CURRENT_WEEK\s*=\s*1;\s*\n\s*REAL_WEEK\s*=\s*1;/.test(CLIENT),
   'the reset is a full, clean wipe (LOGS/week) -- no possibility of week-N-plan-A entries surviving alongside week-N-plan-B entries in the same flat document');
-ok(CLIENT.includes('const _ownedFields = _mw.fields;') && CLIENT.includes('FB.setDoc(ref, _mw.data, { mergeFields: _ownedFields })') && !/mergeFields: \['entries'/.test(CLIENT),
+ok(CLIENT.includes('const _ownedFields = _mw.fields;') && CLIENT.includes('_guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome)') && !/mergeFields: \['entries'/.test(CLIENT),
   'T593-R: the save writes only the owned scalar fields and the entries/units/history KEYS this device changed (field paths), never replacing the whole entries map, and preserves unrelated shadow audit fields');
 
 // ─────────────────────────────────────────────────────────────────────────────

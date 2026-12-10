@@ -12682,9 +12682,7 @@ async function _doSaveLogs() {
     // T441: the root write is only issued while the same athlete is still signed in (checked synchronously, no wait added).
     if (!_rootUnbound && USER && USER.uid === _uidAtStart) {
       const ref = FB.doc(FB.db, 'logs', _uidAtStart);
-      _rootP = _fbWriteOrQueue(typeof _guardedRootWrite === 'function'
-        ? _guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome)
-        : FB.setDoc(ref, _mw.data, { mergeFields: _ownedFields }));
+      _rootP = _fbWriteOrQueue(_guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome));
       _rootP.catch(function() { /* settled and handled below */ });
     }
     if (_mesoP) {
@@ -13196,28 +13194,33 @@ function _deferredWriteFailed(err) {
   try { _showSaveErrBadge(msg); } catch (e) { /* no-op */ }
 }
 // Resolves { state: 'acked' } when the server confirmed within the grace window, { state: 'queued', done } when the SDK holds the write (offline / slow); rejects on a real error.
-// T891: logs/{uid} is shared by every device of the athlete and is rebound to the new plan when the Coach switches plans. A device whose LOGS still
-// belong to the previous plan (not reloaded yet, or replaying an offline save) must never relabel or overwrite it: the root is written only inside a
-// server transaction that sees it still bound to THIS save's plan. The plan-bound meso write (logs/{uid}/mesos/{plan}) is never fenced, so the
-// legitimate records of the previous plan land in their own mesocycle. A fenced or offline root write is deferred (no SDK queue can replay it
-// blindly later); the next save heals the root by writing every local key once the server confirms the binding again.
+// T891: logs/{uid} is shared by every device of the athlete and is rebound to the new plan when the Coach switches plans. A device whose LOGS
+// belong to another plan (not reloaded yet, replaying an offline save, or saving between the Coach's activation and the rotation of the root)
+// must never relabel or overwrite it. The root is written ONLY inside a server transaction that, in the same transaction, sees
+//   (1) clients/{uid}.activePlanId === the plan of this save (the credited active plan), and
+//   (2) the root absent or already bound to that same plan.
+// Otherwise the write is FENCED. With no transaction possible (offline / SDK without transactions) it is DEFERRED: never written blindly,
+// never queued for a later blind replay. The plan-bound meso write (logs/{uid}/mesos/{plan}) is not fenced, so every legitimate record lands
+// in its own mesocycle (and that meso is the log authority while the root belongs to another plan, T858). The next save heals the root.
 function _guardedRootWrite(ref, data, opts, planId, outcome) {
-  if (!FB || typeof FB.runTransaction !== 'function' || !planId) return FB.setDoc(ref, data, opts);
+  function _defer(r) { if (outcome) { outcome.deferred = true; if (r === 'FENCED') outcome.fenced = true; } return r; }
+  if (!FB || typeof FB.runTransaction !== 'function' || !planId || !USER || !USER.uid) return Promise.resolve(_defer('DEFERRED'));
+  var clientRef = FB.doc(FB.db, 'clients', USER.uid);
   return FB.runTransaction(FB.db, async function(tx) {
+    var clientSnap = await tx.get(clientRef);
+    var bound = clientSnap && clientSnap.exists() ? (clientSnap.data() || {}).activePlanId : null;
+    if (bound !== planId) return 'FENCED';
     var snap = await tx.get(ref);
     var cur = snap && snap.exists() ? snap.data() : null;
-    if (cur && typeof cur.planId === 'string' && cur.planId !== '' && cur.planId !== planId) return 'FENCED';
+    if (cur && cur.planId !== planId) return 'FENCED';
     tx.set(ref, data, opts);
     return 'WRITTEN';
   }).then(function(r) {
-    if (r === 'FENCED') {
-      if (outcome) { outcome.deferred = true; outcome.fenced = true; }
-      console.warn('ROOT_LOG_PLAN_FENCED', 'root log is bound to another plan; this save stays in its own mesocycle');
-    }
+    if (r === 'FENCED') { _defer('FENCED'); console.warn('ROOT_LOG_PLAN_FENCED', 'the root log or the active plan is not this save\'s plan; this save stays in its own mesocycle'); }
     return r;
   }, function(err) {
     var code = err && err.code;
-    if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted') { if (outcome) outcome.deferred = true; return 'DEFERRED'; }
+    if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted') return _defer('DEFERRED');
     throw err;
   });
 }
