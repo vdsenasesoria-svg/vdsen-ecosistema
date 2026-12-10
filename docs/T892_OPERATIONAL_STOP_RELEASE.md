@@ -29,3 +29,14 @@ With STOP released and every fence closed, the engine still returns no decision;
 
 ## Rollback
 `stop` with `pilot_uid=FLEET:ALL` (no approval) restores `{enabled:false, stopped:true}`.
+
+## Baseline Entry 10 (incluida en este PR)
+
+`release-operational-stop` y cualquier acción operativa protegida verifican el deployment vivo contra la cadena `PROTECTED_RECOVERY_BASELINES`. El alias de producción apunta a `dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj` (7cde0d6) desde el PROMOTE 48552304493, así que este PR registra la Entry 10 con la evidencia oficial:
+
+- STAGE 48551834431 (`STAGED_NOT_PROMOTED`, operación `v2-closed-stage-7cde0d6-20261210-01`, sello `04d64249…f7fd`, 1182 archivos, tree `6a44e36…`).
+- PROMOTE 48552304493 (`FLEET_RUNTIME_READY_FENCES_CLOSED`, 46 rutas públicas, atestación verificada).
+- Deployment anterior `dpl_9VmNNP9VHV9mf4Qu9mUdKmnq4neR` (Entry 9). PIDs vigentes 810 / históricos 790.
+- Artefactos fijados por id y digest (stage 16408960137, report 16408631558, claim 16407229987).
+
+`readProtectedRecoveryBaseline()` devuelve `VERIFIED_CLOSED_V2_PROVENANCE` contra los artefactos reales de GitHub.
