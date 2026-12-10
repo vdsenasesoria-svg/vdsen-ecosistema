@@ -2153,6 +2153,94 @@ async function main() {
     console.log(JSON.stringify(evidence));
     return;
   }
+  if (cmd === 'recover-pilot-plan-binding' || cmd === 'rollback-pilot-plan-binding') {
+    // T891: one client's plan binding, one Firestore transaction. Dry-run by default; commit only with the owner's
+    // approval bound to this SHA + action + operation + exact request digest (see pilot-binding-recovery.cjs).
+    const PBR = require('./pilot-binding-recovery.cjs');
+    const rollback = cmd === PBR.ACTIONS.ROLLBACK;
+    const request = rollback ? PBR.parseRollbackRequest(env.INPUT_CONTROL_PAYLOAD_JSON) : PBR.parseRecoveryRequest(env.INPUT_CONTROL_PAYLOAD_JSON);
+    const governance = PBR.resolveGovernance(env, cmd, request);
+    assert.equal(projectId, 'vdsen-ecosistema', 'PBR_PROJECT_MISMATCH');
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'PBR_PROTECTED_CONTEXT_REQUIRED');
+    verifyClosedRecoveryCI(env.GITHUB_SHA);
+    const db = PBR.createRawFirestore({ projectId, googleToken });
+    fs.mkdirSync(reportDir, { recursive: true });
+    const custodyDir = path.join(reportDir, 'custody');
+    const precommitFile = path.join(custodyDir, 'pilot-binding-precommit.json');
+    const sha256File = (p) => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+    // External production barriers, probed inside every transaction window (the Firestore barriers are read in the transaction itself).
+    const barrierProbe = async () => {
+      const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
+      assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'PBR_ENV_LIST_INCOMPLETE');
+      let numericGuard;
+      try { numericGuard = G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status; }
+      catch (e) { numericGuard = 'NOT_DISARMED:' + String((e && e.code) || 'UNPROVEN'); }
+      const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../.release/vdsen-client.json'), 'utf8'));
+      return { numericGuard, releaseContractNumericApply: contract.numeric_apply_enabled === true };
+    };
+    let result, phase = null;
+    if (rollback) {
+      // Provenance: the protected recovery run of this repository/workflow/branch, finished (any conclusion: a credited
+      // commit followed by a failed post-verification ends as a failure). Whether it wrote is proven by the state itself.
+      const run = readGitHub(['api', 'repos/' + REPO + '/actions/runs/' + request.recoveryRunId]);
+      assert.ok(run.path === '.github/workflows/vdsen-numeric-pilot.yml' && run.head_branch === 'codex/client-app-next' &&
+        run.event === 'workflow_dispatch' && run.status === 'completed' && run.repository?.full_name === REPO, 'PBR_ROLLBACK_SOURCE_RUN_INVALID');
+      // The custody artifact was published by that run before its commit phase (downloaded by run id + exact name).
+      const precommit = JSON.parse(fs.readFileSync(env.PBR_ROLLBACK_PRECOMMIT_FILE, 'utf8'));
+      assert.ok(precommit && precommit.runId === String(request.recoveryRunId) && precommit.codeSha === run.head_sha &&
+        PBR.digest(precommit.rollbackMaterial) === precommit.rollbackMaterialSha256, 'PBR_ROLLBACK_CUSTODY_PROVENANCE_INVALID');
+      let receipt = null;
+      if (env.PBR_ROLLBACK_RECEIPT_FILE && fs.existsSync(env.PBR_ROLLBACK_RECEIPT_FILE)) {
+        const r = JSON.parse(fs.readFileSync(env.PBR_ROLLBACK_RECEIPT_FILE, 'utf8'));
+        receipt = { runId: r.runId, rollbackMaterialSha256: r.rollbackMaterialSha256, post: r.post };
+      }
+      result = await PBR.runRollback(db, request, precommit.rollbackMaterial, { barrierProbe, receipt });
+      result.sourceRun = { id: String(run.id), conclusion: run.conclusion, headSha: run.head_sha, receiptPresent: !!receipt };
+    } else {
+      phase = env.PBR_PHASE;
+      assert.ok(phase === 'prepare' || phase === 'commit', 'PBR_PHASE_INVALID');
+      const provenance = { runId: env.GITHUB_RUN_ID, codeSha: env.GITHUB_SHA, requestDigest: governance.payloadDigest };
+      if (request.mode !== 'commit') {
+        if (phase === 'commit') { console.log(JSON.stringify({ action: cmd, mode: request.mode, phase, skipped: 'DRY_RUN_HAS_NO_COMMIT_PHASE' })); return; }
+        result = await PBR.runRecovery(db, request, { barrierProbe });
+      } else if (phase === 'prepare') {
+        // PREPARE: read-only; seals the encrypted pre-image and the complete rollback material for publication.
+        result = await PBR.prepareRecovery(db, request, Object.assign({ barrierProbe, custody: (preImage) => PBR.encryptPreImage(preImage, {
+          directory: custodyDir, runId: env.GITHUB_RUN_ID, codeSha: env.GITHUB_SHA, ageBinary: env.PBR_AGE_BINARY }) }, provenance));
+        if (result.status === 'CUSTODY_SEALED') {
+          assert.equal(sha256File(path.join(custodyDir, 'pilot-binding-preimage.json.age')), result.precommit.custody.ciphertextSha256, 'PBR_CUSTODY_CIPHERTEXT_MISMATCH');
+          fs.writeFileSync(precommitFile, JSON.stringify(result.precommit, null, 2) + '\n');
+        }
+      } else {
+        // COMMIT: only after the workflow published the custody artifact of THIS run; proven through the API.
+        const precommit = JSON.parse(fs.readFileSync(precommitFile, 'utf8'));
+        result = await PBR.runRecovery(db, request, Object.assign({ barrierProbe, precommit, verifyCustody: async (p) => {
+          assert.match(env.PBR_CUSTODY_ARTIFACT_ID || '', /^[1-9][0-9]*$/, 'PBR_CUSTODY_ARTIFACT_ID_REQUIRED');
+          assert.match(env.PBR_CUSTODY_ARTIFACT_DIGEST || '', /^[a-f0-9]{64}$/, 'PBR_CUSTODY_ARTIFACT_DIGEST_REQUIRED');
+          const art = readGitHub(['api', 'repos/' + REPO + '/actions/artifacts/' + env.PBR_CUSTODY_ARTIFACT_ID]);
+          assert.ok(art.name === 'pilot-binding-custody-' + env.GITHUB_RUN_ID && String(art.workflow_run && art.workflow_run.id) === env.GITHUB_RUN_ID &&
+            art.workflow_run.head_sha === env.GITHUB_SHA && art.expired === false && art.size_in_bytes > 0 &&
+            art.digest === 'sha256:' + env.PBR_CUSTODY_ARTIFACT_DIGEST, 'PBR_CUSTODY_ARTIFACT_UNVERIFIED');
+          assert.equal(sha256File(path.join(custodyDir, 'pilot-binding-preimage.json.age')), p.custody.ciphertextSha256, 'PBR_CUSTODY_CIPHERTEXT_MISMATCH');
+          return { status: 'PUBLISHED', artifactId: String(art.id), artifactDigest: art.digest, artifactName: art.name };
+        } }, provenance));
+        if (result.writesCommitted > 0) {
+          // Commit receipt (optional for a rollback): the versions this commit produced.
+          fs.writeFileSync(path.join(reportDir, 'pilot-binding-rollback-material.json'), JSON.stringify({ runId: env.GITHUB_RUN_ID,
+            rollbackMaterialSha256: result.rollbackMaterialSha256, post: result.postVersions }, null, 2) + '\n');
+        }
+      }
+    }
+    const { rollbackMaterial, precommit: _sealed, ...summary } = result;
+    const evidence = { schema: 'vdsen-pilot-binding-evidence-v1', runtimeSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID,
+      operationId: env.INPUT_OPERATION, requestDigest: governance.payloadDigest, approval: governance.approval, request, ...summary };
+    fs.writeFileSync(path.join(reportDir, rollback ? 'pilot-binding-rollback.json' : 'pilot-binding-recovery' + (phase === 'prepare' && request.mode === 'commit' ? '-prepare' : '') + '.json'),
+      JSON.stringify(evidence, null, 2) + '\n');
+    console.log(JSON.stringify({ action: cmd, mode: request.mode, phase, status: result.status, blockers: result.blockers, writesCommitted: result.writesCommitted }));
+    const ok = ['READY', 'ALREADY_RECOVERED', 'CUSTODY_SEALED', 'RECOVERED', 'ROLLED_BACK'].includes(result.status);
+    if (!ok) process.exitCode = 1;
+    return;
+  }
   if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
