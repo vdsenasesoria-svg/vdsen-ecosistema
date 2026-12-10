@@ -2153,6 +2153,45 @@ async function main() {
     console.log(JSON.stringify(evidence));
     return;
   }
+  if (cmd === 'recover-pilot-plan-binding' || cmd === 'rollback-pilot-plan-binding') {
+    // T891: one client's plan binding, one Firestore transaction. Dry-run by default; commit only with the owner's
+    // approval bound to this SHA + action + operation + exact request digest (see pilot-binding-recovery.cjs).
+    const PBR = require('./pilot-binding-recovery.cjs');
+    const rollback = cmd === PBR.ACTIONS.ROLLBACK;
+    const request = rollback ? PBR.parseRollbackRequest(env.INPUT_CONTROL_PAYLOAD_JSON) : PBR.parseRecoveryRequest(env.INPUT_CONTROL_PAYLOAD_JSON);
+    const governance = PBR.resolveGovernance(env, cmd, request);
+    assert.equal(projectId, 'vdsen-ecosistema', 'PBR_PROJECT_MISMATCH');
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'PBR_PROTECTED_CONTEXT_REQUIRED');
+    verifyClosedRecoveryCI(env.GITHUB_SHA);
+    const db = PBR.createRawFirestore({ projectId, googleToken });
+    fs.mkdirSync(reportDir, { recursive: true });
+    let result;
+    if (rollback) {
+      const run = readGitHub(['api', 'repos/' + REPO + '/actions/runs/' + request.recoveryRunId]);
+      assert.ok(run.path === '.github/workflows/vdsen-numeric-pilot.yml' && run.head_branch === 'codex/client-app-next' &&
+        run.event === 'workflow_dispatch' && run.conclusion === 'success' && run.repository?.full_name === REPO, 'PBR_ROLLBACK_SOURCE_RUN_INVALID');
+      const file = JSON.parse(fs.readFileSync(env.PBR_ROLLBACK_MATERIAL_FILE, 'utf8'));
+      assert.equal(file.runId, request.recoveryRunId, 'PBR_ROLLBACK_SOURCE_RUN_MISMATCH');
+      result = await PBR.runRollback(db, request, file.rollbackMaterial);
+    } else {
+      result = await PBR.runRecovery(db, request, {
+        custody: (preImage) => PBR.encryptPreImage(preImage, { directory: path.join(reportDir, 'encrypted'), runId: env.GITHUB_RUN_ID,
+          codeSha: env.GITHUB_SHA, ageBinary: env.PBR_AGE_BINARY }),
+      });
+      if (result.status === 'RECOVERED' || result.status === 'RECOVERED_VERIFICATION_FAILED') {
+        fs.writeFileSync(path.join(reportDir, 'pilot-binding-rollback-material.json'), JSON.stringify({ runId: env.GITHUB_RUN_ID,
+          rollbackMaterial: result.rollbackMaterial, rollbackMaterialSha256: result.rollbackMaterialSha256 }, null, 2) + '\n');
+      }
+    }
+    const { rollbackMaterial, ...summary } = result;
+    const evidence = { schema: 'vdsen-pilot-binding-evidence-v1', runtimeSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID,
+      operationId: env.INPUT_OPERATION, requestDigest: governance.payloadDigest, approval: governance.approval, request, ...summary };
+    fs.writeFileSync(path.join(reportDir, rollback ? 'pilot-binding-rollback.json' : 'pilot-binding-recovery.json'), JSON.stringify(evidence, null, 2) + '\n');
+    console.log(JSON.stringify({ action: cmd, mode: request.mode, status: result.status, blockers: result.blockers, writesCommitted: result.writesCommitted }));
+    const ok = ['READY', 'ALREADY_RECOVERED', 'RECOVERED', 'ROLLED_BACK'].includes(result.status);
+    if (!ok) process.exitCode = 1;
+    return;
+  }
   if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
