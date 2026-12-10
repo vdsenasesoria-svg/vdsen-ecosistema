@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, '..');
 const SHA = 'c'.repeat(40);
 const DPL = 'dpl_t892Unit';
 const ACTION = 'release-operational-stop';
-const PAYLOAD = '{"releaseReason":"COHORT02_OBSERVATION_PREP"}';
+const PAYLOAD = '{"expectedStopEpoch":1,"releaseReason":"COHORT02_OBSERVATION_PREP"}';
 
 function env(token, overrides = {}) {
   return {
@@ -40,7 +40,7 @@ function token(fields = {}) {
 
 test('T892.U1 release-operational-stop is a protected control-plane action bound to its exact payload', () => {
   assert.ok(G.PROTECTED_ACTIONS.has(ACTION));
-  const expected = createHash('sha256').update('{"releaseReason":"COHORT02_OBSERVATION_PREP"}').digest('hex');
+  const expected = createHash('sha256').update('{"expectedStopEpoch":1,"releaseReason":"COHORT02_OBSERVATION_PREP"}').digest('hex');
   assert.equal(G.computeActionPayloadDigest(ACTION, { controlPayloadJson: PAYLOAD }), expected);
   const g = G.resolveProtectedWorkflowGovernance(env(token()), ACTION, { expectedDeploymentId: DPL });
   assert.equal(g.approvedBy, G.ACCREDITED_OWNER.derivedApprovedBy);
@@ -50,7 +50,11 @@ test('T892.U2 governance refuses reused, mismatched or unapproved release reques
   assert.throws(() => G.resolveProtectedWorkflowGovernance(env(token()), ACTION, { expectedDeploymentId: 'dpl_other' }),
     /OPERATIONAL_APPROVAL_DEPLOYMENT_MISMATCH/);
   assert.throws(() => G.resolveProtectedWorkflowGovernance(
-    env(token(), { INPUT_CONTROL_PAYLOAD_JSON: '{"releaseReason":"OTHER_REASON_X"}' }), ACTION), /OPERATIONAL_APPROVAL_PAYLOAD_MISMATCH/);
+    env(token(), { INPUT_CONTROL_PAYLOAD_JSON: '{"expectedStopEpoch":1,"releaseReason":"OTHER_REASON_X"}' }), ACTION), /OPERATIONAL_APPROVAL_PAYLOAD_MISMATCH/);
+  // An approval issued for STOP epoch 1 cannot be replayed once a later STOP moved the epoch to 2.
+  assert.throws(() => G.resolveProtectedWorkflowGovernance(
+    env(token(), { INPUT_CONTROL_PAYLOAD_JSON: '{"expectedStopEpoch":2,"releaseReason":"COHORT02_OBSERVATION_PREP"}' }), ACTION),
+  /OPERATIONAL_APPROVAL_PAYLOAD_MISMATCH/);
   assert.throws(() => G.resolveProtectedWorkflowGovernance(env(token({ action: 'provision-operational-controls' })), ACTION),
     /OPERATIONAL_APPROVAL_ACTION_MISMATCH/);
   assert.throws(() => G.resolveProtectedWorkflowGovernance(env(''), ACTION), /OPERATIONAL_MIGRATION_NOT_APPROVED/);
@@ -60,17 +64,23 @@ test('T892.U2 governance refuses reused, mismatched or unapproved release reques
     /OPERATIONAL_MIGRATION_REQUIRES_OFF/);
 });
 
-test('T892.U3 workflow and CLI wiring: guarded step, serialized concurrency, single-key payload, fleet STOP re-engages', () => {
+test('T892.U3 workflow and CLI wiring: guarded step, serialized concurrency, epoch-bound payload, every STOP order supersedes', () => {
   const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/vdsen-numeric-pilot.yml'), 'utf8');
   assert.match(wf, /\n {10}- release-operational-stop\n/);
   assert.match(wf, /inputs\.action == 'release-operational-stop' && inputs\.pilot_uid == 'FLEET:CONTROL-PLANE'/);
   assert.match(wf, /inputs\.action == 'release-operational-stop' \|\| inputs\.action == 'reconcile-cohort-custody'/);
   const ops = fs.readFileSync(path.join(ROOT, 'scripts/pilot/numeric-cohort-ops.cjs'), 'utf8');
-  assert.match(ops, /Object\.keys\(payload\)\.join\(','\) === 'releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID'/);
-  assert.match(ops, /const engageFleetStop = \(\) => \{[\s\S]{0,300}engageOperationalStop\(/);
-  // The logical STOP is re-engaged on success and also when closing the cohort fences throws.
-  assert.match(ops, /catch \(stopErr\) \{\s*if \(target === 'ALL'\) await engageFleetStop\(\);\s*throw stopErr;/);
-  assert.match(ops, /if \(target === 'ALL'\) rep\.operationalStop = await engageFleetStop\(\);/);
+  assert.match(ops, /Object\.keys\(payload\)\.sort\(\)\.join\(','\) === 'expectedStopEpoch,releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID'/);
+  assert.match(ops, /expectedStopEpoch: payload\.expectedStopEpoch,/);
+  // Fleet STOP re-engages the logical STOP; a cohort STOP bumps the epoch. Both run on success and on throw.
+  assert.match(ops, /const engageStopOrder = \(\) => \{[\s\S]{0,500}\(target === 'ALL' \? ops\.engageOperationalStop : ops\.supersedePendingStopRelease\)\(/);
+  assert.match(ops, /catch \(stopErr\) \{\s*await engageStopOrder\(\);\s*throw stopErr;/);
+  assert.match(ops, /rep\.operationalStop = await engageStopOrder\(\);/);
+  assert.match(ops, /stopEpoch: renewalControlDoc\.stopEpoch === undefined \? 0 : renewalControlDoc\.stopEpoch,/);
+  // A single-pilot STOP order supersedes pending release approvals too.
+  const pilot = fs.readFileSync(path.join(ROOT, 'scripts/pilot/numeric-pilot-ops.cjs'), 'utf8');
+  assert.match(pilot, /catch \(stopErr\) \{\s*await supersede\(\);\s*throw stopErr;/);
+  assert.match(pilot, /rep\.operationalStop = await supersede\(\);/);
   const src = fs.readFileSync(path.join(ROOT, 'scripts/pilot/operational-source-migration.cjs'), 'utf8');
   const fn = src.slice(src.indexOf('async function executeProtectedOperationalStopRelease'), src.indexOf('async function engageOperationalStop'));
   assert.equal((fn.match(/tx\.(set|create|update|delete)\(/g) || []).length, 1, 'release writes exactly one document');

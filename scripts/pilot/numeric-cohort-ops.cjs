@@ -1936,6 +1936,8 @@ async function auditFleet(opts) {
       exists: true,
       enabled: renewalControlDoc.enabled !== false,
       stopped: renewalControlDoc.stopped === true,
+      // T892: epoch a release approval must name (payload expectedStopEpoch); absent = 0.
+      stopEpoch: renewalControlDoc.stopEpoch === undefined ? 0 : renewalControlDoc.stopEpoch,
     }),
     operationsSummary: Array.isArray(opsDocs) ? {
       total: opsDocs.length,
@@ -2279,9 +2281,10 @@ async function main() {
       });
     } else if (cmd === 'release-operational-stop') {
       // T892 (B1): reopens the logical STOP only; cohorts, windows and Numeric Apply stay untouched and closed.
+      // The approval digest covers expectedStopEpoch, so any later STOP order supersedes the approval.
       const payload = JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON || '{}');
       assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload) &&
-        Object.keys(payload).join(',') === 'releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID');
+        Object.keys(payload).sort().join(',') === 'expectedStopEpoch,releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID');
       result = await migration.executeProtectedOperationalStopRelease({
         db,
         coachId: env.INPUT_COACH,
@@ -2290,6 +2293,7 @@ async function main() {
         approvedBy: governance.approvedBy,
         approvalContext: governance,
         releaseReason: payload.releaseReason,
+        expectedStopEpoch: payload.expectedStopEpoch,
       });
     } else if (cmd === 'reconcile-cohort-custody') {
       result = await migration.reconcileClosedCohortCustodyTransaction({
@@ -2412,13 +2416,16 @@ async function main() {
   if (cmd === 'stop-cohort') {
     const target = uidInput === 'FLEET:ALL' ? 'ALL' : cohortId;
     assert.ok(target, 'STOP_COHORT_TARGET_REQUIRED');
-    // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval).
-    // It runs even when closing the cohort fences throws, so an emergency stop never leaves the control open.
-    const engageFleetStop = () => {
+    // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval);
+    // a cohort STOP bumps the STOP epoch. Either way every pending release approval is superseded. It runs
+    // even when closing the cohort fences throws, so an emergency stop never leaves the control open.
+    const engageStopOrder = () => {
       const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
-      return require('./operational-source-migration.cjs').engageOperationalStop({
+      const ops = require('./operational-source-migration.cjs');
+      const scope = target === 'ALL' ? 'FLEET_STOP_' : 'COHORT_STOP_';
+      return (target === 'ALL' ? ops.engageOperationalStop : ops.supersedePendingStopRelease)({
         db: createFirestoreRestTxDb({ projectId, googleToken }),
-        reason: ('FLEET_STOP_' + String(env.INPUT_STOP_REASON || 'OPERATOR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
+        reason: (scope + String(env.INPUT_STOP_REASON || 'OPERATOR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
       });
     };
     let rep;
@@ -2429,10 +2436,10 @@ async function main() {
         outFile: path.join(reportDir, 'cohort-stop.json'),
       });
     } catch (stopErr) {
-      if (target === 'ALL') await engageFleetStop();
+      await engageStopOrder();
       throw stopErr;
     }
-    if (target === 'ALL') rep.operationalStop = await engageFleetStop();
+    rep.operationalStop = await engageStopOrder();
     console.log(JSON.stringify(rep, null, 2));
     if (rep.status !== 'STOPPED_VERIFIED') process.exitCode = 1;
     return;
