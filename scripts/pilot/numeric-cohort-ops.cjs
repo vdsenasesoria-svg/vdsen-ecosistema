@@ -2241,7 +2241,7 @@ async function main() {
     if (!ok) process.exitCode = 1;
     return;
   }
-  if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
     assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
@@ -2276,6 +2276,20 @@ async function main() {
         policyExpiresAt: payload.policyExpiresAt,
         migrationGrant: payload.migrationGrant,
         rollbackGrant: payload.rollbackGrant,
+      });
+    } else if (cmd === 'release-operational-stop') {
+      // T892 (B1): reopens the logical STOP only; cohorts, windows and Numeric Apply stay untouched and closed.
+      const payload = JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON || '{}');
+      assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload) &&
+        Object.keys(payload).join(',') === 'releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID');
+      result = await migration.executeProtectedOperationalStopRelease({
+        db,
+        coachId: env.INPUT_COACH,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deployment,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
+        releaseReason: payload.releaseReason,
       });
     } else if (cmd === 'reconcile-cohort-custody') {
       result = await migration.reconcileClosedCohortCustodyTransaction({
@@ -2403,6 +2417,14 @@ async function main() {
       targetCohortId: target, reason: env.INPUT_STOP_REASON || 'OPERATOR_COHORT_STOP',
       outFile: path.join(reportDir, 'cohort-stop.json'),
     });
+    if (target === 'ALL') {
+      // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval).
+      const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+      rep.operationalStop = await require('./operational-source-migration.cjs').engageOperationalStop({
+        db: createFirestoreRestTxDb({ projectId, googleToken }),
+        reason: ('FLEET_STOP_' + String(env.INPUT_STOP_REASON || 'OPERATOR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
+      });
+    }
     console.log(JSON.stringify(rep, null, 2));
     if (rep.status !== 'STOPPED_VERIFIED') process.exitCode = 1;
     return;

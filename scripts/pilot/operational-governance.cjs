@@ -26,11 +26,15 @@ const ACCREDITED_OWNER = Object.freeze({
 
 const PROTECTED_ACTIONS = new Set([
   'provision-operational-controls',
+  'release-operational-stop',
   'reconcile-cohort-custody',
   'align-closed-cohort',
   'migrate-cohort-operational',
   'rollback-cohort-operational',
 ]);
+
+// T892: fleet-wide control-plane actions share scope FLEET:CONTROL-PLANE, generation 0 and a payload digest.
+const CONTROL_PLANE_ACTIONS = new Set(['provision-operational-controls', 'release-operational-stop']);
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -53,13 +57,13 @@ function sha256Hex(text) {
 }
 
 function resolveScope(action, uidInput) {
-  if (action === 'provision-operational-controls') return 'FLEET:CONTROL-PLANE';
+  if (CONTROL_PLANE_ACTIONS.has(action)) return 'FLEET:CONTROL-PLANE';
   assert.match(uidInput || '', COHORT_SCOPE_RE, 'OPERATIONAL_MIGRATION_COHORT_REQUIRED');
   return uidInput;
 }
 
 function resolveGeneration(action, rawGen) {
-  if (action === 'provision-operational-controls') return 0;
+  if (CONTROL_PLANE_ACTIONS.has(action)) return 0;
   const n = Number(rawGen);
   assert.ok(Number.isSafeInteger(n) && n > 0, 'OPERATIONAL_GENERATION_REQUIRED');
   return n;
@@ -67,7 +71,7 @@ function resolveGeneration(action, rawGen) {
 
 function computeActionPayloadDigest(action, inputs = {}) {
   assert.ok(PROTECTED_ACTIONS.has(action), 'OPERATIONAL_ACTION_UNKNOWN');
-  if (action === 'provision-operational-controls') {
+  if (CONTROL_PLANE_ACTIONS.has(action)) {
     let payload = {};
     if (typeof inputs.controlPayloadJson === 'string' && inputs.controlPayloadJson.trim()) {
       try {
