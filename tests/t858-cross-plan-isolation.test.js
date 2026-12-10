@@ -325,7 +325,7 @@ test('ambiguous or malformed mirrors never become READY by JSON coercion or miss
 
 test('ambiguous activation recovery initializes only empty logs and preserves existing evidence', async () => {
   for (const existing of [false, true]) {
-    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }]]);
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }], ['plans/' + NEW_PLAN, { clientId: 'ayrton', coachId: 'coach-1', status: 'active', days: [] }]]);
     if (existing) store.set('logs/ayrton', { planId: OLD_PLAN, entries: { log_1: { reps: 8 } } });
     const before = structuredClone([...store]);
     const ctx = { Date, Object, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
@@ -370,7 +370,7 @@ test('ambiguous recovery recognizes matching populated later-week logs without w
       exerciseHistory: { exercise: [{ load: 20 }] }, exerciseUnits: { exercise: 'kg' } };
     const mirror = structuredClone(log);
     if (incompatible) mirror.entries.set.reps = 9;
-    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+    const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }], ['plans/' + NEW_PLAN, { clientId: 'ayrton', coachId: 'coach-1', status: 'active', days: [] }],
       ['logs/ayrton', log], ['logs/ayrton/mesos/' + NEW_PLAN, mirror]]);
     const before = structuredClone([...store]); let writes = 0;
     const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),
@@ -386,7 +386,7 @@ test('matching initialized log mirrors tolerate unrelated root-only metadata wit
   const root = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {},
     seguimientoSummary: { pendingReviewCount: 1 }, updatedAt: 1 };
   const meso = { planId: NEW_PLAN, currentWeek: 2, entries: { set: { reps: 8 } }, exerciseHistory: {}, exerciseUnits: {}, updatedAt: 2 };
-  const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }],
+  const store = new Map([['clients/ayrton', { coachId: 'coach-1', activePlanId: NEW_PLAN }], ['plans/' + NEW_PLAN, { clientId: 'ayrton', coachId: 'coach-1', status: 'active', days: [] }],
     ['logs/ayrton', root], ['logs/ayrton/mesos/' + NEW_PLAN, meso]]);
   const before = structuredClone([...store]); let writes = 0;
   const ctx = { Date, Object, Number, Array, Promise, console, currentCoach: { uid: 'coach-1' }, db: {}, doc: (_db, ...p) => p.join('/'),

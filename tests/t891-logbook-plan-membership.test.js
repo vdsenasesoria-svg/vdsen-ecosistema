@@ -1,0 +1,122 @@
+'use strict';
+// T891 prevention: a plan-bound logbook may only hold that plan's execution records. Applies to every client (no UID exceptions):
+// App Coach never declares READY for a mirror of another mesocycle's records, App Cliente never saves in-memory LOGS of one plan
+// under another plan's id, and the engine mirror contract checks plan membership whenever the plan is known.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const C = require('../api/_numericPilotContract.js');
+const { isValidLogMirrorPair, classifyClosedAlignmentLogState } = require('../scripts/pilot/operational-source-migration.cjs');
+const { fnSrc } = require('./helpers/coach-assign-harness.js');
+
+const ROOT = path.join(__dirname, '..');
+const CLIENT_HTML = fs.readFileSync(path.join(ROOT, 'vdsen-cliente.html'), 'utf8');
+const COACH_HTML = fs.readFileSync(path.join(ROOT, 'vdsen-coach.html'), 'utf8');
+
+function clientFn(name) {
+  let idx = CLIENT_HTML.indexOf('async function ' + name + '(');
+  if (idx < 0) idx = CLIENT_HTML.indexOf('function ' + name + '(');
+  assert.ok(idx >= 0, 'missing ' + name);
+  let depth = 0;
+  for (let i = CLIENT_HTML.indexOf('{', idx); i < CLIENT_HTML.length; i++) {
+    if (CLIENT_HTML[i] === '{') depth++;
+    else if (CLIENT_HTML[i] === '}' && --depth === 0) return CLIENT_HTML.slice(idx, i + 1);
+  }
+  throw new Error('unterminated ' + name);
+}
+
+const NEW = 'fictional-new-plan', OLD = 'fictional-old-plan';
+const planDoc = (pids) => ({ clientId: 'fictional-client', coachId: 'coach-1', status: 'active',
+  days: [{ dayIndex: 0, exercises: pids.map(pid => ({ exerciseName: 'E ' + pid, prescriptionExerciseId: pid })) }] });
+const foreignEntries = () => ({
+  log_2_0_0_s1: { carga: 50, reps: 8, done: true, prescriptionExerciseId: 'old-pid-1' },
+  done_2_0: true,
+  progrec_2_0: { recommendations: [{ prescriptionExerciseId: 'old-pid-1' }] },
+});
+const mirror = (entries, week = 2) => ({ planId: NEW, currentWeek: week, entries, exerciseHistory: { '__pid__old-pid-1': { load: '50' } }, exerciseUnits: {} });
+
+test('T891-P.1 contract: foreign execution records are detected by PID; legacy PID-less records are not judged', () => {
+  const entries = Object.assign(foreignEntries(), { log_1_0_0_s1: { reps: 10 }, log_1_0_1_s1: { prescriptionExerciseId: 'new-pid-1' },
+    log_1_0_2_s1: { prescriptionExerciseId: 'new-pid-1', executionExerciseId: 'other-pid' } });
+  assert.deepEqual(C.foreignExecutionEntries(entries, ['new-pid-1']), ['log_1_0_2_s1', 'log_2_0_0_s1', 'progrec_2_0']);
+  assert.deepEqual(C.foreignExecutionEntries(entries, new Set(['new-pid-1', 'old-pid-1', 'other-pid'])), []);
+  assert.deepEqual(C.foreignExecutionEntries(null, ['x']), []);
+});
+
+test('T891-P.2 contract: a structurally valid mirror of another mesocycle is invalid once the plan PIDs are known', () => {
+  const root = mirror(foreignEntries()), meso = mirror(foreignEntries());
+  assert.equal(isValidLogMirrorPair(NEW, root, meso), true, 'structure alone (legacy callers) is unchanged');
+  assert.equal(isValidLogMirrorPair(NEW, root, meso, ['new-pid-1']), false);
+  assert.equal(isValidLogMirrorPair(NEW, root, meso, ['new-pid-1', 'old-pid-1']), true);
+  assert.equal(isValidLogMirrorPair(NEW, mirror({}, 1), mirror({}, 1), ['new-pid-1']), true, 'an empty week-1 logbook is always valid');
+  assert.equal(classifyClosedAlignmentLogState({ activePlanId: NEW, root, meso, planPids: ['new-pid-1'] }).status === 'CONFIRMED_MIRROR', false);
+  assert.equal(classifyClosedAlignmentLogState({ activePlanId: NEW, root, meso, planPids: ['old-pid-1'] }).status, 'CONFIRMED_MIRROR');
+});
+
+function coachCtx(store) {
+  let writes = 0;
+  const runTransaction = async (_db, fn) => fn({
+    get: async ref => ({ exists: () => store.has(ref), data: () => structuredClone(store.get(ref)) }),
+    set: () => { writes++; },
+  });
+  const src = ['_matchingInitializedLogs', '_hasVerifiedLogPredecessor', '_recoverAmbiguousLogInitialization'].map(fnSrc).join('\n') +
+    '\nreturn { _recoverAmbiguousLogInitialization };';
+  const f = new Function('db', 'doc', 'runTransaction', 'currentCoach', src)({}, (_d, ...p) => p.join('/'), runTransaction, { uid: 'coach-1' });
+  return { f, writes: () => writes, diag: () => (globalThis._lastLogInitDiagnostic || {}).code || null };
+}
+
+test('T891-P.3 App Coach: READY requires plan membership, for any client, with zero writes when refused', async () => {
+  for (const uid of ['fictional-client', 'another-client', 'third-client']) {
+    const base = [['clients/' + uid, { coachId: 'coach-1', activePlanId: NEW }],
+      ['logs/' + uid, mirror(foreignEntries())], ['logs/' + uid + '/mesos/' + NEW, mirror(foreignEntries())]];
+    const foreign = coachCtx(new Map([...base, ['plans/' + NEW, planDoc(['new-pid-1', 'new-pid-2'])]]));
+    assert.equal(await foreign.f._recoverAmbiguousLogInitialization(uid, NEW), 'PENDING');
+    assert.equal(foreign.diag(), 'FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
+    assert.equal(foreign.writes(), 0);
+    const missing = coachCtx(new Map(base));
+    assert.equal(await missing.f._recoverAmbiguousLogInitialization(uid, NEW), 'PENDING');
+    assert.equal(missing.diag(), 'ACTIVE_PLAN_MISSING');
+    const own = coachCtx(new Map([...base, ['plans/' + NEW, planDoc(['new-pid-1', 'old-pid-1'])]]));
+    assert.equal(await own.f._recoverAmbiguousLogInitialization(uid, NEW), 'READY', 'records of the plan itself stay READY');
+    assert.equal(own.writes(), 0);
+  }
+});
+
+test('T891-P.4 App Cliente: LOGS bound to another plan are never saved under the active plan', async () => {
+  const warnings = [];
+  const ctx = { console: { warn: (...a) => warnings.push(a.join(' ')) }, USER: { uid: 'fictional-client' }, FB: {}, LOGS: foreignEntries(),
+    LOGS_PLAN_ID: OLD, ACTIVE_PLAN_ID: NEW, _effSesCache: null };
+  vm.createContext(ctx);
+  vm.runInContext(clientFn('_doSaveLogs'), ctx);
+  assert.equal(await ctx._doSaveLogs(), false);
+  assert.ok(warnings.some(w => w.includes('LOGS_PLAN_BINDING_MISMATCH')));
+  // The on-device backup keeps the records under the plan they belong to.
+  const stored = {};
+  const bctx = { localStorage: { setItem: (k, v) => { stored[k] = JSON.parse(v); } }, LOGS: foreignEntries(), REAL_WEEK: 2, LOGS_PLAN_ID: OLD, ACTIVE_PLAN_ID: NEW,
+    EXERCISE_UNITS: {}, EXERCISE_HISTORY: {}, Date, JSON };
+  vm.createContext(bctx);
+  vm.runInContext(clientFn('_writeLocalBackup'), bctx);
+  bctx._writeLocalBackup();
+  assert.equal(stored.vdsen_logs_backup.planId, OLD);
+});
+
+test('T891-P.5 App Cliente: an in-page plan switch flushes under the old plan before switching and rebinds after loading', () => {
+  const load = clientFn('loadPlan');
+  const fence = load.indexOf('if (ACTIVE_PLAN_ID && ACTIVE_PLAN_ID !== activePlanId) {');
+  const switchAt = load.indexOf('ACTIVE_PLAN_ID = activePlanId; // registrar plan activo actual');
+  assert.ok(fence > 0 && switchAt > fence, 'fence runs before ACTIVE_PLAN_ID moves');
+  const fenceBody = load.slice(fence, switchAt);
+  assert.ok(fenceBody.indexOf('LOGS_PLAN_ID = ACTIVE_PLAN_ID') < fenceBody.indexOf('await _doSaveLogs()'), 'pending save flushed while bound to its own plan');
+  assert.ok(load.includes('LOGS_PLAN_ID   = activePlanId;   // T891'), 'clean week-1 state is bound to the new plan before it is saved');
+  assert.ok(load.includes('if (_mySeq === _loadPlanSeq) LOGS_PLAN_ID = activePlanId;'), 'every load path rebinds LOGS to the loaded plan');
+});
+
+test('T891-P.6 prevention has no owner/UID-specific exceptions', () => {
+  for (const src of [CLIENT_HTML, COACH_HTML, fs.readFileSync(path.join(ROOT, 'api/_numericPilotContract.js'), 'utf8')]) {
+    const t891 = src.split('\n').filter(l => /T891/.test(l)).join('\n');
+    assert.ok(t891.length > 0);
+    assert.ok(!/z82EDPvsCaabfMN3eGAP3rpxeMt1|ACCREDITED_OWNER|githubActorId/.test(t891));
+  }
+});

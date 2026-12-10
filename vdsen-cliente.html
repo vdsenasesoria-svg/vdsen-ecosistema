@@ -1767,6 +1767,9 @@ var ACTIVE_GYM_ID = '';
 var ACTIVE_GYM_NAME = '';
 var EXERCISE_HISTORY = {}; // { "nombre_lower": {load, reps, rir, unit, updatedAt} } — historial por ejercicio
 var ACTIVE_PLAN_ID   = null; // ID del plan activo en Firestore — detecta cambio de plan
+// T891: plan the in-memory LOGS were loaded for. While it names ANOTHER plan than ACTIVE_PLAN_ID, _doSaveLogs refuses: records of
+// one mesocycle are never written (or mirrored into logs/{uid}/mesos/{plan}) under another plan's id. null = not yet bound (legacy paths).
+var LOGS_PLAN_ID     = null;
 var LIFECYCLE_STATE = { uid: null, planId: null, planDoc: null, records: {}, overlays: {}, receipts: {}, interventions: [], consumeBusy: {} }; // T533: solo se llena con la bandera de aplicación encendida (apagada en producción)
 var CALIB_VOLUMETRICA = null; // Módulo A Ehrenstein — calibración volumétrica {VME_individual, VMR_individual}
 var CLIENT_ADVANCED = null; // módulos opcionales, read-only y filtrados por visibilidad explícita
@@ -3597,6 +3600,11 @@ async function loadPlan(user) {
 
     // Cargar logs (no-fatal)
     if (ACTIVE_PLAN_ID !== activePlanId) _clearHistoricalView();
+    if (ACTIVE_PLAN_ID && ACTIVE_PLAN_ID !== activePlanId) {
+      // T891: an in-page plan switch. Flush a pending save while it is still bound to ITS plan, then fence the old LOGS off.
+      if (LOGS_PLAN_ID === null) LOGS_PLAN_ID = ACTIVE_PLAN_ID;
+      if (_saveLogsTimer) { clearTimeout(_saveLogsTimer); _saveLogsTimer = null; try { await _doSaveLogs(); } catch(_fl) { /* local backup kept */ } }
+    }
     ACTIVE_PLAN_ID = activePlanId; // registrar plan activo actual
     _logsAuthorityUpdatedAt = 0;
     _resetLogsConcurrencyState();
@@ -3642,6 +3650,7 @@ async function loadPlan(user) {
           // Resetear semana, entradas y unidades por posición (di/ei cambia con el plan).
           // EXERCISE_HISTORY sí se preserva — está indexado por nombre de ejercicio.
           LOGS           = {};
+          LOGS_PLAN_ID   = activePlanId;   // T891: the clean week-1 state belongs to the new plan
           EXERCISE_UNITS = {}; // limpiar — los índices di/ei del plan viejo no corresponden al nuevo
           CURRENT_WEEK   = 1;
           REAL_WEEK      = 1;
@@ -3687,6 +3696,7 @@ async function loadPlan(user) {
       const errEl = document.getElementById('saveErrBadge');
       if (errEl) { errEl.style.display='block'; errEl.textContent='⚠ Usando datos locales.'; }
     }
+    if (_mySeq === _loadPlanSeq) LOGS_PLAN_ID = activePlanId;   // T891: every branch above loaded LOGS for this plan (or reset them)
     try { if (sessionStorage.getItem('vdsen_plan_updated_info') === '1') { sessionStorage.removeItem('vdsen_plan_updated_info'); _showBitacoraInfo = true; } } catch(e2) {}
 
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
@@ -12632,6 +12642,11 @@ function _writeStartMarkers(uid, planId, setMap) {
 async function _doSaveLogs() {
   _effSesCache = { src: null, ov: null, rec: null, week: null, out: null };   // T586: the effective view depends on LOGS (started exposure / pain): rebuilt after every save
   if (!USER || !FB) return false;
+  if (typeof LOGS_PLAN_ID !== 'undefined' && LOGS_PLAN_ID && ACTIVE_PLAN_ID && LOGS_PLAN_ID !== ACTIVE_PLAN_ID) {
+    // T891: these LOGS belong to another plan; never stamp them with ACTIVE_PLAN_ID. The on-device backup keeps them under their own plan.
+    console.warn('LOGS_PLAN_BINDING_MISMATCH', 'save refused: in-memory logs of another plan');
+    return false;
+  }
   var _uidAtStart = USER.uid;
   var _sraGenerationAtStart = ++_sraSaveGeneration;
   _saveLogsTimer = null; // limpiar ID del timer que ya disparó (evita false-positive en visibilitychange)
@@ -13202,7 +13217,7 @@ function _fbWriteOrQueue(p) {
 }
 function _writeLocalBackup() {
   // SIEMPRE guardar REAL_WEEK (no CURRENT_WEEK que puede ser una semana en revisión)
-  try { localStorage.setItem('vdsen_logs_backup', JSON.stringify({entries:LOGS,currentWeek:REAL_WEEK,planId:ACTIVE_PLAN_ID,exerciseUnits:EXERCISE_UNITS,exerciseHistory:EXERCISE_HISTORY,ts:Date.now()})); } catch(le){}
+  try { localStorage.setItem('vdsen_logs_backup', JSON.stringify({entries:LOGS,currentWeek:REAL_WEEK,planId:((typeof LOGS_PLAN_ID !== 'undefined' && LOGS_PLAN_ID) || ACTIVE_PLAN_ID),exerciseUnits:EXERCISE_UNITS,exerciseHistory:EXERCISE_HISTORY,ts:Date.now()})); } catch(le){}
 }
 // Restaurar desde backup local si Firestore falla al cargar
 function loadBackupLogs() {

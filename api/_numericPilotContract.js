@@ -164,6 +164,22 @@ function normalizeLogMap(v) {
   return v;
 }
 
+// T891: semantic membership of a plan-bound logbook. An execution record carrying a prescription id that the plan does not
+// prescribe belongs to another mesocycle; a structurally perfect mirror of such records must never count as this plan's logbook.
+// Records without a prescription id (legacy positional) are not attributable and are not judged here (T553 handles them).
+function foreignExecutionEntries(entries, planPids) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return [];
+  var allowed = planPids instanceof Set ? planPids : new Set(Array.isArray(planPids) ? planPids : []);
+  return Object.keys(entries).filter(function(k) {
+    var v = entries[k];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    var ids = [v.prescriptionExerciseId, v.executionExerciseId];
+    if (Array.isArray(v.recommendations)) v.recommendations.forEach(function(r) { if (r && typeof r === 'object') ids.push(r.prescriptionExerciseId); });
+    ids = ids.filter(function(x) { return typeof x === 'string' && x !== ''; });
+    return ids.some(function(id) { return !allowed.has(id); });
+  }).sort();
+}
+
 function stripEntryServerStamps(entries) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return entries;
   var out = {};
@@ -730,6 +746,7 @@ module.exports = {
   livePlanPidsMatch: livePlanPidsMatch,
   normalizeLogMap: normalizeLogMap,
   stripEntryServerStamps: stripEntryServerStamps,
+  foreignExecutionEntries: foreignExecutionEntries,
   validateFencedBindingV2: validateFencedBindingV2,
   resolveScopedV2Discovery: resolveScopedV2Discovery,
   buildV2Window: buildV2Window,

@@ -529,7 +529,7 @@ async function reconcileClosedCohortCustodyTransaction({
   });
 }
 
-function isValidLogMirrorPair(activePlanId, root, meso) {
+function isValidLogMirrorPair(activePlanId, root, meso, planPids) {
   const validDoc = (d) => {
     if (!d || d.planId !== activePlanId || !Number.isSafeInteger(d.currentWeek) || d.currentWeek < 1) return false;
     return ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => C.normalizeLogMap(d[k]) !== null);
@@ -537,7 +537,9 @@ function isValidLogMirrorPair(activePlanId, root, meso) {
   if (!validDoc(root) || !validDoc(meso) || root.currentWeek !== meso.currentWeek) return false;
   return Boolean(
     isDeepStrictEqual(C.stripEntryServerStamps(C.normalizeLogMap(root.entries)), C.stripEntryServerStamps(C.normalizeLogMap(meso.entries))) &&
-    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k])))
+    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k]))) &&
+    // T891: when the plan is known, the mirror must also hold only this plan's execution records.
+    (planPids === undefined || C.foreignExecutionEntries(C.normalizeLogMap(root.entries), planPids).length === 0)
   );
 }
 
@@ -577,8 +579,8 @@ function archivePreservesRoot(root, archive, oldPlanId) {
   return true;
 }
 
-function classifyClosedAlignmentLogState({ activePlanId, root, meso, priorArchive = null } = {}) {
-  if (isValidLogMirrorPair(activePlanId, root, meso)) {
+function classifyClosedAlignmentLogState({ activePlanId, root, meso, priorArchive = null, planPids } = {}) {
+  if (isValidLogMirrorPair(activePlanId, root, meso, planPids)) {
     return { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null };
   }
   if (
@@ -706,9 +708,10 @@ async function alignClosedCohortWindowsTransaction({
           ID.test(root.planId || '') && root.planId !== client.activePlanId) {
         priorArchive = data(await tx.get(db.doc('logs/' + uid + '/mesos/' + root.planId)));
       }
+      const planPidsForMirror = extractUniquePlanPids(plan);
       const logState = allowUnstartedMesocycle
-        ? classifyClosedAlignmentLogState({ activePlanId: client.activePlanId, root, meso, priorArchive })
-        : (isValidLogMirrorPair(client.activePlanId, root, meso)
+        ? classifyClosedAlignmentLogState({ activePlanId: client.activePlanId, root, meso, priorArchive, planPids: planPidsForMirror })
+        : (isValidLogMirrorPair(client.activePlanId, root, meso, planPidsForMirror)
           ? { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null }
           : { status: 'INVALID', archivedPredecessorPlanId: null });
       assert.ok(logState.status !== 'INVALID', 'ALIGN_CLOSED_LOG_MIRROR_REQUIRED');
