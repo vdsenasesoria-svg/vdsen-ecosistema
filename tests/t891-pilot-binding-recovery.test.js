@@ -11,13 +11,24 @@ const OP = 'pbr-test-operation-01';
 const sealed = () => ({ schema: 'vdsen-pilot-binding-custody-v1', status: 'ENCRYPTED' });
 
 async function dryRun(db) {
-  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')));
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.equal(r.status, 'READY', JSON.stringify(r.blockers));
   return r;
 }
-async function commitFrom(db, dry, opts = {}) {
-  return M.runRecovery(db, M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry.observed))), { custody: sealed, now: () => 1765400000000, ...opts });
+function baseOpts(req, opts = {}) {
+  return { custody: sealed, now: () => 1765400000000, barrierProbe: F.OFF, runId: '777', codeSha: SHA,
+    requestDigest: M.computeRequestDigest(M.ACTIONS.RECOVER, OP, req), verifyCustody: async () => ({ status: 'PUBLISHED' }), ...opts };
 }
+// Protected two-phase commit: PREPARE seals custody (read-only), COMMIT runs only after custody is published.
+async function commitFrom(db, dry, opts = {}, expected = F.expectedFrom(dry.observed)) {
+  const req = M.parseRecoveryRequest(F.request('commit', expected));
+  const prep = await M.prepareRecovery(db, req, baseOpts(req, opts));
+  if (prep.status !== 'CUSTODY_SEALED') return prep;
+  const r = await M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, ...opts }));
+  return Object.assign(r, { precommit: prep.precommit });
+}
+const rollbackReq = (mode, rec, extra = {}) => M.parseRollbackRequest({ schema: M.ROLLBACK_SCHEMA, mode, clientId: F.UID, coachId: F.COACH, newPlanId: F.NEW,
+  archivePlanId: F.OLD, recoveryRunId: '777', materialSha256: rec.rollbackMaterialSha256 || rec.precommit.rollbackMaterialSha256, ...extra });
 const fieldsOf = (db, p) => db.store.get(p) && db.store.get(p).fields;
 const pathsUntouchedByRecovery = (db) => [...db.store.keys()].filter(p => ![
   'clients/' + F.UID, 'logs/' + F.UID, 'logs/' + F.UID + '/mesos/' + F.NEW].includes(p));
@@ -78,7 +89,8 @@ test('T891.1 valid recovery: one atomic commit binds the plan, empties only the 
   for (const p of pathsUntouchedByRecovery(db)) assert.deepEqual(db.store.get(p), prev.get(p), p);
   // The rollback material is digest-sealed and carries the commit versions.
   assert.equal(r.rollbackMaterialSha256, M.digest(r.rollbackMaterial));
-  assert.equal(r.rollbackMaterial.post.rootUpdateTime, db.store.get('logs/' + F.UID).updateTime);
+  assert.equal(r.rollbackMaterialSha256, r.precommit.rollbackMaterialSha256, 'the material committed is the one sealed in custody before the write');
+  assert.equal(r.postVersions.rootUpdateTime, db.store.get('logs/' + F.UID).updateTime);
 });
 
 test('T891.2 a document modified after the approved dry-run is refused without writing', async () => {
@@ -106,12 +118,12 @@ test('T891.3 a plan replaced before or during the recovery is never overwritten'
   // Before: the new plan was superseded by a later legitimate assignment.
   const db2 = F.createMemoryDb();
   db2.patch('plans/' + F.NEW, { status: 'superseded', supersededBy: 'fictional-later-plan' });
-  const r = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')));
+  const r = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.equal(r.status, 'BLOCKED');
   assert.ok(r.blockers.includes('PBR_NEW_PLAN_INVALID_OR_REPLACED'));
   const db3 = F.createMemoryDb();
   db3.patch('clients/' + F.UID, { activePlanId: 'fictional-later-plan' });
-  const r3 = await M.runRecovery(db3, M.parseRecoveryRequest(F.request('dry-run')));
+  const r3 = await M.runRecovery(db3, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r3.blockers.includes('PBR_CLIENT_BOUND_TO_OTHER_PLAN'));
 });
 
@@ -127,7 +139,7 @@ test('T891.4 concurrent new records abort the recovery and are preserved', async
   assert.deepEqual(root.entries.log_1_0_0_s2, fresh);
   assert.equal(M.decodeFields(fieldsOf(db, 'clients/' + F.UID)).activePlanId, null);
   // A later dry-run sees the training evidence and refuses to rebuild over it.
-  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')));
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r.blockers.includes('PBR_NEW_PLAN_TRAINING_EVIDENCE'));
   assert.ok(r.blockers.includes('PBR_ARCHIVE_INCOMPLETE') || r.blockers.includes('PBR_ROOT_AND_MESO_DIVERGE'));
 });
@@ -137,7 +149,7 @@ test('T891.5 an incomplete or conflicting archive blocks the recovery', async ()
   const a = M.decodeFields(fieldsOf(db, 'logs/' + F.UID + '/mesos/' + F.OLD));
   delete a.entries.log_2_0_0_s1;
   db.put('logs/' + F.UID + '/mesos/' + F.OLD, a);
-  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')));
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r.blockers.includes('PBR_ARCHIVE_INCOMPLETE'));
   assert.equal(r.preservation.missingFromArchive, 1);
   assert.equal(r.rollbackMaterial, null);
@@ -145,12 +157,12 @@ test('T891.5 an incomplete or conflicting archive blocks the recovery', async ()
   const b = M.decodeFields(fieldsOf(db2, 'logs/' + F.UID + '/mesos/' + F.OLD));
   b.entries.log_1_0_0_s1.carga = 49;
   db2.put('logs/' + F.UID + '/mesos/' + F.OLD, b);
-  const r2 = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')));
+  const r2 = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r2.blockers.includes('PBR_ARCHIVE_INCOMPLETE'));
   assert.equal(r2.preservation.conflictingWithArchive, 1);
   const db3 = F.createMemoryDb();
   db3.store.delete('logs/' + F.UID + '/mesos/' + F.OLD);
-  const r3 = await M.runRecovery(db3, M.parseRecoveryRequest(F.request('dry-run')));
+  const r3 = await M.runRecovery(db3, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r3.blockers.includes('PBR_ARCHIVE_MISSING_OR_FOREIGN'));
 });
 
@@ -160,7 +172,7 @@ test('T891.6 a wrong digest in the approved request is refused', async () => {
   for (const key of ['archiveEntriesSha256', 'rootEntriesSha256', 'otherMesosSha256', 'releaseControlSha256']) {
     const expected = F.expectedFrom(dry.observed);
     expected[key] = '0'.repeat(64);
-    const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('commit', expected)), { custody: sealed });
+    const r = await commitFrom(db, dry, {}, expected);
     assert.equal(r.status, 'BLOCKED');
     assert.deepEqual(r.versionMismatches, [key]);
   }
@@ -177,12 +189,12 @@ test('T891.7 inherited history incompatible with an untrained new plan blocks th
   const meso = M.decodeFields(fieldsOf(db, 'logs/' + F.UID + '/mesos/' + F.NEW));
   meso.exerciseHistory = root.exerciseHistory;
   db.put('logs/' + F.UID + '/mesos/' + F.NEW, meso);
-  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')));
+  const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r.blockers.includes('PBR_NEW_PLAN_HISTORY_PRESENT'));
   assert.equal(r.history.pidKeyedForNewPlan, 1);
   const db2 = F.createMemoryDb();
   db2.patch('logs/' + F.UID, { progressionApplications: { x: 1 } });
-  const r2 = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')));
+  const r2 = await M.runRecovery(db2, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
   assert.ok(r2.blockers.includes('PBR_FOREIGN_PROGRESSION_STATE_PRESENT'));
 });
 
@@ -222,13 +234,14 @@ test('T891.10 protected rollback restores the exact pre-image only while nothing
   const original = new Map(db.snapshot());
   const dry = await dryRun(db);
   const rec = await commitFrom(db, dry);
-  const rb = (mode, material = rec.rollbackMaterial, sha = rec.rollbackMaterialSha256) => M.runRollback(db, M.parseRollbackRequest({
-    schema: M.ROLLBACK_SCHEMA, mode, clientId: F.UID, coachId: F.COACH, newPlanId: F.NEW, archivePlanId: F.OLD, recoveryRunId: '777', materialSha256: sha }), material);
+  const rb = (mode, material = rec.rollbackMaterial, extra = {}) => M.runRollback(db, rollbackReq(mode, rec, extra), material, { barrierProbe: F.OFF });
   const tampered = JSON.parse(JSON.stringify(rec.rollbackMaterial));
   tampered.preImage.client.activePlanId = { stringValue: 'x' };
-  await assert.rejects(rb('commit', tampered), /PBR_ROLLBACK_MATERIAL_DIGEST_MISMATCH/);
-  assert.equal((await rb('dry-run')).status, 'READY');
-  const done = await rb('commit');
+  const dryRb = await rb('dry-run');
+  assert.equal(dryRb.status, 'READY', JSON.stringify(dryRb.blockers));
+  await assert.rejects(rb('commit', tampered, { expectedPost: dryRb.observedPost }), /PBR_ROLLBACK_MATERIAL_DIGEST_MISMATCH/);
+  assert.throws(() => rollbackReq('commit', rec), /PBR_ROLLBACK_EXPECTED_POST_REQUIRED/);
+  const done = await rb('commit', rec.rollbackMaterial, { expectedPost: dryRb.observedPost });
   assert.equal(done.status, 'ROLLED_BACK');
   for (const p of ['clients/' + F.UID, 'logs/' + F.UID, 'logs/' + F.UID + '/mesos/' + F.NEW]) {
     assert.deepEqual(fieldsOf(db, p), original.get(p).fields, 'byte-exact pre-image: ' + p);
@@ -237,10 +250,9 @@ test('T891.10 protected rollback restores the exact pre-image only while nothing
   const db2 = F.createMemoryDb();
   const rec2 = await commitFrom(db2, await dryRun(db2));
   db2.patch('logs/' + F.UID, { entries: { log_1_0_0_s1: { carga: 41, prescriptionExerciseId: 'new-pid-1' } } });
-  const refused = await M.runRollback(db2, M.parseRollbackRequest({ schema: M.ROLLBACK_SCHEMA, mode: 'commit', clientId: F.UID, coachId: F.COACH,
-    newPlanId: F.NEW, archivePlanId: F.OLD, recoveryRunId: '777', materialSha256: rec2.rollbackMaterialSha256 }), rec2.rollbackMaterial);
+  const refused = await M.runRollback(db2, rollbackReq('dry-run', rec2), rec2.rollbackMaterial, { barrierProbe: F.OFF });
   assert.equal(refused.status, 'BLOCKED');
-  assert.ok(refused.blockers.includes('PBR_ROLLBACK_NEW_ACTIVITY_IN_ROOT'));
+  assert.ok(refused.blockers.includes('PBR_ROLLBACK_ACTIVITY_SINCE_RECOVERY'));
   assert.ok(refused.blockers.includes('PBR_ROLLBACK_LOGBOOK_NOT_EMPTY'));
 });
 
@@ -268,7 +280,8 @@ test('T891.11 governance: dry-run needs the protected channel; commit needs the 
   reject({ VDSEN_PILOT_BINDING_RECOVERY_APPROVAL: token(commit) + '\n' }, /PBR_APPROVAL_MULTILINE_FORBIDDEN/);
   // The recovery approval cannot authorise a rollback (independent approval).
   const rbReq = M.parseRollbackRequest({ schema: M.ROLLBACK_SCHEMA, mode: 'commit', clientId: F.UID, coachId: F.COACH, newPlanId: F.NEW,
-    archivePlanId: F.OLD, recoveryRunId: '777', materialSha256: '6'.repeat(64) });
+    archivePlanId: F.OLD, recoveryRunId: '777', materialSha256: '6'.repeat(64),
+    expectedPost: { clientUpdateTime: '2026-12-10T00:00:01.000001Z', rootUpdateTime: '2026-12-10T00:00:01.000001Z', newMesoUpdateTime: '2026-12-10T00:00:01.000001Z' } });
   reject({ VDSEN_PILOT_BINDING_RECOVERY_APPROVAL: token(commit) }, /PBR_NOT_APPROVED/, rbReq, M.ACTIONS.ROLLBACK);
   const tok = token(commit);
   reject({ VDSEN_PILOT_BINDING_RECOVERY_APPROVAL: tok, GITHUB_ACTOR: 'intruder', GITHUB_TRIGGERING_ACTOR: 'intruder' }, /PBR_OWNER_IDENTITY_UNVERIFIED/);
@@ -335,4 +348,176 @@ test('T891.16 workflow exposes both actions in vdsen-production with independent
   assert.ok(wf.includes('VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL: ${{ vars.VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL }}'));
   assert.ok(wf.includes('pilot-binding-custody-${{ github.run_id }}'));
   assert.ok(wf.includes('node --test tests/t891-pilot-binding-recovery.test.js'));
+  // Custody is PUBLISHED before the step that writes, and that step requires the published artifact.
+  const iPrepare = wf.indexOf('PBR_PHASE: prepare'), iPublish = wf.indexOf('name: pilot-binding-custody-${{ github.run_id }}'), iCommit = wf.indexOf('PBR_PHASE: commit');
+  assert.ok(iPrepare > 0 && iPrepare < iPublish && iPublish < iCommit, 'prepare -> publish custody -> commit');
+  assert.ok(wf.includes("if: success() && inputs.action == 'recover-pilot-plan-binding' && steps.pbr_custody.outputs.artifact-id != ''"));
+  assert.ok(wf.includes('PBR_CUSTODY_ARTIFACT_DIGEST: ${{ steps.pbr_custody.outputs.artifact-digest }}'));
+  assert.equal(wf.split('pilot-binding-custody-${{ github.run_id }}').length - 1, 1, 'one custody artifact, published before the write');
+  // Rollback provenance: the custody of the source run; a commit receipt is optional; the source run need not have succeeded.
+  assert.ok(wf.includes('--name "pilot-binding-custody-$RECOVERY_RUN_ID"'));
+  const ops = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'pilot', 'numeric-cohort-ops.cjs'), 'utf8');
+  const pbrBlock = ops.slice(ops.indexOf("if (cmd === 'recover-pilot-plan-binding'"), ops.indexOf("if (['provision-operational-controls'"));
+  assert.ok(!/conclusion === 'success'/.test(pbrBlock), 'rollback does not require a successful source run');
+  assert.ok(pbrBlock.includes("run.status === 'completed'"));
+  assert.ok(pbrBlock.includes("art.digest === 'sha256:' + env.PBR_CUSTODY_ARTIFACT_DIGEST"));
+  assert.ok(pbrBlock.includes('G.evaluateProductionEnv('), 'Numeric Guard DISARMED is probed for every phase');
+});
+
+// ── review findings: transactional production barriers ────────────────────────────────────────────
+test('T891.17 every production barrier is read in the transaction: any barrier off blocks dry-run, prepare and commit without writing', async () => {
+  const cases = [
+    ['STOP inactive', (db) => db.patch('releaseControl/autoCohortRenewalControl', { stopped: false }), 'PBR_BARRIER_STOP_NOT_ACTIVE'],
+    ['renewal on', (db) => db.patch('releaseControl/autoCohortRenewalControl', { enabled: true }), 'PBR_BARRIER_RENEWAL_NOT_OFF'],
+    ['renewal control missing', (db) => db.store.delete('releaseControl/autoCohortRenewalControl'), 'PBR_BARRIER_STOP_NOT_ACTIVE'],
+    ['global apply on', (db) => db.patch('releaseControl/autonomousProgression', { enabled: true }), 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF'],
+    ['global control missing', (db) => db.store.delete('releaseControl/autonomousProgression'), 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF'],
+    ['legacy pilot fence on', (db) => db.patch('releaseControl/numericPilot', { enabled: true }), 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF'],
+    ['numeric cohort open', (db) => db.patch('releaseControl/numericPilot_cohort_cohort-02', { enabled: true }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['release cohort open', (db) => db.patch('releaseControl/autonomousProgression_cohort_cohort-01', { enabled: true }), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['coach canary cohort open', (db) => { const c = M.decodeFields(fieldsOf(db, 'coaches/' + F.COACH)); c.autoApplyCanary.cohorts['cohort-03'].enabled = true; db.put('coaches/' + F.COACH, c); }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['coach canary on', (db) => { const c = M.decodeFields(fieldsOf(db, 'coaches/' + F.COACH)); c.autoApplyCanary.enabled = true; db.put('coaches/' + F.COACH, c); }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['cohort fence missing', (db) => db.store.delete('releaseControl/numericPilot_cohort_cohort-01'), 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['fewer than three cohorts', (db) => { for (const id of ['cohort-01', 'cohort-02']) { db.store.delete('releaseControl/numericPilot_cohort_' + id); db.store.delete('releaseControl/autonomousProgression_cohort_' + id); }
+      const c = M.decodeFields(fieldsOf(db, 'coaches/' + F.COACH)); delete c.autoApplyCanary.cohorts['cohort-01']; delete c.autoApplyCanary.cohorts['cohort-02']; db.put('coaches/' + F.COACH, c); }, 'PBR_BARRIER_COHORTS_NOT_CLOSED'],
+    ['numeric operation in flight', (db) => db.patch('releaseControl/numericPilotGlobalLock', { activeOperationId: 'op-x' }), 'PBR_BARRIER_NUMERIC_OPERATION_IN_FLIGHT'],
+  ];
+  for (const [name, mutate, code] of cases) {
+    const db = F.createMemoryDb();
+    mutate(db);
+    const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: F.OFF });
+    assert.equal(r.status, 'BLOCKED', name);
+    assert.ok(r.blockers.includes(code), name + ': ' + JSON.stringify(r.blockers));
+  }
+  // External barriers: Numeric Guard (Vercel production env) and the release contract, probed inside the transaction window.
+  for (const [probe, code] of [[undefined, 'PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED'], [() => ({ numericGuard: 'NOT_DISARMED:NUMERIC_APPLY_ACTIVE', releaseContractNumericApply: false }), 'PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED'],
+    [() => ({ numericGuard: 'DISARMED', releaseContractNumericApply: true }), 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF']]) {
+    const db = F.createMemoryDb();
+    const r = await M.runRecovery(db, M.parseRecoveryRequest(F.request('dry-run')), { barrierProbe: probe });
+    assert.ok(r.blockers.includes(code), code + ' ' + JSON.stringify(r.blockers));
+  }
+  // A barrier that flips after the approved dry-run blocks PREPARE (no custody) and the COMMIT phase (no write).
+  const db = F.createMemoryDb();
+  const dry = await dryRun(db);
+  assert.deepEqual(dry.barriers.cohorts, ['cohort-01', 'cohort-02', 'cohort-03']);
+  assert.ok(Object.values(dry.barriers.checks).every(Boolean));
+  db.patch('releaseControl/autoCohortRenewalControl', { stopped: false });
+  const prep = await commitFrom(db, dry);
+  assert.equal(prep.status, 'BLOCKED');
+  assert.ok(prep.blockers.includes('PBR_BARRIER_STOP_NOT_ACTIVE'));
+  const db2 = F.createMemoryDb();
+  const dry2 = await dryRun(db2);
+  let guard = 'DISARMED';
+  const r2 = await commitFrom(db2, dry2, { verifyCustody: async () => { guard = 'NOT_DISARMED:GLOBAL_PROGRESSION_ACTIVE'; return { status: 'PUBLISHED' }; },
+    barrierProbe: () => ({ numericGuard: guard, releaseContractNumericApply: false }) });
+  assert.equal(r2.status, 'BLOCKED');
+  assert.ok(r2.blockers.includes('PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED'));
+  assert.equal(db.commits + db2.commits, 0);
+});
+
+// ── review findings: recoverable custody BEFORE any write ─────────────────────────────────────────
+test('T891.18 the commit runs only after the custody is published and only on the exact state whose pre-image is in custody', async () => {
+  const db = F.createMemoryDb();
+  const dry = await dryRun(db);
+  const req = M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry.observed)));
+  const before = db.snapshot();
+  const prep = await M.prepareRecovery(db, req, baseOpts(req));
+  assert.equal(prep.status, 'CUSTODY_SEALED');
+  assert.equal(db.commits, 0, 'prepare never writes');
+  assert.deepEqual(db.snapshot(), before);
+  assert.equal(prep.precommit.rollbackMaterial.plannedUpdatedAt, 1765400000000);
+  assert.equal(prep.precommit.custody.plaintextSha256, prep.precommit.preImageSha256);
+  // No commit without the sealed precommit, without proof of publication, or with a publication that is not confirmed.
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req)), /PBR_PRECOMMIT_REQUIRED/);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, verifyCustody: undefined })), /PBR_CUSTODY_PUBLICATION_REQUIRED/);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, verifyCustody: async () => { throw new Error('PBR_CUSTODY_ARTIFACT_UNVERIFIED'); } })), /PBR_CUSTODY_ARTIFACT_UNVERIFIED/);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, verifyCustody: async () => ({ status: 'MISSING' }) })), /PBR_CUSTODY_NOT_PUBLISHED/);
+  // A precommit from another run, code, request or with a tampered seal is refused.
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, runId: '778' })), /PBR_PRECOMMIT_PROVENANCE_MISMATCH/);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, codeSha: 'b'.repeat(40) })), /PBR_PRECOMMIT_PROVENANCE_MISMATCH/);
+  const t1 = JSON.parse(JSON.stringify(prep.precommit)); t1.preImageSha256 = 'f'.repeat(64);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: t1 })), /PBR_PRECOMMIT_INVALID/);
+  const t2 = JSON.parse(JSON.stringify(prep.precommit)); t2.rollbackMaterial.plannedUpdatedAt = 1;
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: t2 })), /PBR_PRECOMMIT_INVALID/);
+  await assert.rejects(M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, precommitSha256: '0'.repeat(64) })), /PBR_PRECOMMIT_DIGEST_MISMATCH/);
+  assert.equal(db.commits, 0);
+  // The publication is verified BEFORE the write transaction begins.
+  const order = [];
+  const begin = db.beginTransaction.bind(db);
+  db.beginTransaction = async (ro) => { order.push(ro ? 'begin-ro' : 'begin-rw'); return begin(ro); };
+  const r = await M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit, verifyCustody: async () => { order.push('custody-published'); return { status: 'PUBLISHED' }; } }));
+  assert.equal(r.status, 'RECOVERED');
+  assert.deepEqual(order, ['custody-published', 'begin-rw']);
+  assert.equal(r.rollbackMaterialSha256, prep.precommit.rollbackMaterialSha256);
+  // A state that differs from the custody pre-image (same versions are impossible in Firestore; simulated here) is refused.
+  const db2 = F.createMemoryDb();
+  const dry2 = await dryRun(db2);
+  const req2 = M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry2.observed)));
+  const prep2 = await M.prepareRecovery(db2, req2, baseOpts(req2));
+  const forged = JSON.parse(JSON.stringify(prep2.precommit)); forged.preImageSha256 = forged.custody.plaintextSha256 = 'e'.repeat(64);
+  const r2 = await M.runRecovery(db2, req2, baseOpts(req2, { precommit: forged }));
+  assert.equal(r2.status, 'BLOCKED');
+  assert.ok(r2.blockers.includes('PBR_STATE_DIFFERS_FROM_CUSTODY'));
+  assert.equal(db2.commits, 0);
+});
+
+// ── review findings: rollback of a credited commit whose post-verification failed ─────────────────
+test('T891.19 rollback works from custody alone after a commit with failed post-verification, and only when the write is proven', async () => {
+  // Commit lands, then post-verification fails (concurrent write to an unrelated document): the run ends as a failure.
+  const db = F.createMemoryDb();
+  const original = new Map(db.snapshot());
+  const dry = await dryRun(db);
+  const req = M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry.observed)));
+  const prep = await M.prepareRecovery(db, req, baseOpts(req));
+  const commitOnce = db.commit.bind(db);
+  db.commit = async (tx, writes) => { const res = await commitOnce(tx, writes); db.patch('logs/' + F.UID + '/mesos/fictional-older-1', { note: 'x' }); return res; };
+  const rec = await M.runRecovery(db, req, baseOpts(req, { precommit: prep.precommit }));
+  assert.equal(rec.status, 'RECOVERED_VERIFICATION_FAILED');
+  db.commit = commitOnce;
+  // Rollback with ONLY the custody material (no receipt, no successful run).
+  const material = prep.precommit.rollbackMaterial;
+  const rq = (mode, extra) => rollbackReq(mode, { rollbackMaterialSha256: prep.precommit.rollbackMaterialSha256 }, extra);
+  const dryRb = await M.runRollback(db, rq('dry-run'), material, { barrierProbe: F.OFF });
+  assert.equal(dryRb.status, 'READY', JSON.stringify(dryRb.blockers));
+  assert.deepEqual(dryRb.writeProof, { oneCommit: true, marker: true });
+  // A receipt, when present, must agree with the proven state; expected versions must still be live.
+  const badReceipt = await M.runRollback(db, rq('dry-run'), material, { barrierProbe: F.OFF,
+    receipt: { runId: '777', rollbackMaterialSha256: prep.precommit.rollbackMaterialSha256, post: { ...dryRb.observedPost, rootUpdateTime: '2026-12-10T00:00:00.000001Z' } } });
+  assert.ok(badReceipt.blockers.includes('PBR_ROLLBACK_RECEIPT_MISMATCH'));
+  const stale = await M.runRollback(db, rq('commit', { expectedPost: { ...dryRb.observedPost, clientUpdateTime: '2026-12-10T00:00:00.000001Z' } }), material, { barrierProbe: F.OFF });
+  assert.ok(stale.blockers.includes('PBR_ROLLBACK_STATE_CHANGED_SINCE_DRY_RUN'));
+  // Barriers apply to the rollback too.
+  const noGuard = await M.runRollback(db, rq('dry-run'), material, {});
+  assert.ok(noGuard.blockers.includes('PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED'));
+  const good = await M.runRollback(db, rq('commit', { expectedPost: dryRb.observedPost }), material, { barrierProbe: F.OFF,
+    receipt: { runId: '777', rollbackMaterialSha256: prep.precommit.rollbackMaterialSha256, post: rec.postVersions } });
+  assert.equal(good.status, 'ROLLED_BACK');
+  for (const p of ['clients/' + F.UID, 'logs/' + F.UID, 'logs/' + F.UID + '/mesos/' + F.NEW]) assert.deepEqual(fieldsOf(db, p), original.get(p).fields, p);
+
+  // A recovery that never committed (custody published, commit failed) can never be "rolled back".
+  const db2 = F.createMemoryDb();
+  const dry2 = await dryRun(db2);
+  const req2 = M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry2.observed)));
+  const prep2 = await M.prepareRecovery(db2, req2, baseOpts(req2));
+  db2.failNextCommit = 'PBR_FIRESTORE_COMMIT_FAILED_503:UNAVAILABLE';
+  await assert.rejects(M.runRecovery(db2, req2, baseOpts(req2, { precommit: prep2.precommit })), /UNAVAILABLE/);
+  const notWritten = await M.runRollback(db2, rollbackReq('dry-run', { rollbackMaterialSha256: prep2.precommit.rollbackMaterialSha256 }), prep2.precommit.rollbackMaterial, { barrierProbe: F.OFF });
+  assert.equal(notWritten.status, 'BLOCKED');
+  assert.ok(notWritten.blockers.includes('PBR_ROLLBACK_RECOVERY_WRITE_NOT_PROVEN'));
+  assert.ok(notWritten.blockers.includes('PBR_ROLLBACK_CLIENT_NOT_IN_RECOVERED_STATE'));
+
+  // Same plan bound later by someone else with an empty logbook: no single-commit signature + marker => not proven.
+  const db3 = F.createMemoryDb();
+  const dry3 = await dryRun(db3);
+  const req3 = M.parseRecoveryRequest(F.request('commit', F.expectedFrom(dry3.observed)));
+  const prep3 = await M.prepareRecovery(db3, req3, baseOpts(req3));
+  db3.patch('clients/' + F.UID, { activePlanId: F.NEW });
+  db3.patch('logs/' + F.UID, { entries: {}, currentWeek: 1, updatedAt: 1 });
+  db3.patch('logs/' + F.UID + '/mesos/' + F.NEW, { entries: {}, currentWeek: 1, updatedAt: 1 });
+  const foreign = await M.runRollback(db3, rollbackReq('dry-run', { rollbackMaterialSha256: prep3.precommit.rollbackMaterialSha256 }), prep3.precommit.rollbackMaterial, { barrierProbe: F.OFF });
+  assert.ok(foreign.blockers.includes('PBR_ROLLBACK_RECOVERY_WRITE_NOT_PROVEN'), JSON.stringify(foreign.blockers));
+
+  // Material from another run is refused.
+  assert.throws(() => M.validateMaterial(prep3.precommit.rollbackMaterial, M.parseRollbackRequest({ schema: M.ROLLBACK_SCHEMA, mode: 'dry-run', clientId: F.UID,
+    coachId: F.COACH, newPlanId: F.NEW, archivePlanId: F.OLD, recoveryRunId: '999', materialSha256: prep3.precommit.rollbackMaterialSha256 })), /PBR_ROLLBACK_SOURCE_RUN_MISMATCH/);
 });

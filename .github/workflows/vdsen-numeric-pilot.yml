@@ -385,26 +385,54 @@ jobs:
             --out "$REPORT_DIR/runtime-restore-result.json"
 
       # --- ROUTE: T891 PLAN BINDING RECOVERY (ONE CLIENT, ONE TRANSACTION, DRY-RUN BY DEFAULT) ---
-      - name: Recover client plan binding (protected, single transaction)
+      # PREPARE (read-only): proves READY with every production barrier, seals the encrypted pre-image and the rollback
+      # material. A dry-run request ends here. Nothing is written to Firestore by this step.
+      - name: Prepare client plan binding custody (protected, read-only)
         if: inputs.action == 'recover-pilot-plan-binding'
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
           PBR_AGE_BINARY: ${{ runner.temp }}/age/age
+          PBR_PHASE: prepare
         run: node scripts/pilot/numeric-cohort-ops.cjs recover-pilot-plan-binding
 
-      - name: Fetch recovery rollback material from its own protected run
+      # The custody is published BEFORE any write: the commit step runs only once this artifact exists.
+      - name: Publish plan-binding custody before any write
+        id: pbr_custody
+        if: success() && inputs.action == 'recover-pilot-plan-binding' && hashFiles('release-output/numeric-pilot/custody/pilot-binding-precommit.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pilot-binding-custody-${{ github.run_id }}
+          path: |
+            release-output/numeric-pilot/custody/pilot-binding-precommit.json
+            release-output/numeric-pilot/custody/pilot-binding-preimage.json.age
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Recover client plan binding (protected, single transaction, after custody)
+        if: success() && inputs.action == 'recover-pilot-plan-binding' && steps.pbr_custody.outputs.artifact-id != ''
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          PBR_PHASE: commit
+          PBR_CUSTODY_ARTIFACT_ID: ${{ steps.pbr_custody.outputs.artifact-id }}
+          PBR_CUSTODY_ARTIFACT_DIGEST: ${{ steps.pbr_custody.outputs.artifact-digest }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs recover-pilot-plan-binding
+
+      - name: Fetch recovery custody from its own protected run
         if: inputs.action == 'rollback-pilot-plan-binding'
         run: |
           set -euo pipefail
           RECOVERY_RUN_ID="$(node -e "const r=JSON.parse(process.env.INPUT_CONTROL_PAYLOAD_JSON);if(!/^[1-9][0-9]*$/.test(String(r.recoveryRunId)))process.exit(1);process.stdout.write(String(r.recoveryRunId))")"
-          gh run download "$RECOVERY_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "numeric-pilot-evidence-$RECOVERY_RUN_ID" --dir "$RUNNER_TEMP/pbr-recovery"
-          test -s "$RUNNER_TEMP/pbr-recovery/pilot-binding-rollback-material.json"
+          gh run download "$RECOVERY_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "pilot-binding-custody-$RECOVERY_RUN_ID" --dir "$RUNNER_TEMP/pbr-recovery/custody"
+          test -s "$RUNNER_TEMP/pbr-recovery/custody/pilot-binding-precommit.json"
+          # Optional commit receipt: present only if the recovery run got past its commit; when present it must agree with the state.
+          gh run download "$RECOVERY_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "numeric-pilot-evidence-$RECOVERY_RUN_ID" --dir "$RUNNER_TEMP/pbr-recovery/evidence" || echo "no evidence artifact"
 
       - name: Roll back client plan binding (protected, independent approval)
         if: inputs.action == 'rollback-pilot-plan-binding'
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
-          PBR_ROLLBACK_MATERIAL_FILE: ${{ runner.temp }}/pbr-recovery/pilot-binding-rollback-material.json
+          PBR_ROLLBACK_PRECOMMIT_FILE: ${{ runner.temp }}/pbr-recovery/custody/pilot-binding-precommit.json
+          PBR_ROLLBACK_RECEIPT_FILE: ${{ runner.temp }}/pbr-recovery/evidence/pilot-binding-rollback-material.json
         run: node scripts/pilot/numeric-cohort-ops.cjs rollback-pilot-plan-binding
 
       # --- ROUTE: STOP OPERATIVO ---
@@ -493,15 +521,6 @@ jobs:
           name: numeric-pilot-evidence-${{ github.run_id }}
           path: release-output/numeric-pilot/
           if-no-files-found: warn
-          retention-days: 90
-
-      - name: Upload encrypted plan-binding pre-image custody
-        if: always() && inputs.action == 'recover-pilot-plan-binding' && hashFiles('release-output/numeric-pilot/encrypted/pilot-binding-preimage.json.age') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pilot-binding-custody-${{ github.run_id }}
-          path: release-output/numeric-pilot/encrypted/pilot-binding-preimage.json.age
-          if-no-files-found: error
           retention-days: 90
 
       - name: Upload encrypted drift evidence

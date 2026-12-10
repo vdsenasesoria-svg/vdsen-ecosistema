@@ -16,9 +16,19 @@
 // exerciseHistory, exerciseUnits, planId, follow-up fields, plans, the archive, every other mesocycle and every
 // releaseControl authorization document are only read and proven unchanged.
 //
+// Production barriers (STOP active, renewal OFF, Numeric Apply GLOBAL OFF, every cohort closed, no numeric operation in
+// flight) are read INSIDE the same transaction as the documents it writes; Numeric Guard DISARMED (Vercel production
+// environment) and the release contract are probed between those reads and the commit. Any barrier off = BLOCKED.
+//
+// Custody comes first: a commit runs in two phases of the protected workflow. PREPARE (read-only) seals the encrypted
+// pre-image and the complete rollback material with a planned write marker; the workflow publishes them as an artifact
+// of the run; COMMIT proves that artifact exists for this run with the uploaded digest, re-reads everything and only
+// writes if the state is still the exact state whose pre-image is in custody.
+//
 // Rollback is a separate protected action with its own approval. It restores the exact pre-image (reconstructed
 // byte-for-byte from the untouched archive plus the non-sensitive server stamps recorded by the recovery) and only
-// while nothing has been written since the recovery.
+// when the recovery's write is PROVEN by the state itself (one commit signature on the three documents plus the
+// planned marker) and nothing has been written since. It does not depend on the recovery run having succeeded.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -35,7 +45,12 @@ const { ACCREDITED_OWNER, CANONICAL_REPO, CANONICAL_BRANCH, CANONICAL_WORKFLOW_P
 const ACTIONS = Object.freeze({ RECOVER: 'recover-pilot-plan-binding', ROLLBACK: 'rollback-pilot-plan-binding' });
 const REQUEST_SCHEMA = 'vdsen-pilot-binding-recovery-request-v1';
 const ROLLBACK_SCHEMA = 'vdsen-pilot-binding-rollback-request-v1';
-const MATERIAL_SCHEMA = 'vdsen-pilot-binding-rollback-material-v1';
+const MATERIAL_SCHEMA = 'vdsen-pilot-binding-rollback-material-v2';
+const PRECOMMIT_SCHEMA = 'vdsen-pilot-binding-precommit-v1';
+const BARRIER_DOCS = Object.freeze({ renewal: 'releaseControl/autoCohortRenewalControl', global: 'releaseControl/autonomousProgression',
+  legacy: 'releaseControl/numericPilot', lock: 'releaseControl/numericPilotGlobalLock' });
+const COHORT_FENCE_PREFIXES = Object.freeze({ release: 'releaseControl/autonomousProgression_cohort_', numeric: 'releaseControl/numericPilot_cohort_' });
+const MIN_CLOSED_COHORTS = 3;
 const APPROVAL_ENV = Object.freeze({ [ACTIONS.RECOVER]: 'VDSEN_PILOT_BINDING_RECOVERY_APPROVAL', [ACTIONS.ROLLBACK]: 'VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL' });
 const TOKEN_VERSION = 'pbr1';
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -179,6 +194,12 @@ function parseRollbackRequest(json) {
   for (const k of ['clientId', 'coachId', 'newPlanId', 'archivePlanId']) assert.match(r[k] || '', ID_RE, 'PBR_ROLLBACK_' + k.toUpperCase() + '_INVALID');
   assert.match(String(r.recoveryRunId || ''), /^[1-9][0-9]*$/, 'PBR_ROLLBACK_RECOVERY_RUN_INVALID');
   assert.match(r.materialSha256 || '', SHA256_RE, 'PBR_ROLLBACK_MATERIAL_DIGEST_INVALID');
+  // The versions the owner approves come from the rollback dry-run of the same state: they must still be the live ones.
+  if (r.mode === 'commit' || r.expectedPost !== undefined) {
+    const e = r.expectedPost;
+    assert.ok(e && typeof e === 'object' && isDeepStrictEqual(Object.keys(e).sort(), ['clientUpdateTime', 'newMesoUpdateTime', 'rootUpdateTime']) &&
+      Object.values(e).every(t => TS_RE.test(t || '')), 'PBR_ROLLBACK_EXPECTED_POST_REQUIRED');
+  }
   return r;
 }
 
@@ -303,8 +324,37 @@ function groupDigest(docs, paths, exclude = new Set()) {
   }));
 }
 
+// ── production barriers (pure, over documents read in the transaction + the external probe) ──────
+function evaluateBarriers(docs, releaseControlPaths, coachRaw, external) {
+  const get = (p) => (releaseControlPaths.includes(p) ? docData(docs.get(p)) : null);
+  const renewal = get(BARRIER_DOCS.renewal), global = get(BARRIER_DOCS.global), legacy = get(BARRIER_DOCS.legacy), lock = get(BARRIER_DOCS.lock);
+  const idsOf = (prefix) => releaseControlPaths.filter(p => p.startsWith(prefix)).map(p => p.slice(prefix.length)).sort();
+  const relIds = idsOf(COHORT_FENCE_PREFIXES.release), numIds = idsOf(COHORT_FENCE_PREFIXES.numeric);
+  const coach = docData(coachRaw);
+  const canary = (coach && coach.autoApplyCanary && typeof coach.autoApplyCanary === 'object') ? coach.autoApplyCanary : {};
+  const canaryCohorts = (canary.cohorts && typeof canary.cohorts === 'object') ? canary.cohorts : {};
+  const cohortIds = [...new Set([...relIds, ...numIds, ...Object.keys(canaryCohorts)])].sort();
+  const openCohorts = cohortIds.filter(id => {
+    const rel = get(COHORT_FENCE_PREFIXES.release + id), num = get(COHORT_FENCE_PREFIXES.numeric + id), cc = canaryCohorts[id];
+    return !rel || !num || rel.enabled !== false || num.enabled !== false || !!(cc && cc.enabled === true);
+  });
+  const checks = {
+    STOP_ACTIVE: !!renewal && renewal.stopped === true,
+    RENEWAL_OFF: !!renewal && renewal.enabled === false,
+    NUMERIC_APPLY_GLOBAL_OFF: !!global && global.enabled === false && !(legacy && legacy.enabled === true) &&
+      !!external && external.releaseContractNumericApply === false,
+    NUMERIC_GUARD_DISARMED: !!external && external.numericGuard === 'DISARMED',
+    NUMERIC_LOCK_IDLE: !lock || (!lock.activeOperationId && !(Array.isArray(lock.pendingQueue) && lock.pendingQueue.length > 0)),
+    COHORTS_CLOSED: cohortIds.length >= MIN_CLOSED_COHORTS && openCohorts.length === 0 && canary.enabled !== true,
+  };
+  const codes = { STOP_ACTIVE: 'PBR_BARRIER_STOP_NOT_ACTIVE', RENEWAL_OFF: 'PBR_BARRIER_RENEWAL_NOT_OFF', NUMERIC_APPLY_GLOBAL_OFF: 'PBR_BARRIER_NUMERIC_APPLY_NOT_OFF',
+    NUMERIC_GUARD_DISARMED: 'PBR_BARRIER_NUMERIC_GUARD_NOT_DISARMED', NUMERIC_LOCK_IDLE: 'PBR_BARRIER_NUMERIC_OPERATION_IN_FLIGHT', COHORTS_CLOSED: 'PBR_BARRIER_COHORTS_NOT_CLOSED' };
+  return { checks, blockers: Object.keys(checks).filter(k => !checks[k]).map(k => codes[k]), cohorts: cohortIds, openCohorts,
+    numericGuard: external ? external.numericGuard || null : null };
+}
+
 // ── evaluation (pure) ──────────────────────────────────────────────────────────────────────────
-function evaluateRecovery(state, request) {
+function evaluateRecovery(state, request, external) {
   const { paths, docs } = state;
   const blockers = [];
   const block = (code) => { if (!blockers.includes(code)) blockers.push(code); };
@@ -314,6 +364,9 @@ function evaluateRecovery(state, request) {
   const client = docData(raw.client), root = docData(raw.root), newMeso = docData(raw.newMeso), archive = docData(raw.archive);
   const newPlan = docData(newPlanRaw);
   const checks = {};
+
+  const barriers = evaluateBarriers(docs, paths.releaseControl, docs.get(paths.coach), external);
+  for (const code of barriers.blockers) block(code);
 
   checks.CLIENT_OWNED = !!client && client.coachId === request.coachId;
   if (!checks.CLIENT_OWNED) block('PBR_CLIENT_NOT_OWNED');
@@ -446,7 +499,7 @@ function evaluateRecovery(state, request) {
 
   const status = blockers.length ? 'BLOCKED' : recoveredShape ? 'ALREADY_RECOVERED' : 'READY';
   return {
-    status, blockers, checks, observed, untouched, versionMismatches,
+    status, blockers, checks, barriers, observed, untouched, versionMismatches,
     preservation: {
       recordsInRoot: copyKeys.length, recordsInNewMeso: Object.keys(mesoEntries).length, recordsInArchive: Object.keys(archiveEntries).length,
       missingFromArchive: missingFromArchive.length, conflictingWithArchive: conflicting.length, archiveRicherKeys: nullKeys,
@@ -513,7 +566,7 @@ function recoveryWrites(db, state, request, nowMs) {
   ];
 }
 
-// ── custody (pre-image encrypted to the owner's approved age recipient before any write) ───────────
+// ── custody (pre-image encrypted to the owner's approved age recipient and PUBLISHED before any write) ──
 function encryptPreImage(preImage, opts) {
   if (crypto.createHash('sha256').update(RECIPIENT).digest('hex') !== FINGERPRINT) throw new Error('PBR_RECIPIENT_NOT_APPROVED');
   if (!/^[1-9][0-9]*$/.test(opts.runId || '') || !SHA_RE.test(opts.codeSha || '')) throw new Error('PBR_CUSTODY_PROVENANCE_INVALID');
@@ -526,34 +579,87 @@ function encryptPreImage(preImage, opts) {
 }
 
 // ── recovery ───────────────────────────────────────────────────────────────────────────────────
+const probeBarriers = async (opts) => (typeof opts.barrierProbe === 'function' ? opts.barrierProbe() : null);
+const rawPreImage = (state) => ({ client: state.docs.get(state.paths.client), root: state.docs.get(state.paths.root), newMeso: state.docs.get(state.paths.newMeso) });
+
+// PREPARE: read-only. Proves READY (barriers included), fixes the write marker, seals the pre-image and the complete
+// rollback material. Nothing is written to Firestore. The caller publishes the result before COMMIT may run.
+async function prepareRecovery(db, request, opts = {}) {
+  assert.equal(request.mode, 'commit', 'PBR_PREPARE_REQUIRES_COMMIT_REQUEST');
+  for (const k of ['runId', 'codeSha', 'requestDigest']) assert.ok(typeof opts[k] === 'string' && opts[k], 'PBR_PREPARE_PROVENANCE_REQUIRED');
+  const now = opts.now || (() => Date.now());
+  const tx = await db.beginTransaction(true);
+  try {
+    const state = await readState(db, request, tx);
+    const evaluation = evaluateRecovery(state, request, await probeBarriers(opts));
+    await db.rollback(tx);
+    if (evaluation.status !== 'READY') return { action: ACTIONS.RECOVER, mode: 'commit', phase: 'prepare', writesCommitted: 0, ...evaluation, rollbackMaterial: null, precommit: null };
+    assert.equal(typeof opts.custody, 'function', 'PBR_CUSTODY_REQUIRED');
+    const rawPre = rawPreImage(state);
+    const custody = opts.custody(rawPre);
+    assert.equal(custody && custody.status, 'ENCRYPTED', 'PBR_CUSTODY_NOT_SEALED');
+    const plannedUpdatedAt = now();
+    assert.ok(Number.isSafeInteger(plannedUpdatedAt) && plannedUpdatedAt > 0, 'PBR_PLANNED_MARKER_INVALID');
+    const rollbackMaterial = Object.assign({}, evaluation.rollbackMaterial, { plannedUpdatedAt, sourceRunId: opts.runId, codeSha: opts.codeSha, requestDigest: opts.requestDigest });
+    const precommit = { schema: PRECOMMIT_SCHEMA, runId: opts.runId, codeSha: opts.codeSha, requestDigest: opts.requestDigest, plannedUpdatedAt,
+      expected: evaluation.observed, untouched: evaluation.untouched, preImageSha256: digest(rawPre),
+      custody: { ciphertextSha256: custody.ciphertextSha256 || null, plaintextSha256: custody.plaintextSha256 || digest(rawPre), recipientSha256: custody.recipientSha256 || null },
+      rollbackMaterial, rollbackMaterialSha256: digest(rollbackMaterial) };
+    return { action: ACTIONS.RECOVER, mode: 'commit', phase: 'prepare', writesCommitted: 0, ...evaluation, status: 'CUSTODY_SEALED', custody,
+      precommit, precommitSha256: digest(precommit), rollbackMaterial };
+  } catch (err) {
+    await db.rollback(tx);
+    throw err;
+  }
+}
+
+function validatePrecommit(p, request, opts) {
+  assert.ok(p && p.schema === PRECOMMIT_SCHEMA, 'PBR_PRECOMMIT_REQUIRED');
+  assert.ok(p.runId === opts.runId && p.codeSha === opts.codeSha && p.requestDigest === opts.requestDigest, 'PBR_PRECOMMIT_PROVENANCE_MISMATCH');
+  assert.ok(isDeepStrictEqual(p.expected, Object.fromEntries(EXPECTED_KEYS.map(k => [k, request.expected[k]]))), 'PBR_PRECOMMIT_SCOPE_MISMATCH');
+  assert.ok(Number.isSafeInteger(p.plannedUpdatedAt) && p.plannedUpdatedAt > 0, 'PBR_PRECOMMIT_INVALID');
+  assert.ok(SHA256_RE.test(p.preImageSha256 || '') && p.custody && p.custody.plaintextSha256 === p.preImageSha256, 'PBR_PRECOMMIT_INVALID');
+  assert.ok(p.rollbackMaterial && p.rollbackMaterial.schema === MATERIAL_SCHEMA && digest(p.rollbackMaterial) === p.rollbackMaterialSha256 &&
+    p.rollbackMaterial.plannedUpdatedAt === p.plannedUpdatedAt && p.rollbackMaterial.sourceRunId === p.runId, 'PBR_PRECOMMIT_INVALID');
+  if (opts.precommitSha256 !== undefined) assert.equal(digest(p), opts.precommitSha256, 'PBR_PRECOMMIT_DIGEST_MISMATCH');
+  return p;
+}
+
+// DRY-RUN, or COMMIT after PREPARE: the custody must already be published (opts.verifyCustody) before the write
+// transaction even begins, and the state must still be the exact state whose pre-image is in custody.
 async function runRecovery(db, request, opts = {}) {
   const commit = request.mode === 'commit';
-  const now = opts.now || (() => Date.now());
+  let precommit = null, publication = null;
+  if (commit) {
+    precommit = validatePrecommit(opts.precommit, request, opts);
+    assert.equal(typeof opts.verifyCustody, 'function', 'PBR_CUSTODY_PUBLICATION_REQUIRED');
+    publication = await opts.verifyCustody(precommit);
+    assert.equal(publication && publication.status, 'PUBLISHED', 'PBR_CUSTODY_NOT_PUBLISHED');
+  }
   const tx = await db.beginTransaction(!commit);
   let state, evaluation;
   try {
     state = await readState(db, request, tx);
-    evaluation = evaluateRecovery(state, request);
+    evaluation = evaluateRecovery(state, request, await probeBarriers(opts));
+    if (commit && evaluation.status === 'READY' && digest(rawPreImage(state)) !== precommit.preImageSha256) {
+      evaluation.blockers.push('PBR_STATE_DIFFERS_FROM_CUSTODY');
+      evaluation.status = 'BLOCKED';
+    }
     if (!commit || evaluation.status !== 'READY') {
       await db.rollback(tx);
       return { action: ACTIONS.RECOVER, mode: request.mode, writesCommitted: 0, ...evaluation, rollbackMaterial: commit ? null : evaluation.rollbackMaterial };
     }
-    assert.equal(typeof opts.custody, 'function', 'PBR_CUSTODY_REQUIRED');
-    const rawPre = { client: state.docs.get(state.paths.client), root: state.docs.get(state.paths.root), newMeso: state.docs.get(state.paths.newMeso) };
-    const custody = opts.custody(rawPre);
-    assert.equal(custody && custody.status, 'ENCRYPTED', 'PBR_CUSTODY_NOT_SEALED');
     if (opts.beforeCommit) await opts.beforeCommit();
-    const nowMs = now();
+    const nowMs = precommit.plannedUpdatedAt;
     const writes = recoveryWrites(db, state, request, nowMs);
     const result = await db.commit(tx, writes);
     const wr = Array.isArray(result.writeResults) ? result.writeResults : [];
     assert.equal(wr.length, writes.length, 'PBR_COMMIT_RESULT_INCOMPLETE');
     const postVersions = { clientUpdateTime: wr[0].updateTime, rootUpdateTime: wr[1].updateTime, newMesoUpdateTime: wr[2].updateTime };
     const post = await verifyRecovered(db, request, evaluation, nowMs, postVersions);
-    const rollbackMaterial = Object.assign({}, evaluation.rollbackMaterial, { post: postVersions });
-    return { action: ACTIONS.RECOVER, mode: 'commit', writesCommitted: writes.length, ...evaluation,
-      status: post.status === 'VERIFIED' ? 'RECOVERED' : 'RECOVERED_VERIFICATION_FAILED', custody,
-      commitTime: result.commitTime || null, post, rollbackMaterial, rollbackMaterialSha256: digest(rollbackMaterial) };
+    return { action: ACTIONS.RECOVER, mode: 'commit', phase: 'commit', writesCommitted: writes.length, ...evaluation,
+      status: post.status === 'VERIFIED' ? 'RECOVERED' : 'RECOVERED_VERIFICATION_FAILED', custodyPublication: publication,
+      commitTime: result.commitTime || null, post, postVersions, rollbackMaterial: precommit.rollbackMaterial, rollbackMaterialSha256: precommit.rollbackMaterialSha256 };
   } catch (err) {
     await db.rollback(tx);
     throw err;
@@ -591,27 +697,43 @@ function validateMaterial(material, request) {
   assert.ok(material && material.schema === MATERIAL_SCHEMA, 'PBR_ROLLBACK_MATERIAL_INVALID');
   assert.equal(digest(material), request.materialSha256, 'PBR_ROLLBACK_MATERIAL_DIGEST_MISMATCH');
   for (const k of ['clientId', 'coachId', 'newPlanId', 'archivePlanId']) assert.equal(material[k], request[k], 'PBR_ROLLBACK_MATERIAL_SCOPE_MISMATCH');
-  assert.ok(material.post && TS_RE.test(material.post.clientUpdateTime || '') && TS_RE.test(material.post.rootUpdateTime || '') && TS_RE.test(material.post.newMesoUpdateTime || ''),
-    'PBR_ROLLBACK_MATERIAL_POST_STATE_MISSING');
+  assert.equal(material.sourceRunId, String(request.recoveryRunId), 'PBR_ROLLBACK_SOURCE_RUN_MISMATCH');
+  assert.ok(Number.isSafeInteger(material.plannedUpdatedAt) && material.plannedUpdatedAt > 0 && SHA_RE.test(material.codeSha || ''), 'PBR_ROLLBACK_MATERIAL_INVALID');
   return material;
 }
 
+// The recovery's write is proven by the state alone: the three documents carry ONE commit's version (a Firestore
+// commit stamps every write with the same update time) and both logs carry the planned marker sealed in custody before
+// the commit. A recovery that never committed, or a state written since, can never satisfy both. An optional commit
+// receipt (from a run that got that far) must agree with that state; it is never required.
 async function runRollback(db, request, material, opts = {}) {
   validateMaterial(material, request);
   const commit = request.mode === 'commit';
   const tx = await db.beginTransaction(!commit);
   try {
     const paths = { client: 'clients/' + request.clientId, root: 'logs/' + request.clientId, newMeso: 'logs/' + request.clientId + '/mesos/' + request.newPlanId,
-      archive: 'logs/' + request.clientId + '/mesos/' + request.archivePlanId };
-    const docs = await db.batchGet(Object.values(paths), tx);
-    const client = docData(docs.get(paths.client)), root = docData(docs.get(paths.root)), meso = docData(docs.get(paths.newMeso));
+      archive: 'logs/' + request.clientId + '/mesos/' + request.archivePlanId, coach: 'coaches/' + request.coachId };
+    const releaseControlPaths = await db.listDocumentNames('releaseControl');
+    const docs = await db.batchGet([...Object.values(paths), ...releaseControlPaths], tx);
+    const rawClient = docs.get(paths.client), rawRoot = docs.get(paths.root), rawMeso = docs.get(paths.newMeso);
+    const client = docData(rawClient), root = docData(rawRoot), meso = docData(rawMeso);
+    const observedPost = { clientUpdateTime: rawClient ? rawClient.updateTime : null, rootUpdateTime: rawRoot ? rawRoot.updateTime : null, newMesoUpdateTime: rawMeso ? rawMeso.updateTime : null };
     const blockers = [];
+    const barriers = evaluateBarriers(docs, releaseControlPaths, docs.get(paths.coach), await probeBarriers(opts));
+    blockers.push(...barriers.blockers);
     if (!client || client.coachId !== request.coachId || client.activePlanId !== request.newPlanId) blockers.push('PBR_ROLLBACK_CLIENT_NOT_IN_RECOVERED_STATE');
-    // Exact post-recovery versions prove that nothing (no set, no check-in, no plan change) was written since.
-    if (!docs.get(paths.client) || docs.get(paths.client).updateTime !== material.post.clientUpdateTime) blockers.push('PBR_ROLLBACK_CLIENT_CHANGED_SINCE_RECOVERY');
-    if (!docs.get(paths.root) || docs.get(paths.root).updateTime !== material.post.rootUpdateTime) blockers.push('PBR_ROLLBACK_NEW_ACTIVITY_IN_ROOT');
-    if (!docs.get(paths.newMeso) || docs.get(paths.newMeso).updateTime !== material.post.newMesoUpdateTime) blockers.push('PBR_ROLLBACK_NEW_ACTIVITY_IN_MESO');
-    if (!root || !meso || Object.keys(root.entries || {}).length || Object.keys(meso.entries || {}).length) blockers.push('PBR_ROLLBACK_LOGBOOK_NOT_EMPTY');
+    const oneCommit = !!observedPost.clientUpdateTime && observedPost.clientUpdateTime === observedPost.rootUpdateTime && observedPost.rootUpdateTime === observedPost.newMesoUpdateTime;
+    const marker = !!root && !!meso && root.updatedAt === material.plannedUpdatedAt && meso.updatedAt === material.plannedUpdatedAt;
+    // The planned marker exists only in this custody: without it on both logs the recovery's write is not proven (never
+    // committed, or overwritten since). With it, the three documents must still carry that one commit's version.
+    if (!marker) blockers.push('PBR_ROLLBACK_RECOVERY_WRITE_NOT_PROVEN');
+    else if (!oneCommit) blockers.push('PBR_ROLLBACK_ACTIVITY_SINCE_RECOVERY');
+    if (!root || !meso || Object.keys(root.entries || {}).length || Object.keys(meso.entries || {}).length || root.currentWeek !== 1 || meso.currentWeek !== 1) blockers.push('PBR_ROLLBACK_LOGBOOK_NOT_EMPTY');
+    if (opts.receipt !== undefined && opts.receipt !== null) {
+      const r = opts.receipt;
+      if (!r || r.runId !== String(request.recoveryRunId) || r.rollbackMaterialSha256 !== request.materialSha256 || !isDeepStrictEqual(r.post, observedPost)) blockers.push('PBR_ROLLBACK_RECEIPT_MISMATCH');
+    }
+    if (request.expectedPost && !isDeepStrictEqual(request.expectedPost, observedPost)) blockers.push('PBR_ROLLBACK_STATE_CHANGED_SINCE_DRY_RUN');
     const rawArchive = rawMapFields(docs.get(paths.archive), 'entries');
     if (digest(rawArchive) !== material.archiveEntriesSha256) blockers.push('PBR_ROLLBACK_ARCHIVE_CHANGED');
     const rootEntries = reconstructEntries(rawArchive, material.reconstruction.root), mesoEntries = reconstructEntries(rawArchive, material.reconstruction.newMeso);
@@ -619,7 +741,7 @@ async function runRollback(db, request, material, opts = {}) {
     const status = blockers.length ? 'BLOCKED' : 'READY';
     if (!commit || blockers.length) {
       await db.rollback(tx);
-      return { action: ACTIONS.ROLLBACK, mode: request.mode, status, blockers, writesCommitted: 0 };
+      return { action: ACTIONS.ROLLBACK, mode: request.mode, status, blockers, barriers, writeProof: { oneCommit, marker }, observedPost, writesCommitted: 0 };
     }
     const fieldsFor = (pre, entries) => {
       const out = { entries: { mapValue: { fields: entries } } };
@@ -630,16 +752,17 @@ async function runRollback(db, request, material, opts = {}) {
     const activePlan = material.preImage.client.activePlanId;
     const writes = [
       { update: { name: db.name(paths.client), fields: activePlan ? { activePlanId: activePlan } : {} }, updateMask: { fieldPaths: ['activePlanId'] },
-        currentDocument: { updateTime: material.post.clientUpdateTime } },
-      { update: { name: db.name(paths.root), fields: fieldsFor(material.preImage.root, rootEntries) }, updateMask: { fieldPaths: WRITE_MASK }, currentDocument: { updateTime: material.post.rootUpdateTime } },
-      { update: { name: db.name(paths.newMeso), fields: fieldsFor(material.preImage.newMeso, mesoEntries) }, updateMask: { fieldPaths: WRITE_MASK }, currentDocument: { updateTime: material.post.newMesoUpdateTime } },
+        currentDocument: { updateTime: observedPost.clientUpdateTime } },
+      { update: { name: db.name(paths.root), fields: fieldsFor(material.preImage.root, rootEntries) }, updateMask: { fieldPaths: WRITE_MASK }, currentDocument: { updateTime: observedPost.rootUpdateTime } },
+      { update: { name: db.name(paths.newMeso), fields: fieldsFor(material.preImage.newMeso, mesoEntries) }, updateMask: { fieldPaths: WRITE_MASK }, currentDocument: { updateTime: observedPost.newMesoUpdateTime } },
     ];
     await db.commit(tx, writes);
     const after = await db.batchGet([paths.root, paths.newMeso, paths.client], null);
     const verified = digest(rawMapFields(after.get(paths.root), 'entries')) === material.preImage.root.entriesSha256 &&
       digest(rawMapFields(after.get(paths.newMeso), 'entries')) === material.preImage.newMeso.entriesSha256 &&
       isDeepStrictEqual((after.get(paths.client).fields || {}).activePlanId || null, activePlan);
-    return { action: ACTIONS.ROLLBACK, mode: 'commit', status: verified ? 'ROLLED_BACK' : 'VERIFICATION_FAILED', blockers: [], writesCommitted: writes.length };
+    return { action: ACTIONS.ROLLBACK, mode: 'commit', status: verified ? 'ROLLED_BACK' : 'VERIFICATION_FAILED', blockers: [], barriers,
+      writeProof: { oneCommit, marker }, observedPost, writesCommitted: writes.length };
   } catch (err) {
     await db.rollback(tx);
     throw err;
@@ -647,9 +770,9 @@ async function runRollback(db, request, material, opts = {}) {
 }
 
 module.exports = {
-  ACTIONS, APPROVAL_ENV, REQUEST_SCHEMA, ROLLBACK_SCHEMA, MATERIAL_SCHEMA, EXPECTED_KEYS,
+  ACTIONS, APPROVAL_ENV, REQUEST_SCHEMA, ROLLBACK_SCHEMA, MATERIAL_SCHEMA, PRECOMMIT_SCHEMA, EXPECTED_KEYS, BARRIER_DOCS, MIN_CLOSED_COHORTS,
   canonicalJson, digest, decodeFields, createRawFirestore,
   parseRecoveryRequest, parseRollbackRequest, computeRequestDigest,
   formatApprovalToken, parseApprovalToken, resolveGovernance,
-  evaluateRecovery, reconstructEntries, runRecovery, runRollback, validateMaterial, encryptPreImage,
+  evaluateBarriers, evaluateRecovery, reconstructEntries, prepareRecovery, validatePrecommit, runRecovery, runRollback, validateMaterial, encryptPreImage,
 };

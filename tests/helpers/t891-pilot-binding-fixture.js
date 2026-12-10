@@ -50,7 +50,8 @@ const HISTORY = { __pid__old_pid_1: { load: '52', reps: '9' }, 'Ejercicio new-pi
 function docs() {
   return {
     ['clients/' + UID]: { coachId: COACH, activePlanId: null, nombre: 'Ficticio' },
-    ['coaches/' + COACH]: { role: 'coach', autoApplyCanary: { cohorts: { 'cohort-03': { enabled: false, clientIds: [UID] } } } },
+    ['coaches/' + COACH]: { role: 'coach', autoApplyCanary: { enabled: false, cohorts: { 'cohort-01': { enabled: false, clientIds: ['fictional-a'] },
+      'cohort-02': { enabled: false, clientIds: ['fictional-b'] }, 'cohort-03': { enabled: false, clientIds: [UID] } } } },
     ['plans/' + OLD]: plan(OLD, 'superseded', ['old-pid-1', 'old-pid-2'], { supersededBy: MID }),
     ['plans/' + MID]: plan(MID, 'superseded', ['mid-pid-1'], { supersededBy: NEW }),
     ['plans/' + NEW]: plan(NEW, 'active', ['new-pid-1', 'new-pid-2', 'new-pid-3']),
@@ -63,6 +64,14 @@ function docs() {
     'releaseControl/numericPilot_cohort_cohort-03': { cohortId: 'cohort-03', enabled: false, windows: { [UID]: { planId: OLD, pids: ['old-pid-1'] } } },
     'releaseControl/autonomousProgression_cohort_cohort-03': { cohortId: 'cohort-03', enabled: false, clientIds: [UID] },
     'releaseControl/numericPilot': { stopped: true },
+    'releaseControl/numericPilot_cohort_cohort-01': { cohortId: 'cohort-01', enabled: false },
+    'releaseControl/numericPilot_cohort_cohort-02': { cohortId: 'cohort-02', enabled: false },
+    'releaseControl/autonomousProgression_cohort_cohort-01': { cohortId: 'cohort-01', enabled: false },
+    'releaseControl/autonomousProgression_cohort_cohort-02': { cohortId: 'cohort-02', enabled: false },
+    // Production barriers: STOP active, renewal OFF, Numeric Apply GLOBAL OFF, no numeric operation in flight.
+    'releaseControl/autoCohortRenewalControl': { enabled: false, stopped: true },
+    'releaseControl/autonomousProgression': { enabled: false },
+    'releaseControl/numericPilotGlobalLock': { status: 'IDLE', pendingQueue: [] },
   };
 }
 
@@ -132,4 +141,7 @@ function createMemoryDb(initial = docs()) {
   return db;
 }
 
-module.exports = { OLD, MID, NEW, UID, COACH, toWire, toFields, docs, request, expectedFrom, createMemoryDb, archiveEntries, copyEntries, HISTORY };
+// External barriers probed between the transactional reads and the commit (Vercel production env + release contract).
+const OFF = () => ({ numericGuard: 'DISARMED', releaseContractNumericApply: false });
+
+module.exports = { OFF, OLD, MID, NEW, UID, COACH, toWire, toFields, docs, request, expectedFrom, createMemoryDb, archiveEntries, copyEntries, HISTORY };
