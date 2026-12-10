@@ -63,7 +63,7 @@ function invocation(env, action) {
     return PBR.resolveGovernance(env, action, request);
   }
 
-  if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
     const { resolveProtectedWorkflowGovernance } = require('./operational-governance.cjs');
     return resolveProtectedWorkflowGovernance(env, action);
   }
@@ -870,7 +870,19 @@ async function main() {
     const token = process.env.GOOGLE_ACCESS_TOKEN;
     const projectId = process.env.GCP_PROJECT_ID || 'vdsen-ecosistema';
     if (token) {
-      const rep = await executeStopRest(projectId, token, { coachId, operationId, reason });
+      // T892: a pilot STOP order also bumps the STOP epoch, superseding every pending STOP-release approval.
+      const supersede = () => require('./operational-source-migration.cjs').supersedePendingStopRelease({
+        db: require('./v2-transition-runner.cjs').createFirestoreRestTxDb({ projectId, googleToken: token }),
+        reason: ('PILOT_STOP_' + String(reason).toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
+      });
+      let rep;
+      try {
+        rep = await executeStopRest(projectId, token, { coachId, operationId, reason });
+      } catch (stopErr) {
+        await supersede();
+        throw stopErr;
+      }
+      rep.operationalStop = await supersede();
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
       fs.writeFileSync(outFile, JSON.stringify(rep, null, 2));
       console.log(JSON.stringify(rep, null, 2));

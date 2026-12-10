@@ -1936,6 +1936,8 @@ async function auditFleet(opts) {
       exists: true,
       enabled: renewalControlDoc.enabled !== false,
       stopped: renewalControlDoc.stopped === true,
+      // T892: epoch a release approval must name (payload expectedStopEpoch); absent = 0.
+      stopEpoch: renewalControlDoc.stopEpoch === undefined ? 0 : renewalControlDoc.stopEpoch,
     }),
     operationsSummary: Array.isArray(opsDocs) ? {
       total: opsDocs.length,
@@ -2241,7 +2243,7 @@ async function main() {
     if (!ok) process.exitCode = 1;
     return;
   }
-  if (['provision-operational-controls', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
     assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
@@ -2276,6 +2278,22 @@ async function main() {
         policyExpiresAt: payload.policyExpiresAt,
         migrationGrant: payload.migrationGrant,
         rollbackGrant: payload.rollbackGrant,
+      });
+    } else if (cmd === 'release-operational-stop') {
+      // T892 (B1): reopens the logical STOP only; cohorts, windows and Numeric Apply stay untouched and closed.
+      // The approval digest covers expectedStopEpoch, so any later STOP order supersedes the approval.
+      const payload = JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON || '{}');
+      assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload) &&
+        Object.keys(payload).sort().join(',') === 'expectedStopEpoch,releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID');
+      result = await migration.executeProtectedOperationalStopRelease({
+        db,
+        coachId: env.INPUT_COACH,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deployment,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
+        releaseReason: payload.releaseReason,
+        expectedStopEpoch: payload.expectedStopEpoch,
       });
     } else if (cmd === 'reconcile-cohort-custody') {
       result = await migration.reconcileClosedCohortCustodyTransaction({
@@ -2398,11 +2416,30 @@ async function main() {
   if (cmd === 'stop-cohort') {
     const target = uidInput === 'FLEET:ALL' ? 'ALL' : cohortId;
     assert.ok(target, 'STOP_COHORT_TARGET_REQUIRED');
-    const rep = await stopCohorts({
-      projectId, googleToken, coachId: env.INPUT_COACH,
-      targetCohortId: target, reason: env.INPUT_STOP_REASON || 'OPERATOR_COHORT_STOP',
-      outFile: path.join(reportDir, 'cohort-stop.json'),
-    });
+    // T892 (B1): a fleet STOP also re-engages the logical STOP control (fail-closed, idempotent, no approval);
+    // a cohort STOP bumps the STOP epoch. Either way every pending release approval is superseded. It runs
+    // even when closing the cohort fences throws, so an emergency stop never leaves the control open.
+    const engageStopOrder = () => {
+      const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+      const ops = require('./operational-source-migration.cjs');
+      const scope = target === 'ALL' ? 'FLEET_STOP_' : 'COHORT_STOP_';
+      return (target === 'ALL' ? ops.engageOperationalStop : ops.supersedePendingStopRelease)({
+        db: createFirestoreRestTxDb({ projectId, googleToken }),
+        reason: (scope + String(env.INPUT_STOP_REASON || 'OPERATOR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')).slice(0, 80),
+      });
+    };
+    let rep;
+    try {
+      rep = await stopCohorts({
+        projectId, googleToken, coachId: env.INPUT_COACH,
+        targetCohortId: target, reason: env.INPUT_STOP_REASON || 'OPERATOR_COHORT_STOP',
+        outFile: path.join(reportDir, 'cohort-stop.json'),
+      });
+    } catch (stopErr) {
+      await engageStopOrder();
+      throw stopErr;
+    }
+    rep.operationalStop = await engageStopOrder();
     console.log(JSON.stringify(rep, null, 2));
     if (rep.status !== 'STOPPED_VERIFIED') process.exitCode = 1;
     return;

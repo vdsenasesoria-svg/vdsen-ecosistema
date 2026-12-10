@@ -370,7 +370,7 @@ async function executeProtectedOperationalControlProvision({
       runtimeSha, deploymentId, approvedBy, ...gov, updatedAt: nowIso,
     });
     tx.set(stopRef, {
-      schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true, updatedAt: nowIso,
+      schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true, stopEpoch: nextStopEpoch(stop), updatedAt: nowIso,
     });
 
     if (policyCohorts !== undefined) {
@@ -438,6 +438,121 @@ async function executeProtectedOperationalControlProvision({
     }
 
     return { status: 'PROVISIONED_CLOSED', runtimeSha, deploymentId, provisioned };
+  });
+}
+
+// T892 (B1): the only governed path that reopens the logical STOP. It never arms a cohort, never enables
+// Numeric Apply and never touches windows, plans or logbooks: it flips releaseControl/autoCohortRenewalControl
+// from {enabled:false, stopped:true} to {enabled:true, stopped:false} only while the whole fleet is provably
+// closed, idle and bound to the verified runtime. Re-engaging STOP (engageOperationalStop) needs no approval.
+const STOP_SCHEMA = 'vdsen-auto-cohort-renewal-control-v1';
+const STOP_REASON = /^[A-Z0-9_]{8,80}$/;
+// Cohorts that exist in production. Their controls are mandatory: a missing one is never read as closed.
+const STOP_RELEASE_REQUIRED_COHORTS = Object.freeze(['cohort-01', 'cohort-02', 'cohort-03']);
+
+// STOP epoch: every STOP order bumps it and a release approval names the epoch it was issued for, so any
+// later STOP supersedes every pending release approval. Absent = 0 (pre-T892 control); malformed = null.
+function stopEpochOf(stop) {
+  if (stop?.stopEpoch === undefined) return 0;
+  return Number.isSafeInteger(stop.stopEpoch) && stop.stopEpoch >= 0 ? stop.stopEpoch : null;
+}
+
+function nextStopEpoch(stop) {
+  return (stopEpochOf(stop) ?? 0) + 1;
+}
+
+// cohortDocs is [numeric, release] per entry of COHORTS. A cohort exists when it is a required one or any
+// of its three controls is present; an existing cohort needs all three present and explicitly disabled.
+function stopReleaseCohortsClosed(cohortDocs, coach) {
+  const canary = coach?.autoApplyCanary;
+  if (!(canary && typeof canary === 'object' && canary.enabled === false)) return false;
+  const scopes = canary.cohorts && typeof canary.cohorts === 'object' && !Array.isArray(canary.cohorts) ? canary.cohorts : {};
+  if (!Object.values(scopes).every(scope => scope?.enabled === false)) return false;
+  return COHORTS.every((id, i) => {
+    const numeric = cohortDocs[2 * i];
+    const release = cohortDocs[2 * i + 1];
+    const exists = STOP_RELEASE_REQUIRED_COHORTS.includes(id) || numeric !== null || release !== null || Object.hasOwn(scopes, id);
+    return !exists || (numeric?.enabled === false && release?.enabled === false && scopes[id]?.enabled === false);
+  });
+}
+
+async function executeProtectedOperationalStopRelease({
+  db, coachId, runtimeSha, deploymentId, approvedBy, approvalContext, releaseReason, expectedStopEpoch,
+  clock = Date.now, allowEmulator = false,
+} = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
+    SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || '') &&
+    STOP_REASON.test(releaseReason || '') && Number.isSafeInteger(expectedStopEpoch) && expectedStopEpoch >= 0,
+  'STOP_RELEASE_IDENTITY_INVALID');
+  assert.ok(allowEmulator === true || approvalContext, 'STOP_RELEASE_GOVERNANCE_REQUIRED');
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'STOP_RELEASE_CLOCK_INVALID');
+    const nowIso = new Date(now).toISOString();
+    const stopRef = db.doc(ROOT + 'autoCohortRenewalControl');
+    const cohortRefs = COHORTS.flatMap(id => [
+      db.doc(ROOT + 'numericPilot_cohort_' + id), db.doc(ROOT + 'autonomousProgression_cohort_' + id),
+    ]);
+    const [stop, global, lock, runtime, coach, ...cohortDocs] = (await Promise.all([
+      tx.get(stopRef), tx.get(db.doc(ROOT + 'autonomousProgression')), tx.get(db.doc(ROOT + 'numericPilotGlobalLock')),
+      tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(db.doc('coaches/' + coachId)),
+      ...cohortRefs.map(ref => tx.get(ref)),
+    ])).map(data);
+    assert.ok(stop?.schema === STOP_SCHEMA && stop.stopped === true && stop.enabled === false, 'STOP_RELEASE_NOT_STOPPED');
+    assert.ok(stopEpochOf(stop) === expectedStopEpoch, 'STOP_RELEASE_SUPERSEDED_BY_LATER_STOP');
+    assert.ok(closedFleet(stop, global, lock, 0), 'STOP_RELEASE_FLEET_NOT_IDLE');
+    assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+      runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha &&
+      runtime.deploymentId === deploymentId, 'STOP_RELEASE_RUNTIME_MISMATCH');
+    assert.ok(coach !== null && stopReleaseCohortsClosed(cohortDocs, coach), 'STOP_RELEASE_COHORT_OPEN');
+    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
+    tx.set(stopRef, {
+      schema: STOP_SCHEMA, enabled: true, stopped: false, stopEpoch: expectedStopEpoch, releaseReason, releasedAt: nowIso, releasedBy: approvedBy,
+      runtimeSha, deploymentId, ...governanceFields(approvalContext, consumed), updatedAt: nowIso,
+    });
+    return { status: 'STOP_RELEASED_FLEET_CLOSED', runtimeSha, deploymentId, stopEpoch: expectedStopEpoch, releasedAt: nowIso };
+  });
+}
+
+// Fail-closed and idempotent: always leaves {enabled:false, stopped:true}. Keeps a trace of the release it ends.
+async function engageOperationalStop({ db, reason, clock = Date.now, allowEmulator = false } = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(STOP_REASON.test(reason || ''), 'STOP_ENGAGE_REASON_INVALID');
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'STOP_ENGAGE_CLOCK_INVALID');
+    const nowIso = new Date(now).toISOString();
+    const stopRef = db.doc(ROOT + 'autoCohortRenewalControl');
+    const prev = data(await tx.get(stopRef));
+    // The engine only treats an explicit {enabled:true, stopped:false} as open; anything else was already closed.
+    const wasReleased = prev?.enabled === true || prev?.stopped === false;
+    const stopEpoch = nextStopEpoch(prev);
+    tx.set(stopRef, {
+      schema: STOP_SCHEMA, enabled: false, stopped: true, stopEpoch, stopReason: reason, stoppedAt: nowIso, updatedAt: nowIso,
+      ...(wasReleased && prev ? { endedRelease: {
+        releasedAt: prev.releasedAt || null, releasedBy: prev.releasedBy || null, releaseReason: prev.releaseReason || null,
+      } } : {}),
+    });
+    return { status: 'STOP_ENGAGED', wasReleased, stopEpoch };
+  });
+}
+
+// A scoped STOP order (one cohort or one pilot) keeps the logical state as is but bumps the STOP epoch,
+// so it also supersedes every pending release approval. No control document means nothing to release.
+async function supersedePendingStopRelease({ db, reason, clock = Date.now, allowEmulator = false } = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(STOP_REASON.test(reason || ''), 'STOP_SUPERSEDE_REASON_INVALID');
+  return db.runTransaction(async tx => {
+    const now = clock();
+    assert.ok(Number.isFinite(now), 'STOP_SUPERSEDE_CLOCK_INVALID');
+    const stopRef = db.doc(ROOT + 'autoCohortRenewalControl');
+    const prev = data(await tx.get(stopRef));
+    if (!prev) return { status: 'NO_STOP_CONTROL' };
+    const stopEpoch = nextStopEpoch(prev);
+    const nowIso = new Date(now).toISOString();
+    tx.set(stopRef, { ...prev, stopEpoch, lastStopOrder: { reason, at: nowIso }, updatedAt: nowIso });
+    return { status: 'STOP_RELEASE_SUPERSEDED', stopEpoch };
   });
 }
 
@@ -831,6 +946,9 @@ module.exports = {
   createClosedCohortRollbackRehearsal,
   verifyClosedBeforeIncompatibleSoftwareRehearsal,
   executeProtectedOperationalControlProvision,
+  executeProtectedOperationalStopRelease,
+  engageOperationalStop,
+  supersedePendingStopRelease,
   reconcileClosedCohortCustodyTransaction,
   alignClosedCohortWindowsTransaction,
   executeProtectedClosedCohortMigration,
