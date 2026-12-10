@@ -3824,6 +3824,7 @@ async function loadPlan(user) {
         if (!snap.exists()) return;
         var d = snap.data();
         _rootLogUnbound = _isLegacyUnboundLog(d); if (_rootLogUnbound) return;   // T553: never adopt an unbound root as this plan's log
+        if (d.planId && ACTIVE_PLAN_ID && d.planId !== ACTIVE_PLAN_ID) return;   // T891/T858: a root bound to another plan is never this plan's log (entries or week) until the Coach rotates it
         var ts = d.updatedAt || 0;
         var newerRoot = _selectLogAuthority({ planId: ACTIVE_PLAN_ID, updatedAt: _logsAuthorityUpdatedAt, entries: LOGS },
           d, ACTIVE_PLAN_ID) === d;
@@ -3837,7 +3838,8 @@ async function loadPlan(user) {
         var localCount   = Object.keys(LOGS || {}).length;
         // Rollback detectado: el coach reinició la semana del cliente.
         // Un reload limpio es más seguro que intentar revertir estado en caliente.
-        if (newWeek < REAL_WEEK) {
+        // T891: a root older than this device's own unconfirmed root write (in flight, debounced or fenced) is not a Coach rollback.
+        if (newWeek < REAL_WEEK && !_ownRootWritePending()) {
           showToast('Tu coach ha ajustado tu semana de entrenamiento. Recargando...', true);
           setTimeout(function() { location.reload(); }, 1800);
           return;
@@ -12495,6 +12497,9 @@ function _logsPlanChanged(logData, activePlanId, flagSession, localPlanId) {
 //     edits replayed by the offline queue after a reconnect are applied in arrival order (last writer wins per entry: only that one entry, never its neighbours);
 //   · the first save of a session writes every local key (merge, never delete): it also heals a plan-bound mirror that missed earlier writes.
 var _logsBaseline = null, _unitsBaseline = null, _histBaseline = null, _logsHeal = true, _remoteWeekSeen = 0;
+// T891: true while this device's last root write was fenced/deferred (the root does not yet carry this device's week); a transactional root write has no local echo.
+var _rootWriteUnconfirmed = false;
+function _ownRootWritePending() { return _rootWriteUnconfirmed || _logsWriteInFlight > 0 || !!_saveLogsTimer; }
 function _cloneJ(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 function _deepEq(a, b) {
   if (a === b) return true;
@@ -12524,7 +12529,7 @@ function _logsMirrorDiverged(mesoData, rootData) {
   return m.some(function(k) { return !_hasKey(rootData.entries, k); });
 }
 function _setBaselines(entries, units, hist) { _logsBaseline = _cloneJ(entries || {}); _unitsBaseline = _cloneJ(units || {}); _histBaseline = _cloneJ(hist || {}); }
-function _resetLogsConcurrencyState() { _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; }
+function _resetLogsConcurrencyState() { _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; _rootWriteUnconfirmed = false; }
 function _applyDiffToBaseline(base, d) {
   base = base || {};
   Object.keys(d.set).forEach(function(k) { base[k] = _cloneJ(d.set[k]); });
@@ -12695,6 +12700,7 @@ async function _doSaveLogs() {
       if (USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     } else if (_rootP) {
       _rootWrite = await _rootP;
+      if (USER && USER.uid === _uidAtStart) _rootWriteUnconfirmed = !!_rootOutcome.deferred;
       // T891: a fenced/deferred root leaves the plan-bound meso as the only durable copy; without it nothing durable was written.
       if (_rootOutcome.deferred && USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     }

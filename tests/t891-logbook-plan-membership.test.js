@@ -209,3 +209,20 @@ test('T891-P.11 no unguarded fallback: without a server transaction the root is 
   const guard = clientFn('_guardedRootWrite');
   assert.ok(/tx\.get\(clientRef\)/.test(guard) && /bound !== planId/.test(guard), 'the credited active plan is read inside the same transaction');
 });
+
+test('T891-P.12 live listener: a root of another plan is ignored and an own unconfirmed root write is never read as a Coach rollback', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'vdsen-cliente.html'), 'utf8');
+  const listener = html.slice(html.indexOf("_liveUnsubLogs = FB.onSnapshot(FB.doc(FB.db, 'logs', user.uid)"), html.indexOf('} catch(snapErr)'));
+  const foreign = listener.indexOf('d.planId !== ACTIVE_PLAN_ID) return;');
+  assert.ok(foreign > 0 && foreign < listener.indexOf('_adoptRemoteLogs('), 'a foreign-plan root returns before any adoption');
+  assert.ok(foreign < listener.indexOf('newWeek < REAL_WEEK'), 'a foreign-plan root week never triggers the rollback reload');
+  assert.ok(listener.includes('newWeek < REAL_WEEK && !_ownRootWritePending()'), 'rollback reload waits for this device root write');
+  const vm = require('vm'), box = {};
+  vm.runInNewContext(html.match(/var _rootWriteUnconfirmed = false;[\s\S]*?function _ownRootWritePending\(\) \{[^\n]*\}/)[0] +
+    '; var _logsWriteInFlight = 0, _saveLogsTimer = null; this.p = function(u, f, t) { _rootWriteUnconfirmed = u; _logsWriteInFlight = f; _saveLogsTimer = t; return _ownRootWritePending(); };', box);
+  assert.equal(box.p(false, 0, null), false);
+  assert.equal(box.p(true, 0, null), true);
+  assert.equal(box.p(false, 1, null), true);
+  assert.equal(box.p(false, 0, 7), true);
+  assert.ok(/_rootWrite = await _rootP;\s*if \(USER && USER\.uid === _uidAtStart\) _rootWriteUnconfirmed = !!_rootOutcome\.deferred;/.test(html), 'each root outcome updates the flag');
+});
