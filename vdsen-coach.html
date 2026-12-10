@@ -10141,6 +10141,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     // prepared, performs zero writes. READY means the pair root/mesocycle satisfies the engine mirror contract (_matchingInitializedLogs).
     const _pending = (code) => { try { globalThis._lastLogInitDiagnostic = { clientId, planId, code }; } catch (_) { /* diagnostic only */ } return 'PENDING'; };
     const _ready = () => { try { globalThis._lastLogInitDiagnostic = null; } catch (_) { /* diagnostic only */ } return 'READY'; };
+    // T891: a structurally perfect mirror can still hold another mesocycle's records (an interrupted replacement relabelled the
+    // predecessor's logbook with the new planId). READY also requires that no execution record carries a PID the plan does not prescribe.
+    const _foreignExecutionKeys = (entries, plan) => {
+      const allowed = new Set();
+      ((plan && Array.isArray(plan.days)) ? plan.days : []).forEach(d => ((d && Array.isArray(d.exercises)) ? d.exercises : []).forEach(ex => {
+        if (ex && typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId) allowed.add(ex.prescriptionExerciseId);
+      }));
+      return Object.keys(entries || {}).filter(k => {
+        const v = entries[k];
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+        const ids = [v.prescriptionExerciseId, v.executionExerciseId]
+          .concat(Array.isArray(v.recommendations) ? v.recommendations.map(r => r && r.prescriptionExerciseId) : []);
+        return ids.some(id => typeof id === 'string' && id !== '' && !allowed.has(id));
+      });
+    };
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return _pending('INVALID_INPUT');
     const _isTimestamp = (v) => !!(v && typeof v === 'object' && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number' && Number.isFinite(v.seconds) && Number.isFinite(v.nanoseconds));
     const _tsMillis = (v) => (typeof v.toMillis === 'function' ? v.toMillis() : (v.seconds * 1000 + Math.floor(v.nanoseconds / 1e6)));
@@ -10205,7 +10220,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const flush = () => { writes.forEach(w => (w.opts ? tx.set(w.ref, w.data, w.opts) : tx.set(w.ref, w.data))); return _ready(); };
         const unbound = !!rd && !(typeof rd.planId === 'string' && rd.planId !== '');
         if (rd && md) {
-          if (_matchingInitializedLogs(rd, md, planId)) return _ready();
+          if (_matchingInitializedLogs(rd, md, planId)) {
+            const planSnap = await tx.get(doc(db, 'plans', planId));
+            if (!planSnap.exists()) return _pending('ACTIVE_PLAN_MISSING');
+            if (_foreignExecutionKeys(rd.entries, planSnap.data()).length) return _pending('FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
+            return _ready();
+          }
           if (unbound && _hasLogEvidence(rd)) return _pending('LEGACY_UNBOUND_ROOT');
           return _pending(rd.planId === planId ? 'MIRROR_MISMATCH' : 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
         }

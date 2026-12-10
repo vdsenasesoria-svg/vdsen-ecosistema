@@ -62,7 +62,7 @@ function fromFsValue(v) {
   return null;
 }
 
-function isValidLogMirrorPair(activePlanId, root, meso) {
+function isValidLogMirrorPair(activePlanId, root, meso, planPids) {
   const validDoc = (d) => {
     if (!d || d.planId !== activePlanId || !Number.isSafeInteger(d.currentWeek) || d.currentWeek < 1) return false;
     return ['entries', 'exerciseHistory', 'exerciseUnits'].every(k => C.normalizeLogMap(d[k]) !== null);
@@ -70,7 +70,9 @@ function isValidLogMirrorPair(activePlanId, root, meso) {
   if (!validDoc(root) || !validDoc(meso) || root.currentWeek !== meso.currentWeek) return false;
   return Boolean(
     isDeepStrictEqual(C.stripEntryServerStamps(C.normalizeLogMap(root.entries)), C.stripEntryServerStamps(C.normalizeLogMap(meso.entries))) &&
-    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k])))
+    ['exerciseHistory', 'exerciseUnits'].every(k => isDeepStrictEqual(C.normalizeLogMap(root[k]), C.normalizeLogMap(meso[k]))) &&
+    // T891: when the plan is known, the mirror must also hold only this plan's execution records.
+    (planPids === undefined || C.foreignExecutionEntries(C.normalizeLogMap(root.entries), planPids).length === 0)
   );
 }
 
@@ -353,7 +355,7 @@ async function initializeEmptyLogbooksTransaction(db, input) {
       if (rootExists && mesoExists) {
         const root = rootSnap.data();
         const meso = mesoSnap.data();
-        assert.ok(isValidLogMirrorPair(activePlanId, root, meso), 'LOGBOOK_EXISTING_INCONSISTENT_REFUSING_INIT');
+        assert.ok(isValidLogMirrorPair(activePlanId, root, meso, pids), 'LOGBOOK_EXISTING_INCONSISTENT_REFUSING_INIT');
         return { uidSuffix: uid.slice(-4), status: 'ALREADY_INITIALIZED_INTACT', initialized: false, pidCount: pids.length };
       }
       if (rootExists || mesoExists) {

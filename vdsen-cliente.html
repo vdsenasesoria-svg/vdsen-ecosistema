@@ -1767,6 +1767,9 @@ var ACTIVE_GYM_ID = '';
 var ACTIVE_GYM_NAME = '';
 var EXERCISE_HISTORY = {}; // { "nombre_lower": {load, reps, rir, unit, updatedAt} } — historial por ejercicio
 var ACTIVE_PLAN_ID   = null; // ID del plan activo en Firestore — detecta cambio de plan
+// T891: plan the in-memory LOGS were loaded for. While it names ANOTHER plan than ACTIVE_PLAN_ID, _doSaveLogs refuses: records of
+// one mesocycle are never written (or mirrored into logs/{uid}/mesos/{plan}) under another plan's id. null = not yet bound (legacy paths).
+var LOGS_PLAN_ID     = null;
 var LIFECYCLE_STATE = { uid: null, planId: null, planDoc: null, records: {}, overlays: {}, receipts: {}, interventions: [], consumeBusy: {} }; // T533: solo se llena con la bandera de aplicación encendida (apagada en producción)
 var CALIB_VOLUMETRICA = null; // Módulo A Ehrenstein — calibración volumétrica {VME_individual, VMR_individual}
 var CLIENT_ADVANCED = null; // módulos opcionales, read-only y filtrados por visibilidad explícita
@@ -3597,6 +3600,11 @@ async function loadPlan(user) {
 
     // Cargar logs (no-fatal)
     if (ACTIVE_PLAN_ID !== activePlanId) _clearHistoricalView();
+    if (ACTIVE_PLAN_ID && ACTIVE_PLAN_ID !== activePlanId) {
+      // T891: an in-page plan switch. Flush a pending save while it is still bound to ITS plan, then fence the old LOGS off.
+      if (LOGS_PLAN_ID === null) LOGS_PLAN_ID = ACTIVE_PLAN_ID;
+      if (_saveLogsTimer) { clearTimeout(_saveLogsTimer); _saveLogsTimer = null; try { await _doSaveLogs(); } catch(_fl) { /* local backup kept */ } }
+    }
     ACTIVE_PLAN_ID = activePlanId; // registrar plan activo actual
     _logsAuthorityUpdatedAt = 0;
     _resetLogsConcurrencyState();
@@ -3642,6 +3650,7 @@ async function loadPlan(user) {
           // Resetear semana, entradas y unidades por posición (di/ei cambia con el plan).
           // EXERCISE_HISTORY sí se preserva — está indexado por nombre de ejercicio.
           LOGS           = {};
+          LOGS_PLAN_ID   = activePlanId;   // T891: the clean week-1 state belongs to the new plan
           EXERCISE_UNITS = {}; // limpiar — los índices di/ei del plan viejo no corresponden al nuevo
           CURRENT_WEEK   = 1;
           REAL_WEEK      = 1;
@@ -3687,6 +3696,7 @@ async function loadPlan(user) {
       const errEl = document.getElementById('saveErrBadge');
       if (errEl) { errEl.style.display='block'; errEl.textContent='⚠ Usando datos locales.'; }
     }
+    if (_mySeq === _loadPlanSeq) LOGS_PLAN_ID = activePlanId;   // T891: every branch above loaded LOGS for this plan (or reset them)
     try { if (sessionStorage.getItem('vdsen_plan_updated_info') === '1') { sessionStorage.removeItem('vdsen_plan_updated_info'); _showBitacoraInfo = true; } } catch(e2) {}
 
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
@@ -3814,6 +3824,7 @@ async function loadPlan(user) {
         if (!snap.exists()) return;
         var d = snap.data();
         _rootLogUnbound = _isLegacyUnboundLog(d); if (_rootLogUnbound) return;   // T553: never adopt an unbound root as this plan's log
+        if (d.planId && ACTIVE_PLAN_ID && d.planId !== ACTIVE_PLAN_ID) return;   // T891/T858: a root bound to another plan is never this plan's log (entries or week) until the Coach rotates it
         var ts = d.updatedAt || 0;
         var newerRoot = _selectLogAuthority({ planId: ACTIVE_PLAN_ID, updatedAt: _logsAuthorityUpdatedAt, entries: LOGS },
           d, ACTIVE_PLAN_ID) === d;
@@ -3827,7 +3838,8 @@ async function loadPlan(user) {
         var localCount   = Object.keys(LOGS || {}).length;
         // Rollback detectado: el coach reinició la semana del cliente.
         // Un reload limpio es más seguro que intentar revertir estado en caliente.
-        if (newWeek < REAL_WEEK) {
+        // T891: a root older than this device's own unconfirmed root write (in flight, debounced or fenced) is not a Coach rollback.
+        if (newWeek < REAL_WEEK && !_ownRootWritePending()) {
           showToast('Tu coach ha ajustado tu semana de entrenamiento. Recargando...', true);
           setTimeout(function() { location.reload(); }, 1800);
           return;
@@ -12485,6 +12497,9 @@ function _logsPlanChanged(logData, activePlanId, flagSession, localPlanId) {
 //     edits replayed by the offline queue after a reconnect are applied in arrival order (last writer wins per entry: only that one entry, never its neighbours);
 //   · the first save of a session writes every local key (merge, never delete): it also heals a plan-bound mirror that missed earlier writes.
 var _logsBaseline = null, _unitsBaseline = null, _histBaseline = null, _logsHeal = true, _remoteWeekSeen = 0;
+// T891: true while this device's last root write was fenced/deferred (the root does not yet carry this device's week); a transactional root write has no local echo.
+var _rootWriteUnconfirmed = false;
+function _ownRootWritePending() { return _rootWriteUnconfirmed || _logsWriteInFlight > 0 || !!_saveLogsTimer; }
 function _cloneJ(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 function _deepEq(a, b) {
   if (a === b) return true;
@@ -12514,7 +12529,7 @@ function _logsMirrorDiverged(mesoData, rootData) {
   return m.some(function(k) { return !_hasKey(rootData.entries, k); });
 }
 function _setBaselines(entries, units, hist) { _logsBaseline = _cloneJ(entries || {}); _unitsBaseline = _cloneJ(units || {}); _histBaseline = _cloneJ(hist || {}); }
-function _resetLogsConcurrencyState() { _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; }
+function _resetLogsConcurrencyState() { _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; _rootWriteUnconfirmed = false; }
 function _applyDiffToBaseline(base, d) {
   base = base || {};
   Object.keys(d.set).forEach(function(k) { base[k] = _cloneJ(d.set[k]); });
@@ -12632,6 +12647,11 @@ function _writeStartMarkers(uid, planId, setMap) {
 async function _doSaveLogs() {
   _effSesCache = { src: null, ov: null, rec: null, week: null, out: null };   // T586: the effective view depends on LOGS (started exposure / pain): rebuilt after every save
   if (!USER || !FB) return false;
+  if (typeof LOGS_PLAN_ID !== 'undefined' && LOGS_PLAN_ID && ACTIVE_PLAN_ID && LOGS_PLAN_ID !== ACTIVE_PLAN_ID) {
+    // T891: these LOGS belong to another plan; never stamp them with ACTIVE_PLAN_ID. The on-device backup keeps them under their own plan.
+    console.warn('LOGS_PLAN_BINDING_MISMATCH', 'save refused: in-memory logs of another plan');
+    return false;
+  }
   var _uidAtStart = USER.uid;
   var _sraGenerationAtStart = ++_sraSaveGeneration;
   _saveLogsTimer = null; // limpiar ID del timer que ya disparó (evita false-positive en visibilitychange)
@@ -12657,7 +12677,7 @@ async function _doSaveLogs() {
     // T573: both writes are STARTED together so a set save is gated by the slowest acknowledgement, not by their sum (each used to wait for the other, up to 2 x the grace window).
     // Nothing changes in what counts as saved: the save still waits for BOTH to settle through _fbWriteOrQueue (acked / held locally / rejected); no optimistic success.
     // El fallo del path nuevo es no-fatal: datos seguros en legacy y localStorage.
-    var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null;
+    var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null, _rootOutcome = { deferred: false, fenced: false };
     if (ACTIVE_PLAN_ID) {
       _mesoP = _fbWriteOrQueue(FB.setDoc(FB.doc(FB.db, 'logs', _uidAtStart, 'mesos', ACTIVE_PLAN_ID), _mw.data, { mergeFields: _ownedFields }));
       _mesoP.catch(function() { /* settled and handled below; never an unhandled rejection */ });
@@ -12667,7 +12687,7 @@ async function _doSaveLogs() {
     // T441: the root write is only issued while the same athlete is still signed in (checked synchronously, no wait added).
     if (!_rootUnbound && USER && USER.uid === _uidAtStart) {
       const ref = FB.doc(FB.db, 'logs', _uidAtStart);
-      _rootP = _fbWriteOrQueue(FB.setDoc(ref, _mw.data, { mergeFields: _ownedFields }));
+      _rootP = _fbWriteOrQueue(_guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome));
       _rootP.catch(function() { /* settled and handled below */ });
     }
     if (_mesoP) {
@@ -12680,12 +12700,16 @@ async function _doSaveLogs() {
       if (USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     } else if (_rootP) {
       _rootWrite = await _rootP;
+      if (USER && USER.uid === _uidAtStart) _rootWriteUnconfirmed = !!_rootOutcome.deferred;
+      // T891: a fenced/deferred root leaves the plan-bound meso as the only durable copy; without it nothing durable was written.
+      if (_rootOutcome.deferred && USER && USER.uid === _uidAtStart && !_mesoOk) throw new Error('plan-bound log write failed');
     }
     if (!USER || USER.uid !== _uidAtStart) return false;
     // T593-R: the baseline advances by exactly what was sent, and only once the server confirmed it (a held write keeps it dirty so it is re-sent if it is ever rejected)
     var _authW = _rootWrite || _mesoWrite;
-    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) _commitSentToBaseline(_dE, _dU, _dH, _isHeal); }, function() { /* reported by the queue */ });
+    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) { _commitSentToBaseline(_dE, _dU, _dH, _isHeal); if (_rootOutcome.deferred) _logsHeal = true; } }, function() { /* reported by the queue */ });
     else if (_authW) _commitSentToBaseline(_dE, _dU, _dH, _isHeal);
+    if (_rootOutcome.deferred) _logsHeal = true;   // T891: the root missed this save; the next one rewrites every local key once the binding is confirmed
     if (ACTIVE_PLAN_ID === _payload.planId) _logsAuthorityUpdatedAt = _payload.updatedAt;
     if (_sraGenerationAtStart === _sraSaveGeneration) _acceptSraPersisted(_uidAtStart, _payload.planId, _safeEntries, _payload.updatedAt);
     if (typeof _logsAckedSeq === 'number') _logsAckedSeq = Math.max(_logsAckedSeq, _seqAtStart);   // T548: the server acknowledged every write requested up to this point
@@ -13176,6 +13200,36 @@ function _deferredWriteFailed(err) {
   try { _showSaveErrBadge(msg); } catch (e) { /* no-op */ }
 }
 // Resolves { state: 'acked' } when the server confirmed within the grace window, { state: 'queued', done } when the SDK holds the write (offline / slow); rejects on a real error.
+// T891: logs/{uid} is shared by every device of the athlete and is rebound to the new plan when the Coach switches plans. A device whose LOGS
+// belong to another plan (not reloaded yet, replaying an offline save, or saving between the Coach's activation and the rotation of the root)
+// must never relabel or overwrite it. The root is written ONLY inside a server transaction that, in the same transaction, sees
+//   (1) clients/{uid}.activePlanId === the plan of this save (the credited active plan), and
+//   (2) the root absent or already bound to that same plan.
+// Otherwise the write is FENCED. With no transaction possible (offline / SDK without transactions) it is DEFERRED: never written blindly,
+// never queued for a later blind replay. The plan-bound meso write (logs/{uid}/mesos/{plan}) is not fenced, so every legitimate record lands
+// in its own mesocycle (and that meso is the log authority while the root belongs to another plan, T858). The next save heals the root.
+function _guardedRootWrite(ref, data, opts, planId, outcome) {
+  function _defer(r) { if (outcome) { outcome.deferred = true; if (r === 'FENCED') outcome.fenced = true; } return r; }
+  if (!FB || typeof FB.runTransaction !== 'function' || !planId || !USER || !USER.uid) return Promise.resolve(_defer('DEFERRED'));
+  var clientRef = FB.doc(FB.db, 'clients', USER.uid);
+  return FB.runTransaction(FB.db, async function(tx) {
+    var clientSnap = await tx.get(clientRef);
+    var bound = clientSnap && clientSnap.exists() ? (clientSnap.data() || {}).activePlanId : null;
+    if (bound !== planId) return 'FENCED';
+    var snap = await tx.get(ref);
+    var cur = snap && snap.exists() ? snap.data() : null;
+    if (cur && cur.planId !== planId) return 'FENCED';
+    tx.set(ref, data, opts);
+    return 'WRITTEN';
+  }).then(function(r) {
+    if (r === 'FENCED') { _defer('FENCED'); console.warn('ROOT_LOG_PLAN_FENCED', 'the root log or the active plan is not this save\'s plan; this save stays in its own mesocycle'); }
+    return r;
+  }, function(err) {
+    var code = err && err.code;
+    if (code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted') return _defer('DEFERRED');
+    throw err;
+  });
+}
 function _fbWriteOrQueue(p) {
   return new Promise(function(resolve, reject) {
     var settled = false, offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -13202,7 +13256,7 @@ function _fbWriteOrQueue(p) {
 }
 function _writeLocalBackup() {
   // SIEMPRE guardar REAL_WEEK (no CURRENT_WEEK que puede ser una semana en revisión)
-  try { localStorage.setItem('vdsen_logs_backup', JSON.stringify({entries:LOGS,currentWeek:REAL_WEEK,planId:ACTIVE_PLAN_ID,exerciseUnits:EXERCISE_UNITS,exerciseHistory:EXERCISE_HISTORY,ts:Date.now()})); } catch(le){}
+  try { localStorage.setItem('vdsen_logs_backup', JSON.stringify({entries:LOGS,currentWeek:REAL_WEEK,planId:((typeof LOGS_PLAN_ID !== 'undefined' && LOGS_PLAN_ID) || ACTIVE_PLAN_ID),exerciseUnits:EXERCISE_UNITS,exerciseHistory:EXERCISE_HISTORY,ts:Date.now()})); } catch(le){}
 }
 // Restaurar desde backup local si Firestore falla al cargar
 function loadBackupLogs() {

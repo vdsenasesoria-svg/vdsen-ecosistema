@@ -87,7 +87,9 @@ test('T553.U10 NEW EXECUTION after LEGACY_UNBOUND: saved through the plan-bound 
       var navigator = { onLine: true }; function showToast() {} function _showSaveOk() {} function _maybeConsumeOverlays() {}
       ${require('./helpers/client-log-merge.js').FB_SDK_SRC}
       ${require('./helpers/client-log-merge.js').MERGE_HELPERS_SRC}
-      var FB = { FieldPath: FieldPath, deleteField: deleteField, doc: function(){ return Array.prototype.join.call(arguments, '/'); }, setDoc: async function(path, payload) { calls.push({ path: path, payload: payload }); } };
+      var FB = { FieldPath: FieldPath, deleteField: deleteField, doc: function(){ return Array.prototype.join.call(arguments, '/'); }, setDoc: async function(path, payload) { calls.push({ path: path, payload: payload }); },
+        runTransaction: async function(db, fn) { var p = null; var r = await fn({ get: async function(ref) { return /clients/.test(ref) ? { exists: function() { return true; }, data: function() { return { activePlanId: ACTIVE_PLAN_ID }; } } : { exists: function() { return false; }, data: function() { return null; } }; },
+          set: function(ref, d, o) { p = FB.setDoc(ref, d, o); } }); if (p) await p; return r; } };   // T891: test double of the binding transaction
       ${src}
       return { save: _doSaveLogs };`)(calls);
     const ok = await rt.save(); return { ok, calls };
