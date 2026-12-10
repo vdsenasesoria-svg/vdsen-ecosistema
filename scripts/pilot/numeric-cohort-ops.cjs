@@ -807,6 +807,61 @@ function inspectClosedV2Fleet(eligible, cohorts, coachId) {
   };
 }
 
+// Read-only mirror of the checks inspectClosedV2Fleet enforces. It never throws
+// and never feeds recovery: it only names the exact finding that would raise
+// RECOVERY_V2_AUTHORIZATION_DRIFT / RECOVERY_V2_COVERAGE_INCOMPLETE.
+function diagnoseClosedV2Recovery(eligible, cohorts, coachId) {
+  const { computeWindowInventoryDigest } = require('./renewal-fence-v2.cjs');
+  const byUid = new Map(eligible.map(client => [client.uid, client]));
+  const covered = new Set();
+  const out = [];
+  for (const { cohortId, fences } of cohorts) {
+    const { releaseFence, numericFence, coachCanaryCohort, coachCanaryEnabled } = fences || {};
+    const fencesClosed = !!(releaseFence?.enabled === false && numericFence?.enabled === false &&
+      coachCanaryCohort?.enabled === false && !coachCanaryEnabled);
+    const entry = { cohortId, fencesClosed, blockingMismatches: [], outOfRosterClients: [], clientFindings: [], pendingPlanChanges: [] };
+    out.push(entry);
+    if (!fencesClosed) continue;
+    const result = _verifyV2CohortAuthorizationExact(cohortId, fences, byUid, null, null, computeWindowInventoryDigest, { closed: true, allowLivePlanDrift: true });
+    entry.blockingMismatches = result.mismatches.slice();
+    entry.outOfRosterClients = result.outOfRosterClients.slice();
+    for (const uid of result.clientIds) {
+      const w = numericFence.windows[uid];
+      const client = byUid.get(uid);
+      if (!client) continue; // reported as ELIGIBLE_CLIENT_MISSING_<uid> above
+      const codes = [];
+      if (covered.has(uid)) codes.push('DUPLICATE_COVERAGE');
+      if (w.uid !== uid) codes.push('WINDOW_UID_MISMATCH');
+      if (w.coachId !== coachId) codes.push('WINDOW_COACH_MISMATCH');
+      if (client.coachId !== coachId) codes.push('LIVE_CLIENT_COACH_MISMATCH');
+      if (w.mode !== 'NUMERIC_APPLY') codes.push('WINDOW_MODE_INVALID');
+      if (!(Number.isFinite(Date.parse(w.startsAt)) && Date.parse(w.startsAt) < Date.parse(w.expiresAt))) codes.push('WINDOW_TIME_RANGE_INVALID');
+      if (!(typeof client.planId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(client.planId))) codes.push('LIVE_PLAN_ID_INVALID');
+      if (!(Array.isArray(client.pids) && Number.isInteger(client.pidCount) && client.pidCount >= 1 &&
+        client.pids.length === client.pidCount && C.computePidsHash(client.pids) === client.pidsHash)) codes.push('LIVE_PIDS_INVALID');
+      if (!(typeof client.planContentHash === 'string' && /^[a-f0-9]{64}$/.test(client.planContentHash))) codes.push('LIVE_PLAN_CONTENT_HASH_INVALID');
+      if (codes.length) entry.clientFindings.push({ uid, codes });
+      covered.add(uid);
+      const planIdChanged = w.planId !== client.planId;
+      const pidsChanged = w.pidsHash !== client.pidsHash || w.pidCount !== client.pidCount || !_sameSortedArray(w.pids, client.pids);
+      const contentHashChanged = w.planContentHash !== client.planContentHash;
+      if (planIdChanged || pidsChanged || contentHashChanged) {
+        entry.pendingPlanChanges.push({ uid, reason: planIdChanged ? 'PLAN_REPLACED' : (pidsChanged ? 'PLAN_PIDS_MODIFIED' : 'PLAN_PRESCRIPTION_MODIFIED') });
+      }
+    }
+  }
+  const uncoveredEligibleClients = [...byUid.keys()].filter(uid => !covered.has(uid)).sort();
+  const blocking = out.some(c => !c.fencesClosed || c.blockingMismatches.length || c.outOfRosterClients.length || c.clientFindings.length);
+  return {
+    schema: 'vdsen-closed-v2-recovery-diagnostic-v1',
+    readOnly: true,
+    wouldRaise: blocking ? 'RECOVERY_V2_AUTHORIZATION_DRIFT_OR_FENCES_NOT_CLOSED'
+      : (uncoveredEligibleClients.length || covered.size === 0 ? 'RECOVERY_V2_COVERAGE_INCOMPLETE' : null),
+    uncoveredEligibleClients,
+    cohorts: out,
+  };
+}
+
 function projectClosedV2Fleet(eligible, cohorts, coachId) {
   return inspectClosedV2Fleet(eligible, cohorts, coachId).shards;
 }
@@ -1762,6 +1817,7 @@ async function auditFleet(opts) {
   const duplicateCohortMembers = [];
   const uncoveredEligibleClients = [];
   const seenUids = new Set();
+  let closedRecoveryDiagnostic = null;
 
   if (v2CohortIds.length > 0) {
     const { computeWindowInventoryDigest } = require('./renewal-fence-v2.cjs');
@@ -1794,6 +1850,12 @@ async function auditFleet(opts) {
     }
     for (const client of eligibleList) {
       if (!seenUids.has(client.uid)) uncoveredEligibleClients.push(client.uid);
+    }
+    try {
+      closedRecoveryDiagnostic = diagnoseClosedV2Recovery(eligibleList,
+        v2CohortIds.map(cid => ({ cohortId: cid, fences: fencesById.get(cid) })), coachId);
+    } catch (diagErr) {
+      closedRecoveryDiagnostic = { schema: 'vdsen-closed-v2-recovery-diagnostic-v1', readOnly: true, error: String(diagErr && diagErr.message || diagErr).split(/\s+/)[0] };
     }
     const v2Set = new Set(v2CohortIds);
     for (const cid of discovery.cohortIds) {
@@ -1993,6 +2055,7 @@ async function auditFleet(opts) {
     discoveryErrors: discovery.discoveryErrors,
     numericGuard,
     executorReadinessProbe,
+    closedRecoveryDiagnostic,
     cohorts: cohortStates,
     auditedAt: new Date().toISOString(),
   };
@@ -3743,6 +3806,7 @@ module.exports = {
   discoverOpenCohortIds,
   prepareFleetRuntime,
   inspectClosedV2Fleet,
+  diagnoseClosedV2Recovery,
   projectClosedV2Fleet,
   validateRecoveryScope,
   verifyFleetDeploymentLive,
