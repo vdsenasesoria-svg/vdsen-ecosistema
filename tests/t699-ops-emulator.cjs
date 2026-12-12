@@ -14,12 +14,13 @@ const executor = require('../api/_autonomousProgression');
 const effective = require('../assets/progression-effective-prescription');
 const consumer = require('../assets/progression-application-consumer');
 const F = require('./helpers/lifecycle-fixture');
+const { retryClosedTransactions } = require('../api/_retryClosedTransactions.js');
 
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'emulator required');
 const projectId = process.env.GCLOUD_PROJECT || 'demo-vdsen-shadow';
 assert.match(projectId, /^demo-/);
 const app = initializeApp({ projectId }, 't699-ops-emulator');
-const db = getFirestore(app);
+const db = retryClosedTransactions(getFirestore(app));   // same handle the runtime uses
 test.after(() => deleteApp(app));
 
 test('real STOP in emulator: disarms autoApplyCanary.enabled preserving coach profile, clientIds and PIDs', async () => {

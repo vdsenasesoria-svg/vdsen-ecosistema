@@ -477,13 +477,14 @@ function stopReleaseCohortsClosed(cohortDocs, coach) {
 }
 
 async function executeProtectedOperationalStopRelease({
-  db, coachId, runtimeSha, deploymentId, approvedBy, approvalContext, releaseReason, expectedStopEpoch,
+  db, coachId, runtimeSha, deploymentId, approvedBy, approvalContext, releaseReason, expectedStopEpoch, windowOperationId,
   clock = Date.now, allowEmulator = false,
 } = {}) {
   assertProtectedProductionDb(db, { allowEmulator });
   assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
     SHA.test(runtimeSha || '') && /^dpl_[A-Za-z0-9]+$/.test(deploymentId || '') &&
-    STOP_REASON.test(releaseReason || '') && Number.isSafeInteger(expectedStopEpoch) && expectedStopEpoch >= 0,
+    STOP_REASON.test(releaseReason || '') && Number.isSafeInteger(expectedStopEpoch) && expectedStopEpoch >= 0 &&
+    (windowOperationId === undefined || ID.test(windowOperationId)),
   'STOP_RELEASE_IDENTITY_INVALID');
   assert.ok(allowEmulator === true || approvalContext, 'STOP_RELEASE_GOVERNANCE_REQUIRED');
   return db.runTransaction(async tx => {
@@ -506,16 +507,25 @@ async function executeProtectedOperationalStopRelease({
       runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha &&
       runtime.deploymentId === deploymentId, 'STOP_RELEASE_RUNTIME_MISMATCH');
     assert.ok(coach !== null && stopReleaseCohortsClosed(cohortDocs, coach), 'STOP_RELEASE_COHORT_OPEN');
-    // T894: a cohort whose current operation carries a shortened window has an authorized absolute start;
-    // the logical STOP cannot be released before it. (Expiry is enforced where authority is exercised.)
-    for (const id of COHORTS) {
-      const window = data(await tx.get(db.doc(PILOT + 'cohortWindows/' + id)));
-      if (window?.mode === 'TEMPORARY') assert.ok(now >= Date.parse(window.startsAt), 'STOP_RELEASE_BEFORE_AUTHORIZED_START');
+    // T894: a temporary window authorized under the current STOP epoch is pending a release. That release must name it,
+    // happen inside it, and is scoped to it. Windows authorized under earlier epochs are history and block nothing.
+    const pending = (await Promise.all(COHORTS.map(id => tx.get(db.doc(PILOT + 'cohortWindows/' + id))))).map(data)
+      .filter(w => w?.mode === 'TEMPORARY' && w.stopEpoch === expectedStopEpoch);
+    let releaseScope;
+    if (windowOperationId === undefined) {
+      assert.ok(pending.every(w => now >= Date.parse(w.startsAt)), 'STOP_RELEASE_BEFORE_AUTHORIZED_START');
+      assert.ok(pending.length === 0, 'STOP_RELEASE_WINDOW_BINDING_REQUIRED');
+    } else {
+      const bound = pending.find(w => w.windowOperationId === windowOperationId);
+      assert.ok(bound, 'STOP_RELEASE_WINDOW_UNKNOWN');
+      assert.ok(now >= Date.parse(bound.startsAt), 'STOP_RELEASE_BEFORE_AUTHORIZED_START');
+      assert.ok(now < Date.parse(bound.expiresAt), 'STOP_RELEASE_AUTHORIZED_WINDOW_EXPIRED');
+      releaseScope = { cohortId: bound.cohortId, windowOperationId, startsAt: bound.startsAt, expiresAt: bound.expiresAt };
     }
     const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
     tx.set(stopRef, {
       schema: STOP_SCHEMA, enabled: true, stopped: false, stopEpoch: expectedStopEpoch, releaseReason, releasedAt: nowIso, releasedBy: approvedBy,
-      runtimeSha, deploymentId, ...governanceFields(approvalContext, consumed), updatedAt: nowIso,
+      runtimeSha, deploymentId, ...(releaseScope ? { releaseScope } : {}), ...governanceFields(approvalContext, consumed), updatedAt: nowIso,
     });
     return { status: 'STOP_RELEASED_FLEET_CLOSED', runtimeSha, deploymentId, stopEpoch: expectedStopEpoch, releasedAt: nowIso };
   });
@@ -1132,7 +1142,7 @@ async function shortenClosedCohortWindowsTransaction({
         expiresAt: envelope.expiresAt, sourceOperationId: envelopeId, createdByOperationId: newOperationId, createdAt: committedAt });
     }
     tx.set(stateRef, { schema: WINDOW_STATE_SCHEMA, cohortId, coachId, mode: windowKind === 'RESTORE' ? 'RESTORED' : 'TEMPORARY', envelopeId,
-      windowOperationId: newOperationId, startsAt, expiresAt, updatedAt: committedAt });
+      windowOperationId: newOperationId, stopEpoch, startsAt, expiresAt, updatedAt: committedAt });
     tx.create(newOpRef, {
       schema: 'vdsen-numeric-operations-ledger-v1',
       ...closedFence,
@@ -1181,6 +1191,7 @@ async function executeProtectedIncompatibleReaderCheck({ db, candidateReaderVers
 
 module.exports = {
   isValidLogMirrorPair,
+  extractPlanExecutionPids,
   archivePreservesRoot,
   classifyClosedAlignmentLogState,
   createClosedCohortMigrationRehearsal,

@@ -1,0 +1,10 @@
+# Reproduces the historical executor image build (Cloud Build cd5abdab: one docker step, context = repository root).
+# Submit from a clean export of the exact commit, never from a working copy:
+#   gcloud builds submit <export-dir> --config services/operational-executor/cloudbuild.yaml \
+#     --project vdsen-ecosistema --substitutions _SHA=<40-hex commit>
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'services/operational-executor/Dockerfile', '-t', '${_IMAGE}:${_SHA}', '.']
+images: ['${_IMAGE}:${_SHA}']
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/vdsen-ecosistema/vdsen-executors/vdsen-operational-executor

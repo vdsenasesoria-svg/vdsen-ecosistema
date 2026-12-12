@@ -156,8 +156,8 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
         operationalRealignment: true, allowEmulator: true });
     };
 
-    const release = stopEpoch => executeProtectedOperationalStopRelease({ db, coachId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
-      approvedBy: 'trusted-test-approver', releaseReason: 'T894_ACCEPTANCE_WINDOW', expectedStopEpoch: stopEpoch, allowEmulator: true });
+    const release = (stopEpoch, windowOperationId) => executeProtectedOperationalStopRelease({ db, coachId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
+      approvedBy: 'trusted-test-approver', releaseReason: 'T894_ACCEPTANCE_WINDOW', expectedStopEpoch: stopEpoch, windowOperationId, allowEmulator: true });
     const executor = createIsolatedOperationalExecutor({ db, runtime, clock: () => Date.now(), enabled: true,
       verifyIdToken: async token => { if (token === 'coach-tok') return { uid: coachId }; if (token === 'athlete-tok') return { uid: athlete }; throw new Error('INVALID_TOKEN'); } });
     const activationOf = uid => ({ clientId: uid, planId: planIdOf(uid), planRevision: C.snapshotVersion(planSnaps[uid]),
@@ -181,12 +181,13 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
     assert.equal((await shortenClosedCohortWindowsTransaction(args1)).status, 'ALREADY_SHORTENED');
 
     // ── 4. rechazo antes de startsAt ───────────────────────────────────────────────────────────────────────────────────
-    await assert.rejects(release(2), /STOP_RELEASE_BEFORE_AUTHORIZED_START/);
+    await assert.rejects(release(2, 'w-window-1'), /STOP_RELEASE_BEFORE_AUTHORIZED_START/);
     await assert.rejects(activate(athlete), /V2_STOP_ACTIVE|OPERATIONAL_STOP_ACTIVE/);
 
     // ── 5-6. liberación válida y activación del mismo plan sin cambiar su revisión ─────────────────────────────────────
     await sleepUntil(s1 + 200);
-    await release(2);
+    await assert.rejects(release(2), /STOP_RELEASE_WINDOW_BINDING_REQUIRED/);
+    await release(2, 'w-window-1');
     const a1 = await activate(athlete);
     assert.equal(a1.status, 'COMMITTED', JSON.stringify(a1));
     const boundW1 = operationForActivation(coachId, cohortId, operationalActivationIdentity({ ...activationOf(athlete), windowOperationId: 'w-window-1' }));
@@ -216,7 +217,7 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
     assert.notEqual(expired.status, 'MATERIALIZED', 'ventana vencida: ' + JSON.stringify(expired));
     assert.deepEqual(await meso(), frozen, 'sin escrituras tras expirar');
     const lockBefore = await read(RC + 'numericPilotGlobalLock');
-    await assert.rejects(activate(members[1]), /V2_OPERATIONAL|OPERATIONAL_|WINDOW/);
+    await assert.rejects(activate(members[1]), /V2_STOP_RELEASE_SCOPE_VIOLATION/);
     assert.deepEqual(await read(RC + 'numericPilotGlobalLock'), lockBefore, 'una activación tardía no reserva el lock');
 
     // ── 12. STOP y cierre ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -249,7 +250,7 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
 
     // ── 14. segunda activación legítima del MISMO plan y revisión ──────────────────────────────────────────────────────
     await sleepUntil(s2 + 200);
-    await release(epoch);
+    await release(epoch, 'w-window-2');
     const a2 = await activate(athlete);
     assert.equal(a2.status, 'COMMITTED', JSON.stringify(a2));
     assert.notEqual(a2.operationId, a1.operationId, 'ventana nueva => operación nueva');

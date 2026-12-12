@@ -163,6 +163,17 @@ async function readOperationalActivation(db, tx, coachId, activation) {
   return { client, planSnap };
 }
 
+// T894: a STOP release bound to a temporary window authorizes that cohort, inside that window, and nothing else.
+// Re-engaging STOP rewrites the control document and clears the scope.
+function assertStopAllows(stop, cohortId, now) {
+  assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+  const scope = stop?.releaseScope;
+  if (scope) {
+    assert.ok(scope.cohortId === cohortId && now >= Date.parse(scope.startsAt) && now < Date.parse(scope.expiresAt),
+      'V2_STOP_RELEASE_SCOPE_VIOLATION');
+  }
+}
+
 async function readActivationPolicy(db, tx, scope, windows, now) {
   const { assertOperationalPolicy, POLICY } = require('./operational-authorization.cjs');
   const [policy, runtime] = await Promise.all([
@@ -239,7 +250,7 @@ async function createV2Request(db, input) {
       retryRef ? tx.get(retryRef) : null,
     ]);
     const lock = data(lockSnap), stop = data(stopSnap), curNum = data(numSnap), retry = data(retrySnap);
-    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assertStopAllows(stop, cohortId, now);
 
     let currentOperationId = activationId;
     if (retry) {
@@ -517,7 +528,7 @@ async function promoteQueuedV2Request(db, input) {
     const op = data(opSnap), lock = data(lockSnap), stop = data(stopSnap);
     assert.ok(op && op.bindingVersion === 2 && op.status === 'QUEUED' && op.coachUid === coachId &&
       op.scope && Array.isArray(op.scope.clientIds) && op.scope.clientIds.length > 0, 'V2_PROMOTE_OP_INVALID');
-    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assertStopAllows(stop, op.cohortId, now);
     const lockBusy = Boolean(lock && (['PROMOTING', 'ROLLBACK_REQUIRED'].includes(lock.status) ||
       (lock.activeOperationId && lock.activeOperationId !== operationId && Date.parse(lock.leaseExpiresAt) > now)));
     assert.ok(!lockBusy, 'V2_PROMOTE_LOCK_BUSY');
@@ -614,7 +625,7 @@ async function verifyAndUpgradeV2CoverageTransaction(db, input) {
     ]);
     const op = data(opSnap), numDoc = data(numSnap), relDoc = data(relSnap), coachDoc = data(coachSnap), lock = data(lockSnap), stop = data(stopSnap);
     assert.ok(op && op.bindingVersion === 2 && op.status === 'REQUESTED' && op.coachUid === coachId && op.cohortId === cohortId, 'V2_COVERAGE_OP_INVALID');
-    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assertStopAllows(stop, cohortId, now);
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === op.fenceGeneration && Date.parse(lock.leaseExpiresAt) > now, 'V2_COVERAGE_LOCK_INVALID');
     assert.ok(numDoc && relDoc && coachDoc, 'INVENTORY_CONTROL_DOCS_MISSING');
     assert.equal(versionOf(numSnap), expectedDocVersion, 'INVENTORY_VERSION_CONFLICT');
@@ -728,7 +739,7 @@ async function rearmV2Transaction(db, input) {
     'V2_OPERATION_DISCOVERY_SCOPE_MISMATCH');
     assert.ok(op.appliedRecordKeys === undefined || (Array.isArray(op.appliedRecordKeys) && op.appliedRecordKeys.length === 0), 'V2_OPERATION_ALREADY_APPLIED');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now, 'V2_LOCK_INVALID');
-    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assertStopAllows(stop, cohortId, now);
     assert.ok(oldRel && oldRel.enabled === false && oldRel.cohortId === cohortId &&
       oldNum && oldNum.enabled === false && oldNum.cohortId === cohortId && coach, 'V2_FENCES_NOT_CLOSED');
     let verifiedV2Transition = false;
@@ -945,7 +956,7 @@ async function finalizeV2RenewalTransaction(db, input) {
     'V2_FINALIZE_OPERATION_NOT_REARMED');
     assert.ok(lock && lock.activeOperationId === operationId && lock.version === generation && Date.parse(lock.leaseExpiresAt) > now,
       'V2_FINALIZE_LOCK_INVALID');
-    assert.ok(!stop || (stop.stopped !== true && stop.enabled !== false), 'V2_STOP_ACTIVE');
+    assertStopAllows(stop, cohortId, now);
     assert.ok(rel && rel.enabled === true && num && num.enabled === true && coach, 'V2_FINALIZE_FENCES_INVALID');
     const ids = (op.scope && Array.isArray(op.scope.clientIds)) ? op.scope.clientIds : [];
     assert.ok(ids.length >= 1 && op.windows, 'V2_FINALIZE_MEMBERS_MISSING');

@@ -411,7 +411,7 @@ if (require.main === module) {
   const admin = require('firebase-admin');
   const cfg = readRuntimeConfig(process.env);
   const app = admin.apps.length ? admin.apps[0] : admin.initializeApp({ projectId: cfg.projectId });
-  const db = admin.firestore(app);
+  const db = require('../../api/_retryClosedTransactions.js').retryClosedTransactions(admin.firestore(app));
   const auth = admin.auth(app);
 
   // Google OIDC verification for Cloud Run caller / Cloud Scheduler tokens
