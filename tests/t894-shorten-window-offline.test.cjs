@@ -209,7 +209,7 @@ const C = require('../api/_numericPilotContract.js');
 test('secuencia: STOP no se libera antes del inicio autorizado; sí a partir de él; la liberación solo escribe el control STOP', async () => {
   const r = rig(); await shortenClosedCohortWindowsTransaction(r.args()); closeSiblingCohorts(r.db);
   const rel = (now) => ({ db: r.db, coachId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId, approvedBy: 'trusted-test-approver',
-    releaseReason: 'W3_ACCEPTANCE_WINDOW', expectedStopEpoch: 2, clock: () => now, allowEmulator: true });
+    releaseReason: 'W3_ACCEPTANCE_WINDOW', expectedStopEpoch: 2, windowOperationId: 'shorten-op-1', clock: () => now, allowEmulator: true });
   const before = snap(r.db);
   await assert.rejects(executeProtectedOperationalStopRelease(rel(r.now + 60000)), /STOP_RELEASE_BEFORE_AUTHORIZED_START/);
   assert.equal(snap(r.db), before, 'sin escrituras al rechazar');
@@ -218,6 +218,63 @@ test('secuencia: STOP no se libera antes del inicio autorizado; sí a partir de 
   assert.deepEqual(r.db.committedPaths.slice(c0), [STOP_PATH], 'solo el documento STOP');
   assert.equal(r.db.raw(STOP_PATH).stopped, false);
   assert.equal(r.db.raw(paths.num).enabled, false, 'el fence de la cohorte sigue cerrado: liberar STOP no abre ninguna cohorte');
+  const w = r.db.raw(paths.num);
+  assert.deepEqual(r.db.raw(STOP_PATH).releaseScope, { cohortId, windowOperationId: 'shorten-op-1', startsAt: w.startsAt, expiresAt: w.expiresAt });
+});
+
+// ── la liberación queda ligada a la ventana autorizada ────────────────────────────────────────────────────────────────
+const WINDOW_PATH = 'releaseControl/numericPilot/cohortWindows/';
+async function pendingRelease() {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args()); closeSiblingCohorts(r.db);
+  const { startsAt, expiresAt } = r.db.raw(paths.num), start = Date.parse(startsAt), end = Date.parse(expiresAt); // ISO al segundo
+  const release = (now, extra = {}) => executeProtectedOperationalStopRelease({ db: r.db, coachId, runtimeSha: runtime.sha,
+    deploymentId: runtime.deploymentId, approvedBy: 'trusted-test-approver', releaseReason: 'W3_ACCEPTANCE_WINDOW', expectedStopEpoch: 2,
+    windowOperationId: 'shorten-op-1', clock: () => now, allowEmulator: true, ...extra });
+  const refuses = async (now, re, extra) => { const before = snap(r.db); await assert.rejects(release(now, extra), re); assert.equal(snap(r.db), before, 'sin escrituras'); };
+  return { r, start, end, release, refuses };
+}
+const otherWindow = (r, extra) => ({ ...r.db.raw(WINDOW_PATH + cohortId), cohortId: 'cohort-02', windowOperationId: 'shorten-op-other', ...extra });
+
+test('release: vencida, exactamente al expirar o sin nombrar la ventana => rechazo; dentro de la ventana => permitido', async () => {
+  const x = await pendingRelease();
+  await x.refuses(x.start - 1, /STOP_RELEASE_BEFORE_AUTHORIZED_START/);
+  await x.refuses(x.end, /STOP_RELEASE_AUTHORIZED_WINDOW_EXPIRED/);
+  await x.refuses(x.end + 3600000, /STOP_RELEASE_AUTHORIZED_WINDOW_EXPIRED/);
+  await x.refuses(x.start, /STOP_RELEASE_WINDOW_BINDING_REQUIRED/, { windowOperationId: undefined });
+  await x.refuses(x.start, /STOP_RELEASE_WINDOW_UNKNOWN/, { windowOperationId: 'shorten-op-9' });
+  assert.equal((await x.release(x.end - 1)).status, 'STOP_RELEASED_FLEET_CLOSED');
+  await assert.rejects(x.release(x.end - 1), /STOP_RELEASE_NOT_STOPPED/, 'no se repite');
+});
+
+test('release: una ventana vencida de otra cohorte no impide una autorización nueva y propia', async () => {
+  const x = await pendingRelease();
+  x.r.db.put(WINDOW_PATH + 'cohort-02', otherWindow(x.r, { startsAt: iso(x.r.now - 7200000), expiresAt: iso(x.r.now - 3600000) }));
+  await x.refuses(x.start, /STOP_RELEASE_AUTHORIZED_WINDOW_EXPIRED/, { windowOperationId: 'shorten-op-other' });
+  assert.equal((await x.release(x.start)).status, 'STOP_RELEASED_FLEET_CLOSED');
+});
+
+test('release: ventanas de un STOP anterior son historia y no exigen ni bloquean nada', async () => {
+  const x = await pendingRelease();
+  assert.equal((await engageOperationalStop({ db: x.r.db, reason: 'FLEET_STOP_NEW_EPOCH', allowEmulator: true })).stopEpoch, 3);
+  await x.refuses(x.start, /STOP_RELEASE_WINDOW_UNKNOWN/, { expectedStopEpoch: 3 });
+  await x.release(x.end + 1000, { expectedStopEpoch: 3, windowOperationId: undefined });
+  assert.equal(x.r.db.raw(STOP_PATH).releaseScope, undefined);
+});
+
+test('alcance del release: solo su cohorte y solo dentro de su ventana; re-enganchar STOP lo borra', async () => {
+  const x = await pendingRelease(); await x.release(x.start);
+  const num = x.r.db.raw(paths.num);
+  const attempt = (cohort, now) => createV2Request(x.r.db, { operationId: 'v2-activation-z', coachId, cohortId: cohort, startsAt: num.startsAt,
+    expiresAt: num.expiresAt, runtimeSha: runtime.sha, acquireLock: true, operationalRenewal: true, previousFenceGeneration: num.fenceGeneration,
+    members: [{ uid }], clock: () => now });
+  const before = snap(x.r.db);
+  await assert.rejects(attempt('cohort-02', x.start), /V2_STOP_RELEASE_SCOPE_VIOLATION/, 'otra cohorte');
+  await assert.rejects(attempt(cohortId, x.end), /V2_STOP_RELEASE_SCOPE_VIOLATION/, 'exactamente al expirar');
+  await assert.rejects(attempt(cohortId, x.end + 60000), /V2_STOP_RELEASE_SCOPE_VIOLATION/, 'después');
+  assert.equal(snap(x.r.db), before, 'sin escrituras');
+  await engageOperationalStop({ db: x.r.db, reason: 'FLEET_STOP_AFTER_WINDOW', allowEmulator: true });
+  assert.equal(x.r.db.raw(STOP_PATH).releaseScope, undefined);
+  await assert.rejects(attempt(cohortId, x.start), /V2_STOP_ACTIVE/);
 });
 
 test('ninguna ruta de activación puede ampliar la ventana reducida (createV2Request)', async () => {
@@ -312,7 +369,7 @@ test('RESTORE devuelve la cohorte a la autoridad original restante y solo hasta 
   assert.equal(r.db.raw(paths.num).enabled, false, 'restaurar no abre nada');
 });
 
-test('activación sobre ventana reducida: la petición avanza hasta la política (no usa el id histórico); la creación completa del op ligado requiere la política estándar (cubierta por emulador, pendiente)', async () => {
+test('activación sobre ventana reducida: la petición avanza hasta la política (no usa el id histórico); la creación completa del op ligado requiere la política estándar (cubierta por t894-temporary-window-emulator)', async () => {
   const { requestOperationalActivation } = require('../scripts/pilot/renewal-fence-v2.cjs');
   const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
   r.db.put(STOP_PATH, { ...r.db.raw(STOP_PATH), stopped: false, enabled: true });

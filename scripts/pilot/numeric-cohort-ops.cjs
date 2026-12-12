@@ -2284,7 +2284,8 @@ async function main() {
       // The approval digest covers expectedStopEpoch, so any later STOP order supersedes the approval.
       const payload = JSON.parse(env.INPUT_CONTROL_PAYLOAD_JSON || '{}');
       assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload) &&
-        Object.keys(payload).sort().join(',') === 'expectedStopEpoch,releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID');
+        ['expectedStopEpoch,releaseReason', 'expectedStopEpoch,releaseReason,windowOperationId'].includes(Object.keys(payload).sort().join(',')),
+        'STOP_RELEASE_PAYLOAD_INVALID');
       result = await migration.executeProtectedOperationalStopRelease({
         db,
         coachId: env.INPUT_COACH,
@@ -2294,6 +2295,7 @@ async function main() {
         approvalContext: governance,
         releaseReason: payload.releaseReason,
         expectedStopEpoch: payload.expectedStopEpoch,
+        windowOperationId: payload.windowOperationId,
       });
     } else if (cmd === 'reconcile-cohort-custody') {
       result = await migration.reconcileClosedCohortCustodyTransaction({
