@@ -726,6 +726,20 @@ function extractUniquePlanPids(planDoc) {
   return Array.from(pids);
 }
 
+// Execution PIDs: every prescription id the plan can legitimately log against, INCLUDING cardio. Used ONLY to validate
+// the root/mesocycle log mirror. Numeric-progression authority keeps using extractUniquePlanPids (cardio excluded).
+function extractPlanExecutionPids(planDoc) {
+  const pids = new Set();
+  for (const day of (Array.isArray(planDoc?.days) ? planDoc.days : [])) {
+    for (const ex of (Array.isArray(day?.exercises) ? day.exercises : [])) {
+      if (typeof ex?.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) {
+        pids.add(ex.prescriptionExerciseId.trim());
+      }
+    }
+  }
+  return Array.from(pids);
+}
+
 async function alignClosedCohortWindowsTransaction({
   db, coachId, cohortId, operationId, newOperationId, generation, runtimeSha, approvedBy, approvalContext,
   startsAt, expiresAt, allowUnstartedMesocycle = false, clock = Date.now, allowEmulator = false,
@@ -823,7 +837,7 @@ async function alignClosedCohortWindowsTransaction({
           ID.test(root.planId || '') && root.planId !== client.activePlanId) {
         priorArchive = data(await tx.get(db.doc('logs/' + uid + '/mesos/' + root.planId)));
       }
-      const planPidsForMirror = extractUniquePlanPids(plan);
+      const planPidsForMirror = extractPlanExecutionPids(plan);
       const logState = allowUnstartedMesocycle
         ? classifyClosedAlignmentLogState({ activePlanId: client.activePlanId, root, meso, priorArchive, planPids: planPidsForMirror })
         : (isValidLogMirrorPair(client.activePlanId, root, meso, planPidsForMirror)

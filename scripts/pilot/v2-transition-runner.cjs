@@ -62,6 +62,16 @@ function fromFsValue(v) {
   return null;
 }
 
+function executionPidsOf(plan) {
+  const out = new Set();
+  for (const day of Array.isArray(plan && plan.days) ? plan.days : []) {
+    for (const ex of Array.isArray(day && day.exercises) ? day.exercises : []) {
+      if (ex && typeof ex.prescriptionExerciseId === 'string' && ex.prescriptionExerciseId.trim()) out.add(ex.prescriptionExerciseId.trim());
+    }
+  }
+  return [...out].sort();
+}
+
 function isValidLogMirrorPair(activePlanId, root, meso, planPids) {
   const validDoc = (d) => {
     if (!d || d.planId !== activePlanId || !Number.isSafeInteger(d.currentWeek) || d.currentWeek < 1) return false;
@@ -355,7 +365,9 @@ async function initializeEmptyLogbooksTransaction(db, input) {
       if (rootExists && mesoExists) {
         const root = rootSnap.data();
         const meso = mesoSnap.data();
-        assert.ok(isValidLogMirrorPair(activePlanId, root, meso, pids), 'LOGBOOK_EXISTING_INCONSISTENT_REFUSING_INIT');
+        // Mirror validation uses every PID the plan can legitimately log against (cardio included); numeric authority
+        // (`pids`, strength only) is untouched.
+        assert.ok(isValidLogMirrorPair(activePlanId, root, meso, executionPidsOf(plan)), 'LOGBOOK_EXISTING_INCONSISTENT_REFUSING_INIT');
         return { uidSuffix: uid.slice(-4), status: 'ALREADY_INITIALIZED_INTACT', initialized: false, pidCount: pids.length };
       }
       if (rootExists || mesoExists) {
