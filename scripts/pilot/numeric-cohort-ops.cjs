@@ -2155,6 +2155,36 @@ async function main() {
     console.log(JSON.stringify(evidence));
     return;
   }
+  if (cmd === 'remove-plan-carryover' || cmd === 'restore-plan-carryover') {
+    // T894: one client's logbook carry-over, one Firestore transaction. Same governance as the T891 binding recovery:
+    // dry-run by default; commit only with the owner's approval bound to this SHA + action + operation + exact request.
+    const PBR = require('./pilot-binding-recovery.cjs');
+    const CR = require('./plan-carryover-recovery.cjs');
+    const request = CR.parseRequest(env.INPUT_CONTROL_PAYLOAD_JSON, cmd);
+    const governance = PBR.resolveGovernance(env, cmd, request);
+    assert.equal(projectId, 'vdsen-ecosistema', 'CARRYOVER_PROJECT_MISMATCH');
+    assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'CARRYOVER_PROTECTED_CONTEXT_REQUIRED');
+    verifyClosedRecoveryCI(env.GITHUB_SHA);
+    const barrierProbe = async () => {
+      const projectEnv = await vget(vercelToken, '/v9/projects/' + DEFAULT_PROJECT_ID + '/env?decrypt=false');
+      assert.ok(Array.isArray(projectEnv.envs) && !projectEnv.pagination?.next, 'CARRYOVER_ENV_LIST_INCOMPLETE');
+      let numericGuard;
+      try { numericGuard = G.evaluateProductionEnv(projectEnv.envs, { project: DEFAULT_PROJECT_ID, team: DEFAULT_TEAM_ID }).status; }
+      catch (e) { numericGuard = 'NOT_DISARMED:' + String((e && e.code) || 'UNPROVEN'); }
+      const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../.release/vdsen-client.json'), 'utf8'));
+      return { numericGuard, releaseContractNumericApply: contract.numeric_apply_enabled === true };
+    };
+    const result = await CR.runCarryover(PBR.createRawFirestore({ projectId, googleToken }), request,
+      { action: cmd, operationId: env.INPUT_OPERATION, approvedBy: governance.approval?.approvedBy, barrierProbe });
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, 'plan-carryover.json'), JSON.stringify({ schema: 'vdsen-plan-carryover-evidence-v1',
+      runtimeSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, operationId: env.INPUT_OPERATION, requestDigest: governance.payloadDigest,
+      approval: governance.approval, request, ...result }, null, 2) + '\n');
+    console.log(JSON.stringify({ action: cmd, mode: request.mode, status: result.status, blockers: result.blockers,
+      writesCommitted: result.writesCommitted, keysDigest: result.keysDigest, records: result.records }));
+    if (!['READY', 'REMOVED', 'RESTORED', 'ALREADY_REMOVED', 'ALREADY_RESTORED', 'NOTHING_TO_REMOVE'].includes(result.status)) process.exitCode = 1;
+    return;
+  }
   if (cmd === 'recover-pilot-plan-binding' || cmd === 'rollback-pilot-plan-binding') {
     // T891: one client's plan binding, one Firestore transaction. Dry-run by default; commit only with the owner's
     // approval bound to this SHA + action + operation + exact request digest (see pilot-binding-recovery.cjs).

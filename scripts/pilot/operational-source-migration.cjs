@@ -1191,6 +1191,7 @@ async function executeProtectedIncompatibleReaderCheck({ db, candidateReaderVers
 
 module.exports = {
   isValidLogMirrorPair,
+  extractPlanExecutionPids,
   archivePreservesRoot,
   classifyClosedAlignmentLogState,
   createClosedCohortMigrationRehearsal,

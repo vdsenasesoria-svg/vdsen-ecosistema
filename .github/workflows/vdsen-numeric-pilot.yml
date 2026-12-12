@@ -26,6 +26,8 @@ on:
           - shorten-cohort-window-operational
           - migrate-cohort-operational
           - rollback-cohort-operational
+          - remove-plan-carryover
+          - restore-plan-carryover
           - recover-pilot-plan-binding
           - rollback-pilot-plan-binding
       operation_id:
@@ -121,7 +123,7 @@ permissions:
 # (shared with APP-ONLY release) so concurrent alias promotions/restorations are impossible.
 # Keep STOP in its own independent priority group so emergency fence disarming is never queued behind runtime/release jobs.
 concurrency:
-  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock' || inputs.action == 'provision-operational-controls' || inputs.action == 'release-operational-stop' || inputs.action == 'reconcile-cohort-custody' || inputs.action == 'align-closed-cohort' || inputs.action == 'shorten-cohort-window-operational' || inputs.action == 'migrate-cohort-operational' || inputs.action == 'rollback-cohort-operational' || inputs.action == 'recover-pilot-plan-binding' || inputs.action == 'rollback-pilot-plan-binding') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
+  group: ${{ ((inputs.action == 'prepare-runtime' || inputs.action == 'restore-off-runtime' || inputs.action == 'renew-cohort') && 'vdsen-production') || ((inputs.action == 'v1-to-v2-transition' || inputs.action == 'reconcile-v2-lock' || inputs.action == 'provision-operational-controls' || inputs.action == 'release-operational-stop' || inputs.action == 'reconcile-cohort-custody' || inputs.action == 'align-closed-cohort' || inputs.action == 'shorten-cohort-window-operational' || inputs.action == 'migrate-cohort-operational' || inputs.action == 'rollback-cohort-operational' || inputs.action == 'recover-pilot-plan-binding' || inputs.action == 'rollback-pilot-plan-binding' || inputs.action == 'remove-plan-carryover' || inputs.action == 'restore-plan-carryover') && 'vdsen-production') || (inputs.action == 'stop' && 'vdsen-numeric-pilot-stop' || 'vdsen-production-numeric-pilot') }}
   cancel-in-progress: false
 
 jobs:
@@ -143,6 +145,8 @@ jobs:
       VDSEN_OPERATIONAL_MIGRATION_APPROVAL: ${{ vars.VDSEN_OPERATIONAL_MIGRATION_APPROVAL }}
       VDSEN_PILOT_BINDING_RECOVERY_APPROVAL: ${{ vars.VDSEN_PILOT_BINDING_RECOVERY_APPROVAL }}
       VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL: ${{ vars.VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL }}
+      VDSEN_PLAN_CARRYOVER_REMOVE_APPROVAL: ${{ vars.VDSEN_PLAN_CARRYOVER_REMOVE_APPROVAL }}
+      VDSEN_PLAN_CARRYOVER_RESTORE_APPROVAL: ${{ vars.VDSEN_PLAN_CARRYOVER_RESTORE_APPROVAL }}
       INPUT_ALLOW_EMPTY_LOGBOOK_INIT: ${{ inputs.allow_empty_logbook_init }}
       INPUT_MIGRATION_ID: ${{ inputs.migration_id }}
       INPUT_APPROVED_BY: ${{ inputs.approved_by }}
@@ -408,6 +412,12 @@ jobs:
       # --- ROUTE: T891 PLAN BINDING RECOVERY (ONE CLIENT, ONE TRANSACTION, DRY-RUN BY DEFAULT) ---
       # PREPARE (read-only): proves READY with every production barrier, seals the encrypted pre-image and the rollback
       # material. A dry-run request ends here. Nothing is written to Firestore by this step.
+      - name: Remove or restore one client's carried-over plan records (protected, one transaction)
+        if: inputs.action == 'remove-plan-carryover' || inputs.action == 'restore-plan-carryover'
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: node scripts/pilot/numeric-cohort-ops.cjs ${{ inputs.action }}
+
       - name: Prepare client plan binding custody (protected, read-only)
         if: inputs.action == 'recover-pilot-plan-binding'
         env:

@@ -42,7 +42,8 @@ const { RECIPIENT, FINGERPRINT } = require('./drift-custody.cjs');
 const { ACCREDITED_OWNER, CANONICAL_REPO, CANONICAL_BRANCH, CANONICAL_WORKFLOW_PATH, CANONICAL_ENVIRONMENT,
   CANONICAL_WIF_SA, MAX_APPROVAL_TTL_MS } = require('./operational-governance.cjs');
 
-const ACTIONS = Object.freeze({ RECOVER: 'recover-pilot-plan-binding', ROLLBACK: 'rollback-pilot-plan-binding' });
+const ACTIONS = Object.freeze({ RECOVER: 'recover-pilot-plan-binding', ROLLBACK: 'rollback-pilot-plan-binding',
+  CARRYOVER_REMOVE: 'remove-plan-carryover', CARRYOVER_RESTORE: 'restore-plan-carryover' });
 const REQUEST_SCHEMA = 'vdsen-pilot-binding-recovery-request-v1';
 const ROLLBACK_SCHEMA = 'vdsen-pilot-binding-rollback-request-v1';
 const MATERIAL_SCHEMA = 'vdsen-pilot-binding-rollback-material-v2';
@@ -53,7 +54,8 @@ const COHORT_FENCE_PREFIXES = Object.freeze({ release: 'releaseControl/autonomou
 // The three cohorts of the pilot. Exactly these, each closed in its three fences; a missing control is never read as a closed one.
 const EXPECTED_COHORTS = Object.freeze(['cohort-01', 'cohort-02', 'cohort-03']);
 const has = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
-const APPROVAL_ENV = Object.freeze({ [ACTIONS.RECOVER]: 'VDSEN_PILOT_BINDING_RECOVERY_APPROVAL', [ACTIONS.ROLLBACK]: 'VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL' });
+const APPROVAL_ENV = Object.freeze({ [ACTIONS.RECOVER]: 'VDSEN_PILOT_BINDING_RECOVERY_APPROVAL', [ACTIONS.ROLLBACK]: 'VDSEN_PILOT_BINDING_ROLLBACK_APPROVAL',
+  [ACTIONS.CARRYOVER_REMOVE]: 'VDSEN_PLAN_CARRYOVER_REMOVE_APPROVAL', [ACTIONS.CARRYOVER_RESTORE]: 'VDSEN_PLAN_CARRYOVER_RESTORE_APPROVAL' });
 const TOKEN_VERSION = 'pbr1';
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const OP_RE = /^[A-Za-z0-9_-]{8,80}$/;
