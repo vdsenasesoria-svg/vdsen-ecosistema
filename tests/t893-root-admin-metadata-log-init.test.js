@@ -108,7 +108,33 @@ test('A4 an older seguimientoRequests snapshot in the archive is NOT a conflict 
 
 test('A5 identity mismatch or malformed administrative field fails closed with zero writes (nothing is deleted to get past it)', async () => {
   await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'someone-else' }), 'logs/cl1/mesos/p0': rootOld({}) }), 'ROOT_IDENTITY_MISMATCH');
-  for (const bad of [null, 'text', 7, true]) await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'cl1', seguimientoRequests: bad }), 'logs/cl1/mesos/p0': rootOld({}) }), 'INVALID_ROOT_ADMIN_FIELD');
+  // seguimientoRequests is an ARRAY (Coach/Client use Array.isArray; every production logbook read-only scanned holds an array): maps and scalars are not legitimate.
+  for (const bad of [null, 'text', 7, true, {}, { req1: { status: 'pending' } }]) await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'cl1', seguimientoRequests: bad }), 'logs/cl1/mesos/p0': rootOld({}) }), 'INVALID_ROOT_ADMIN_FIELD');
+});
+
+test('A10 an archive of the predecessor that belongs to ANOTHER client (clientId) is never a valid predecessor: zero writes, nothing rotated or merged', async () => {
+  await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'cl1', seguimientoRequests: REQS }), 'logs/cl1/mesos/p0': rootOld({ clientId: 'someone-else' }) }), 'ARCHIVE_IDENTITY_MISMATCH');
+  // also when the root holds additive entries the archive lacks (the path that would otherwise merge into the archive)
+  const E2 = Object.assign({}, E_OLD, { log_2_0_0_s0: { carga: 55, reps: 8, done: true, prescriptionExerciseId: 'pidA' } });
+  await noWrite(setup({ 'logs/cl1': rootOld({ entries: E2, clientId: 'cl1' }), 'logs/cl1/mesos/p0': rootOld({ clientId: 'someone-else' }) }), 'ARCHIVE_IDENTITY_MISMATCH');
+  // an unreadable identity (non-string, non-matching) is equally rejected
+  for (const bad of [7, null, {}, ['cl1']]) await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'cl1' }), 'logs/cl1/mesos/p0': rootOld({ clientId: bad }) }), 'ARCHIVE_IDENTITY_MISMATCH');
+});
+
+test('A11 a malformed administrative field inside the archive (seguimientoRequests not an array) fails closed; a matching archive with a legitimate array is accepted and kept verbatim', async () => {
+  for (const bad of [{}, 'text', 7, null]) await noWrite(setup({ 'logs/cl1': rootOld({ clientId: 'cl1', seguimientoRequests: REQS }), 'logs/cl1/mesos/p0': rootOld({ seguimientoRequests: bad }) }), 'INVALID_ARCHIVE_ADMIN_FIELD');
+  const older = [{ id: 'req0', status: 'resolved' }];
+  const h = setup({ 'logs/cl1': rootOld({ clientId: 'cl1', seguimientoRequests: REQS }), 'logs/cl1/mesos/p0': rootOld({ clientId: 'cl1', seguimientoRequests: older }) });
+  assert.equal(await init(h), 'READY');
+  assert.deepEqual(h.st.data['logs/cl1/mesos/p0'].seguimientoRequests, older); assert.equal(h.st.data['logs/cl1/mesos/p0'].clientId, 'cl1');
+  assert.deepEqual(h.st.data['logs/cl1'].seguimientoRequests, REQS);
+});
+
+test('A12 an already-initialized mirror (new mesocycle) carrying ANOTHER client identity is never READY', async () => {
+  const mirror = { planId: 'NEW', currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+  const ok = setup({ 'logs/cl1': Object.assign({ clientId: 'cl1' }, mirror), 'logs/cl1/mesos/NEW': Object.assign({ clientId: 'cl1' }, mirror) });
+  assert.equal(await init(ok), 'READY');
+  await noWrite(setup({ 'logs/cl1': Object.assign({ clientId: 'cl1' }, mirror), 'logs/cl1/mesos/NEW': Object.assign({ clientId: 'someone-else' }, mirror) }), 'MIRROR_IDENTITY_MISMATCH');
 });
 
 test('A6 REAL history still fails closed even when administrative fields are present (units, history, canonical progression, unknown keys)', async () => {

@@ -10186,7 +10186,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     // fail-closed rule that protects real history (exerciseHistory/exerciseUnits/canonical progression fields stay fail-closed).
     const _ROOT_ADMIN = ['clientId', 'seguimientoRequests'];
     const _adminValid = (d) => !_has(d, 'clientId') || (d.clientId === clientId),
-      _adminShapeValid = (d) => !_has(d, 'seguimientoRequests') || (d.seguimientoRequests !== null && typeof d.seguimientoRequests === 'object' && !_isTimestamp(d.seguimientoRequests));
+      // seguimientoRequests is an ARRAY in every writer (Coach/Client use Array.isArray) and in every production logbook/mesocycle read-only scanned
+      // (3 roots + 1 mesocycle, all arrays, none a map). Anything else is not a legitimate administrative field and fails closed.
+      _adminShapeValid = (d) => !_has(d, 'seguimientoRequests') || Array.isArray(d.seguimientoRequests),
+      // A logbook/archive of ANOTHER client (or with an unreadable identity) is never a valid predecessor or mirror of this client.
+      _identityValid = (d) => _adminValid(d) && (!_has(d, 'clientId') || typeof d.clientId === 'string');
     // Firestore map keys: non-empty, <= 1500 bytes, not __name__; any other character (spaces, dots, accents) is a legitimate exercise key.
     const _validKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 1500 && !/^__.*__$/.test(k);
     const _mapsValid = (d) => _LOG_MAPS.every(k => d[k] === undefined || (_isPlainMap(d[k]) && Object.keys(d[k]).every(_validKey)));
@@ -10228,6 +10232,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const unbound = !!rd && !(typeof rd.planId === 'string' && rd.planId !== '');
         if (rd && md) {
           if (_matchingInitializedLogs(rd, md, planId)) {
+            if (!_identityValid(md)) return _pending('MIRROR_IDENTITY_MISMATCH');
             const planSnap = await tx.get(doc(db, 'plans', planId));
             if (!planSnap.exists()) return _pending('ACTIVE_PLAN_MISSING');
             if (_foreignExecutionKeys(rd.entries, planSnap.data()).length) return _pending('FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
@@ -10266,6 +10271,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         if (old) {
           if (old.planId !== oldId) return _pending('ARCHIVE_BELONGS_TO_OTHER_PLAN');
           if (!_safeComparable(old) || !_mapsValid(old)) return _pending('INVALID_ARCHIVE');
+          if (!_identityValid(old)) return _pending('ARCHIVE_IDENTITY_MISMATCH');
+          if (!_adminShapeValid(old)) return _pending('INVALID_ARCHIVE_ADMIN_FIELD');
           const cmp = _compareRootToArchive(rd, old);
           if (cmp.conflicts.length) return _pending('HISTORICAL_CONFLICT');
           if (cmp.nonEntryAdditive.length) return _pending('ADDITIVE_NON_ENTRY_DIFFERENCE');
