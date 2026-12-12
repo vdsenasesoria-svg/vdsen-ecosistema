@@ -8,7 +8,7 @@ const G = require('../scripts/pilot/operational-governance.cjs');
 
 const H = c => c.repeat(64), SHA = c => c.repeat(40);
 const payload = (o = {}) => JSON.stringify({ deploymentId: 'dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj', inventoryDigest: H('a'), productionRuntimeSha: SHA('b'),
-  stopEpoch: 2, windowsDigest: H('c'), ...o });
+  stopEpoch: 2, windowsDigest: H('c'), windowKind: 'TEMPORARY', envelopeStartsAt: '2026-12-05T00:00:00Z', envelopeExpiresAt: '2027-01-04T00:00:00Z', ...o });
 const base = (o = {}) => ({ pilotUid: 'COHORT:cohort-02', generation: 11, coachId: 'coach-uid-0001', operationId: 'v2-op-prev',
   migrationId: 'shorten-op-2', workflowSha: SHA('d'), startsAt: '2026-12-13T15:00:00Z', expiresAt: '2026-12-13T17:00:00Z',
   controlPayloadJson: payload(), ...o });
@@ -23,6 +23,9 @@ const CHANGES = {
   stopEpoch: { controlPayloadJson: payload({ stopEpoch: 3 }) }, runtime: { controlPayloadJson: payload({ productionRuntimeSha: SHA('f') }) },
   deployment: { controlPayloadJson: payload({ deploymentId: 'dpl_Other1' }) }, inventory: { controlPayloadJson: payload({ inventoryDigest: H('9') }) },
   windows: { controlPayloadJson: payload({ windowsDigest: H('8') }) },
+  windowKind: { controlPayloadJson: payload({ windowKind: 'RESTORE' }) },
+  envelopeStartsAt: { controlPayloadJson: payload({ envelopeStartsAt: '2026-12-05T00:00:01Z' }) },
+  envelopeExpiresAt: { controlPayloadJson: payload({ envelopeExpiresAt: '2027-01-05T00:00:00Z' }) },
 };
 for (const [name, change] of Object.entries(CHANGES)) {
   test('cambiar ' + name + ' invalida el digest', () => assert.notEqual(dig(change), dig()));

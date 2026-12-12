@@ -37,7 +37,7 @@ const PROTECTED_ACTIONS = new Set([
 
 const SHORTEN_ACTION = 'shorten-cohort-window-operational';
 const SHORTEN_DIGEST_SCHEMA = 'vdsen-shorten-window-approval-digest-v1';
-const SHORTEN_PAYLOAD_KEYS = 'deploymentId,inventoryDigest,productionRuntimeSha,stopEpoch,windowsDigest';
+const SHORTEN_PAYLOAD_KEYS = 'deploymentId,envelopeExpiresAt,envelopeStartsAt,inventoryDigest,productionRuntimeSha,stopEpoch,windowKind,windowsDigest';
 const ISO_SECOND_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 // T892: fleet-wide control-plane actions share scope FLEET:CONTROL-PLANE, generation 0 and a payload digest.
@@ -89,7 +89,9 @@ function parseShortenPayload(raw) {
   assert.ok(p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).sort().join(',') === SHORTEN_PAYLOAD_KEYS,
     'SHORTEN_PAYLOAD_INVALID');
   assert.ok(Number.isSafeInteger(p.stopEpoch) && p.stopEpoch >= 0 && SHA_RE.test(p.productionRuntimeSha) &&
-    DPL_RE.test(p.deploymentId) && SHA256_RE.test(p.inventoryDigest) && SHA256_RE.test(p.windowsDigest),
+    DPL_RE.test(p.deploymentId) && SHA256_RE.test(p.inventoryDigest) && SHA256_RE.test(p.windowsDigest) &&
+    (p.windowKind === 'TEMPORARY' || p.windowKind === 'RESTORE') && ISO_SECOND_UTC.test(p.envelopeStartsAt || '') &&
+    ISO_SECOND_UTC.test(p.envelopeExpiresAt || ''),
   'SHORTEN_PAYLOAD_INVALID');
   return p;
 }
@@ -123,6 +125,9 @@ function computeShortenWindowDigest(inputs = {}) {
     expiresAt: inputs.expiresAt,
     inventoryDigest: payload.inventoryDigest,
     windowsDigest: payload.windowsDigest,
+    windowKind: payload.windowKind,
+    envelopeStartsAt: payload.envelopeStartsAt,
+    envelopeExpiresAt: payload.envelopeExpiresAt,
   }));
 }
 
@@ -295,7 +300,8 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
     const p = parseShortenPayload(env.INPUT_CONTROL_PAYLOAD_JSON);
     return { startsAt: env.INPUT_STARTS, expiresAt: env.INPUT_EXPIRES, stopEpoch: p.stopEpoch,
       productionRuntimeSha: p.productionRuntimeSha, productionDeploymentId: p.deploymentId,
-      inventoryDigest: p.inventoryDigest, windowsDigest: p.windowsDigest };
+      inventoryDigest: p.inventoryDigest, windowsDigest: p.windowsDigest,
+      windowKind: p.windowKind, envelopeStartsAt: p.envelopeStartsAt, envelopeExpiresAt: p.envelopeExpiresAt };
   })() : null;
 
   assert.equal(token.runtimeSha, env.GITHUB_SHA, 'OPERATIONAL_APPROVAL_SHA_MISMATCH');

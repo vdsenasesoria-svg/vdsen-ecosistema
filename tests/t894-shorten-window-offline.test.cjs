@@ -35,7 +35,8 @@ function inputs(db, now, docs, extra = {}) {
   const num = docs[paths.num];
   return { db, coachId, cohortId, operationId: num.operationId, newOperationId: 'shorten-op-1', generation: num.fenceGeneration,
     stopEpoch: 2, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
-    startsAt: iso(now + 600000), expiresAt: iso(now + 600000 + 7200000),
+    startsAt: iso(now + 600000), expiresAt: iso(now + 600000 + 7200000), windowKind: 'TEMPORARY',
+    envelopeStartsAt: iso(now - 5 * 86400000), envelopeExpiresAt: iso(now + 25 * 86400000),
     inventoryDigest: num.windowInventory.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
     approvedBy: 'trusted-test-approver', clock: () => now, allowEmulator: true, ...extra };
 }
@@ -108,7 +109,7 @@ for (const [name, mutate, extra, re] of REJECT) {
     const w = r.docs[paths.num].windows[uid];
     if (e.expiresAt === 'FAR') e.expiresAt = iso(Date.parse(w.expiresAt) + 3600000);
     if (e.expiresAt === 'LONG') e.expiresAt = iso(Date.parse(e.startsAt || iso(r.now + 600000)) + 25 * 3600000);
-    if (e.startsAt === 'EARLY') { e.startsAt = iso(Date.now() - 5400000); e.expiresAt = iso(Date.now() + 1800000); }
+    if (e.startsAt === 'EARLY') { e.startsAt = iso(Date.now() - 5400000); e.expiresAt = iso(Date.now() + 1800000); e.envelopeStartsAt = w.startsAt; }
     if (e.startsAt === 'PAST_S') { e.startsAt = iso(r.now - 7200000); e.expiresAt = iso(r.now - 3600000); }
     if (e.generation === 'STALE') e.generation = r.docs[paths.num].fenceGeneration - 1;
     await rejectsClean(r, re, e);
@@ -260,27 +261,55 @@ test('identidad de activación: histórica intacta; mismo plan+misma ventana = m
   assert.throws(() => operationalActivationIdentity({ ...ACT, windowOperationId: 'bad id!' }), /V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID/);
 });
 
+const STATE = 'releaseControl/numericPilot/cohortWindows/' + cohortId;
+const envelopePath = id => 'releaseControl/numericPilot/windowEnvelopes/' + id;
+
 test('envelope: se crea una sola vez, nunca cambia, y sobrevive a una reescritura de fences por activación', async () => {
-  const r = rig(); const env0 = { startsAt: r.docs[paths.num].startsAt, expiresAt: r.docs[paths.num].expiresAt };
+  const r = rig(); const source = r.docs[paths.num].operationId; const env0 = { startsAt: r.docs[paths.num].startsAt, expiresAt: r.docs[paths.num].expiresAt };
   await shortenClosedCohortWindowsTransaction(r.args());
-  const envPath = 'releaseControl/numericPilot/windowEnvelopes/' + cohortId;
-  const e = r.db.raw(envPath);
+  const e = r.db.raw(envelopePath(source));
   assert.equal(e.schema, 'vdsen-window-envelope-v1'); assert.equal(e.startsAt, env0.startsAt); assert.equal(e.expiresAt, env0.expiresAt);
-  // simula una activación que reescribe num/rel/coach/ventanas con un op 'v2-activation-*' SIN procedencia de reducción
+  const st = r.db.raw(STATE); assert.equal(st.mode, 'TEMPORARY'); assert.equal(st.envelopeId, source); assert.equal(st.windowOperationId, 'shorten-op-1');
+  // activación simulada: num/rel/coach/ventanas pasan a un op 'v2-activation-*' SIN procedencia de reducción
   const act = 'v2-activation-' + 'c'.repeat(64), num = r.db.raw(paths.num), lockP = 'releaseControl/numericPilotGlobalLock', lock = r.db.raw(lockP);
   const g = lock.version + 1;
   const op1 = r.db.raw('releaseControl/numericPilot/operations/shorten-op-1'); delete op1.operationalWindowShortening;
   const patch = o => ({ ...o, operationId: act, fenceGeneration: g });
-  r.db.put('releaseControl/numericPilot/operations/' + act, { ...patch(op1), operationId: act });
+  r.db.put('releaseControl/numericPilot/operations/' + act, patch(op1));
   r.db.put(paths.num, { ...patch(num), windows: Object.fromEntries(Object.entries(num.windows).map(([k, w]) => [k, patch(w)])), windowInventory: { ...proposeInventory({ bindingVersion: 2, coachId, cohortId, operationId: act, fenceGeneration: g }, Object.keys(num.windows)), schema: 'vdsen-window-inventory-v1' } });
   r.db.put(paths.rel, patch(r.db.raw(paths.rel)));
   const coachDoc = r.db.raw(paths.coach); coachDoc.autoApplyCanary.cohorts[cohortId] = patch(coachDoc.autoApplyCanary.cohorts[cohortId]); r.db.put(paths.coach, coachDoc);
   r.db.put(lockP, { ...lock, version: g });
-  // la ventana siguiente se calcula contra el envelope ORIGINAL, no contra la ventana previa
-  const next = chain(r, act, 'shorten-op-3', 86400000, 7200000);
-  const o = await shortenClosedCohortWindowsTransaction(next);
-  assert.equal(o.status, 'SHORTENED_CLOSED'); assert.deepEqual(r.db.raw(envPath), e, 'el envelope no se reescribe');
+  const o = await shortenClosedCohortWindowsTransaction(chain(r, act, 'shorten-op-3', 86400000, 7200000));
+  assert.equal(o.status, 'SHORTENED_CLOSED'); assert.deepEqual(r.db.raw(envelopePath(source)), e, 'el envelope no se reescribe');
+  assert.equal(r.db.raw(STATE).envelopeId, source);
   assert.deepEqual(r.db.raw('releaseControl/numericPilot/operations/shorten-op-3').operationalWindowShortening.envelope, env0);
+});
+
+test('envelope: una ventana ya reducida nunca se toma como original (estado perdido => rechazo)', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  r.db.remove(STATE);
+  const num = r.db.raw(paths.num), before = snap(r.db);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', 86400000, 7200000,
+    { envelopeStartsAt: num.startsAt, envelopeExpiresAt: num.expiresAt })), /SHORTEN_ENVELOPE_SOURCE_UNVERIFIED/);
+  assert.equal(snap(r.db), before);
+});
+
+test('envelope declarado en la aprobación distinto del real => rechazo sin escrituras', async () => {
+  const r = rig(); await rejectsClean(r, /SHORTEN_ENVELOPE_MISMATCH/, { envelopeExpiresAt: iso(r.now + 60 * 86400000) });
+});
+
+test('RESTORE devuelve la cohorte a la autoridad original restante y solo hasta el fin del envelope', async () => {
+  const r = rig(); const env = { startsAt: r.docs[paths.num].startsAt, expiresAt: r.docs[paths.num].expiresAt };
+  await shortenClosedCohortWindowsTransaction(r.args());
+  const restore = (extra) => chain(r, 'shorten-op-1', 'restore-op-2', 86400000, 7200000, { windowKind: 'RESTORE', expiresAt: env.expiresAt, ...extra });
+  const before = snap(r.db);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(restore({ expiresAt: iso(r.now + 10 * 86400000) })), /SHORTEN_RESTORE_INVALID/);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(restore({ expiresAt: iso(Date.parse(env.expiresAt) + 1000) })), /SHORTEN_EXTENSION_FORBIDDEN/);
+  assert.equal(snap(r.db), before);
+  const o = await shortenClosedCohortWindowsTransaction(restore());
+  assert.equal(o.status, 'SHORTENED_CLOSED'); assert.equal(r.db.raw(STATE).mode, 'RESTORED'); assert.equal(r.db.raw(paths.num).expiresAt, env.expiresAt);
+  assert.equal(r.db.raw(paths.num).enabled, false, 'restaurar no abre nada');
 });
 
 test('activación sobre ventana reducida: la petición avanza hasta la política (no usa el id histórico); la creación completa del op ligado requiere la política estándar (cubierta por emulador, pendiente)', async () => {

@@ -18,6 +18,7 @@ const sortedUnique = ids => Array.isArray(ids) && new Set(ids).size === ids.leng
 const { OPERATIONAL_RENEWAL, operationalReservationHeld } = C;
 const markedOperational = fence => fence != null && Object.hasOwn(fence, 'operationalSource');
 const OPERATION_PATH = 'releaseControl/numericPilot/operations/';
+const WINDOW_STATE_PATH = 'releaseControl/numericPilot/cohortWindows/';
 
 function computeWindowInventoryDigest(scope, windowIds) {
   return proposeInventory({
@@ -182,11 +183,10 @@ async function requestOperationalActivation(db, input) {
     // Advisory, non-transactional read (no extra transaction in the commit path); the transaction below re-asserts the binding,
     // so a stale read can only fail closed (V2_OPERATIONAL_ACTIVATION_WINDOW_CHANGED), never mis-bind.
     const peek = async path => { const ref = db.doc(path); const snap = typeof ref.get === 'function' ? await ref.get() : null; return snap && snap.exists === true ? snap.data() : null; };
-    const num = await peek('releaseControl/numericPilot_cohort_' + input.cohortId);
-    const op = num?.operationId ? await peek(OPERATION_PATH + num.operationId) : null;
-    if (num?.operationId && op?.operationalWindowShortening?.schema === 'vdsen-shortened-window-v1') {
-      activation = operationalActivationIdentity({ ...activation, windowOperationId: num.operationId });
-    }
+    // Bound to the authorized WINDOW (not to whichever operation currently holds the fence), so retries after the
+    // activation committed stay idempotent.
+    const state = await peek(WINDOW_STATE_PATH + input.cohortId);
+    if (state?.windowOperationId) activation = operationalActivationIdentity({ ...activation, windowOperationId: state.windowOperationId });
   }
   return requestWithActivation(db, input, activation);
 }
@@ -328,17 +328,17 @@ async function createV2Request(db, input) {
       assert.ok(!markedOperational(curNum) && !(lockOwnedBySelf && operationalHold),
         'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
     }
-    if (activation?.windowOperationId !== undefined && !existing) {
-      assert.ok(curNum?.operationId === activation.windowOperationId, 'V2_OPERATIONAL_ACTIVATION_WINDOW_CHANGED');
-    }
     // T894: an operational activation inherits the authority window of the predecessor fence. It can never widen it,
     // whoever supplies the dates (a shortened window must not be silently extended or restored).
-    if (operationalRenewal && curNum && Number.isFinite(Date.parse(startsAt)) && Number.isFinite(Date.parse(expiresAt))) {
-      const held = [curNum, ...Object.values(curNum.windows || {})];
-      const ends = held.map(h => Date.parse(h?.expiresAt)).filter(Number.isFinite);
-      const begins = held.map(h => Date.parse(h?.startsAt)).filter(Number.isFinite);
-      assert.ok(ends.length > 0 && Date.parse(expiresAt) <= Math.min(...ends) &&
-        (begins.length === 0 || Date.parse(startsAt) >= Math.max(...begins)), 'V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN');
+    // Ordinary operational renewals keep their historical semantics (bounded by the standing policy and the grant).
+    if (operationalRenewal) {
+      const windowState = data(await tx.get(ref(WINDOW_STATE_PATH + cohortId)));
+      assert.ok(!activation || (windowState?.windowOperationId ?? undefined) === activation.windowOperationId,
+        'V2_OPERATIONAL_ACTIVATION_WINDOW_CHANGED');
+      if (windowState?.mode === 'TEMPORARY') {
+        assert.ok(Date.parse(startsAt) >= Date.parse(windowState.startsAt) && Date.parse(expiresAt) <= Date.parse(windowState.expiresAt),
+          'V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN');
+      }
     }
 
     let mode = 'REQUESTED';
