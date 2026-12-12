@@ -81,6 +81,9 @@ function _isContentionError(err) {
   var code = err.code;
   if (code === 10 || code === 'aborted') return true;
   var msg = err.message ? String(err.message) : '';
+  // T894: under lock contention Firestore can close a transaction and answer INVALID_ARGUMENT, which the SDK does not retry.
+  // A closed transaction committed nothing, and every transaction body here is idempotent.
+  if ((code === 3 || code === 'invalid-argument') && /transaction is invalid or closed/i.test(msg)) return true;
   return /\bABORTED\b|contention/i.test(msg);
 }
 
@@ -740,4 +743,4 @@ async function runProgression(input) {
   }
 }
 
-module.exports = { materialize: materialize, applyPending: applyPending, consumePending: consumePending, releaseGate: _releaseGate, releaseUnexpired: _releaseUnexpired, processProgression: processProgression, operationalShadowOptions: operationalShadowOptions, operationalRehearsalAllowed: operationalRehearsalAllowed, operationalAuthorityOptions: operationalAuthorityOptions, operationalAuthorityAllowed: operationalAuthorityAllowed, eligibility: eligibility };
+module.exports = { materialize: materialize, applyPending: applyPending, consumePending: consumePending, releaseGate: _releaseGate, releaseUnexpired: _releaseUnexpired, processProgression: processProgression, operationalShadowOptions: operationalShadowOptions, operationalRehearsalAllowed: operationalRehearsalAllowed, operationalAuthorityOptions: operationalAuthorityOptions, operationalAuthorityAllowed: operationalAuthorityAllowed, eligibility: eligibility, isContentionError: _isContentionError };
