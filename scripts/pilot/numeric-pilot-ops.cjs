@@ -63,7 +63,7 @@ function invocation(env, action) {
     return PBR.resolveGovernance(env, action, request);
   }
 
-  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational', 'shorten-cohort-window-operational'].includes(action)) {
     const { resolveProtectedWorkflowGovernance } = require('./operational-governance.cjs');
     return resolveProtectedWorkflowGovernance(env, action);
   }
