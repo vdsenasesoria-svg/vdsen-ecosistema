@@ -78,6 +78,15 @@ test('plan reemplazado: la ventana temporal se niega hasta reconstruirla desde e
   assert.equal((await M.shortenClosedCohortWindowsTransaction(temporary('realign-op-1', 'shorten-op-1', aligned.generation, num))).status, 'SHORTENED_CLOSED');
 });
 
+test('ventana ya vencida (estado tras una autorización temporal): se realinea conservando las fechas vencidas', async () => {
+  const past = [iso(Date.now() - 2 * 3600000), iso(Date.now() - 3600000)];
+  const r = rig(d => { for (const h of [d[paths.num], d[paths.rel], d[paths.coach].autoApplyCanary.cohorts[cohortId], ...Object.values(d[paths.num].windows)]) { h.startsAt = past[0]; h.expiresAt = past[1]; } });
+  assert.equal((await realign(r)).status, 'ALIGNED_CLOSED');
+  const num = r.db.raw(paths.num);
+  assert.deepEqual([num.startsAt, num.expiresAt, num.windows[uid].expiresAt], [past[0], past[1], past[1]]);
+  assert.equal(num.enabled, false); assert.equal(num.windows[uid].enabled, false);
+});
+
 test('reintento idempotente', async () => {
   const r = rig(); await realign(r); const before = r.db.dump();
   assert.equal((await realign(r)).status, 'ALREADY_ALIGNED'); assert.equal(r.db.dump(), before);

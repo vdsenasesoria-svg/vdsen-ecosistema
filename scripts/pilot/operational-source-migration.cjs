@@ -871,7 +871,10 @@ async function alignClosedCohortWindowsTransaction({
       assert.ok(pids.length > 0, 'ALIGN_CLOSED_PLAN_INVALID');
       const built = C.buildV2Window({
         uid, coachId, cohortId, operationId: newOperationId, planId: client.activePlanId, pids,
-        fenceGeneration: next, now, startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
+        // A closed realignment grants nothing and keeps the dates, so an expired or not yet started window is rebound as is:
+        // validity in time is enforced where authority is exercised (activation and materialization).
+        fenceGeneration: next, now: operationalRealignment ? Date.parse(effStartsAt) : now,
+        startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
       });
       assert.ok(built && built.uid === uid && built.operationId === newOperationId && built.fenceGeneration === next,
         'ALIGN_CLOSED_WINDOW_BUILD_FAILED');

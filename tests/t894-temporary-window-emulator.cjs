@@ -12,7 +12,7 @@ const G = require('../scripts/pilot/operational-governance.cjs');
 const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
 const { proposeInventory } = require('../scripts/pilot/window-inventory-proposal.cjs');
 const {
-  shortenClosedCohortWindowsTransaction, executeProtectedOperationalStopRelease, engageOperationalStop,
+  shortenClosedCohortWindowsTransaction, executeProtectedOperationalStopRelease, engageOperationalStop, alignClosedCohortWindowsTransaction,
 } = require('../scripts/pilot/operational-source-migration.cjs');
 const { createIsolatedOperationalExecutor } = require('../scripts/pilot/isolated-operational-executor.cjs');
 const { operationForActivation, operationalActivationIdentity } = require('../scripts/pilot/renewal-fence-v2.cjs');
@@ -134,6 +134,28 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
         windowsDigest: bound.windowsDigest, approvedBy: governance.approvedBy, approvalContext: governance, allowEmulator: true };
     };
 
+    // realineación protegida (mismo canal de aprobación): rebinding al plan activo sin fechas ni payload
+    const realign = async (newOperationId, nonce) => {
+      const action = 'realign-cohort-operational', num = await read(RC + 'numericPilot_cohort_' + cohortId), scope = 'COHORT:' + cohortId;
+      const token = G.formatOperationalApprovalToken({ runtimeSha: runtime.sha, deploymentId: runtime.deploymentId, action, operationId: num.operationId,
+        scope, generation: num.fenceGeneration, payloadDigest: G.computeActionPayloadDigest(action, { pilotUid: scope, cohortScope: scope,
+          generation: num.fenceGeneration, operationId: num.operationId, migrationId: newOperationId }),
+        approvedBy: G.ACCREDITED_OWNER.derivedApprovedBy, nonce, expiresAt: iso(Date.now() + 3600000) });
+      const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: G.CANONICAL_REPO, GITHUB_REF: G.CANONICAL_BRANCH, GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '48099999998', GITHUB_WORKFLOW_REF: `${G.CANONICAL_REPO}/${G.CANONICAL_WORKFLOW_PATH}@${G.CANONICAL_BRANCH}`,
+        GITHUB_ENVIRONMENT: G.CANONICAL_ENVIRONMENT, GCP_RELEASE_SERVICE_ACCOUNT: G.CANONICAL_WIF_SA, GITHUB_ACTOR: G.ACCREDITED_OWNER.githubLogin,
+        GITHUB_ACTOR_ID: G.ACCREDITED_OWNER.githubActorId, GITHUB_TRIGGERING_ACTOR: G.ACCREDITED_OWNER.githubLogin, GITHUB_SHA: runtime.sha,
+        INPUT_ACTION: action, INPUT_RUNTIME: runtime.sha, INPUT_OPERATION: num.operationId, INPUT_UID: scope, INPUT_COACH: coachId,
+        INPUT_MIGRATION_ID: newOperationId, INPUT_TARGET_GENERATION: String(num.fenceGeneration), INPUT_CONTROL_PAYLOAD_JSON: '',
+        INPUT_APPROVAL_MODEL: G.APPROVAL_MODELS.SINGLE_OWNER_PROTECTED_CHANNEL, INPUT_APPROVED_BY: '',
+        VDSEN_NUMERIC_PILOT_RELEASE_ENABLED: 'false', VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: 'false',
+        VDSEN_V2_PROTECTED_RENEWAL_ENABLED: 'false', VDSEN_OPERATIONAL_MIGRATION_APPROVAL: token };
+      const governance = G.resolveProtectedWorkflowGovernance(env, action, { now: Date.now(), expectedDeploymentId: runtime.deploymentId });
+      return alignClosedCohortWindowsTransaction({ db, coachId, cohortId, operationId: num.operationId, newOperationId, generation: num.fenceGeneration,
+        runtimeSha: runtime.sha, deploymentId: runtime.deploymentId, approvedBy: governance.approvedBy, approvalContext: governance,
+        operationalRealignment: true, allowEmulator: true });
+    };
+
     const release = stopEpoch => executeProtectedOperationalStopRelease({ db, coachId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
       approvedBy: 'trusted-test-approver', releaseReason: 'T894_ACCEPTANCE_WINDOW', expectedStopEpoch: stopEpoch, allowEmulator: true });
     const executor = createIsolatedOperationalExecutor({ db, runtime, clock: () => Date.now(), enabled: true,
@@ -202,6 +224,19 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
     const epoch = (await read(RC + 'autoCohortRenewalControl')).stopEpoch;
     assert.ok(epoch > 2, 'nuevo stopEpoch ' + JSON.stringify(stopped));
 
+    // reemplazo legítimo del plan de otro miembro (estilo cohort-03): la ventana temporal se niega hasta realinear
+    const changed = members[2], newPlanId = 'w-plan-03b';
+    plans[changed] = planFor(changed, 2); plans[changed].days[0].exercises[0].prescriptionExerciseId = 'pid-03-replaced';
+    await db.doc('plans/' + newPlanId).set(plans[changed]);
+    await db.doc('clients/' + changed).update({ activePlanId: newPlanId });
+    const freshLog = { planId: newPlanId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+    await db.doc('logs/' + changed).set(freshLog); await db.doc(`logs/${changed}/mesos/${newPlanId}`).set(freshLog);
+    const sx = Math.ceil(Date.now() / 1000) * 1000 + 60000;
+    await assert.rejects(shortenClosedCohortWindowsTransaction(await approve({ newOperationId: 'w-window-x', startsAt: iso(sx), expiresAt: iso(sx + 30000),
+      nonce: 'nonce-t894-wx', stopEpoch: epoch })), /SHORTEN_PLAN_CHANGED/);
+    assert.equal((await realign('w-realign-1', 'nonce-t894-r1')).status, 'ALIGNED_CLOSED');
+    assert.equal((await read(RC + 'numericPilot_cohort_' + cohortId)).windows[changed].planId, newPlanId);
+
     // ── 13 y 15. la autoridad anterior no se reutiliza; nueva aprobación dentro del envelope ───────────────────────────
     const s2 = Math.ceil(Date.now() / 1000) * 1000 + 3000, e2 = s2 + 30000;
     const replay = await approve({ newOperationId: 'w-window-2', startsAt: iso(s2), expiresAt: iso(e2), nonce: 'nonce-t894-w1', stopEpoch: epoch });
@@ -235,8 +270,14 @@ test('T894 integral: ventana temporal sobre cohorte de 10 miembros/348 PID — a
     }
     assert.equal(after2.nextExposureOverlays, undefined, 'sin overlays numéricos');
 
+    const planActivation = { clientId: changed, planId: newPlanId, planRevision: C.snapshotVersion(await db.doc('plans/' + newPlanId).get()),
+      planContentHash: C.computeTrainingPrescriptionHash(plans[changed]), pidsHash: C.computePidsHash(strengthPids(plans[changed])) };
+    const a3 = (await executor({ verb: 'activate-plan', idToken: 'coach-tok', coachId, cohortId, activation: planActivation })).result;
+    assert.equal(a3.status, 'COMMITTED', 'plan nuevo activado dentro de la ventana: ' + JSON.stringify(a3));
+    const numW2 = await read(RC + 'numericPilot_cohort_' + cohortId);
+    assert.equal(numW2.windows[changed].planId, newPlanId); assert.equal(numW2.expiresAt, iso(e2), 'sin ampliación');
+
     await closeCohortAndStop();
-    await unchangedPlans();
-    assert.equal((await read(`logs/${members[2]}`)).exerciseUnits, undefined, 'no se inventan exerciseUnits');
+    assert.deepEqual((await read(`logs/${members[3]}`)).entries, {}, 'bitácoras ajenas intactas');
     assert.deepEqual(external, [], 'sin llamadas externas');
   });
