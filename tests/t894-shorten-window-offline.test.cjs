@@ -191,3 +191,56 @@ test('envelope vencido: la cohorte no admite nuevas ventanas (hace falta nueva a
   const later = r.now + 40 * 86400000;
   await assert.rejects(shortenClosedCohortWindowsTransaction({ ...chain(r, 'shorten-op-1', 'shorten-op-2', 3600000, 7200000), clock: () => later, startsAt: iso(later + 3600000), expiresAt: iso(later + 10800000) }), /SHORTEN_ENVELOPE_EXPIRED/);
 });
+
+// ── secuencia: ventana reducida → STOP no se libera antes del inicio → ruta de activación no amplía → expiración exacta ──
+const { executeProtectedOperationalStopRelease, engageOperationalStop } = require('../scripts/pilot/operational-source-migration.cjs');
+const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
+function closeSiblingCohorts(db) { // production keeps cohort-01..03 closed; the release gate requires them to exist and be closed
+  const coach = db.raw(paths.coach);
+  for (const id of ['cohort-01', 'cohort-02', 'cohort-03']) {
+    for (const base of ['numericPilot_cohort_', 'autonomousProgression_cohort_']) if (!db.raw('releaseControl/' + base + id)) db.put('releaseControl/' + base + id, { enabled: false });
+    coach.autoApplyCanary.cohorts[id] = coach.autoApplyCanary.cohorts[id] || { enabled: false };
+  }
+  db.put(paths.coach, coach);
+}
+const C = require('../api/_numericPilotContract.js');
+
+test('secuencia: STOP no se libera antes del inicio autorizado; sí a partir de él; la liberación solo escribe el control STOP', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args()); closeSiblingCohorts(r.db);
+  const rel = (now) => ({ db: r.db, coachId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId, approvedBy: 'trusted-test-approver',
+    releaseReason: 'W3_ACCEPTANCE_WINDOW', expectedStopEpoch: 2, clock: () => now, allowEmulator: true });
+  const before = snap(r.db);
+  await assert.rejects(executeProtectedOperationalStopRelease(rel(r.now + 60000)), /STOP_RELEASE_BEFORE_AUTHORIZED_START/);
+  assert.equal(snap(r.db), before, 'sin escrituras al rechazar');
+  const c0 = r.db.committedPaths.length;
+  await executeProtectedOperationalStopRelease(rel(r.now + 600000));
+  assert.deepEqual(r.db.committedPaths.slice(c0), [STOP_PATH], 'solo el documento STOP');
+  assert.equal(r.db.raw(STOP_PATH).stopped, false);
+  assert.equal(r.db.raw(paths.num).enabled, false, 'el fence de la cohorte sigue cerrado: liberar STOP no abre ninguna cohorte');
+});
+
+test('ninguna ruta de activación puede ampliar la ventana reducida (createV2Request)', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  const num = r.db.raw(paths.num);
+  const attempt0 = () => createV2Request(r.db, { operationId: 'v2-activation-y', coachId, cohortId, startsAt: num.startsAt, expiresAt: num.expiresAt, runtimeSha: runtime.sha,
+    acquireLock: true, operationalRenewal: true, previousFenceGeneration: num.fenceGeneration, members: [{ uid }], clock: () => r.now + 700000 });
+  await assert.rejects(attempt0(), /V2_STOP_ACTIVE/, 'con STOP activo ninguna activación avanza');
+  r.db.put(STOP_PATH, { ...r.db.raw(STOP_PATH), stopped: false, enabled: true }); // STOP liberado (tras el inicio autorizado)
+  const attempt = (startsAt, expiresAt) => createV2Request(r.db, { operationId: 'v2-activation-x', coachId, cohortId, startsAt, expiresAt, runtimeSha: runtime.sha,
+    acquireLock: true, operationalRenewal: true, previousFenceGeneration: num.fenceGeneration, members: [{ uid }], clock: () => r.now + 700000 });
+  const before = snap(r.db);
+  await assert.rejects(attempt(num.startsAt, iso(Date.parse(num.expiresAt) + 1000)), /V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN/);
+  await assert.rejects(attempt(iso(Date.parse(num.startsAt) - 1000), num.expiresAt), /V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN/);
+  assert.equal(snap(r.db), before, 'sin escrituras');
+});
+
+test('límite exacto: la ventana es válida hasta expiresAt (excluido) y deja de serlo en expiresAt; nada se renueva solo', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  const w = r.db.raw(paths.num).windows[uid], s = Date.parse(w.startsAt), e = Date.parse(w.expiresAt);
+  assert.equal(C.windowValid(w, s - 1), false, 'antes del inicio');
+  assert.equal(C.windowValid(w, s), true, 'en el inicio');
+  assert.equal(C.windowValid(w, e - 1), true, 'un ms antes de expirar');
+  assert.equal(C.windowValid(w, e), false, 'exactamente en expiresAt');
+  assert.equal(C.windowValid(w, e + 3600000), false, 'después');
+  assert.equal(e - s, 7200000, 'W3: 120 min');
+});
