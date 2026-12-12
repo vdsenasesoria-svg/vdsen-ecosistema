@@ -10151,9 +10151,19 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       return Object.keys(entries || {}).filter(k => {
         const v = entries[k];
         if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-        const ids = [v.prescriptionExerciseId, v.executionExerciseId]
-          .concat(Array.isArray(v.recommendations) ? v.recommendations.map(r => r && r.prescriptionExerciseId) : []);
-        return ids.some(id => typeof id === 'string' && id !== '' && !allowed.has(id));
+        // T894: same membership rule as the engine contract (foreignExecutionEntries): substitutions carry a derived
+        // execution id '<slot pid>:var|unauth:<token>' anchored by substitutedFrom; authority is decided elsewhere.
+        const present = x => typeof x === 'string' && x !== '';
+        const pid = v.prescriptionExerciseId, exec = v.executionExerciseId;
+        const sub = v.substitutedFrom && typeof v.substitutedFrom === 'object' ? (v.substitutedFrom.prescriptionExerciseId || v.substitutedFrom.pid) : null;
+        if (present(pid) && !allowed.has(pid)) return true;
+        if (present(sub) && (!allowed.has(sub) || (present(pid) && pid !== sub))) return true;
+        if (Array.isArray(v.recommendations) && v.recommendations.some(r => r && present(r.prescriptionExerciseId) && !allowed.has(r.prescriptionExerciseId))) return true;
+        if (!present(exec)) return false;
+        const derived = /^(.+?):(?:var|unauth):[a-z0-9]+(?:-[a-z0-9]+)*$/.exec(exec);
+        if (!derived) return !allowed.has(exec) || (present(sub) && exec !== sub);
+        const slot = derived[1];
+        return !allowed.has(slot) || (present(pid) && pid !== slot) || (present(sub) && sub !== slot) || !(present(pid) || present(sub));
       });
     };
     if (!clientId || !planId || !currentCoach || !currentCoach.uid) return _pending('INVALID_INPUT');
