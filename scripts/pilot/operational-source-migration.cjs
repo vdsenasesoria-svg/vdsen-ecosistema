@@ -939,6 +939,7 @@ async function alignClosedCohortWindowsTransaction({
 // history and become inert because no fence binds to them any more. A later activation must still obtain its own
 // single-use grant, which inherits these dates (it can never be wider than the windows it is built from).
 const SHORTEN_SCHEMA = 'vdsen-shortened-window-v1';
+const ENVELOPE_SCHEMA = 'vdsen-window-envelope-v1';
 const SHORTEN_MAX_SPAN_MS = 24 * 60 * 60 * 1000;
 const SHORTEN_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -964,15 +965,16 @@ async function shortenClosedCohortWindowsTransaction({
     const coachRef = db.doc('coaches/' + coachId);
     const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
     const newOpRef = db.doc(PILOT + 'operations/' + newOperationId);
+    const envelopeRef = db.doc(PILOT + 'windowEnvelopes/' + cohortId);
     const cohortRefs = COHORTS.flatMap(id => [
       db.doc(ROOT + 'numericPilot_cohort_' + id), db.doc(ROOT + 'autonomousProgression_cohort_' + id),
     ]);
     const snaps = await Promise.all([
       tx.get(numRef), tx.get(relRef), tx.get(coachRef), tx.get(db.doc(PILOT + 'operations/' + operationId)), tx.get(newOpRef),
       tx.get(lockRef), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
-      tx.get(db.doc(ROOT + 'numericOperationalRuntime')), ...cohortRefs.map(ref => tx.get(ref)),
+      tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(envelopeRef), ...cohortRefs.map(ref => tx.get(ref)),
     ]);
-    const [num, rel, coach, op, newOp, lock, stop, global, runtime, ...cohortDocs] = snaps.map(data);
+    const [num, rel, coach, op, newOp, lock, stop, global, runtime, envelopeDoc, ...cohortDocs] = snaps.map(data);
     const numSnapVersion = C.snapshotVersion(snaps[0]);
     if (newOp) {
       const prov = newOp.operationalWindowShortening;
@@ -1030,8 +1032,10 @@ async function shortenClosedCohortWindowsTransaction({
     const holders = [num, rel, coachFence, ...Object.values(num.windows)];
     assert.ok(holders.every(h => SHORTEN_ISO.test(h?.startsAt || '') && SHORTEN_ISO.test(h?.expiresAt || '')), 'SHORTEN_WINDOW_IDENTITY_INVALID');
     const curStart = holders.map(h => h.startsAt).sort()[holders.length - 1], curEnd = holders.map(h => h.expiresAt).sort()[0];
-    const carried = op.operationalWindowShortening?.envelope;
-    const envelope = carried === undefined ? { startsAt: curStart, expiresAt: curEnd } : carried;
+    // The envelope lives in its own create-once document, so it survives any number of activations/renewals that rewrite the fences.
+    assert.ok(envelopeDoc === null || (envelopeDoc.schema === ENVELOPE_SCHEMA && envelopeDoc.cohortId === cohortId && envelopeDoc.coachId === coachId),
+      'SHORTEN_ENVELOPE_INVALID');
+    const envelope = envelopeDoc === null ? { startsAt: curStart, expiresAt: curEnd } : { startsAt: envelopeDoc.startsAt, expiresAt: envelopeDoc.expiresAt };
     assert.ok(envelope && SHORTEN_ISO.test(envelope.startsAt || '') && SHORTEN_ISO.test(envelope.expiresAt || '') &&
       holders.every(h => Date.parse(envelope.startsAt) <= Date.parse(h.startsAt) && Date.parse(h.expiresAt) <= Date.parse(envelope.expiresAt)), 'SHORTEN_ENVELOPE_INVALID');
     assert.ok(Date.parse(envelope.expiresAt) > now, 'SHORTEN_ENVELOPE_EXPIRED');
@@ -1073,6 +1077,10 @@ async function shortenClosedCohortWindowsTransaction({
       },
     }, { merge: true });
     tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
+    if (envelopeDoc === null) {
+      tx.create(envelopeRef, { schema: ENVELOPE_SCHEMA, cohortId, coachId, startsAt: envelope.startsAt, expiresAt: envelope.expiresAt,
+        sourceOperationId: operationId, createdByOperationId: newOperationId, createdAt: committedAt });
+    }
     tx.create(newOpRef, {
       schema: 'vdsen-numeric-operations-ledger-v1',
       ...closedFence,

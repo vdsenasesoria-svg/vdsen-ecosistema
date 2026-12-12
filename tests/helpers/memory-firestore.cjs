@@ -23,7 +23,7 @@ function createMemoryDb(initial = {}, { projectId = 'demo-t894-offline', maxAtte
   for (const [path, value] of Object.entries(initial)) store.set(path, { data: structuredClone(value), rev: bump() });
   const db = {
     projectId, store, committedPaths: [], commits: 0, attempts: 0, beforeCommit: null,
-    doc: path => ({ path, id: path.split('/').pop() }),
+    doc: path => ({ path, id: path.split('/').pop(), get: async () => ({ exists: store.has(path), data: () => structuredClone(store.get(path).data) }) }),
     raw: path => (store.has(path) ? structuredClone(store.get(path).data) : null),
     put(path, value) { store.set(path, { data: structuredClone(value), rev: bump() }); },
     touch(path) { const e = store.get(path); if (e) e.rev = bump(); },
