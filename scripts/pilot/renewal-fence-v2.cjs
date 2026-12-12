@@ -18,6 +18,7 @@ const sortedUnique = ids => Array.isArray(ids) && new Set(ids).size === ids.leng
 const { OPERATIONAL_RENEWAL, operationalReservationHeld } = C;
 const markedOperational = fence => fence != null && Object.hasOwn(fence, 'operationalSource');
 const OPERATION_PATH = 'releaseControl/numericPilot/operations/';
+const WINDOW_STATE_PATH = 'releaseControl/numericPilot/cohortWindows/';
 
 function computeWindowInventoryDigest(scope, windowIds) {
   return proposeInventory({
@@ -128,11 +129,15 @@ function extractAuthoritativeStrengthPids(plan) {
 }
 
 function operationalActivationIdentity(input) {
-  const { clientId, planId, planRevision, planContentHash, pidsHash } = input || {};
+  const { clientId, planId, planRevision, planContentHash, pidsHash, windowOperationId } = input || {};
   assert.ok(typeof clientId === 'string' && SAFE.test(clientId) && typeof planId === 'string' && SAFE.test(planId) &&
     /^\d+:\d{9}$/.test(planRevision || '') && SHA256_RE.test(planContentHash || '') &&
-    SHA256_RE.test(pidsHash || ''), 'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
-  return { clientId, planId, planRevision, planContentHash, pidsHash };
+    SHA256_RE.test(pidsHash || '') && (windowOperationId === undefined || (typeof windowOperationId === 'string' && SAFE.test(windowOperationId))),
+  'V2_OPERATIONAL_ACTIVATION_IDENTITY_INVALID');
+  // T894: when the cohort sits on a protected shortened window, the identity of that window is part of the activation:
+  // same plan + same window = idempotent retry; same plan + a NEW authorized window = a new operation. Absent for historical activations.
+  return windowOperationId === undefined ? { clientId, planId, planRevision, planContentHash, pidsHash }
+    : { clientId, planId, planRevision, planContentHash, pidsHash, windowOperationId };
 }
 
 // This ID represents one committed plan revision. The device clock and the
@@ -173,7 +178,20 @@ async function readActivationPolicy(db, tx, scope, windows, now) {
 }
 
 async function requestOperationalActivation(db, input) {
-  const activation = operationalActivationIdentity(input?.activation);
+  let activation = operationalActivationIdentity(input?.activation);
+  if (activation.windowOperationId === undefined && /^cohort-\d{2}$/.test(input?.cohortId || '')) {
+    // Advisory, non-transactional read (no extra transaction in the commit path); the transaction below re-asserts the binding,
+    // so a stale read can only fail closed (V2_OPERATIONAL_ACTIVATION_WINDOW_CHANGED), never mis-bind.
+    const peek = async path => { const ref = db.doc(path); const snap = typeof ref.get === 'function' ? await ref.get() : null; return snap && snap.exists === true ? snap.data() : null; };
+    // Bound to the authorized WINDOW (not to whichever operation currently holds the fence), so retries after the
+    // activation committed stay idempotent.
+    const state = await peek(WINDOW_STATE_PATH + input.cohortId);
+    if (state?.windowOperationId) activation = operationalActivationIdentity({ ...activation, windowOperationId: state.windowOperationId });
+  }
+  return requestWithActivation(db, input, activation);
+}
+
+async function requestWithActivation(db, input, activation) {
   return createV2Request(db, { ...input, operationId: operationForActivation(input.coachId, input.cohortId, activation),
     acquireLock: true, allowQueue: false, operationalRenewal: true, expectedOperationalActivation: activation });
 }
@@ -309,6 +327,18 @@ async function createV2Request(db, input) {
     } else {
       assert.ok(!markedOperational(curNum) && !(lockOwnedBySelf && operationalHold),
         'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
+    }
+    // T894: an operational activation inherits the authority window of the predecessor fence. It can never widen it,
+    // whoever supplies the dates (a shortened window must not be silently extended or restored).
+    // Ordinary operational renewals keep their historical semantics (bounded by the standing policy and the grant).
+    if (operationalRenewal) {
+      const windowState = data(await tx.get(ref(WINDOW_STATE_PATH + cohortId)));
+      assert.ok(!activation || (windowState?.windowOperationId ?? undefined) === activation.windowOperationId,
+        'V2_OPERATIONAL_ACTIVATION_WINDOW_CHANGED');
+      if (windowState?.mode === 'TEMPORARY') {
+        assert.ok(Date.parse(startsAt) >= Date.parse(windowState.startsAt) && Date.parse(expiresAt) <= Date.parse(windowState.expiresAt),
+          'V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN');
+      }
     }
 
     let mode = 'REQUESTED';
@@ -1097,6 +1127,8 @@ async function rollbackV1ToV2TransitionTransaction(db, input) {
 
 module.exports = {
   requestOperationalActivation,
+  operationForActivation,
+  operationalActivationIdentity,
   createV2Request,
   promoteQueuedV2Request,
   verifyAndUpgradeV2CoverageTransaction,

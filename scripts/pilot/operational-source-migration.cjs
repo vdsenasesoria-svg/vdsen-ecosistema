@@ -506,6 +506,12 @@ async function executeProtectedOperationalStopRelease({
       runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha &&
       runtime.deploymentId === deploymentId, 'STOP_RELEASE_RUNTIME_MISMATCH');
     assert.ok(coach !== null && stopReleaseCohortsClosed(cohortDocs, coach), 'STOP_RELEASE_COHORT_OPEN');
+    // T894: a cohort whose current operation carries a shortened window has an authorized absolute start;
+    // the logical STOP cannot be released before it. (Expiry is enforced where authority is exercised.)
+    for (const id of COHORTS) {
+      const window = data(await tx.get(db.doc(PILOT + 'cohortWindows/' + id)));
+      if (window?.mode === 'TEMPORARY') assert.ok(now >= Date.parse(window.startsAt), 'STOP_RELEASE_BEFORE_AUTHORIZED_START');
+    }
     const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now }) : null;
     tx.set(stopRef, {
       schema: STOP_SCHEMA, enabled: true, stopped: false, stopEpoch: expectedStopEpoch, releaseReason, releasedAt: nowIso, releasedBy: approvedBy,
@@ -743,12 +749,19 @@ function extractPlanExecutionPids(planDoc) {
 async function alignClosedCohortWindowsTransaction({
   db, coachId, cohortId, operationId, newOperationId, generation, runtimeSha, approvedBy, approvalContext,
   startsAt, expiresAt, allowUnstartedMesocycle = false, clock = Date.now, allowEmulator = false,
+  operationalRealignment = false, deploymentId,
 } = {}) {
   assertProtectedProductionDb(db, { allowEmulator });
   assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
     ID.test(operationId || '') && ID.test(newOperationId || '') && newOperationId !== operationId &&
     /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
     SHA.test(runtimeSha || ''), 'ALIGN_CLOSED_IDENTITY_INVALID');
+  // T894: realigning a marked (operational) closed cohort only rebinds it to the verified runtime and the current active plans.
+  // It accepts no dates and no relaxed mirror, because neither is bound by the owner's approval.
+  if (operationalRealignment) {
+    assert.ok(startsAt === undefined && expiresAt === undefined && allowUnstartedMesocycle === false && ID.test(deploymentId || ''),
+      'ALIGN_OPERATIONAL_INPUT_FORBIDDEN');
+  }
   return db.runTransaction(async tx => {
     const numRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
     const relRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
@@ -764,6 +777,7 @@ async function alignClosedCohortWindowsTransaction({
       [numSnap, relSnap, coachSnap, oldOpSnap, newOpSnap, lockSnap, stopSnap, globalSnap].map(data);
     if (newOp) {
       assert.ok(newOp.status === 'RESERVED' && newOp.operationalAlignment?.previousOperationId === operationId &&
+        Boolean(newOp.operationalAlignment.operationalRealignment) === operationalRealignment &&
         newOp.cohortId === cohortId && newOp.coachUid === coachId &&
         newOp.runtimeSha === runtimeSha, 'ALIGN_CLOSED_OPERATION_CONFLICT');
       return {
@@ -777,10 +791,18 @@ async function alignClosedCohortWindowsTransaction({
     assert.ok(closedFleet(stop, global, lock, generation), 'ALIGN_CLOSED_FLEET_NOT_CLOSED');
     const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
     assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
-      !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
+      (operationalRealignment
+        ? num.operationalSource?.schema === SOURCE.schema && num.operationalSource.readerVersion === SOURCE.readerVersion
+        : !Object.hasOwn(num, 'operationalSource')) && num.fenceGeneration === generation &&
       num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
       rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
     'ALIGN_CLOSED_COHORT_NOT_CLOSED');
+    if (operationalRealignment) {
+      const runtime = data(await tx.get(db.doc(ROOT + 'numericOperationalRuntime')));
+      assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+        runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
+      'ALIGN_OPERATIONAL_RUNTIME_MISMATCH');
+    }
     const inv = num.windowInventory;
     const ids = Object.keys(num.windows || {}).sort();
     const priorAlignmentMalformedRecovery =
@@ -803,7 +825,8 @@ async function alignClosedCohortWindowsTransaction({
       inv.digest === inventoryCheck.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
       op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
       op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
-      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && DIGEST.test(op.coverageCustodyDigest || ''),
+      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true &&
+      (operationalRealignment || DIGEST.test(op.coverageCustodyDigest || '')),
     'ALIGN_CLOSED_INVENTORY_INVALID');
 
     const now = clock();
@@ -848,7 +871,10 @@ async function alignClosedCohortWindowsTransaction({
       assert.ok(pids.length > 0, 'ALIGN_CLOSED_PLAN_INVALID');
       const built = C.buildV2Window({
         uid, coachId, cohortId, operationId: newOperationId, planId: client.activePlanId, pids,
-        fenceGeneration: next, now, startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
+        // A closed realignment grants nothing and keeps the dates, so an expired or not yet started window is rebound as is:
+        // validity in time is enforced where authority is exercised (activation and materialization).
+        fenceGeneration: next, now: operationalRealignment ? Date.parse(effStartsAt) : now,
+        startsAt: effStartsAt, expiresAt: effExpiresAt, runtimeSha, planSnapshot: planSnap,
       });
       assert.ok(built && built.uid === uid && built.operationId === newOperationId && built.fenceGeneration === next,
         'ALIGN_CLOSED_WINDOW_BUILD_FAILED');
@@ -914,6 +940,11 @@ async function alignClosedCohortWindowsTransaction({
       coverageCustodyDigest: custodyDigest,
       operationalAlignment: {
         schema: 'vdsen-closed-cohort-alignment-v1',
+        ...(operationalRealignment ? {
+          operationalRealignment: true, deploymentId,
+          previousRuntimeSha: firstPrior?.runtimeSha || null,
+          previousPlanIds: Object.fromEntries(ids.map(uid => [uid, num.windows[uid].planId || null])),
+        } : {}),
         previousOperationId: operationId,
         previousFenceGeneration: generation,
         approvedBy,
@@ -934,6 +965,202 @@ async function alignClosedCohortWindowsTransaction({
       pidCount: allPids.length,
       unstartedMesocycleClients,
     };
+  });
+}
+
+// T894: protected, reusable reduction of the authority window of an already migrated (marked) and closed operational
+// cohort. It can only NARROW [startsAt, expiresAt]; it never extends, never enables a fence, never creates a grant and
+// never touches plans, logbooks, membership or PIDs. Like alignment it writes a NEW RESERVED ledger operation under a
+// NEW generation (lock.version + 1): the predecessor operation, its CONSUMED grants and receipts stay untouched as
+// history and become inert because no fence binds to them any more. A later activation must still obtain its own
+// single-use grant, which inherits these dates (it can never be wider than the windows it is built from).
+const SHORTEN_SCHEMA = 'vdsen-shortened-window-v1';
+const ENVELOPE_SCHEMA = 'vdsen-window-envelope-v1';
+const WINDOW_STATE_SCHEMA = 'vdsen-cohort-window-state-v1';
+// A TEMPORARY window is short and pins every activation/renewal to it; RESTORE gives the cohort back the remaining original envelope.
+const WINDOW_KINDS = ['TEMPORARY', 'RESTORE'];
+const WINDOW_MAX_SPAN_MS = 31 * 86400000;
+const SHORTEN_MAX_SPAN_MS = 24 * 60 * 60 * 1000;
+const SHORTEN_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+async function shortenClosedCohortWindowsTransaction({
+  db, coachId, cohortId, operationId, newOperationId, generation, stopEpoch, runtimeSha, deploymentId,
+  startsAt, expiresAt, windowKind, envelopeStartsAt, envelopeExpiresAt, inventoryDigest, windowsDigest, approvedBy, approvalContext,
+  clock = Date.now, allowEmulator = false,
+} = {}) {
+  assertProtectedProductionDb(db, { allowEmulator });
+  assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
+    ID.test(operationId || '') && ID.test(newOperationId || '') && newOperationId !== operationId &&
+    /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
+    Number.isSafeInteger(stopEpoch) && stopEpoch >= 0 && SHA.test(runtimeSha || '') &&
+    /^dpl_[A-Za-z0-9]+$/.test(deploymentId || '') && DIGEST.test(inventoryDigest || '') && DIGEST.test(windowsDigest || '') &&
+    SHORTEN_ISO.test(startsAt || '') && SHORTEN_ISO.test(expiresAt || '') &&
+    WINDOW_KINDS.includes(windowKind) && SHORTEN_ISO.test(envelopeStartsAt || '') && SHORTEN_ISO.test(envelopeExpiresAt || '') &&
+    Date.parse(startsAt) < Date.parse(expiresAt) &&
+    Date.parse(expiresAt) - Date.parse(startsAt) <= (windowKind === 'TEMPORARY' ? SHORTEN_MAX_SPAN_MS : WINDOW_MAX_SPAN_MS),
+  'SHORTEN_IDENTITY_INVALID');
+  assert.ok(allowEmulator === true || approvalContext, 'SHORTEN_GOVERNANCE_REQUIRED');
+  const newStart = Date.parse(startsAt), newEnd = Date.parse(expiresAt);
+  return db.runTransaction(async tx => {
+    const numRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
+    const relRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
+    const coachRef = db.doc('coaches/' + coachId);
+    const lockRef = db.doc(ROOT + 'numericPilotGlobalLock');
+    const newOpRef = db.doc(PILOT + 'operations/' + newOperationId);
+    const stateRef = db.doc(PILOT + 'cohortWindows/' + cohortId);
+    const cohortRefs = COHORTS.flatMap(id => [
+      db.doc(ROOT + 'numericPilot_cohort_' + id), db.doc(ROOT + 'autonomousProgression_cohort_' + id),
+    ]);
+    const snaps = await Promise.all([
+      tx.get(numRef), tx.get(relRef), tx.get(coachRef), tx.get(db.doc(PILOT + 'operations/' + operationId)), tx.get(newOpRef),
+      tx.get(lockRef), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'autonomousProgression')),
+      tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(stateRef), ...cohortRefs.map(ref => tx.get(ref)),
+    ]);
+    const [num, rel, coach, op, newOp, lock, stop, global, runtime, state, ...cohortDocs] = snaps.map(data);
+    const numSnapVersion = C.snapshotVersion(snaps[0]);
+    if (newOp) {
+      const prov = newOp.operationalWindowShortening;
+      assert.ok(newOp.status === 'RESERVED' && newOp.cohortId === cohortId && newOp.coachUid === coachId &&
+        prov?.schema === SHORTEN_SCHEMA && prov.previousOperationId === operationId && prov.previousFenceGeneration === generation &&
+        prov.startsAt === startsAt && prov.expiresAt === expiresAt && prov.windowKind === windowKind && prov.stopEpoch === stopEpoch &&
+        prov.runtimeSha === runtimeSha && prov.deploymentId === deploymentId && prov.inventoryDigest === inventoryDigest &&
+        prov.windowsDigest === windowsDigest &&
+        (!approvalContext || prov.authorizationNonce === approvalContext.authorizationNonce), 'SHORTEN_OPERATION_CONFLICT');
+      return { status: 'ALREADY_SHORTENED', operationId: newOperationId, previousOperationId: operationId, cohortId,
+        generation: newOp.fenceGeneration };
+    }
+    const now = clock();
+    assert.ok(Number.isFinite(now) && newEnd > now, 'SHORTEN_EXPIRY_NOT_IN_FUTURE');
+    assert.ok(stop?.schema === STOP_SCHEMA && stop.stopped === true && stop.enabled === false, 'SHORTEN_STOP_NOT_ACTIVE');
+    assert.ok(stopEpochOf(stop) === stopEpoch, 'SHORTEN_STOP_EPOCH_MISMATCH');
+    assert.ok(closedFleet(stop, global, lock, generation), 'SHORTEN_FLEET_NOT_CLOSED');
+    assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+      runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
+    'SHORTEN_RUNTIME_MISMATCH');
+    const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
+    assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
+      num.operationalSource?.schema === SOURCE.schema && num.operationalSource.readerVersion === SOURCE.readerVersion &&
+      num.fenceGeneration === generation && num.operationId === operationId && num.cohortId === cohortId &&
+      closedBinding(num, num) && rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) &&
+      closedBinding(coachFence, num), 'SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED');
+    // Every other control of the fleet must be closed: this action never coexists with an open cohort.
+    assert.ok(coach?.autoApplyCanary?.enabled === false &&
+      Object.values(coach.autoApplyCanary.cohorts || {}).every(scope => scope?.enabled === false) &&
+      cohortDocs.every(doc => doc === null || doc.enabled === false), 'SHORTEN_ANOTHER_COHORT_OPEN');
+    const ids = Object.keys(num.windows || {}).sort();
+    assert.ok(ids.length > 0 && ids.length <= C.COHORT_MAX_CLIENTS &&
+      ids.every(uid => ID.test(uid) && num.windows[uid]?.uid === uid &&
+        num.windows[uid].operationId === operationId && num.windows[uid].fenceGeneration === generation &&
+        num.windows[uid].runtimeSha === runtimeSha),
+    'SHORTEN_WINDOW_IDENTITY_INVALID');
+    assert.ok(num.runtimeSha === undefined || num.runtimeSha === runtimeSha, 'SHORTEN_RUNTIME_MISMATCH');
+    const inv = num.windowInventory;
+    const inventoryCheck = evaluateIndependentWindowInventory({
+      scope: { bindingVersion: 2, coachId, cohortId, operationId, fenceGeneration: generation },
+      independentSource: { kind: 'FIRESTORE_TRANSACTION_MAP_KEYS', snapshotVersion: numSnapVersion,
+        acquiredUnderTransaction: true, derivedFromKnownMembersOnly: false },
+      observedWindowIds: ids, releaseMembers: rel.clientIds, coachMembers: coachFence.clientIds, v2ScopeMembers: op?.scope?.clientIds,
+    });
+    assert.ok(inventoryCheck.status === 'EXACT_MATCH_UNATTESTED' && inv?.schema === 'vdsen-window-inventory-v1' &&
+      inv.coachId === coachId && inv.cohortId === cohortId && inv.operationId === operationId &&
+      inv.fenceGeneration === generation && inv.digest === inventoryCheck.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
+      op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId && op.operationId === operationId &&
+      op.fenceGeneration === generation && op.status === 'RESERVED' && op.coverageStatus === 'EXACT' &&
+      op.exactCoverageVerified === true, 'SHORTEN_INVENTORY_INVALID');
+    assert.ok(inv.digest === inventoryDigest && computeServedCohortDigestV2(Object.values(num.windows)) === windowsDigest,
+      'SHORTEN_STATE_DIGEST_MISMATCH');
+    // Original authorization envelope. It is captured only from a legitimate, non-temporary authority (never from an already
+    // reduced window), frozen in a create-once document, and bound by the owner's approval (declared envelope must match).
+    const holders = [num, rel, coachFence, ...Object.values(num.windows)];
+    assert.ok(holders.every(h => SHORTEN_ISO.test(h?.startsAt || '') && SHORTEN_ISO.test(h?.expiresAt || '')), 'SHORTEN_WINDOW_IDENTITY_INVALID');
+    const curStart = holders.map(h => h.startsAt).sort()[holders.length - 1], curEnd = holders.map(h => h.expiresAt).sort()[0];
+    const inside = bounds => holders.every(h => Date.parse(bounds.startsAt) <= Date.parse(h.startsAt) && Date.parse(h.expiresAt) <= Date.parse(bounds.expiresAt));
+    assert.ok(state === null || (state.schema === WINDOW_STATE_SCHEMA && state.cohortId === cohortId && state.coachId === coachId &&
+      ['TEMPORARY', 'RESTORED'].includes(state.mode) && ID.test(state.envelopeId || '')), 'SHORTEN_ENVELOPE_INVALID');
+    const stored = state === null ? null : data(await tx.get(db.doc(PILOT + 'windowEnvelopes/' + state.envelopeId)));
+    assert.ok(state === null || (stored?.schema === ENVELOPE_SCHEMA && stored.cohortId === cohortId && stored.coachId === coachId &&
+      stored.sourceOperationId === state.envelopeId), 'SHORTEN_ENVELOPE_INVALID');
+    if (state?.mode === 'TEMPORARY') assert.ok(inside(state) && inside(stored), 'SHORTEN_ENVELOPE_INVALID');
+    // After a RESTORE, a legitimate later renewal may have moved the authority: a new envelope is captured, the old one stays.
+    const capture = stored === null || !inside(stored);
+    if (capture) assert.ok(op.operationalWindowShortening === undefined, 'SHORTEN_ENVELOPE_SOURCE_UNVERIFIED');
+    const envelope = capture ? { startsAt: curStart, expiresAt: curEnd } : { startsAt: stored.startsAt, expiresAt: stored.expiresAt };
+    const envelopeId = capture ? operationId : state.envelopeId;
+    assert.ok(envelope.startsAt === envelopeStartsAt && envelope.expiresAt === envelopeExpiresAt, 'SHORTEN_ENVELOPE_MISMATCH');
+    assert.ok(Date.parse(envelope.expiresAt) > now, 'SHORTEN_ENVELOPE_EXPIRED');
+    assert.ok(Date.parse(envelope.startsAt) <= newStart && newEnd <= Date.parse(envelope.expiresAt), 'SHORTEN_EXTENSION_FORBIDDEN');
+    assert.ok(windowKind !== 'RESTORE' || expiresAt === envelope.expiresAt, 'SHORTEN_RESTORE_INVALID');
+    assert.ok(newStart !== Date.parse(curStart) || newEnd !== Date.parse(curEnd), 'SHORTEN_NOT_REDUCING');
+
+    const next = lock.version + 1;
+    assert.ok(Number.isSafeInteger(next) && next > generation, 'SHORTEN_GENERATION_INVALID');
+    const membership = await Promise.all(ids.map(async uid => {
+      const window = num.windows[uid];
+      assert.ok(typeof window.planId === 'string' && ID.test(window.planId), 'SHORTEN_PLAN_CHANGED');
+      const [client, plan] = (await Promise.all([tx.get(db.doc('clients/' + uid)), tx.get(db.doc('plans/' + window.planId))])).map(data);
+      assert.ok(eligibility.isClientStatusValid(client) && eligibility.isPlanStatusValid(plan, client) &&
+        client.coachId === coachId && client.activePlanId === window.planId && plan.coachId === coachId && plan.clientId === uid &&
+        C.computeTrainingPrescriptionHash(plan) === window.planContentHash && C.livePlanPidsMatch(window, plan), 'SHORTEN_PLAN_CHANGED');
+      return [uid, window.planId];
+    }));
+    const windows = Object.fromEntries(ids.map(uid => [uid, {
+      ...num.windows[uid], operationId: newOperationId, fenceGeneration: next, startsAt, expiresAt, enabled: false,
+    }]));
+    assert.ok(ids.every(uid => C.windowValid(windows[uid], newStart)), 'SHORTEN_WINDOW_INVALID');
+    const closedFence = { bindingVersion: 2, cohortId, operationId: newOperationId, fenceGeneration: next, enabled: false, startsAt, expiresAt };
+    const nextInventory = proposeInventory({ ...closedFence, coachId }, ids);
+    const custodyDigest = require('node:crypto').createHash('sha256').update(JSON.stringify({
+      previousOperationId: operationId, newOperationId, cohortId, fenceGeneration: next,
+      inventoryDigest: nextInventory.digest, planIds: Object.fromEntries(membership),
+    })).digest('hex');
+    const beforeWrite = clock();
+    assert.ok(Number.isFinite(beforeWrite) && newEnd > beforeWrite, 'SHORTEN_EXPIRY_NOT_IN_FUTURE');
+    const consumed = approvalContext ? await assertAndConsumeApprovalReceipt(tx, db, approvalContext, { now: beforeWrite }) : null;
+    const committedAt = new Date(beforeWrite).toISOString();
+
+    tx.set(numRef, { ...num, ...closedFence, windows, windowInventory: { ...nextInventory, schema: 'vdsen-window-inventory-v1' } });
+    tx.set(relRef, { ...rel, ...closedFence });
+    tx.set(coachRef, {
+      autoApplyCanary: {
+        ...coach.autoApplyCanary,
+        cohorts: { ...coach.autoApplyCanary.cohorts, [cohortId]: { ...coachFence, ...closedFence } },
+      },
+    }, { merge: true });
+    tx.set(lockRef, { ...lock, version: next, updatedAt: committedAt });
+    if (capture) {
+      tx.create(db.doc(PILOT + 'windowEnvelopes/' + envelopeId), { schema: ENVELOPE_SCHEMA, cohortId, coachId, startsAt: envelope.startsAt,
+        expiresAt: envelope.expiresAt, sourceOperationId: envelopeId, createdByOperationId: newOperationId, createdAt: committedAt });
+    }
+    tx.set(stateRef, { schema: WINDOW_STATE_SCHEMA, cohortId, coachId, mode: windowKind === 'RESTORE' ? 'RESTORED' : 'TEMPORARY', envelopeId,
+      windowOperationId: newOperationId, startsAt, expiresAt, updatedAt: committedAt });
+    tx.create(newOpRef, {
+      schema: 'vdsen-numeric-operations-ledger-v1',
+      ...closedFence,
+      coachUid: coachId,
+      status: 'RESERVED',
+      runtimeSha,
+      previousFenceGeneration: generation,
+      scope: { ...op.scope, enabled: false },
+      windows,
+      coverageStatus: 'EXACT',
+      exactCoverageVerified: true,
+      coverageWindowsDigest: nextInventory.digest,
+      coverageCustodyDigest: custodyDigest,
+      operationalWindowShortening: {
+        schema: SHORTEN_SCHEMA,
+        previousOperationId: operationId,
+        previousFenceGeneration: generation,
+        authorizationId: newOperationId,
+        previousStartsAt: curStart,
+        previousExpiresAt: curEnd,
+        envelope, envelopeId, windowKind,
+        startsAt, expiresAt, stopEpoch, runtimeSha, deploymentId, inventoryDigest, windowsDigest, approvedBy,
+        ...governanceFields(approvalContext, consumed),
+        shortenedAt: committedAt,
+      },
+    });
+    return { status: 'SHORTENED_CLOSED', operationId: newOperationId, previousOperationId: operationId, cohortId,
+      generation: next, inventoryDigest: nextInventory.digest, clientCount: ids.length, startsAt, expiresAt };
   });
 }
 
@@ -965,6 +1192,7 @@ module.exports = {
   supersedePendingStopRelease,
   reconcileClosedCohortCustodyTransaction,
   alignClosedCohortWindowsTransaction,
+  shortenClosedCohortWindowsTransaction,
   executeProtectedClosedCohortMigration,
   executeProtectedClosedCohortRollback,
   executeProtectedIncompatibleReaderCheck,
