@@ -5,12 +5,13 @@ const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const C = require('../api/_numericPilotContract.js');
 const { rearmV2Transaction } = require('../scripts/pilot/renewal-fence-v2.cjs');
+const { retryClosedTransactions } = require('../api/_retryClosedTransactions.js');   // same handle the runtime uses
 
 test('V2 synthetic rearm and concurrent plan change serialize in Firestore emulator', { timeout: 30000 }, async () => {
   const projectId = process.env.GCLOUD_PROJECT, host = process.env.FIRESTORE_EMULATOR_HOST;
   assert.match(projectId || '', /^demo-/); assert.match(host || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId }, 'fictional-v2-fence');
-  const db = getFirestore(app), planRef = db.doc('plans/v2-plan');
+  const db = retryClosedTransactions(getFirestore(app)), planRef = db.doc('plans/v2-plan');
   const paths = ['clients/v2-client', 'plans/v2-plan', 'logs/v2-client', 'logs/v2-client/mesos/v2-plan', 'coaches/v2-coach',
     'releaseControl/autonomousProgression_cohort_cohort-01', 'releaseControl/numericPilot_cohort_cohort-01',
     'releaseControl/numericPilotGlobalLock', 'releaseControl/numericPilot/operations/v2-operation'];
@@ -75,7 +76,7 @@ test('makeStatusHandler discovers V2 REQUESTED and REARMED operations in real Fi
   const { createV2Request } = require('../scripts/pilot/renewal-fence-v2.cjs');
   const { makeStatusHandler } = require('../api/_planActivationSync.js');
   const app = initializeApp({ projectId }, 'fictional-v2-discovery-emu');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const paths = ['clients/v2-emu-client', 'plans/v2-emu-plan', 'logs/v2-emu-client', 'logs/v2-emu-client/mesos/v2-emu-plan',
     'coaches/v2-emu-coach', 'releaseControl/autonomousProgression_cohort_cohort-01', 'releaseControl/numericPilot_cohort_cohort-01',
     'releaseControl/numericPilotGlobalLock', 'releaseControl/numericPilot/operations/v2-emu-op'];
@@ -166,7 +167,7 @@ test('reconciles the released V2 lock once and preserves the ledger and fences u
   assert.match(projectId || '', /^demo-/);
   assert.match(host || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId }, 'v2-lock-reconcile-fixture');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
   const { fixture } = require('./helpers/t890-v2-fence-fixture.js');
   const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
@@ -256,7 +257,7 @@ test('dynamic operational shadow reads real Firestore snapshots and all executor
     assert.match(projectId || '', /^demo-/);
     assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
     const app = initializeApp({ projectId }, 'fictional-operational-shadow');
-    const db = getFirestore(app);
+    const db = retryClosedTransactions(getFirestore(app));
     const executor = require('../api/_autonomousProgression.js');
     const { fixture, paths, uid, planId, plan } = require('./helpers/operational-shadow.cjs');
     const planRef = db.doc(paths.plan);
@@ -347,7 +348,7 @@ test('two protected operational renewals commit on one runtime without a provide
   assert.match(projectId || '', /^demo-/);
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId }, 'fictional-operational-writer');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { createOperationalRenewalWriter } = require('../scripts/pilot/operational-renewal-v2.cjs');
   const { fixture, paths } = require('./helpers/operational-shadow.cjs');
   const { seed, prepare, read, lockPath, operationPath, grantPath, runtime, coachId } = require('./helpers/operational-writer.cjs');
@@ -405,7 +406,7 @@ test('a policy change retires one reservation and simultaneous retries commit th
   assert.match(projectId || '', /^demo-/);
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId: projectId + '-retry' }, 'fictional-operational-retry');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
   const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
   const { requestOperationalActivation } = require('../scripts/pilot/renewal-fence-v2.cjs');
@@ -461,7 +462,7 @@ test('authenticated Coach sync admits a committed revision once and reports pend
   assert.match(projectId || '', /^demo-/);
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const app = initializeApp({ projectId }, 'fictional-operational-admission');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { makeHandler } = require('../api/autonomous-progression-trigger.js');
   const { POLICY } = require('../scripts/pilot/operational-authorization.cjs');
   const { createOperationalActivationCoordinator } = require('../scripts/pilot/operational-renewal-v2.cjs');
@@ -799,7 +800,7 @@ test('closed cohort migration and later-generation rollback preserve historical 
   // This rehearsal inspects the entire fleet. Use a separate emulator namespace
   // so intentionally open cohorts from earlier canonical suites are not its fixtures.
   const app = initializeApp({ projectId: projectId + '-migration' }, 'fictional-closed-cohort-migration');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { createClosedCohortMigrationRehearsal, createClosedCohortRollbackRehearsal,
     verifyClosedBeforeIncompatibleSoftwareRehearsal } = require('../scripts/pilot/operational-source-migration.cjs');
   const { paths, cohortId } = require('./helpers/operational-shadow.cjs');
@@ -914,7 +915,7 @@ test('protected operational control provision, V1-to-V2 custody reconciliation, 
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const emuProjectId = projectId + '-protected-ops';
   const app = initializeApp({ projectId: emuProjectId }, 'fictional-protected-ops-rest');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
   const {
     executeProtectedOperationalControlProvision,
@@ -1210,7 +1211,7 @@ test('alignClosedCohortWindowsTransaction aligns drifted closed cohort over REST
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
   const emuProjectId = projectId + '-align-closed';
   const app = initializeApp({ projectId: emuProjectId }, 'fictional-align-closed-rest');
-  const db = getFirestore(app);
+  const db = retryClosedTransactions(getFirestore(app));
   const { createFirestoreRestTxDb } = require('../scripts/pilot/v2-transition-runner.cjs');
   const {
     executeProtectedOperationalControlProvision,

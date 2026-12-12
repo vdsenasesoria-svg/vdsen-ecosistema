@@ -375,7 +375,7 @@ async function defaultHandler(req, res) {
   var operationalAuthority = executor.operationalAuthorityOptions(process.env);
   var coordinateOperationalActivation = operationalAuthority && process.env.VDSEN_OPERATIONAL_ACTIVATION_ENABLED === 'true'
     ? require('../scripts/pilot/operational-renewal-v2.cjs').createOperationalActivationCoordinator({
-        db: firebaseAdmin.firestore(app),
+        db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)),
         verifyIdToken: admin.verifyIdToken,
         runtime: operationalAuthority.runtime,
         enabled: true,
@@ -389,7 +389,7 @@ async function defaultHandler(req, res) {
           : function() { throw new Error('EXECUTOR_OIDC_PROVIDER_UNAVAILABLE'); },
       })
     : null;
-  return makeHandler({ db: firebaseAdmin.firestore(app), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
+  return makeHandler({ db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     operationalExecutorClient: operationalExecutorClient,
     pilotWindow: process.env.VDSEN_PILOT_WINDOW,
     numericPilotWindow: process.env.VDSEN_NUMERIC_PILOT_WINDOW,

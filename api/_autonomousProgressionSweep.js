@@ -233,7 +233,7 @@ function makeHandler(deps) {
 async function defaultHandler(req, res) {
   var admin = require('./_firebaseAdmin');
   var app = admin.getAdminApp(), firebaseAdmin = require('firebase-admin');
-  return makeHandler({ db: firebaseAdmin.firestore(app), cronSecret: process.env.CRON_SECRET,
+  return makeHandler({ db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)), cronSecret: process.env.CRON_SECRET,
     enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true',
     numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true',
     operationalShadow: executor.operationalShadowOptions(process.env),

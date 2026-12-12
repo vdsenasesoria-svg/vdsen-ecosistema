@@ -216,9 +216,11 @@ Cada decisión del motor se guarda como un registro en `progressionApplications`
   en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
   puede aún rechazar.
 - No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
-- INT-08 (transacción cerrada bajo contención): reproducida y corregida en el reintento del motor. Las acciones protegidas
-  usan transacciones sin ese reintento: ante el mismo error no escriben nada y se vuelven a ejecutar.
-- Una prueba de migración T890 falló una vez con el equipo cargado; no se reproduce (suite completa en verde y 20/20). Causa
-  no confirmada.
+- Transacción cerrada bajo contención (`INVALID_ARGUMENT`, que el SDK no reintenta): causa de INT-08 (3 de 25 rondas) y de
+  una prueba de renovación T890 (2 de 30), ambas reproducidas. Se reintenta en el motor y en la base de datos que usan la API
+  y el ejecutor (`api/_retryClosedTransactions.js`): 0 de 50 y 0 de 60. Las acciones protegidas del workflow no llevan el
+  envoltorio: ante ese error no escriben nada y se vuelven a ejecutar.
+- Otra prueba de migración T890 falló una vez con el equipo cargado sin dejar el error; no se reproduce (20/20). Causa no
+  confirmada.
 - Fuera de alcance: cliente sin documento (huérfano), PR #290, `main`.
 - Tras publicar `<DPL>`, añadir su entrada de baseline en `closed-v2-recovery-evidence.cjs` antes de otro STAGE.
