@@ -749,12 +749,19 @@ function extractPlanExecutionPids(planDoc) {
 async function alignClosedCohortWindowsTransaction({
   db, coachId, cohortId, operationId, newOperationId, generation, runtimeSha, approvedBy, approvalContext,
   startsAt, expiresAt, allowUnstartedMesocycle = false, clock = Date.now, allowEmulator = false,
+  operationalRealignment = false, deploymentId,
 } = {}) {
   assertProtectedProductionDb(db, { allowEmulator });
   assert.ok(ID.test(coachId || '') && ID.test(approvedBy || '') && approvedBy !== coachId &&
     ID.test(operationId || '') && ID.test(newOperationId || '') && newOperationId !== operationId &&
     /^cohort-(0[1-9]|10)$/.test(cohortId || '') && Number.isSafeInteger(generation) && generation > 0 &&
     SHA.test(runtimeSha || ''), 'ALIGN_CLOSED_IDENTITY_INVALID');
+  // T894: realigning a marked (operational) closed cohort only rebinds it to the verified runtime and the current active plans.
+  // It accepts no dates and no relaxed mirror, because neither is bound by the owner's approval.
+  if (operationalRealignment) {
+    assert.ok(startsAt === undefined && expiresAt === undefined && allowUnstartedMesocycle === false && ID.test(deploymentId || ''),
+      'ALIGN_OPERATIONAL_INPUT_FORBIDDEN');
+  }
   return db.runTransaction(async tx => {
     const numRef = db.doc(ROOT + 'numericPilot_cohort_' + cohortId);
     const relRef = db.doc(ROOT + 'autonomousProgression_cohort_' + cohortId);
@@ -770,6 +777,7 @@ async function alignClosedCohortWindowsTransaction({
       [numSnap, relSnap, coachSnap, oldOpSnap, newOpSnap, lockSnap, stopSnap, globalSnap].map(data);
     if (newOp) {
       assert.ok(newOp.status === 'RESERVED' && newOp.operationalAlignment?.previousOperationId === operationId &&
+        Boolean(newOp.operationalAlignment.operationalRealignment) === operationalRealignment &&
         newOp.cohortId === cohortId && newOp.coachUid === coachId &&
         newOp.runtimeSha === runtimeSha, 'ALIGN_CLOSED_OPERATION_CONFLICT');
       return {
@@ -783,10 +791,18 @@ async function alignClosedCohortWindowsTransaction({
     assert.ok(closedFleet(stop, global, lock, generation), 'ALIGN_CLOSED_FLEET_NOT_CLOSED');
     const coachFence = coach?.autoApplyCanary?.cohorts?.[cohortId];
     assert.ok(num?.schema === C.COHORT_SCHEMA_V2 && num.mode === 'NUMERIC_APPLY' &&
-      !Object.hasOwn(num, 'operationalSource') && num.fenceGeneration === generation &&
+      (operationalRealignment
+        ? num.operationalSource?.schema === SOURCE.schema && num.operationalSource.readerVersion === SOURCE.readerVersion
+        : !Object.hasOwn(num, 'operationalSource')) && num.fenceGeneration === generation &&
       num.operationId === operationId && num.cohortId === cohortId && closedBinding(num, num) &&
       rel?.schema === 'vdsen-autonomous-release-v1' && closedBinding(rel, num) && closedBinding(coachFence, num),
     'ALIGN_CLOSED_COHORT_NOT_CLOSED');
+    if (operationalRealignment) {
+      const runtime = data(await tx.get(db.doc(ROOT + 'numericOperationalRuntime')));
+      assert.ok(runtime?.schema === 'vdsen-operational-runtime-v1' && runtime.enabled === true &&
+        runtime.readerVersion === SOURCE.readerVersion && runtime.runtimeSha === runtimeSha && runtime.deploymentId === deploymentId,
+      'ALIGN_OPERATIONAL_RUNTIME_MISMATCH');
+    }
     const inv = num.windowInventory;
     const ids = Object.keys(num.windows || {}).sort();
     const priorAlignmentMalformedRecovery =
@@ -809,7 +825,8 @@ async function alignClosedCohortWindowsTransaction({
       inv.digest === inventoryCheck.proposal.digest && isDeepStrictEqual(inv.windowIds, ids) &&
       op?.bindingVersion === 2 && op.coachUid === coachId && op.cohortId === cohortId &&
       op.operationId === operationId && op.fenceGeneration === generation && op.status === 'RESERVED' &&
-      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true && DIGEST.test(op.coverageCustodyDigest || ''),
+      op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true &&
+      (operationalRealignment || DIGEST.test(op.coverageCustodyDigest || '')),
     'ALIGN_CLOSED_INVENTORY_INVALID');
 
     const now = clock();
@@ -920,6 +937,11 @@ async function alignClosedCohortWindowsTransaction({
       coverageCustodyDigest: custodyDigest,
       operationalAlignment: {
         schema: 'vdsen-closed-cohort-alignment-v1',
+        ...(operationalRealignment ? {
+          operationalRealignment: true, deploymentId,
+          previousRuntimeSha: firstPrior?.runtimeSha || null,
+          previousPlanIds: Object.fromEntries(ids.map(uid => [uid, num.windows[uid].planId || null])),
+        } : {}),
         previousOperationId: operationId,
         previousFenceGeneration: generation,
         approvedBy,

@@ -33,6 +33,8 @@ const PROTECTED_ACTIONS = new Set([
   'rollback-cohort-operational',
   // T894: reduces (never extends) the authority window of an already migrated, closed operational cohort.
   'shorten-cohort-window-operational',
+  // T894: rebinds a marked, closed cohort to the verified runtime and current active plans without changing its dates.
+  'realign-cohort-operational',
 ]);
 
 const SHORTEN_ACTION = 'shorten-cohort-window-operational';
@@ -242,7 +244,7 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
   );
   assert.match(env.INPUT_OPERATION || '', OP_RE, 'OPERATIONAL_MIGRATION_OPERATION_INVALID');
   assert.match(env.INPUT_COACH || '', ID_RE, 'OPERATIONAL_COACH_INVALID');
-  if (['align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational', SHORTEN_ACTION].includes(action)) {
+  if (['align-closed-cohort', 'realign-cohort-operational', 'migrate-cohort-operational', 'rollback-cohort-operational', SHORTEN_ACTION].includes(action)) {
     assert.match(env.INPUT_MIGRATION_ID || '', OP_RE, 'OPERATIONAL_MIGRATION_ID_REQUIRED');
   }
 

@@ -2243,7 +2243,7 @@ async function main() {
     if (!ok) process.exitCode = 1;
     return;
   }
-  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational', 'shorten-cohort-window-operational'].includes(cmd)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'realign-cohort-operational', 'migrate-cohort-operational', 'rollback-cohort-operational', 'shorten-cohort-window-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
     assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
@@ -2320,6 +2320,20 @@ async function main() {
         startsAt: env.INPUT_STARTS || undefined,
         expiresAt: env.INPUT_EXPIRES || undefined,
         allowUnstartedMesocycle: alignPayload.allowUnstartedMesocycle === true,
+      });
+    } else if (cmd === 'realign-cohort-operational') {
+      result = await migration.alignClosedCohortWindowsTransaction({
+        db,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        newOperationId: env.INPUT_MIGRATION_ID,
+        generation,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deploymentId,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
+        operationalRealignment: true,
       });
     } else if (cmd === 'shorten-cohort-window-operational') {
       // T894: the approval digest already binds these values; the transaction re-verifies them against the live state.
