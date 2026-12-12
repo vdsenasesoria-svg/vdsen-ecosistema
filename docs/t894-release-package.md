@@ -36,7 +36,7 @@ ligadas a runtimes anteriores (`8942631`, `8799e97`): requieren `realign-cohort-
 
 | Componente | Cambia | Cómo |
 |---|---|---|
-| Vercel: `vdsen-coach.html` (T893, sustituciones), `api/_numericPilotContract.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
+| Vercel: `vdsen-coach.html` (T893, sustituciones), `api/_numericPilotContract.js`, `api/_autonomousProgression.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
 | Cloud Run `vdsen-operational-executor` | Sí (carga `scripts/pilot` y `api`) | Cloud Shell del propietario (§3.C) |
 | Runtime operacional y política | Sí | `provision-operational-controls` |
 | Acciones protegidas (`release-operational-stop` ligado a ventana, `shorten-…`, `realign-…`, `remove/restore-plan-carryover`) | Sí | se ejecutan desde `codex/client-app-next`; no requieren despliegue |
@@ -198,13 +198,16 @@ Candidatos (revisar el día): el motor necesita historial del mismo PID. Con má
 cohort-01 el miembro en semana 3. Semana 6 (descarga) no aporta. El miembro recién integrado de cohort-03 estará en semana 1:
 esperar `NO_CHANGE` o `INDETERMINATE`.
 
+Cada decisión del motor se guarda como un registro en `progressionApplications` del mesociclo activo (`action`, `state`,
+`reasonCode`, `createdAt`, `source.week`/`dayIndex`), también cuando decide mantener.
+
 | Resultado | Criterio |
 |---|---|
-| PASS CLIENTE | registro `progressionApplications` persistido en el mesociclo activo de **ese** cliente, creado dentro de la ventana, de su sesión auténtica, con PID autorizado. Una sesión completada por sí sola no lo acredita |
-| PASS MOTOR | al menos un PASS CLIENTE de un miembro autorizado |
-| NO_CHANGE | el motor evaluó la sesión y no creó registro (solo consta en trazas/logs) |
-| INDETERMINATE | sin sesión en la ventana o sin traza de evaluación |
-| FAIL | evaluación rechazada (`OUT_OF_*`, `PLAN_MISMATCH`, error), o registro fuera de ventana/PID, o cualquier aplicación numérica |
+| PASS CLIENTE | registro nuevo en el mesociclo de **ese** cliente, `createdAt` dentro de la ventana, de la semana/día de su sesión auténtica y con PID autorizado. Una sesión completada por sí sola no lo acredita |
+| PASS MOTOR | al menos un PASS CLIENTE (o NO_CHANGE persistido) de un miembro autorizado |
+| NO_CHANGE | registro persistido cuya decisión es mantener (`action` `maintain`, `REJECTED` / `NO_NUMERIC_DELTA`). Es una decisión válida y se informa aparte, sin contarla como cambio |
+| INDETERMINATE | sin sesión en la ventana, o sin registro nuevo (el estado `NO_CHANGE` de la materialización no se persiste: solo consta en trazas) |
+| FAIL | evaluación rechazada (`OUT_OF_*`, `PLAN_MISMATCH`, error), registro fuera de ventana o PID, o cualquier aplicación numérica (`APPLIED`) |
 
 ## 7. Verificado y no verificado
 
@@ -213,5 +216,9 @@ esperar `NO_CHANGE` o `INDETERMINATE`.
   en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
   puede aún rechazar.
 - No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
+- INT-08 (transacción cerrada bajo contención): reproducida y corregida en el reintento del motor. Las acciones protegidas
+  usan transacciones sin ese reintento: ante el mismo error no escriben nada y se vuelven a ejecutar.
+- Una prueba de migración T890 falló una vez con el equipo cargado; no se reproduce (suite completa en verde y 20/20). Causa
+  no confirmada.
 - Fuera de alcance: cliente sin documento (huérfano), PR #290, `main`.
 - Tras publicar `<DPL>`, añadir su entrada de baseline en `closed-v2-recovery-evidence.cjs` antes de otro STAGE.
