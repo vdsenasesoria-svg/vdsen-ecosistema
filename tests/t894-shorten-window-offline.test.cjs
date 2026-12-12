@@ -148,3 +148,46 @@ test('cohorte con runtime histórico en sus ventanas (estilo cohort-01) NO se re
   const r = rig(null, Date.now(), { historicRuntime: true });
   await rejectsClean(r, /SHORTEN_WINDOW_IDENTITY_INVALID/);
 });
+
+// ── ventanas sucesivas dentro del envelope original ─────────────────────────────────────────────────────────────────────
+function chain(r, op, newOp, startMs, durMs, extra = {}) {
+  const num = r.db.raw(paths.num);
+  return { ...inputs(r.db, r.now, { [paths.num]: num }, {}), operationId: op, newOperationId: newOp, generation: num.fenceGeneration,
+    inventoryDigest: num.windowInventory.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
+    startsAt: iso(r.now + startMs), expiresAt: iso(r.now + startMs + durMs), ...extra };
+}
+test('ventana sucesiva: tras una ventana (cerrada) se puede fijar otra dentro del envelope original; el envelope se conserva', async () => {
+  const r = rig(); const env = { startsAt: r.docs[paths.num].startsAt, expiresAt: r.docs[paths.num].expiresAt };
+  const o1 = await shortenClosedCohortWindowsTransaction(r.args());
+  const o2 = await shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', 86400000, 7200000));
+  assert.equal(o2.status, 'SHORTENED_CLOSED'); assert.equal(o2.generation, o1.generation + 1);
+  const op2 = r.db.raw('releaseControl/numericPilot/operations/shorten-op-2');
+  assert.deepEqual(op2.operationalWindowShortening.envelope, env);
+  assert.equal(op2.operationalWindowShortening.previousOperationId, 'shorten-op-1');
+  assert.notEqual(op2.renewalStatus, 'RENEWED_VERIFIED');
+  // la ventana 1 y su ledger quedan intactos (historia), ventana 2 no la reutiliza
+  assert.equal(r.db.raw('releaseControl/numericPilot/operations/shorten-op-1').operationalWindowShortening.previousOperationId, r.docs[paths.num].operationId);
+  assert.equal(r.db.raw(paths.num).operationId, 'shorten-op-2'); assert.equal(r.db.raw(paths.num).windows[uid].operationId, 'shorten-op-2');
+});
+test('ventana sucesiva: fuera del envelope original se rechaza sin escrituras', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  const before = snap(r.db);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', 26 * 86400000, 7200000)), /SHORTEN_EXTENSION_FORBIDDEN/);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', -6 * 86400000, 7200000)), /SHORTEN_EXTENSION_FORBIDDEN|SHORTEN_EXPIRY_NOT_IN_FUTURE/);
+  assert.equal(snap(r.db), before);
+});
+test('ventana sucesiva: misma ventana (sin cambio) y operationId reutilizado se rechazan', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args()); const before = snap(r.db);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', 600000, 7200000)), /SHORTEN_NOT_REDUCING/);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-1', 86400000, 7200000)), /SHORTEN_IDENTITY_INVALID/);
+  assert.equal(snap(r.db), before);
+});
+test('ventana sucesiva con generación obsoleta (la de antes de la ventana 1) se rechaza', async () => {
+  const r = rig(); const g0 = r.docs[paths.num].fenceGeneration; await shortenClosedCohortWindowsTransaction(r.args());
+  await assert.rejects(shortenClosedCohortWindowsTransaction(chain(r, 'shorten-op-1', 'shorten-op-2', 86400000, 7200000, { generation: g0 })), /SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED/);
+});
+test('envelope vencido: la cohorte no admite nuevas ventanas (hace falta nueva autorización de migración)', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  const later = r.now + 40 * 86400000;
+  await assert.rejects(shortenClosedCohortWindowsTransaction({ ...chain(r, 'shorten-op-1', 'shorten-op-2', 3600000, 7200000), clock: () => later, startsAt: iso(later + 3600000), expiresAt: iso(later + 10800000) }), /SHORTEN_ENVELOPE_EXPIRED/);
+});

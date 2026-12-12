@@ -1025,11 +1025,18 @@ async function shortenClosedCohortWindowsTransaction({
       op.exactCoverageVerified === true, 'SHORTEN_INVENTORY_INVALID');
     assert.ok(inv.digest === inventoryDigest && computeServedCohortDigestV2(Object.values(num.windows)) === windowsDigest,
       'SHORTEN_STATE_DIGEST_MISMATCH');
-    // Dates may only narrow: each window and each fence copy must contain the new interval, and something must change.
+    // Original authorization envelope: the first shortening freezes the interval that was authorized when the cohort was migrated;
+    // every later window must lie inside it. A window can never exceed the envelope, and the current (closed) window never widens it.
     const holders = [num, rel, coachFence, ...Object.values(num.windows)];
-    assert.ok(holders.every(h => SHORTEN_ISO.test(h?.startsAt || '') && SHORTEN_ISO.test(h?.expiresAt || '') &&
-      Date.parse(h.startsAt) <= newStart && newEnd <= Date.parse(h.expiresAt)), 'SHORTEN_EXTENSION_FORBIDDEN');
-    assert.ok(holders.some(h => Date.parse(h.startsAt) < newStart || newEnd < Date.parse(h.expiresAt)), 'SHORTEN_NOT_REDUCING');
+    assert.ok(holders.every(h => SHORTEN_ISO.test(h?.startsAt || '') && SHORTEN_ISO.test(h?.expiresAt || '')), 'SHORTEN_WINDOW_IDENTITY_INVALID');
+    const curStart = holders.map(h => h.startsAt).sort()[holders.length - 1], curEnd = holders.map(h => h.expiresAt).sort()[0];
+    const carried = op.operationalWindowShortening?.envelope;
+    const envelope = carried === undefined ? { startsAt: curStart, expiresAt: curEnd } : carried;
+    assert.ok(envelope && SHORTEN_ISO.test(envelope.startsAt || '') && SHORTEN_ISO.test(envelope.expiresAt || '') &&
+      holders.every(h => Date.parse(envelope.startsAt) <= Date.parse(h.startsAt) && Date.parse(h.expiresAt) <= Date.parse(envelope.expiresAt)), 'SHORTEN_ENVELOPE_INVALID');
+    assert.ok(Date.parse(envelope.expiresAt) > now, 'SHORTEN_ENVELOPE_EXPIRED');
+    assert.ok(Date.parse(envelope.startsAt) <= newStart && newEnd <= Date.parse(envelope.expiresAt), 'SHORTEN_EXTENSION_FORBIDDEN');
+    assert.ok(newStart !== Date.parse(curStart) || newEnd !== Date.parse(curEnd), 'SHORTEN_NOT_REDUCING');
 
     const next = lock.version + 1;
     assert.ok(Number.isSafeInteger(next) && next > generation, 'SHORTEN_GENERATION_INVALID');
@@ -1084,8 +1091,9 @@ async function shortenClosedCohortWindowsTransaction({
         previousOperationId: operationId,
         previousFenceGeneration: generation,
         authorizationId: newOperationId,
-        previousStartsAt: holders.map(h => h.startsAt).sort()[holders.length - 1],
-        previousExpiresAt: holders.map(h => h.expiresAt).sort()[0],
+        previousStartsAt: curStart,
+        previousExpiresAt: curEnd,
+        envelope,
         startsAt, expiresAt, stopEpoch, runtimeSha, deploymentId, inventoryDigest, windowsDigest, approvedBy,
         ...governanceFields(approvalContext, consumed),
         shortenedAt: committedAt,
