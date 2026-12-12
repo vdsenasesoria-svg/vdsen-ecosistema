@@ -10180,11 +10180,22 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const _isPlainMap = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v) && !_isTimestamp(v));
     const _LOG_MAPS = ['entries', 'exerciseHistory', 'exerciseUnits'];
     const _rootMeta = ['updatedAt', 'seguimientoSummary', 'progressionApplicationSummary'];
+    // T893: administrative/identity fields of the ROOT document. They are neither plan-bound execution records nor history: the
+    // rotation below writes the root with mergeFields restricted to the six log fields, so these survive in the root verbatim and
+    // nothing is lost by the rotation. They are validated (never deleted, never rewritten) and excluded from the "extra root keys"
+    // fail-closed rule that protects real history (exerciseHistory/exerciseUnits/canonical progression fields stay fail-closed).
+    const _ROOT_ADMIN = ['clientId', 'seguimientoRequests'];
+    const _adminValid = (d) => !_has(d, 'clientId') || (d.clientId === clientId),
+      // seguimientoRequests is an ARRAY in every writer (Coach/Client use Array.isArray) and in every production logbook/mesocycle read-only scanned
+      // (3 roots + 1 mesocycle, all arrays, none a map). Anything else is not a legitimate administrative field and fails closed.
+      _adminShapeValid = (d) => !_has(d, 'seguimientoRequests') || Array.isArray(d.seguimientoRequests),
+      // A logbook/archive of ANOTHER client (or with an unreadable identity) is never a valid predecessor or mirror of this client.
+      _identityValid = (d) => _adminValid(d) && (!_has(d, 'clientId') || typeof d.clientId === 'string');
     // Firestore map keys: non-empty, <= 1500 bytes, not __name__; any other character (spaces, dots, accents) is a legitimate exercise key.
     const _validKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 1500 && !/^__.*__$/.test(k);
     const _mapsValid = (d) => _LOG_MAPS.every(k => d[k] === undefined || (_isPlainMap(d[k]) && Object.keys(d[k]).every(_validKey)));
     const _hasLogEvidence = (d) => !!d && (_LOG_MAPS.some(k => _isPlainMap(d[k]) && Object.keys(d[k]).length > 0) ||
-      Object.keys(d).some(k => !_LOG_MAPS.includes(k) && !_rootMeta.includes(k) && k !== 'planId' && k !== 'currentWeek'));
+      Object.keys(d).some(k => !_LOG_MAPS.includes(k) && !_rootMeta.includes(k) && !_ROOT_ADMIN.includes(k) && k !== 'planId' && k !== 'currentWeek'));
     const _histOf = (d) => (d && _isPlainMap(d.exerciseHistory)) ? d.exerciseHistory : {};
     // Root vs archive of the SAME previous plan. Additive differences (something only the root holds) are recoverable; the same record
     // with two different values is a material conflict that nothing may resolve silently. Metadata of the root is independent.
@@ -10193,7 +10204,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       // (exercise history / units are position-bound, canonical progression fields, extra keys) fails closed in nonEntryAdditive.
       const conflicts = [], nonEntryAdditive = [], merged = Object.assign({}, old); let changed = false;
       for (const k of Object.keys(rd)) {
-        if (_rootMeta.includes(k) || k === 'planId') continue;
+        if (_rootMeta.includes(k) || _ROOT_ADMIN.includes(k) || k === 'planId') continue;
         if (_LOG_MAPS.includes(k)) {
           if (rd[k] === undefined) continue;
           if (old[k] === undefined) { if (Object.keys(rd[k]).length) { if (k === 'entries') { merged[k] = rd[k]; changed = true; } else nonEntryAdditive.push(k); } continue; }
@@ -10221,6 +10232,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const unbound = !!rd && !(typeof rd.planId === 'string' && rd.planId !== '');
         if (rd && md) {
           if (_matchingInitializedLogs(rd, md, planId)) {
+            if (!_identityValid(md)) return _pending('MIRROR_IDENTITY_MISMATCH');
             const planSnap = await tx.get(doc(db, 'plans', planId));
             if (!planSnap.exists()) return _pending('ACTIVE_PLAN_MISSING');
             if (_foreignExecutionKeys(rd.entries, planSnap.data()).length) return _pending('FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
@@ -10239,6 +10251,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         if (rd.planId === planId) return _pending('ROOT_BOUND_WITHOUT_MESO');
         if (!_safeComparable(rd)) return _pending('UNSAFE_ROOT_VALUES');
         if (!_mapsValid(rd)) return _pending('INVALID_LOG_MAP');
+        if (!_adminValid(rd)) return _pending('ROOT_IDENTITY_MISMATCH');
+        if (!_adminShapeValid(rd)) return _pending('INVALID_ROOT_ADMIN_FIELD');
         const fields = ['entries', 'currentWeek', 'planId', 'exerciseHistory', 'exerciseUnits', 'updatedAt'];
         if (unbound) {
           // The engine mirror contract requires root.planId == active plan; a root without planId has no predecessor to archive under, so
@@ -10257,6 +10271,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         if (old) {
           if (old.planId !== oldId) return _pending('ARCHIVE_BELONGS_TO_OTHER_PLAN');
           if (!_safeComparable(old) || !_mapsValid(old)) return _pending('INVALID_ARCHIVE');
+          if (!_identityValid(old)) return _pending('ARCHIVE_IDENTITY_MISMATCH');
+          if (!_adminShapeValid(old)) return _pending('INVALID_ARCHIVE_ADMIN_FIELD');
           const cmp = _compareRootToArchive(rd, old);
           if (cmp.conflicts.length) return _pending('HISTORICAL_CONFLICT');
           if (cmp.nonEntryAdditive.length) return _pending('ADDITIVE_NON_ENTRY_DIFFERENCE');
