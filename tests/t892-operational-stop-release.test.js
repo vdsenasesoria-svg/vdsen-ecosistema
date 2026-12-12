@@ -70,7 +70,9 @@ test('T892.U3 workflow and CLI wiring: guarded step, serialized concurrency, epo
   assert.match(wf, /inputs\.action == 'release-operational-stop' && inputs\.pilot_uid == 'FLEET:CONTROL-PLANE'/);
   assert.match(wf, /inputs\.action == 'release-operational-stop' \|\| inputs\.action == 'reconcile-cohort-custody'/);
   const ops = fs.readFileSync(path.join(ROOT, 'scripts/pilot/numeric-cohort-ops.cjs'), 'utf8');
-  assert.match(ops, /Object\.keys\(payload\)\.sort\(\)\.join\(','\) === 'expectedStopEpoch,releaseReason', 'STOP_RELEASE_PAYLOAD_INVALID'/);
+  // Exactly two payload shapes: unbound, or bound to one temporary window (T894). Both are covered by the approval digest.
+  assert.match(ops, /\['expectedStopEpoch,releaseReason', 'expectedStopEpoch,releaseReason,windowOperationId'\]\.includes\(Object\.keys\(payload\)\.sort\(\)\.join\(','\)\),\s*'STOP_RELEASE_PAYLOAD_INVALID'/);
+  assert.match(ops, /windowOperationId: payload\.windowOperationId,/);
   assert.match(ops, /expectedStopEpoch: payload\.expectedStopEpoch,/);
   // Fleet STOP re-engages the logical STOP; a cohort STOP bumps the epoch. Both run on success and on throw.
   assert.match(ops, /const engageStopOrder = \(\) => \{[\s\S]{0,500}\(target === 'ALL' \? ops\.engageOperationalStop : ops\.supersedePendingStopRelease\)\(/);
