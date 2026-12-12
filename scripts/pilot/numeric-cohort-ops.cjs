@@ -2243,7 +2243,7 @@ async function main() {
     if (!ok) process.exitCode = 1;
     return;
   }
-  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(cmd)) {
+  if (['provision-operational-controls', 'release-operational-stop', 'reconcile-cohort-custody', 'align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational', 'shorten-cohort-window-operational'].includes(cmd)) {
     require('./numeric-pilot-ops.cjs').invocation(env, cmd);
     assert.equal(projectId, 'vdsen-ecosistema', 'OPERATIONAL_MIGRATION_PROJECT_MISMATCH');
     assert.ok(!env.FIRESTORE_EMULATOR_HOST, 'OPERATIONAL_MIGRATION_PROTECTED_CONTEXT_REQUIRED');
@@ -2320,6 +2320,28 @@ async function main() {
         startsAt: env.INPUT_STARTS || undefined,
         expiresAt: env.INPUT_EXPIRES || undefined,
         allowUnstartedMesocycle: alignPayload.allowUnstartedMesocycle === true,
+      });
+    } else if (cmd === 'shorten-cohort-window-operational') {
+      // T894: the approval digest already binds these values; the transaction re-verifies them against the live state.
+      const bound = governance.operationScope.shortenWindow;
+      assert.ok(bound && bound.productionRuntimeSha === verifiedRuntime.runtimeSha &&
+        bound.productionDeploymentId === verifiedRuntime.deployment, 'SHORTEN_RUNTIME_BINDING_MISMATCH');
+      result = await migration.shortenClosedCohortWindowsTransaction({
+        db,
+        coachId: env.INPUT_COACH,
+        cohortId,
+        operationId: env.INPUT_OPERATION,
+        newOperationId: env.INPUT_MIGRATION_ID,
+        generation,
+        stopEpoch: bound.stopEpoch,
+        runtimeSha: verifiedRuntime.runtimeSha,
+        deploymentId: verifiedRuntime.deployment,
+        startsAt: bound.startsAt,
+        expiresAt: bound.expiresAt,
+        inventoryDigest: bound.inventoryDigest,
+        windowsDigest: bound.windowsDigest,
+        approvedBy: governance.approvedBy,
+        approvalContext: governance,
       });
     } else if (cmd === 'migrate-cohort-operational') {
       result = await migration.executeProtectedClosedCohortMigration({

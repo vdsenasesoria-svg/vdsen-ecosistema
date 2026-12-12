@@ -310,6 +310,15 @@ async function createV2Request(db, input) {
       assert.ok(!markedOperational(curNum) && !(lockOwnedBySelf && operationalHold),
         'V2_LEGACY_WRITER_BLOCKED_ON_OPERATIONAL_SOURCE');
     }
+    // T894: an operational activation inherits the authority window of the predecessor fence. It can never widen it,
+    // whoever supplies the dates (a shortened window must not be silently extended or restored).
+    if (operationalRenewal && curNum && Number.isFinite(Date.parse(startsAt)) && Number.isFinite(Date.parse(expiresAt))) {
+      const held = [curNum, ...Object.values(curNum.windows || {})];
+      const ends = held.map(h => Date.parse(h?.expiresAt)).filter(Number.isFinite);
+      const begins = held.map(h => Date.parse(h?.startsAt)).filter(Number.isFinite);
+      assert.ok(ends.length > 0 && Date.parse(expiresAt) <= Math.min(...ends) &&
+        (begins.length === 0 || Date.parse(startsAt) >= Math.max(...begins)), 'V2_OPERATIONAL_WINDOW_EXTENSION_FORBIDDEN');
+    }
 
     let mode = 'REQUESTED';
     let effectiveGeneration = generation;

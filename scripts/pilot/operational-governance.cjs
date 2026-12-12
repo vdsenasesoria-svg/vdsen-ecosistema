@@ -31,7 +31,14 @@ const PROTECTED_ACTIONS = new Set([
   'align-closed-cohort',
   'migrate-cohort-operational',
   'rollback-cohort-operational',
+  // T894: reduces (never extends) the authority window of an already migrated, closed operational cohort.
+  'shorten-cohort-window-operational',
 ]);
+
+const SHORTEN_ACTION = 'shorten-cohort-window-operational';
+const SHORTEN_DIGEST_SCHEMA = 'vdsen-shorten-window-approval-digest-v1';
+const SHORTEN_PAYLOAD_KEYS = 'deploymentId,inventoryDigest,productionRuntimeSha,stopEpoch,windowsDigest';
+const ISO_SECOND_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 // T892: fleet-wide control-plane actions share scope FLEET:CONTROL-PLANE, generation 0 and a payload digest.
 const CONTROL_PLANE_ACTIONS = new Set(['provision-operational-controls', 'release-operational-stop']);
@@ -69,6 +76,56 @@ function resolveGeneration(action, rawGen) {
   return n;
 }
 
+// The approval of a window reduction is cryptographically bound to the full effective state it was issued for:
+// identity, authorization, expected generation, STOP epoch, workflow code SHA, production runtime and deployment,
+// the exact dates, and the membership/plan digests. The payload is a strict, closed set of keys.
+function parseShortenPayload(raw) {
+  let p;
+  try {
+    p = JSON.parse(typeof raw === 'string' && raw.trim() ? raw : '{}');
+  } catch (_) {
+    throw new Error('SHORTEN_PAYLOAD_INVALID');
+  }
+  assert.ok(p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).sort().join(',') === SHORTEN_PAYLOAD_KEYS,
+    'SHORTEN_PAYLOAD_INVALID');
+  assert.ok(Number.isSafeInteger(p.stopEpoch) && p.stopEpoch >= 0 && SHA_RE.test(p.productionRuntimeSha) &&
+    DPL_RE.test(p.deploymentId) && SHA256_RE.test(p.inventoryDigest) && SHA256_RE.test(p.windowsDigest),
+  'SHORTEN_PAYLOAD_INVALID');
+  return p;
+}
+
+function assertShortenDates(startsAt, expiresAt) {
+  assert.ok(ISO_SECOND_UTC.test(startsAt || '') && ISO_SECOND_UTC.test(expiresAt || '') &&
+    Number.isFinite(Date.parse(startsAt)) && Number.isFinite(Date.parse(expiresAt)) &&
+    Date.parse(startsAt) < Date.parse(expiresAt), 'SHORTEN_WINDOW_DATES_INVALID');
+}
+
+function computeShortenWindowDigest(inputs = {}) {
+  const scope = resolveScope(SHORTEN_ACTION, inputs.cohortScope || inputs.pilotUid);
+  const generation = resolveGeneration(SHORTEN_ACTION, inputs.generation ?? inputs.targetGeneration);
+  const payload = parseShortenPayload(inputs.controlPayloadJson);
+  assertShortenDates(inputs.startsAt, inputs.expiresAt);
+  assert.ok(ID_RE.test(inputs.coachId || '') && OP_RE.test(inputs.operationId || '') &&
+    OP_RE.test(inputs.migrationId || '') && SHA_RE.test(inputs.workflowSha || ''), 'SHORTEN_IDENTITY_INVALID');
+  return sha256Hex(canonicalJson({
+    schema: SHORTEN_DIGEST_SCHEMA,
+    action: SHORTEN_ACTION,
+    coachId: inputs.coachId,
+    scope,
+    operationId: inputs.operationId,
+    authorizationId: inputs.migrationId,
+    generation,
+    stopEpoch: payload.stopEpoch,
+    workflowSha: inputs.workflowSha,
+    productionRuntimeSha: payload.productionRuntimeSha,
+    deploymentId: payload.deploymentId,
+    startsAt: inputs.startsAt,
+    expiresAt: inputs.expiresAt,
+    inventoryDigest: payload.inventoryDigest,
+    windowsDigest: payload.windowsDigest,
+  }));
+}
+
 function computeActionPayloadDigest(action, inputs = {}) {
   assert.ok(PROTECTED_ACTIONS.has(action), 'OPERATIONAL_ACTION_UNKNOWN');
   if (CONTROL_PLANE_ACTIONS.has(action)) {
@@ -82,6 +139,7 @@ function computeActionPayloadDigest(action, inputs = {}) {
     }
     return sha256Hex(canonicalJson(payload));
   }
+  if (action === SHORTEN_ACTION) return computeShortenWindowDigest(inputs);
   const scope = resolveScope(action, inputs.cohortScope || inputs.pilotUid);
   const generation = resolveGeneration(action, inputs.generation ?? inputs.targetGeneration);
   return sha256Hex(canonicalJson({
@@ -179,7 +237,7 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
   );
   assert.match(env.INPUT_OPERATION || '', OP_RE, 'OPERATIONAL_MIGRATION_OPERATION_INVALID');
   assert.match(env.INPUT_COACH || '', ID_RE, 'OPERATIONAL_COACH_INVALID');
-  if (['align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational'].includes(action)) {
+  if (['align-closed-cohort', 'migrate-cohort-operational', 'rollback-cohort-operational', SHORTEN_ACTION].includes(action)) {
     assert.match(env.INPUT_MIGRATION_ID || '', OP_RE, 'OPERATIONAL_MIGRATION_ID_REQUIRED');
   }
 
@@ -228,7 +286,17 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
     operationId: env.INPUT_OPERATION,
     migrationId: env.INPUT_MIGRATION_ID,
     generation,
+    coachId: env.INPUT_COACH,
+    startsAt: env.INPUT_STARTS,
+    expiresAt: env.INPUT_EXPIRES,
+    workflowSha: env.GITHUB_SHA,
   });
+  const shortenBinding = action === SHORTEN_ACTION ? (() => {
+    const p = parseShortenPayload(env.INPUT_CONTROL_PAYLOAD_JSON);
+    return { startsAt: env.INPUT_STARTS, expiresAt: env.INPUT_EXPIRES, stopEpoch: p.stopEpoch,
+      productionRuntimeSha: p.productionRuntimeSha, productionDeploymentId: p.deploymentId,
+      inventoryDigest: p.inventoryDigest, windowsDigest: p.windowsDigest };
+  })() : null;
 
   assert.equal(token.runtimeSha, env.GITHUB_SHA, 'OPERATIONAL_APPROVAL_SHA_MISMATCH');
   assert.equal(token.action, action, 'OPERATIONAL_APPROVAL_ACTION_MISMATCH');
@@ -239,6 +307,9 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
   assert.equal(token.approvedBy, approvedBy, 'OPERATIONAL_APPROVAL_APPROVER_MISMATCH');
   if (expectedDeploymentId) {
     assert.equal(token.deploymentId, expectedDeploymentId, 'OPERATIONAL_APPROVAL_DEPLOYMENT_MISMATCH');
+  }
+  if (shortenBinding) {
+    assert.equal(token.deploymentId, shortenBinding.productionDeploymentId, 'OPERATIONAL_APPROVAL_DEPLOYMENT_MISMATCH');
   }
   assert.ok(Number.isFinite(now) && now < token.expiresMs, 'OPERATIONAL_APPROVAL_EXPIRED');
   assert.ok(token.expiresMs - now <= MAX_APPROVAL_TTL_MS, 'OPERATIONAL_APPROVAL_TTL_EXCEEDED');
@@ -275,6 +346,7 @@ function resolveProtectedWorkflowGovernance(env, action, { now = Date.now(), exp
     scope,
     operationId: env.INPUT_OPERATION,
     ...(env.INPUT_MIGRATION_ID ? { migrationId: env.INPUT_MIGRATION_ID } : {}),
+    ...(shortenBinding ? { shortenWindow: shortenBinding } : {}),
     generation,
     runtimeSha: env.GITHUB_SHA,
     deploymentId: token.deploymentId,
@@ -412,6 +484,11 @@ module.exports = {
   MAX_APPROVAL_TTL_MS,
   PROTECTED_ACTIONS,
   computeActionPayloadDigest,
+  computeShortenWindowDigest,
+  parseShortenPayload,
+  assertShortenDates,
+  SHORTEN_ACTION,
+  SHORTEN_DIGEST_SCHEMA,
   formatOperationalApprovalToken,
   parseOperationalApprovalToken,
   resolveProtectedWorkflowGovernance,
