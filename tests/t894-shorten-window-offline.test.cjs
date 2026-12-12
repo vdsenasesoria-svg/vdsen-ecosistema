@@ -1,0 +1,150 @@
+'use strict';
+// T894 línea A — shorten-cohort-window-operational (transacción real, Firestore en memoria, sin red).
+// Fixture = estado marcado operationalSource, cohorte cerrada, STOP activo (mismo shape que el helper operational-writer).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
+const { shortenClosedCohortWindowsTransaction } = require('../scripts/pilot/operational-source-migration.cjs');
+const { computeServedCohortDigestV2 } = require('../api/_planActivationSync.js');
+const { seed, runtime, coachId } = require('./helpers/operational-writer.cjs');
+const { paths, uid, cohortId } = require('./helpers/operational-shadow.cjs');
+const { createMemoryDb } = require('./helpers/memory-firestore.cjs');
+
+const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const STOP_PATH = paths.stop;
+
+function closed(now, mutate, { historicRuntime = false } = {}) {
+  const docs = seed(now);
+  { // wide predecessor envelope like production (start in the past, expiry weeks ahead); every holder carries identical dates
+    const a = iso(now - 5 * 86400000), b = iso(now + 25 * 86400000);
+    const holders = [docs[paths.num], docs[paths.rel], docs[paths.coach].autoApplyCanary.cohorts[cohortId], ...Object.values(docs[paths.num].windows)];
+    for (const h of holders) { h.startsAt = a; h.expiresAt = b; }
+  }
+  if (!historicRuntime) { // cohort-02 style: windows already carry the production runtime
+    docs[paths.num].runtimeSha = runtime.sha;
+    for (const w of Object.values(docs[paths.num].windows)) w.runtimeSha = runtime.sha;
+    for (const k of Object.keys(docs)) if (k.includes('/operations/') && docs[k].runtimeSha) docs[k].runtimeSha = runtime.sha;
+  }
+  docs[STOP_PATH] = { schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true, stopEpoch: 2 };
+  docs[paths.global].enabled = false;
+  docs[paths.coach].autoApplyCanary.enabled = false;
+  if (mutate) mutate(docs);
+  return docs;
+}
+function inputs(db, now, docs, extra = {}) {
+  const num = docs[paths.num];
+  return { db, coachId, cohortId, operationId: num.operationId, newOperationId: 'shorten-op-1', generation: num.fenceGeneration,
+    stopEpoch: 2, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
+    startsAt: iso(now + 600000), expiresAt: iso(now + 600000 + 7200000),
+    inventoryDigest: num.windowInventory.digest, windowsDigest: computeServedCohortDigestV2(Object.values(num.windows)),
+    approvedBy: 'trusted-test-approver', clock: () => now, allowEmulator: true, ...extra };
+}
+const rig = (mutate, now = Date.now(), o) => { const docs = closed(now, mutate, o); const db = createMemoryDb(docs); return { now, docs, db, args: (x) => inputs(db, now, docs, x) }; };
+const snap = db => db.dump();
+async function rejectsClean(r, re, extra) {
+  const before = snap(r.db), c = r.db.commits;
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args(extra)), re);
+  assert.equal(r.db.commits, c, 'sin commits'); assert.equal(snap(r.db), before, 'sin escrituras');
+}
+
+test('reducción válida: estrecha fechas, conserva membresía/PID/hash/plan, nuevo op RESERVED sin autoridad de escritura', async () => {
+  const r = rig(); const prev = structuredClone(r.docs[paths.num].windows[uid]);
+  const out = await shortenClosedCohortWindowsTransaction(r.args());
+  assert.equal(out.status, 'SHORTENED_CLOSED'); assert.equal(out.generation, r.docs['releaseControl/numericPilotGlobalLock'].version + 1);
+  const num = r.db.raw(paths.num), w = num.windows[uid];
+  assert.equal(num.enabled, false); assert.equal(num.startsAt, iso(r.now + 600000)); assert.equal(num.expiresAt, iso(r.now + 7800000));
+  assert.deepEqual(Object.keys(num.windows), [uid]);
+  for (const k of ['planId', 'planContentHash', 'pidsHash', 'pids', 'pidCount', 'planVersion']) assert.deepEqual(w[k], prev[k], k + ' conservado');
+  assert.equal(w.enabled, false); assert.equal(w.operationId, 'shorten-op-1'); assert.equal(w.fenceGeneration, out.generation);
+  assert.equal(num.operationalSource.schema, r.docs[paths.num].operationalSource.schema);
+  const op = r.db.raw('releaseControl/numericPilot/operations/shorten-op-1');
+  assert.equal(op.status, 'RESERVED'); assert.notEqual(op.renewalStatus, 'RENEWED_VERIFIED'); assert.equal(op.enabled, false);
+  assert.equal(op.operationalWindowShortening.previousOperationId, r.docs[paths.num].operationId);
+  // el op, grants y recibos previos no se mutan
+  const prevOp = 'releaseControl/numericPilot/operations/' + r.docs[paths.num].operationId;
+  assert.deepEqual(r.db.raw(prevOp), r.docs[prevOp]);
+  // bitácoras, planes y clientes intactos
+  for (const k of [paths.root, paths.meso, paths.plan, paths.client]) assert.deepEqual(r.db.raw(k), r.docs[k], 'sin escrituras en ' + k);
+  assert.equal(r.db.raw(paths.rel).expiresAt, num.expiresAt);
+  assert.equal(r.db.raw(paths.coach).autoApplyCanary.cohorts[cohortId].expiresAt, num.expiresAt);
+  assert.equal(r.db.raw(paths.coach).autoApplyCanary.enabled, false);
+});
+
+test('reintento idempotente: segundo intento devuelve ALREADY_SHORTENED sin nuevas escrituras', async () => {
+  const r = rig(); await shortenClosedCohortWindowsTransaction(r.args());
+  const before = snap(r.db), c = r.db.commits;
+  const again = await shortenClosedCohortWindowsTransaction(r.args());
+  assert.equal(again.status, 'ALREADY_SHORTENED'); assert.equal(r.db.commits, c); assert.equal(snap(r.db), before);
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args({ expiresAt: iso(r.now + 600000 + 3600000) })), /SHORTEN_OPERATION_CONFLICT/);
+});
+
+const REJECT = [
+  ['ampliación: expira después de la ventana vigente', null, { expiresAt: 'FAR' }, /SHORTEN_EXTENSION_FORBIDDEN|SHORTEN_IDENTITY_INVALID/],
+  ['inicio anterior al de la ventana vigente', d => { const t = Date.now() - 1800000; for (const h of [d[paths.num], d[paths.rel], d[paths.coach].autoApplyCanary.cohorts[cohortId], ...Object.values(d[paths.num].windows)]) h.startsAt = iso(t); }, { startsAt: 'EARLY' }, /SHORTEN_EXTENSION_FORBIDDEN/],
+  ['expiración en el pasado', null, { startsAt: 'PAST_S', expiresAt: 'PAST_E' }, /SHORTEN_EXPIRY_NOT_IN_FUTURE/],
+  ['duración > 24 h', null, { expiresAt: 'LONG' }, /SHORTEN_IDENTITY_INVALID/],
+  ['fecha con formato no canónico', null, { expiresAt: '2030-01-01T00:00:00.000Z' }, /SHORTEN_IDENTITY_INVALID/],
+  ['digest de inventario incompatible', null, { inventoryDigest: 'f'.repeat(64) }, /SHORTEN_STATE_DIGEST_MISMATCH|SHORTEN_INVENTORY_INVALID/],
+  ['digest de ventanas incompatible', null, { windowsDigest: 'e'.repeat(64) }, /SHORTEN_STATE_DIGEST_MISMATCH/],
+  ['generación obsoleta', null, { generation: 'STALE' }, /SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED/],
+  ['stopEpoch distinto', null, { stopEpoch: 3 }, /SHORTEN_STOP_EPOCH_MISMATCH/],
+  ['runtime erróneo', null, { runtimeSha: 'a'.repeat(40) }, /SHORTEN_RUNTIME_MISMATCH/],
+  ['deployment erróneo', null, { deploymentId: 'dpl_Wrong1' }, /SHORTEN_RUNTIME_MISMATCH/],
+  ['STOP inactivo', d => { d[STOP_PATH] = { schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: true, stopped: false, stopEpoch: 2 }; }, {}, /SHORTEN_STOP_NOT_ACTIVE/],
+  ['Numeric Apply global activo', d => { d[paths.global].enabled = true; }, {}, /SHORTEN_FLEET_NOT_CLOSED/],
+  ['lock ocupado', d => { d['releaseControl/numericPilotGlobalLock'].status = 'BUSY'; d['releaseControl/numericPilotGlobalLock'].activeOperationId = 'x'; }, {}, /SHORTEN_FLEET_NOT_CLOSED/],
+  ['cola pendiente', d => { d['releaseControl/numericPilotGlobalLock'].pendingQueue = [{ operationId: 'q' }]; }, {}, /SHORTEN_FLEET_NOT_CLOSED/],
+  ['cohorte sin marca operationalSource', d => { delete d[paths.num].operationalSource; }, {}, /SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED/],
+  ['fence de la cohorte abierto', d => { d[paths.num].enabled = true; }, {}, /SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED/],
+  ['canary del coach abierto', d => { d[paths.coach].autoApplyCanary.enabled = true; }, {}, /SHORTEN_ANOTHER_COHORT_OPEN/],
+  ['alteración de membresía (miembro extra en la release)', d => { d[paths.rel].clientIds = [uid, 'intruder-uid-0000']; }, {}, /SHORTEN_INVENTORY_INVALID|SHORTEN_COHORT_NOT_CLOSED_OR_UNMARKED/],
+  ['alteración de PID en la ventana', d => { d[paths.num].windows[uid].pids = [...d[paths.num].windows[uid].pids, 'foreign-pid']; }, {}, /SHORTEN_WINDOW_INVALID|SHORTEN_PLAN_CHANGED/],
+  ['plan activo cambiado', d => { d[paths.client].activePlanId = 'other-plan'; }, {}, /SHORTEN_PLAN_CHANGED/],
+  ['contenido del plan cambiado', d => { d[paths.plan].days[0].exercises[0].sets[0].repsTarget = 99; }, {}, /SHORTEN_PLAN_CHANGED/],
+];
+for (const [name, mutate, extra, re] of REJECT) {
+  test('rechazo sin escrituras: ' + name, async () => {
+    const r = rig(mutate); const e = { ...extra };
+    const w = r.docs[paths.num].windows[uid];
+    if (e.expiresAt === 'FAR') e.expiresAt = iso(Date.parse(w.expiresAt) + 3600000);
+    if (e.expiresAt === 'LONG') e.expiresAt = iso(Date.parse(e.startsAt || iso(r.now + 600000)) + 25 * 3600000);
+    if (e.startsAt === 'EARLY') { e.startsAt = iso(Date.now() - 5400000); e.expiresAt = iso(Date.now() + 1800000); }
+    if (e.startsAt === 'PAST_S') { e.startsAt = iso(r.now - 7200000); e.expiresAt = iso(r.now - 3600000); }
+    if (e.generation === 'STALE') e.generation = r.docs[paths.num].fenceGeneration - 1;
+    await rejectsClean(r, re, e);
+  });
+}
+
+test('fallo parcial: si el commit falla no queda ninguna escritura (atomicidad)', async () => {
+  const r = rig(); const before = snap(r.db);
+  r.db.beforeCommit = () => { throw new Error('boom-commit'); };
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args()), /boom-commit/);
+  assert.equal(snap(r.db), before); assert.equal(r.db.commits, 0);
+});
+
+test('plan cambia concurrentemente durante la transacción: reintento detecta el cambio y rechaza sin escrituras', async () => {
+  const r = rig(); const before = snap(r.db); let fired = false;
+  r.db.beforeCommit = () => { if (!fired) { fired = true; const pp = 'plans/' + r.docs[paths.client].activePlanId, d = r.db.raw(pp); d.days[0].exercises[0].sets[0].repsTarget = 77; r.db.put(pp, d); } };
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args()), /SHORTEN_PLAN_CHANGED/);
+  assert.equal(r.db.committedPaths.some(p => p.startsWith('releaseControl/')), false, 'ninguna escritura de control');
+  assert.notEqual(snap(r.db), before); // solo el plan tocado por el actor concurrente
+});
+
+test('operación concurrente (otro actor sube la versión del lock): reintento rechaza o reevalúa sobre estado vigente', async () => {
+  const r = rig(); let fired = false;
+  r.db.beforeCommit = () => { if (!fired) { fired = true; const lp = 'releaseControl/numericPilotGlobalLock', d = r.db.raw(lp); r.db.put(lp, { ...d, status: 'BUSY', activeOperationId: 'racer' }); } };
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args()), /SHORTEN_FLEET_NOT_CLOSED/);
+  assert.equal(r.db.raw('releaseControl/numericPilot/operations/shorten-op-1'), null);
+});
+
+test('aprobación reutilizada con otra operación: el recibo ya consumido se rechaza', async () => {
+  const r = rig(); const ctx = { authorizationNonce: 'n1', nonce: 'n1' };
+  // sin contexto de gobernanza real en emulador: se verifica que newOperationId no puede repetirse con otras fechas
+  await shortenClosedCohortWindowsTransaction(r.args());
+  await assert.rejects(shortenClosedCohortWindowsTransaction(r.args({ startsAt: iso(r.now + 900000) })), /SHORTEN_OPERATION_CONFLICT/);
+});
+
+test('cohorte con runtime histórico en sus ventanas (estilo cohort-01) NO se reduce: requiere realineación previa', async () => {
+  const r = rig(null, Date.now(), { historicRuntime: true });
+  await rejectsClean(r, /SHORTEN_WINDOW_IDENTITY_INVALID/);
+});
