@@ -167,16 +167,39 @@ function normalizeLogMap(v) {
 // T891: semantic membership of a plan-bound logbook. An execution record carrying a prescription id that the plan does not
 // prescribe belongs to another mesocycle; a structurally perfect mirror of such records must never count as this plan's logbook.
 // Records without a prescription id (legacy positional) are not attributable and are not judged here (T553 handles them).
+// T894: a substituted set is recorded as executionExerciseId = '<slot pid>:var:<token>' (or ':unauth:') with
+// substitutedFrom pointing at that slot, and no prescriptionExerciseId. It belongs to the plan when the slot does and every
+// identity in the record agrees. This is MEMBERSHIP only: whether the variant earns progression authority is decided by
+// validateExecutionAuthorization in the engine.
+var DERIVED_EXECUTION_ID = /^(.+?):(?:var|unauth):[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function foreignExecutionRecord(v, allowed) {
+  var present = function(x) { return typeof x === 'string' && x !== ''; };
+  var pid = v.prescriptionExerciseId;
+  var sub = v.substitutedFrom && typeof v.substitutedFrom === 'object' ? (v.substitutedFrom.prescriptionExerciseId || v.substitutedFrom.pid) : null;
+  if (present(pid) && !allowed.has(pid)) return true;
+  if (present(sub) && (!allowed.has(sub) || (present(pid) && pid !== sub))) return true;
+  if (Array.isArray(v.recommendations) && v.recommendations.some(function(r) {
+    return r && typeof r === 'object' && present(r.prescriptionExerciseId) && !allowed.has(r.prescriptionExerciseId);
+  })) return true;
+  var exec = v.executionExerciseId;
+  if (!present(exec)) return false;
+  var derived = DERIVED_EXECUTION_ID.exec(exec);
+  if (!derived) return !allowed.has(exec) || (present(sub) && exec !== sub);
+  var slot = derived[1];
+  if (!allowed.has(slot)) return true;
+  if (present(pid) && pid !== slot) return true;
+  if (present(sub) && sub !== slot) return true;
+  return !(present(pid) || present(sub)); // an unanchored derived identity proves nothing
+}
+
 function foreignExecutionEntries(entries, planPids) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return [];
   var allowed = planPids instanceof Set ? planPids : new Set(Array.isArray(planPids) ? planPids : []);
   return Object.keys(entries).filter(function(k) {
     var v = entries[k];
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-    var ids = [v.prescriptionExerciseId, v.executionExerciseId];
-    if (Array.isArray(v.recommendations)) v.recommendations.forEach(function(r) { if (r && typeof r === 'object') ids.push(r.prescriptionExerciseId); });
-    ids = ids.filter(function(x) { return typeof x === 'string' && x !== ''; });
-    return ids.some(function(id) { return !allowed.has(id); });
+    return foreignExecutionRecord(v, allowed);
   }).sort();
 }
 
