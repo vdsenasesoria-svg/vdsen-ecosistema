@@ -216,10 +216,11 @@ Cada decisión del motor se guarda como un registro en `progressionApplications`
   en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
   puede aún rechazar.
 - No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
-- Transacción cerrada bajo contención (`INVALID_ARGUMENT`, que el SDK no reintenta): causa de INT-08 (3 de 25 rondas) y de
-  una prueba de renovación T890 (2 de 30), ambas reproducidas. Se reintenta en el motor y en la base de datos que usan la API
-  y el ejecutor (`api/_retryClosedTransactions.js`): 0 de 50 y 0 de 60. Las acciones protegidas del workflow no llevan el
-  envoltorio: ante ese error no escriben nada y se vuelven a ejecutar.
+- Transacción cerrada bajo contención (`INVALID_ARGUMENT`, que el SDK no reintenta): causa de INT-08 (3 de 25 rondas), de
+  una prueba de renovación T890 (2 de 30) y de T709 en CI (6 de 30), las tres reproducidas **en el emulador**. No está
+  comprobado que Firestore de producción emita ese mensaje; el reintento no actúa si no aparece. Se reintenta en el motor y
+  en la base de datos que usan la API y el ejecutor (`api/_retryClosedTransactions.js`): 0 en 50, 60 y 30 rondas. Las
+  acciones protegidas del workflow no llevan el envoltorio: ante ese error se vuelven a ejecutar tras leer el estado.
 - Otra prueba de migración T890 falló una vez con el equipo cargado sin dejar el error; no se reproduce (20/20). Causa no
   confirmada.
 - Fuera de alcance: cliente sin documento (huérfano), PR #290, `main`.
