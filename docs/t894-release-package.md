@@ -1,89 +1,217 @@
-# T894 — paquete de release (preparado, no autorizado)
+# T893 + T894 — release consolidado (preparado, no autorizado)
 
-Estado: **nada de esto está desplegado ni ejecutado**. Producción: runtime `7cde0d6cc3a150e74fa1b8078a36be90c9845cac`,
-deployment `dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj`. Las referencias a producción salen del repositorio y de registros previos;
-no se leyó producción al preparar este documento.
+Estado: **nada desplegado ni ejecutado en producción.** Las cifras de producción salen de un diagnóstico de solo lectura del
+2026-12-12. Orden decidido: **release → recuperación de cohortes → W3 sobre el runtime definitivo.** W3 no se ejecuta sobre
+los lectores productivos actuales.
 
-## 1. Contenido
+`<SHA>` = punta de `codex/client-app-next` que incluye este documento, con Release Check en verde sobre ese commit exacto.
 
-| PR | Qué aporta | Necesita desplegar |
-|---|---|---|
-| #323 | Liberación gobernada del STOP | No (workflow) |
-| #324 / #325 | T893: metadatos de la raíz de bitácora no bloquean la integración | Vercel (Coach) |
-| #326 | Espejo de bitácora admite cardio | No (workflow) |
-| #328 | Sustituciones legítimas en el espejo | Vercel (Coach y api), Cloud Run |
-| #327 | Ventana temporal / restauración, envelope, estado de ventana | Workflow ya; protección en runtime: Vercel y Cloud Run |
-| realineación | `realign-cohort-operational` para cohortes marcadas | No (workflow) |
+## 1. Estado productivo leído
 
-Producto que cambia frente a producción: `api/_numericPilotContract.js`, `vdsen-coach.html` y, con #327,
-`scripts/pilot/renewal-fence-v2.cjs` (cargado por `api/`). Sin cambios en App Cliente, Firestore Rules ni índices.
-El SHA candidato es la punta de `codex/client-app-next` tras fusionar los PR, con Release Check en verde.
+| Control | Valor |
+|---|---|
+| STOP lógico | activo, `stopEpoch` 2 |
+| Numeric Apply global | OFF |
+| Lock numérico | IDLE, sin cola, versión 11 |
+| Scheduler `vdsen-operational-progression-sweep` | PAUSED |
+| Runtime operacional | `7cde0d6cc3a150e74fa1b8078a36be90c9845cac` / `dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj` |
+| Cloud Run | revisión `00006-wps`, imagen `sha256:ed3011a72614ddc3c3a098d1cad3c445bed43a0a9ef3bb373b5b44130a2b470e`, Numeric Apply `false` |
+| Cohortes | 01 (9 miembros, gen 5), 02 (10, gen 11), 03 (5, gen 10); fences y canary cerrados |
+| Envelopes / estado de ventana T894 | ninguno |
+| Registros del motor en mesociclos activos | ninguno en los 24 miembros |
+| Política operacional | **solo cohort-02**, vigente 2026-12-04 → 2027-01-04 |
 
-## 2. Matriz de compatibilidad (runtime actual frente a ventanas temporales)
+### Los 24 miembros
 
-| Pregunta | Runtime actual (`7cde0d6`) | Candidato | Base |
+| Cohorte | Espejo válido hoy (producción) | Válido con el candidato | Bloqueo real restante |
 |---|---|---|---|
-| Lee las fechas de la ventana | Sí | Sí | código |
-| Bloquea materialización tras `expiresAt` | Sí | Sí | emulador; la ruta de materialización no cambia |
-| Una activación amplía la ventana | No: hereda las fechas vigentes | No | código / emulador |
-| Protege renovaciones contra salirse de una ventana temporal | **No** | Sí | código |
-| Mismo plan en una ventana nueva | **`ALREADY_EXISTS`** si ese plan y revisión ya se activaron por la vía operacional | Operación nueva | código / emulador |
-| Reintentos idempotentes y grants | Sí | Sí | emulador |
+| 01 | 6/9 | 8/9 | 1 miembro con registros del plan anterior en la bitácora activa (§4.2) |
+| 02 | 7/10 | 10/10 | ninguno |
+| 03 | 3/5 | 4/5 | 1 miembro con integración de mesociclo pendiente (§4.1) |
 
-Las acciones protegidas (GitHub Actions) se ejecutan con el código canónico sobre el runtime verificado: no requieren despliegue.
-Vercel y Cloud Run son despliegues independientes; ambos cargan `renewal-fence-v2.cjs`.
-Cloud Run no se reconstruyó al publicar `7cde0d6`: conserva la imagen `sha256:ed3011a7…470e` (solo cambiaron variables).
-El registro de entonces indica que el código usado por el ejecutor no difería desde `c1daa20`; no se ha vuelto a comprobar.
+Los inválidos que el candidato resuelve son cardio y sustituciones. Además las ventanas de cohort-01 y cohort-03 están
+ligadas a runtimes anteriores (`8942631`, `8799e97`): requieren `realign-cohort-operational`.
 
-## 3. Secuencia A — W3 sin desplegar producto (cohort-02)
+## 2. Qué se publica
 
-Condiciones: runtime de ventana igual al de producción, planes sin cambios, y el miembro a activar sin activación operacional previa
-de ese mismo plan y revisión. Si no se cumple la última, la activación devolverá `ALREADY_EXISTS` y hace falta la secuencia B.
-
-1. `audit-status` (fleet): STOP activo, apply global OFF, lock IDLE, tres cohortes cerradas.
-2. `shorten-cohort-window-operational`, `TEMPORARY`, máximo 24 h (recomendado: 120 min), con el envelope declarado.
-3. Desde `startsAt`: `release-operational-stop` con el `stopEpoch` vigente.
-4. Sesión habitual del cliente; activación desde Coach; observación B-PRE/B0/B1/FINAL.
-5. `stop` y `audit-status`. La expiración del servidor cierra la autoridad aunque el paso 5 se retrase.
-6. Opcional: `shorten-cohort-window-operational` `RESTORE` para devolver el envelope original.
-
-Criterios: PASS MOTOR (registro `progressionApplications` en `PENDING`), PASS CLIENTE (sesión normal), NO_CHANGE, INDETERMINATE, FAIL.
-
-## 4. Secuencia B — release del producto
-
-1. Preflight: CI en verde sobre el SHA; STOP activo; tres cohortes cerradas; guardar `dpl` y revisión de Cloud Run actuales;
-   confirmar que la entrada de baseline del deployment actual existe (existe para `dpl_GccSi…`).
-2. Vercel: `FLEET:RECOVERY-STAGE` → verificar el candidato → `FLEET:RECOVERY-PROMOTE`.
-3. Cloud Run: el owner construye desde `services/operational-executor/Dockerfile` en el mismo SHA y despliega sin cambiar
-   service account, variables ni IAM. **El comando de construcción no está en el repositorio: prepararlo y verificarlo antes.**
-4. `provision-operational-controls`: sincroniza `numericOperationalRuntime` (sube `stopEpoch`).
-5. `realign-cohort-operational` por cohorte (el runtime de las ventanas cambia).
-6. `audit-status` con sonda del ejecutor. STOP sigue activo.
-
-Rollback: alias al `dpl` anterior; tráfico de Cloud Run a la revisión anterior (`00006-wps` en el último registro);
-repetir 4 y 5 contra el runtime restaurado. No hay migraciones destructivas: los documentos nuevos
-(`windowEnvelopes`, `cohortWindows`) son aditivos y el runtime anterior los ignora.
-
-Abortar si: CI no está en verde en el SHA exacto, algún preflight difiere, el lock no está IDLE, una cohorte aparece abierta,
-el candidato no atesta, o la realineación rechaza una cohorte (no forzar: diagnosticar).
-
-## 5. Recuperación por cohorte
-
-| Cohorte | Bloqueo conocido | Ruta protegida |
+| Componente | Cambia | Cómo |
 |---|---|---|
-| cohort-01 | runtime de ventana anterior; miembros con sustituciones | `realign-cohort-operational` (con #328) → ventana temporal |
-| cohort-02 | ninguno para la ventana; miembros con sustituciones | ventana temporal; `realign` tras un release |
-| cohort-03 | plan activo reemplazado | exige espejo de bitácora del plan nuevo → `realign` → ventana temporal |
+| Vercel: `vdsen-coach.html` (T893, sustituciones), `api/_numericPilotContract.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
+| Cloud Run `vdsen-operational-executor` | Sí (carga `scripts/pilot` y `api`) | Cloud Shell del propietario (§3.C) |
+| Runtime operacional y política | Sí | `provision-operational-controls` |
+| Acciones protegidas (`release-operational-stop` ligado a ventana, `shorten-…`, `realign-…`, `remove/restore-plan-carryover`) | Sí | se ejecutan desde `codex/client-app-next`; no requieren despliegue |
+| App Cliente, Firestore Rules, índices, `sw.js`, `main` | No | — |
 
-`realign` no acepta fechas ni espejos relajados y no escribe planes, bitácoras ni clientes. Si el plan nuevo no tiene mesociclo
-inicializado, se rechaza: hay que completar primero la integración habitual desde Coach.
+Cambios de autoridad temporal de este release:
 
-## 6. No verificado
+- Una liberación de STOP con ventana temporal pendiente en la época vigente debe nombrarla (`windowOperationId`), ocurrir dentro
+  de `[startsAt, expiresAt)` y queda **acotada**: solo esa cohorte y solo hasta el vencimiento. Volver a enganchar STOP la borra.
+- Las ventanas de épocas anteriores son historia: ni exigen ni bloquean nada.
+- **Los lectores anteriores ignoran ese acotamiento.** Por eso STOP no se libera hasta que Vercel *y* Cloud Run estén en `<SHA>`.
 
-- Estado real de las bitácoras y cohortes en producción tras #328 (hace falta un diagnóstico de solo lectura autorizado).
-- Construcción y despliegue de Cloud Run.
-- El caso del cliente sin documento (`huérfano`) queda fuera: no se interviene.
+## 3. Secuencia productiva
 
-## 7. Estado de seguridad que debe conservarse
+Invariantes en todas las transiciones: STOP activo, Numeric Apply OFF, Scheduler PAUSED, renovación desactivada, tres cohortes
+cerradas. Con STOP activo ninguna ruta de activación escribe (`V2_STOP_ACTIVE`), en el código viejo y en el nuevo; la
+materialización exige fences habilitados. Vercel y Cloud Run no son atómicos: mientras difieran, el documento de runtime no
+coincide con uno de los dos y la autoridad operacional de ese componente falla cerrada.
 
-STOP activo, Numeric Apply global OFF, Scheduler PAUSED, renovación automática desactivada, tres cohortes cerradas, `main` sin cambios.
+| Paso | Acción | Comprobación para continuar | Abortar si |
+|---|---|---|---|
+| A | `audit-status` (fleet) + diagnóstico de solo lectura | igual a §1; CI verde en `<SHA>` | cualquier diferencia no explicada |
+| B1 | `prepare-runtime`, `FLEET:RECOVERY-STAGE`, `recover_closed_v2`, deployment actual `dpl_GccSi…` | candidato staged atesta `<SHA>` | falla la atestación o una cohorte aparece abierta |
+| B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (variable `VDSEN_V2_RECOVERY_APPROVED_SHA=<SHA>`, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
+| C | Cloud Run (bloques de abajo): build, revisión sin tráfico, verificar, mover tráfico | `/readyz` devuelve `<SHA>` y `<DPL>` | readiness ≠ 200, SHA/DPL distintos |
+| D | `provision-operational-controls` con la política de 3 cohortes | runtime = `<SHA>`/`<DPL>`; `stopEpoch` 3; STOP activo | `CONTROL_PROVISION_*` |
+| E1 | Integración del mesociclo pendiente desde Coach (§4.1) | espejo válido | la Coach App muestra «requiere revisión» |
+| E2 | `remove-plan-carryover`: `dry-run`, comparar, `commit` (§4.2) | `REMOVED`; espejo válido | `BLOCKED` con cualquier código |
+| F | `realign-cohort-operational` 01, 02, 03 | `ALIGNED_CLOSED` en cada una | rechazo (no forzar; diagnosticar) |
+| G | `audit-status` + diagnóstico de flota | 24/24 espejos válidos, 3 cohortes cerradas, runtime ligado | cualquier miembro inválido |
+| H | Acreditar estado seguro final | STOP activo, apply OFF, Scheduler PAUSED | — |
+
+`provision-operational-controls` sube `stopEpoch` y reescribe STOP como detenido. No se emiten grants de migración ni de
+rollback: las tres cohortes ya están marcadas.
+
+**Ampliación de autoridad que contiene D:** la política pasa de cohort-02 a las tres cohortes (mismos miembros actuales, mismas
+fechas, sin extender el envelope). Sin ella no puede activarse nadie de cohort-01 ni cohort-03. El payload con identificadores
+está fuera del repositorio (`t894-release/PRIVADO-provision-policy-3-cohortes.json`).
+
+`realign`: `pilot_uid=COHORT:cohort-0N`, `operation_id` = operación vigente, `migration_id` = operación nueva,
+`target_generation` = 5 / 11 / 10. Operaciones vigentes: `t890-v2-cohort-01-04`,
+`v2-activation-a4b99281eff0495ec58b481ca9c856b95466b6d95b0b81b125ad9665ae787730`, `t890-v2-cohort-03-03`. No acepta fechas ni
+espejos relajados.
+
+Cada acción protegida conserva su aprobación criptográfica ligada a SHA, deployment, operación y payload; la autorización
+consolidada cubre emitirlas, no las sustituye.
+
+### 3.C Cloud Run (Cloud Shell, cuenta del propietario)
+
+Reproduce el build histórico (Cloud Build `cd5abdab`, un paso `docker build -f services/operational-executor/Dockerfile`),
+desde una exportación limpia del commit exacto.
+
+```bash
+SHA=<SHA>; DPL=<DPL>
+git clone --quiet https://github.com/vdsenasesoria-svg/vdsen-ecosistema.git vdsen-build
+mkdir export-$SHA && git -C vdsen-build archive $SHA | tar -x -C export-$SHA
+gcloud builds submit export-$SHA --config export-$SHA/services/operational-executor/cloudbuild.yaml \
+  --project vdsen-ecosistema --substitutions _SHA=$SHA
+IMG=us-central1-docker.pkg.dev/vdsen-ecosistema/vdsen-executors/vdsen-operational-executor
+DIGEST=$(gcloud artifacts docker images describe $IMG:$SHA --project vdsen-ecosistema --format='value(image_summary.digest)')
+echo $DIGEST
+```
+
+```bash
+gcloud run services update vdsen-operational-executor --region us-central1 --project vdsen-ecosistema \
+  --image $IMG@$DIGEST --update-env-vars VDSEN_NUMERIC_PILOT_RUNTIME_SHA=$SHA,VERCEL_DEPLOYMENT_ID=$DPL \
+  --no-traffic --tag candidate
+TAGGED=$(gcloud run services describe vdsen-operational-executor --region us-central1 --project vdsen-ecosistema \
+  --format=json | python3 -c "import json,sys;print([t['url'] for t in json.load(sys.stdin)['status']['traffic'] if t.get('tag')=='candidate'][0])")
+curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" $TAGGED/readyz
+```
+
+Solo si `/readyz` responde `ready:true` con `<SHA>` y `<DPL>`:
+
+```bash
+gcloud run services update-traffic vdsen-operational-executor --region us-central1 --project vdsen-ecosistema --to-tags candidate=100
+```
+
+`update-env-vars` y `--image` conservan service account, resto de variables, recursos (1 CPU, 512Mi), concurrencia 4, timeout
+30 s, ingress e IAM. No se toca IAM.
+
+### Candidato del contenedor: qué se validó
+
+Sin Docker en el equipo de desarrollo, **no se construyó la imagen**. Se reprodujo su sistema de archivos (exactamente lo que
+copia el Dockerfile, `npm ci --omit=dev --ignore-scripts`) y se arrancó contra el emulador: `/healthz` 200 con el SHA y Numeric
+Apply `false`; `/readyz` 200; `/v1/execute` y `/v1/sweep` sin token → 401; sin configuración, con kill switch o runtime
+inválido → 503. Sin credenciales en los archivos copiados. Diferencias: Node 24 local frente a `node:22-alpine`.
+`_planActivationSync.js` requiere `.release/commercial-roster-t876.json`, que la imagen no copia (igual que la actual): es un
+`require` diferido, fuera de las rutas del ejecutor, y falla cerrado.
+
+## 4. Recuperaciones
+
+### 4.1 Integración de mesociclo pendiente (cohort-03, prioridad)
+
+El plan activo sustituyó al anterior (`supersededBy` correcto); la bitácora raíz sigue ligada al anterior, cuyo archivo la
+preserva; no hay mesociclo del plan nuevo. Con la función real ejecutada en memoria sobre los documentos reales:
+
+- Coach App **desplegada**: `PENDING` `ADDITIVE_NON_ENTRY_DIFFERENCE` (cero escrituras).
+- Coach App del **candidato**: `READY`; espejo válido, semana 1, `exerciseHistory` conservado, archivo y planes intactos.
+
+Por tanto exige publicar (B) primero. Paso del coach: abrir el expediente del cliente en la Coach App nueva; el reintento es
+automático una vez y queda el botón de recuperación. No se sustituye el plan ni se crean registros. Después, F para cohort-03.
+No debe entrenar entre B y E1 con la App abierta sobre el plan anterior.
+
+### 4.2 Registros del plan anterior en la bitácora activa (cohort-01)
+
+51 series y 9 marcas de sesión (`done`, post-sesión, recomendaciones) de la semana 1 del plan anterior quedaron en `logs/{uid}`
+y en el mesociclo activo; las 60 son **copias idénticas** de las del archivo del plan anterior. El plan nuevo no tiene series en
+esa semana. La Coach App solo responde `PENDING FOREIGN_PLAN_EXECUTION_IN_LOGBOOK`: no hay flujo habitual que lo repare, y
+bloquea la realineación de toda la cohort-01.
+
+`remove-plan-carryover` (`control_payload_json`):
+
+```json
+{"schema":"vdsen-plan-carryover-request-v1","mode":"dry-run","clientId":"<uid>","coachId":"<coach>","planId":"<plan activo>",
+ "archivePlanId":"<plan anterior>","recoveryId":"carryover-cohort01-01"}
+```
+
+Simulación con los datos reales: `READY`, 51 series, 9 marcas, 55 entradas propias que quedan,
+`keysDigest` `2c06d16d7c0d4e7b4337b7f32c42bd240329abe8bc89a3b04f7539eb7031c302`.
+Para `commit`: `mode: "commit"`, ese `keysDigest`, `expected.rootUpdateTime` y `expected.mesoUpdateTime` de la simulación del
+workflow, y aprobación en `VDSEN_PLAN_CARRYOVER_REMOVE_APPROVAL`. Una transacción: quita esas claves de los dos documentos y
+guarda los valores originales en `releaseControl/numericPilot/carryoverRecoveries/{recoveryId}`. No escribe archivo, planes,
+cliente ni historial. Inversa: `restore-plan-carryover` (no pisa registros posteriores).
+
+Riesgo residual: un dispositivo del cliente con caché antigua podría volver a subir claves; G lo detecta.
+
+## 5. Rollback
+
+Restaurar software **no** restaura autoridad. Siempre: primero `stop` (sube época, borra el alcance), después software.
+
+| Fallo en | Software | Autoridad / datos |
+|---|---|---|
+| B1 | nada que deshacer (staged, sin alias) | — |
+| B2 | Instant Rollback en Vercel a `dpl_GccSi…` (propietario) | ninguna escritura todavía |
+| C | `gcloud run services update-traffic … --to-revisions vdsen-operational-executor-00006-wps=100` | — |
+| D | B y C atrás | repetir `provision-operational-controls` con el runtime restaurado; la política ampliada **no** se revierte sola: reaprovisionar con solo cohort-02 |
+| E1 | — | no tiene inversa automática; el plan anterior sigue archivado. No revertir: el estado es válido con el código viejo |
+| E2 | — | `restore-plan-carryover` |
+| F | B y C atrás | `realign-cohort-operational` otra vez contra el runtime restaurado (generación nueva) |
+| Ventana temporal ya escrita | cualquier rollback | las fechas reducidas están en la cohorte: el software viejo también las respeta para materializar, pero **no** impide que una renovación las amplíe. Mantener STOP; devolver la autoridad original solo con `shorten-… RESTORE` (aprobación nueva, no supera el envelope) |
+
+Nunca se borran documentos para simular una restauración. `cohortWindows`, `windowEnvelopes` y `carryoverRecoveries` son
+aditivos y el runtime anterior los ignora. El rollback de F y de B2 contra `dpl_GccSi…` está razonado y probado sin red, **no
+ensayado en producción**.
+
+## 6. W3 (no ejecutar hasta completar A–H)
+
+Una cohorte abierta cada vez, ventana `TEMPORARY` de máximo 120 min, Numeric Apply OFF, solo actividad habitual y registros
+auténticos; sin sesiones extra ni cambios de prescripción.
+
+1. `shorten-cohort-window-operational` `TEMPORARY` (digests con `window-inventory-proposal.cjs` en ese momento).
+2. Desde `startsAt`: `release-operational-stop` con
+   `{"expectedStopEpoch":N,"releaseReason":"W3_…","windowOperationId":"<operación del paso 1>"}`.
+3. Activación desde Coach; B-PRE / B0 / B1 / FINAL; captura de trazas.
+4. `stop` obligatorio y `audit-status`. El servidor vence la autoridad aunque el cierre se retrase.
+
+Candidatos (revisar el día): el motor necesita historial del mismo PID. Con más datos hoy: cohort-02 miembros en semana 3–5;
+cohort-01 el miembro en semana 3. Semana 6 (descarga) no aporta. El miembro recién integrado de cohort-03 estará en semana 1:
+esperar `NO_CHANGE` o `INDETERMINATE`.
+
+| Resultado | Criterio |
+|---|---|
+| PASS CLIENTE | registro `progressionApplications` persistido en el mesociclo activo de **ese** cliente, creado dentro de la ventana, de su sesión auténtica, con PID autorizado. Una sesión completada por sí sola no lo acredita |
+| PASS MOTOR | al menos un PASS CLIENTE de un miembro autorizado |
+| NO_CHANGE | el motor evaluó la sesión y no creó registro (solo consta en trazas/logs) |
+| INDETERMINATE | sin sesión en la ventana o sin traza de evaluación |
+| FAIL | evaluación rechazada (`OUT_OF_*`, `PLAN_MISMATCH`, error), o registro fuera de ventana/PID, o cualquier aplicación numérica |
+
+## 7. Verificado y no verificado
+
+- Implementado y probado sin producción: autoridad temporal, realineación, sustituciones, cardio, retirada/restauración.
+- Ensayado en memoria con datos reales (solo lectura): realineación — 02 pasa tal cual; 01 pasa tras §4.2; 03 pasa tras §4.1;
+  en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
+  puede aún rechazar.
+- No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
+- Fuera de alcance: cliente sin documento (huérfano), PR #290, `main`.
+- Tras publicar `<DPL>`, añadir su entrada de baseline en `closed-v2-recovery-evidence.cjs` antes de otro STAGE.
