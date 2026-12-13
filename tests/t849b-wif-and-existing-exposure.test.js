@@ -13,7 +13,7 @@ const shadow = require(path.join(ROOT, 'assets', 'progression-auto-apply-shadow.
 
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
-const PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
+const PLAN = 'syntheticPlan0000001';
 const PID = 'ab150537-0d02-423b-a7e0-2b2f1a8a9a83';
 const sha256 = x => crypto.createHash('sha256').update(x).digest('hex');
 

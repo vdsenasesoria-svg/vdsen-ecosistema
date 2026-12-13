@@ -20,6 +20,7 @@ const consumer = require('../assets/progression-application-consumer.js');
 
 const SHA = 'b6c4b86d48e473950a7ad19486c380b7b52ddc9f';
 const COACH_ID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
+const SYNTHETIC_ROSTER = require('node:path').join(__dirname, 'fixtures', 't876-commercial-roster-synthetic.json');
 const STARTS = '2026-11-24T12:30:00Z';
 const EXPIRES = '2026-12-22T12:30:00Z';
 
@@ -29,9 +30,9 @@ function makeSyntheticRoster67(reg) {
   const activeUids = [...reg.activeSet].sort();
   const inactiveUids = [...reg.inactiveSet].sort();
   const pending3 = new Set([
-    '6yRKI7cymTTUPEtyB32AKx3OYOZ2', // América Balladares (255 sets)
-    'c51AshFv1mObncwwLP9PV0wihMN2', // Laura HV (89 sets)
-    'fwD2lX25IiO8MCobyoispPMZEws2', // Denisse GA (515 sets)
+    'syntheticPendingClient000001',
+    'syntheticPendingClient000002',
+    'syntheticPendingClient000003',
   ]);
 
   activeUids.forEach((uid, i) => {
@@ -80,7 +81,7 @@ function makeSyntheticRoster67(reg) {
 }
 
 test('T876.1 Commercial manifest & 67-client separation: 25 ACTIVE (22 VALID + 3 PENDING_FINALIZATION), 4 INACTIVE excluded, 38 UNCONFIRMED preserved', () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   assert.ok(reg, 'commercial roster manifest must load');
   assert.equal(reg.activeSet.size, 25);
   assert.equal(reg.inactiveSet.size, 4);
@@ -121,17 +122,17 @@ test('T876.1 Commercial manifest & 67-client separation: 25 ACTIVE (22 VALID + 3
 
   const byUid = Object.fromEntries(m.classifications.map(x => [x.uid, x]));
   // América Balladares: ACTIVE commercially, PENDING_FINALIZATION technically until T587 policy='created'
-  assert.equal(byUid['6yRKI7cymTTUPEtyB32AKx3OYOZ2'].commercialStatus, 'ACTIVE');
-  assert.equal(byUid['6yRKI7cymTTUPEtyB32AKx3OYOZ2'].planStatus, 'PENDING_FINALIZATION');
-  assert.equal(byUid['6yRKI7cymTTUPEtyB32AKx3OYOZ2'].numericStatus, 'AUTHORIZED_PENDING');
+  assert.equal(byUid['syntheticPendingClient000001'].commercialStatus, 'ACTIVE');
+  assert.equal(byUid['syntheticPendingClient000001'].planStatus, 'PENDING_FINALIZATION');
+  assert.equal(byUid['syntheticPendingClient000001'].numericStatus, 'AUTHORIZED_PENDING');
   // Operational active client
   assert.equal(byUid['z82EDPvsCaabfMN3eGAP3rpxeMt1'].commercialStatus, 'ACTIVE');
   assert.equal(byUid['z82EDPvsCaabfMN3eGAP3rpxeMt1'].planStatus, 'VALID');
   assert.equal(byUid['z82EDPvsCaabfMN3eGAP3rpxeMt1'].numericStatus, 'ACTIVE');
   // Confirmed inactive client
-  assert.equal(byUid['a17vaFJhoLSbZR5CMksPfIWdokR2'].commercialStatus, 'INACTIVE');
-  assert.equal(byUid['a17vaFJhoLSbZR5CMksPfIWdokR2'].numericStatus, 'EXCLUDED');
-  assert.equal(byUid['a17vaFJhoLSbZR5CMksPfIWdokR2'].cohortId, null);
+  assert.equal(byUid['syntheticInactiveClient00000'].commercialStatus, 'INACTIVE');
+  assert.equal(byUid['syntheticInactiveClient00000'].numericStatus, 'EXCLUDED');
+  assert.equal(byUid['syntheticInactiveClient00000'].cohortId, null);
   // Unconfirmed client is NOT mislabeled as INACTIVE
   assert.equal(byUid['unconfirmedClientUid00000000'].commercialStatus, 'UNCONFIRMED');
   assert.equal(byUid['unconfirmedClientUid00000000'].numericStatus, 'EXCLUDED');
@@ -147,7 +148,7 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
 
   // 1. T546.Q fail-closed contract: runtime MUST NOT silently fall back to createdAt when updatedAt is null
   const uneditedRuntimePlan = {
-    clientId: '6yRKI7cymTTUPEtyB32AKx3OYOZ2',
+    clientId: 'syntheticPendingClient000001',
     status: 'active',
     weeks: 6,
     createdAt,
@@ -164,8 +165,8 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
   };
   const shadowBefore = shadow.assess({
     clientId: uneditedRuntimePlan.clientId,
-    planId: 'awXtoOlxYE9oT1Emuuj9',
-    activePlanId: 'awXtoOlxYE9oT1Emuuj9',
+    planId: 'syntheticEditedPl001',
+    activePlanId: 'syntheticEditedPl001',
     plan: uneditedRuntimePlan,
     week: 2,
     dayIndex: 0,
@@ -212,13 +213,13 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
   const validTs = Date.parse('2026-09-29T15:52:17.810Z');
   const evalRes = policy.evaluate({
     clientId: normalizedPlan.clientId,
-    planId: 'awXtoOlxYE9oT1Emuuj9',
+    planId: 'syntheticEditedPl001',
     prescriptionExerciseId: pid,
     plan: normalizedPlan,
     prescription: normalizedPlan.days[0].exercises[0],
     exposures: [
-      { week: 1, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'awXtoOlxYE9oT1Emuuj9', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: prePlanTs }] },
-      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'awXtoOlxYE9oT1Emuuj9', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 1, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: prePlanTs }] },
+      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
       { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'foreign-plan', prescriptionExerciseId: pid, sets: [{ done: true, reps: 12, rir: 2, carga: 60, unit: 'KG', ts: validTs }] },
     ],
   });
@@ -230,12 +231,12 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
   const editedLater = Object.assign({}, normalizedPlan, { updatedAt: '2026-10-15T00:00:00.000Z' });
   const afterEdit = policy.evaluate({
     clientId: editedLater.clientId,
-    planId: 'awXtoOlxYE9oT1Emuuj9',
+    planId: 'syntheticEditedPl001',
     prescriptionExerciseId: pid,
     plan: editedLater,
     prescription: editedLater.days[0].exercises[0],
     exposures: [
-      { week: 2, dayIndex: 0, clientId: editedLater.clientId, planId: 'awXtoOlxYE9oT1Emuuj9', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 2, dayIndex: 0, clientId: editedLater.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
     ],
   });
   assert.equal(afterEdit.comparableExposureCount, 0);
@@ -244,12 +245,12 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
   // COACH_REVIEW_REQUIRED preserved when RIR is harder than prescribed
   const hardEval = policy.evaluate({
     clientId: normalizedPlan.clientId,
-    planId: 'awXtoOlxYE9oT1Emuuj9',
+    planId: 'syntheticEditedPl001',
     prescriptionExerciseId: pid,
     plan: normalizedPlan,
     prescription: normalizedPlan.days[0].exercises[0],
     exposures: [
-      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'awXtoOlxYE9oT1Emuuj9', prescriptionExerciseId: pid, sets: [{ done: true, reps: 8, rir: 0, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 8, rir: 0, carga: 50, unit: 'KG', ts: validTs }] },
     ],
   });
   assert.equal(hardEval.coachReviewRequired && hardEval.coachReviewRequired.code, 'COACH_REVIEW_REQUIRED');
@@ -257,7 +258,7 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
 });
 
 test('T876.3 Runtime authorization strictly rejects the 4 INACTIVE and 38 UNCONFIRMED clients, enforces idempotency & STOP revocation', () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const m = cohortOps.buildCohortsFromRoster(clients, plans, {
     runtimeSha: SHA,
@@ -430,12 +431,12 @@ function createInMemoryOpsWorld(clients, plans, opts = {}) {
 }
 
 test('T876.4 Real operational paths (loadLiveRoster, preflightCohort, armCohort, auditFleet) enforce commercial roster automatically and never authorize the 4 INACTIVE clients', async () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const world = createInMemoryOpsWorld(clients, plans);
 
-  // 1. loadLiveRoster WITHOUT manual commercialRegistry injection loads .release/commercial-roster-t876.json automatically
-  const manifest = await cohortOps.loadLiveRoster(world.projectId, 'tok', {
+  // 1. loadLiveRoster WITHOUT manual commercialRegistry injection loads the configured commercial roster from its path
+  const manifest = await cohortOps.loadLiveRoster(world.projectId, 'tok', { commercialRosterPath: SYNTHETIC_ROSTER,
     runtimeSha: SHA,
     operationId: 'T876-REAL-PATH',
     startsAt: STARTS,
@@ -450,7 +451,7 @@ test('T876.4 Real operational paths (loadLiveRoster, preflightCohort, armCohort,
 
   // 2. Real preflightCohort + armCohort for all 3 cohorts (no commercialRegistry passed!)
   for (const cid of ['cohort-01', 'cohort-02', 'cohort-03']) {
-    const pf = await cohortOps.preflightCohort({
+    const pf = await cohortOps.preflightCohort({ commercialRosterPath: SYNTHETIC_ROSTER,
       projectId: world.projectId,
       googleToken: 'tok',
       vercelToken: 'vtok',
@@ -468,7 +469,7 @@ test('T876.4 Real operational paths (loadLiveRoster, preflightCohort, armCohort,
       assert.ok(!pf.result.clientIds.includes(badUid), 'INACTIVE uid must never appear in preflight: ' + badUid);
     }
 
-    const armed = await cohortOps.armCohort({
+    const armed = await cohortOps.armCohort({ commercialRosterPath: SYNTHETIC_ROSTER,
       projectId: world.projectId,
       googleToken: 'tok',
       vercelToken: 'vtok',
@@ -495,7 +496,7 @@ test('T876.4 Real operational paths (loadLiveRoster, preflightCohort, armCohort,
   }
 
   // 3. Real auditFleet verifies 25 eligible, 4 inactive excluded, 38 unconfirmed excluded, all 3 cohorts armed
-  const audit = await cohortOps.auditFleet({
+  const audit = await cohortOps.auditFleet({ commercialRosterPath: SYNTHETIC_ROSTER,
     projectId: world.projectId,
     googleToken: 'tok',
     coachId: COACH_ID,
@@ -552,7 +553,7 @@ test('T876.5 Fail-closed behavior when commercial manifest is missing, malformed
 });
 
 test('T876.6 STOP disarms ALL currently open cohorts including legacy cohorts absent from the new commercial roster or when manifest is missing', async () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const world = createInMemoryOpsWorld(clients, plans, {
     initialCoachDoc: {
@@ -600,13 +601,13 @@ test('T876.6 STOP disarms ALL currently open cohorts including legacy cohorts ab
 });
 
 test('T876.7 auditFleet rejects false positives: detects stale open cohorts, out-of-roster INACTIVE clients, and pidsHash/planId/operationId/expiresAt drift even when allCohortsArmed=true', async () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const world = createInMemoryOpsWorld(clients, plans);
 
   // Arm all 3 valid cohorts cleanly first
   for (const cid of ['cohort-01', 'cohort-02', 'cohort-03']) {
-    const armed = await cohortOps.armCohort({
+    const armed = await cohortOps.armCohort({ commercialRosterPath: SYNTHETIC_ROSTER,
       projectId: world.projectId, googleToken: 'tok', vercelToken: 'vtok',
       cohortId: cid, deploymentId: world.dplId, runtimeSha: SHA,
       operationId: 'T876-DRIFT-TEST', startsAt: STARTS, expiresAt: EXPIRES,
@@ -617,7 +618,7 @@ test('T876.7 auditFleet rejects false positives: detects stale open cohorts, out
 
   // Inject: (a) a legacy open cohort-04-legacy containing an INACTIVE client, and
   //         (b) an INACTIVE client + tampered pidsHash in cohort-01 numeric fence while keeping enabled=true
-  const inactiveUid = 'a17vaFJhoLSbZR5CMksPfIWdokR2';
+  const inactiveUid = 'syntheticInactiveClient00000';
   world.docs.set('releaseControl/autonomousProgression_cohort_cohort-04-legacy', {
     name: 'projects/' + world.projectId + '/databases/(default)/documents/releaseControl/autonomousProgression_cohort_cohort-04-legacy',
     fields: cohortOps.toFsFields({ enabled: true, cohortId: 'cohort-04-legacy', clientIds: [inactiveUid], expiresAt: EXPIRES }),
@@ -627,7 +628,7 @@ test('T876.7 auditFleet rejects false positives: detects stale open cohorts, out
   c1Num.fields.windows.mapValue.fields[firstActiveUid].mapValue.fields.pidsHash = { stringValue: '0'.repeat(64) };
   c1Num.fields.windows.mapValue.fields[inactiveUid] = { mapValue: { fields: cohortOps.toFsFields({ enabled: true, uid: inactiveUid }) } };
 
-  const audit = await cohortOps.auditFleet({
+  const audit = await cohortOps.auditFleet({ commercialRosterPath: SYNTHETIC_ROSTER,
     projectId: world.projectId, googleToken: 'tok', coachId: COACH_ID,
     expectedRuntimeSha: SHA, fetcher: world.fetcher,
   });
@@ -643,7 +644,7 @@ test('T876.7 auditFleet rejects false positives: detects stale open cohorts, out
 });
 
 test('T876.8 stopCohorts(ALL) under partial discovery failure still disarms reachable cohorts but returns STOP_INCOMPLETE (never STOPPED_VERIFIED)', async () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const world = createInMemoryOpsWorld(clients, plans, {
     initialCoachDoc: {
@@ -683,7 +684,7 @@ test('T876.8 stopCohorts(ALL) under partial discovery failure still disarms reac
 });
 
 test('T876.9 stopCohorts(ALL) post-verification detects a fence that stayed enabled and returns STOP_INCOMPLETE with pendingCohorts', async () => {
-  const reg = cohortOps.loadCommercialRoster();
+  const reg = cohortOps.loadCommercialRoster(SYNTHETIC_ROSTER);
   const { clients, plans } = makeSyntheticRoster67(reg);
   const world = createInMemoryOpsWorld(clients, plans, {
     initialCoachDoc: {
@@ -717,4 +718,27 @@ test('T876.9 stopCohorts(ALL) post-verification detects a fence that stayed enab
   assert.deepEqual(rep.pendingCohorts, ['cohort-02']);
   assert.ok(rep.stoppedCohorts.includes('cohort-01'));
   assert.ok(!rep.stoppedCohorts.includes('cohort-02'));
+});
+
+test('T876.10 the committed commercial roster holds only digests and matches clients by their real id', () => {
+  const raw = require('../.release/commercial-roster-t876.json');
+  const { ROSTER_KEY_RE, rosterKey, rosterIndexOf } = require('../api/_rosterIds.js');
+  const all = [...raw.activeUids, ...raw.inactiveUids];
+  assert.equal(raw.activeUids.length, 25);
+  assert.equal(raw.inactiveUids.length, 4);
+  assert.ok(all.every(entry => ROSTER_KEY_RE.test(entry)), 'the public roster must never store a uid');
+  assert.equal(new Set(all).size, all.length);
+  const reg = cohortOps.loadCommercialRoster();
+  assert.equal(reg.activeSet.size, 25);
+  assert.equal(reg.inactiveSet.has('syntheticPendingClient000001'), false);
+  // Membership and order are resolved from the real id without the id ever being stored.
+  const sample = 'syntheticLookupClient0000001';
+  const listed = new (require('../api/_rosterIds.js').RosterSet)([rosterKey(sample)]);
+  assert.ok(listed.has(sample) && !listed.has('syntheticOtherClient00000001'));
+  // A published digest is not an identity: presenting it as a client id is refused.
+  assert.equal(listed.has(rosterKey(sample)), false);
+  assert.equal(rosterIndexOf([rosterKey(sample)], rosterKey(sample)), -1);
+  assert.equal(reg.activeSet.has(raw.activeUids[0]), false);
+  assert.equal(rosterIndexOf(['x', rosterKey(sample)], sample), 1);
+  assert.equal(rosterIndexOf([rosterKey(sample)], 'syntheticOtherClient00000001'), -1);
 });

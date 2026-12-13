@@ -16,7 +16,7 @@ final set carries the observed RIR / ICS / Pump the athlete actually entered and
 
 ## Human gate status (T548)
 
-**FULL HUMAN SESSION = COMPLETED** — Ayrton VD executed one complete real session (Lower B) on staging. It counts as the human acceptance session.
+**FULL HUMAN SESSION = COMPLETED** — Atleta Piloto executed one complete real session (Lower B) on staging. It counts as the human acceptance session.
 **TARGETED RECHECK = REQUIRED** — HUMAN UX = PARTIAL / NEEDS FIX until Ayrton confirms the four items below. Do **not** mark HUMAN UX PASS before that.
 
 Findings from the real session (all addressed in T548; automation: `scripts/client-staging-t548-rest.cjs`, `docs/client-staging-t548-rest-results.json`, `tests/t548-human-findings.test.js`):

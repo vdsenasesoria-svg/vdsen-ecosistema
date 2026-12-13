@@ -1,5 +1,5 @@
 'use strict';
-// T548: three findings from the REAL human session (Ayrton VD, Lower B, staging):
+// T548: three findings from the REAL human session (Atleta Piloto, Lower B, staging):
 //  1. ICS wording is not self-explanatory   2. rest end should advance to the next actionable set/exercise (NAVIGATION ONLY)
 //  3. the rest-complete alert is too subtle.
 // Nothing here may change stored evidence, progression, rules or the Coach.

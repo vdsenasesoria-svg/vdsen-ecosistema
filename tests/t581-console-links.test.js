@@ -20,7 +20,7 @@ function harness(o) {
   o = o || {};
   const writes = [];
   const store = { 'coaches/coach-1': { exerciseLinks: {} }, 'plans/plan-1': PLAN };
-  const clients = o.clients || [{ id: 'cli-1', data: { displayName: 'Ayrton VD', coachId: 'coach-1', activePlanId: 'plan-1' } }];
+  const clients = o.clients || [{ id: 'cli-1', data: { displayName: 'Ayrton Piloto', coachId: 'coach-1', activePlanId: 'plan-1' } }];
   const F = {
     getFirestore: () => ({}), collection: (db, n) => ({ n }), where: () => ({}), query: (c) => c,
     getDocs: async () => ({ forEach: (fn) => clients.forEach((c) => fn({ id: c.id, data: () => c.data })) }),

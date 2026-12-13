@@ -11,7 +11,7 @@ const { makeHandler } = require('../api/autonomous-progression-trigger.js');
 
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
-const PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
+const PLAN = 'syntheticPlan0000001';
 const RUNTIME_SHA = '076c8c70a276cb80d669d7cd187861756405871f';
 const OFF_BASELINE = 'dpl_8kLZt5zTgAbyvPR9jyoLeb6MsD6C';
 const STAGE1_DEPLOYMENT = 'dpl_Stage1ShadowReal0000000001';

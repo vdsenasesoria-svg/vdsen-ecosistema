@@ -1,0 +1,41 @@
+{
+  "schema": "vdsen-commercial-roster-v1",
+  "task": "T876",
+  "confirmedAt": "2026-11-24T12:00:00Z",
+  "confirmedBy": "owner",
+  "firebaseProject": "vdsen-ecosistema",
+  "notes": "Synthetic roster for tests. No real client.",
+  "activeUids": [
+    "z82EDPvsCaabfMN3eGAP3rpxeMt1",
+    "syntheticPendingClient000001",
+    "syntheticPendingClient000002",
+    "syntheticPendingClient000003",
+    "syntheticActiveClient0000000",
+    "syntheticActiveClient0000001",
+    "syntheticActiveClient0000002",
+    "syntheticActiveClient0000003",
+    "syntheticActiveClient0000004",
+    "syntheticActiveClient0000005",
+    "syntheticActiveClient0000006",
+    "syntheticActiveClient0000007",
+    "syntheticActiveClient0000008",
+    "syntheticActiveClient0000009",
+    "syntheticActiveClient0000010",
+    "syntheticActiveClient0000011",
+    "syntheticActiveClient0000012",
+    "syntheticActiveClient0000013",
+    "syntheticActiveClient0000014",
+    "syntheticActiveClient0000015",
+    "syntheticActiveClient0000016",
+    "syntheticActiveClient0000017",
+    "syntheticActiveClient0000018",
+    "syntheticActiveClient0000019",
+    "syntheticActiveClient0000020"
+  ],
+  "inactiveUids": [
+    "syntheticInactiveClient00000",
+    "syntheticInactiveClient00001",
+    "syntheticInactiveClient00002",
+    "syntheticInactiveClient00003"
+  ]
+}

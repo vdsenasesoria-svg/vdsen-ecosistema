@@ -3,7 +3,7 @@
 // Validates the complete live-equivalent route:
 //   Official runPreflight() GO -> atomic executeArmFencesRest() (:commit all-or-nothing)
 //   -> concurrent duplicate rejection (0 partial arm)
-//   -> 2 comparable exposures on ucwGfeXn2NGPhnY6CZjb / 8821a34a-3474-4c13-a6c9-6246f92ed438 under real firestore.rules
+//   -> 2 comparable exposures on syntheticPlan0000002 / 8821a34a-3474-4c13-a6c9-6246f92ed438 under real firestore.rules
 //   -> POST /api/autonomous-progression-trigger (authorized numeric runtime window)
 //   -> REAL NUMERIC_APPLY (APPLIED + nextExposureOverlays) -> effective.resolveEffective()
 //   -> idempotent repeat (0 re-applied) -> executeStopRest() (allDisarmed=true, ledger=STOPPED).
