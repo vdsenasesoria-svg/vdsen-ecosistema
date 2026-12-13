@@ -231,3 +231,25 @@ test('protected production migration entrypoints reject synthetic/non-production
     /MIGRATION_PROTECTED_PROJECT_REQUIRED/,
   );
 });
+
+test('the protected CLI only reads fields that verifyProtectedOperationalDeployment returns (pinned and promoted head)', () => {
+  const { verifyProtectedOperationalDeployment, DEFAULT_PROJECT_ID, DEFAULT_TEAM_ID } = require('../scripts/pilot/numeric-cohort-ops.cjs');
+  const { PROTECTED_RECOVERY_BASELINES } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
+  const known = PROTECTED_RECOVERY_BASELINES[1];
+  const state = { production_project: DEFAULT_PROJECT_ID, vercel_team: DEFAULT_TEAM_ID, numeric_apply_enabled: false, production_deployment: known.previousDeployment };
+  const recovery = {
+    findProtectedRecoveryBaseline: id => PROTECTED_RECOVERY_BASELINES.find(b => b.deployment === id) || null,
+    readProtectedRecoveryBaseline: b => ({ status: 'VERIFIED_CLOSED_V2_PROVENANCE', ...b }),
+    isBaselineChainAnchoredToState: () => true,
+  };
+  const pinned = verifyProtectedOperationalDeployment({ id: known.deployment }, state, { githubSha: SHA, recovery, assertTarget: () => {} });
+  const head = verifyProtectedOperationalDeployment({ id: 'dpl_PromotedHead02', projectId: DEFAULT_PROJECT_ID, teamId: DEFAULT_TEAM_ID, readyState: 'READY',
+    target: 'production', meta: { githubCommitSha: SHA, vdsenRecoveryMode: 'CLOSED_V2', vdsenBaselineDeployment: known.deployment,
+      vdsenPilotOperation: 'v2-closed-stage-consolidated-02', vdsenRecoverySeal: 'a'.repeat(64) } }, state, { githubSha: SHA, recovery });
+  const source = require('node:fs').readFileSync(require.resolve('../scripts/pilot/numeric-cohort-ops.cjs'), 'utf8');
+  const read = [...new Set([...source.matchAll(/verifiedRuntime\.([A-Za-z]+)/g)].map(match => match[1]))];
+  assert.ok(read.includes('deployment') && read.includes('runtimeSha'));
+  for (const result of [pinned, head]) {
+    for (const field of read) assert.ok(typeof result[field] === 'string' || typeof result[field] === 'number', 'verifiedRuntime.' + field);
+  }
+});
