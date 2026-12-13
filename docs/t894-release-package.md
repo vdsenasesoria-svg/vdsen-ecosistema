@@ -36,7 +36,7 @@ ligadas a runtimes anteriores (`8942631`, `8799e97`): requieren `realign-cohort-
 
 | Componente | Cambia | Cómo |
 |---|---|---|
-| Vercel: `vdsen-coach.html` (T893, sustituciones), `api/_numericPilotContract.js`, `api/_autonomousProgression.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
+| Vercel: `vdsen-coach.html` (T893, sustituciones, adopción de mesociclo ya entrenado), reintento de transacción cerrada, `api/_numericPilotContract.js`, `api/_autonomousProgression.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
 | Cloud Run `vdsen-operational-executor` | Sí (carga `scripts/pilot` y `api`) | Cloud Shell del propietario (§3.C) |
 | Runtime operacional y política | Sí | `provision-operational-controls` |
 | Acciones protegidas (`release-operational-stop` ligado a ventana, `shorten-…`, `realign-…`, `remove/restore-plan-carryover`) | Sí | se ejecutan desde `codex/client-app-next`; no requieren despliegue |
@@ -59,11 +59,11 @@ coincide con uno de los dos y la autoridad operacional de ese componente falla c
 | Paso | Acción | Comprobación para continuar | Abortar si |
 |---|---|---|---|
 | A | `audit-status` (fleet) + diagnóstico de solo lectura | igual a §1; CI verde en `<SHA>` | cualquier diferencia no explicada |
-| B1 | `prepare-runtime`, `FLEET:RECOVERY-STAGE`, `recover_closed_v2`, deployment actual `dpl_GccSi…` | candidato staged atesta `<SHA>` | falla la atestación o una cohorte aparece abierta |
-| B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (variable `VDSEN_V2_RECOVERY_APPROVED_SHA=<SHA>`, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
+| B1 | fijar `VDSEN_V2_RECOVERY_APPROVED_SHA=<SHA>`; `prepare-runtime`, `FLEET:RECOVERY-STAGE`, `recover_closed_v2`, deployment actual `dpl_GccSi…` | candidato staged atesta `<SHA>` | falla la atestación o una cohorte aparece abierta |
+| B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (misma variable, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
 | C | Cloud Run (bloques de abajo): build, revisión sin tráfico, verificar, mover tráfico | `/readyz` devuelve `<SHA>` y `<DPL>` | readiness ≠ 200, SHA/DPL distintos |
 | D | `provision-operational-controls` con la política de 3 cohortes | runtime = `<SHA>`/`<DPL>`; `stopEpoch` 3; STOP activo | `CONTROL_PROVISION_*` |
-| E1 | Integración del mesociclo pendiente desde Coach (§4.1) | espejo válido | la Coach App muestra «requiere revisión» |
+| E1 | Expediente → «Recuperar integración» (§4.1) | raíz ligada al plan activo, series intactas | «Bitácora pendiente de revisión» |
 | E2 | `remove-plan-carryover`: `dry-run`, comparar, `commit` (§4.2) | `REMOVED`; espejo válido | `BLOCKED` con cualquier código |
 | F | `realign-cohort-operational` 01, 02, 03 | `ALIGNED_CLOSED` en cada una | rechazo (no forzar; diagnosticar) |
 | G | `audit-status` + diagnóstico de flota | 24/24 espejos válidos, 3 cohortes cerradas, runtime ligado | cualquier miembro inválido |
@@ -131,15 +131,30 @@ inválido → 503. Sin credenciales en los archivos copiados. Diferencias: Node 
 
 ### 4.1 Integración de mesociclo pendiente (cohort-03, prioridad)
 
-El plan activo sustituyó al anterior (`supersededBy` correcto); la bitácora raíz sigue ligada al anterior, cuyo archivo la
-preserva; no hay mesociclo del plan nuevo. Con la función real ejecutada en memoria sobre los documentos reales:
+El plan activo sustituyó al anterior (`supersededBy` correcto) y la bitácora raíz sigue ligada al anterior, cuyo archivo la
+preserva. El 2026-12-12 el cliente ya entrenó el plan nuevo (25 series en su mesociclo) antes de integrarlo. En ese estado la
+Coach App desplegada responde `PENDING NEW_MESO_EXISTS_ROOT_NOT_ROTATED` sin ninguna salida, y la recuperación de vínculo
+T891 lo rechaza (plan nuevo entrenado). Le ocurre a cualquier cliente que entrene un plan antes de que se integre.
 
-- Coach App **desplegada**: `PENDING` `ADDITIVE_NON_ENTRY_DIFFERENCE` (cero escrituras).
-- Coach App del **candidato**: `READY`; espejo válido, semana 1, `exerciseHistory` conservado, archivo y planes intactos.
+Este release añade la adopción en el flujo habitual: la raíz pasa al mesociclo ya entrenado solo si el plan anterior está
+verificado y preservado, el mesociclo contiene únicamente registros del plan nuevo y no hay copias del anterior. Las series
+del cliente no se reescriben; el historial por ejercicio es la unión, y manda el más reciente.
 
-Por tanto exige publicar (B) primero. Paso del coach: abrir el expediente del cliente en la Coach App nueva; el reintento es
-automático una vez y queda el botón de recuperación. No se sustituye el plan ni se crean registros. Después, F para cohort-03.
-No debe entrenar entre B y E1 con la App abierta sobre el plan anterior.
+Con la función real ejecutada en memoria sobre los documentos reales (solo lectura): `READY`, espejo válido, 25 series
+idénticas, 274 claves de historial previas sin cambios más 6 de la sesión, archivo y planes intactos; después cohort-03 queda
+`ALIGNED_CLOSED`.
+
+Exige publicar (B) primero. Paso del coach en la Coach App nueva: abrir el expediente y pulsar **«Recuperar integración»**. No
+hay reintento automático en este caso: el plan nuevo no tiene operación de activación y el servidor responde 404 (verificado en
+solo lectura con el manejador real), por lo que la app muestra «Integración sin estado verificable.» y el botón. No se sustituye
+el plan ni se crean registros. Después, F para cohort-03. El cliente puede seguir entrenando.
+
+El éxito de E1 es la bitácora raíz ligada al plan activo con las series intactas, **no** el texto de la app: con STOP activo la
+activación posterior se rechaza antes de escribir (`assertStopAllows` dentro de la transacción de reserva) y es esperable ver
+«integración pendiente» o «integración requiere revisión». Aborta solo «Bitácora pendiente de revisión (motivo)».
+
+Probado en Chrome con la Coach App real, el manejador de estado real y las reglas del repositorio contra emuladores: adopción
+`OK`, 3 series conservadas; el caso con copias del plan anterior queda sin ninguna escritura.
 
 ### 4.2 Registros del plan anterior en la bitácora activa (cohort-01)
 
@@ -215,7 +230,11 @@ Cada decisión del motor se guarda como un registro en `progressionApplications`
 - Ensayado en memoria con datos reales (solo lectura): realineación — 02 pasa tal cual; 01 pasa tras §4.2; 03 pasa tras §4.1;
   en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
   puede aún rechazar.
-- No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
+- Puertas de datos de `FLEET:RECOVERY-STAGE` ejecutadas en solo lectura con los datos del 2026-12-12: roster de 3 cohortes y 24
+  clientes y proyección cerrada V2 construida, cero escrituras. Los tres artefactos del release anterior existen hasta 2027-03.
+  `VDSEN_NUMERIC_PILOT_RELEASE_ENABLED` está en `false`, como exige.
+- No verificado: build real de la imagen, despliegues, el sondeo de atestación contra el deployment vigente y el guard de
+  Vercel que STAGE comprueba al ejecutarse, rollback en producción.
 - Transacción cerrada bajo contención (`INVALID_ARGUMENT`, que el SDK no reintenta): causa de INT-08 (3 de 25 rondas), de
   una prueba de renovación T890 (2 de 30) y de T709 en CI (6 de 30), las tres reproducidas **en el emulador**. No está
   comprobado que Firestore de producción emita ese mensaje; el reintento no actúa si no aparece. Se reintenta en el motor y

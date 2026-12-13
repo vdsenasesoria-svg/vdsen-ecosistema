@@ -271,5 +271,22 @@ test('Coach Web SDK _assignPlanTxn + log init + JSON import isolation in real Fi
     assert.equal((await db.doc('logs/' + cPend + '/mesos/plan-pend-new').get()).data().planId, 'plan-pend-new');
     assert.equal((await db.doc('logs/' + cPend).get()).data().planId, 'plan-pend-new');
     assert.deepEqual((await db.doc('logs/' + cPend).get()).data().exerciseHistory, { exPrev: [{ load: 60 }] });
+
+    // T894: the Client already trained the new plan, so its mesocycle exists while the root is still on the predecessor.
+    const cTrained = 'c-trained-meso', own = { log_1_0_0_s0: { done: true, carga: 40, reps: 9, sts: Timestamp.fromMillis(1700000000000) } };
+    await db.doc('clients/' + cTrained).set({ coachId, status: 'active', activePlanId: 'plan-trained-new' });
+    await db.doc('plans/plan-trained-old').set({ coachId, clientId: cTrained, status: 'superseded', supersededBy: 'plan-trained-new' });
+    await db.doc('plans/plan-trained-new').set({ coachId, clientId: cTrained, status: 'active' });
+    await db.doc('logs/' + cTrained).set({ planId: 'plan-trained-old', currentWeek: 4, entries: { log_4_0_0_s0: { done: true, carga: 30 } },
+      exerciseHistory: { old: [{ load: 30 }] }, exerciseUnits: {} });
+    await db.doc('logs/' + cTrained + '/mesos/plan-trained-new').set({ planId: 'plan-trained-new', currentWeek: 1, entries: own, exerciseHistory: { fresh: [{ load: 40 }] } });
+    assert.equal(await recoverCtx._recoverAmbiguousLogInitialization(cTrained, 'plan-trained-new'), 'READY');
+    const trainedRoot = (await db.doc('logs/' + cTrained).get()).data(), trainedMeso = (await db.doc('logs/' + cTrained + '/mesos/plan-trained-new').get()).data();
+    assert.equal(trainedRoot.planId, 'plan-trained-new');
+    assert.deepEqual(trainedRoot.entries, own);
+    assert.deepEqual(trainedMeso.entries, own);
+    assert.deepEqual(trainedRoot.exerciseHistory, trainedMeso.exerciseHistory);
+    assert.deepEqual(Object.keys(trainedRoot.exerciseHistory).sort(), ['fresh', 'old']);
+    assert.equal((await db.doc('logs/' + cTrained + '/mesos/plan-trained-old').get()).data().entries.log_4_0_0_s0.carga, 30);
   } finally { await Promise.all([deleteWeb(webApp), deleteApp(app)]); }
 });

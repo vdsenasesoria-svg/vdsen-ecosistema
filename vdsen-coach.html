@@ -10240,6 +10240,38 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         const payloadOf = (hist) => ({ entries: {}, currentWeek: 1, planId, exerciseHistory: hist, exerciseUnits: {}, updatedAt: Date.now() });
         const flush = () => { writes.forEach(w => (w.opts ? tx.set(w.ref, w.data, w.opts) : tx.set(w.ref, w.data))); return _ready(); };
         const unbound = !!rd && !(typeof rd.planId === 'string' && rd.planId !== '');
+        const _archivePredecessor = async () => {
+          const oldId = rd.planId;
+          if (!/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return { code: 'INVALID_PREDECESSOR_ID' };
+          const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
+          const oldSnap = await tx.get(oldRef);
+          const old = oldSnap.exists() ? oldSnap.data() : null;
+          const chainOk = await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId);
+          if (old) {
+            if (old.planId !== oldId) return { code: 'ARCHIVE_BELONGS_TO_OTHER_PLAN' };
+            if (!_safeComparable(old) || !_mapsValid(old)) return { code: 'INVALID_ARCHIVE' };
+            if (!_identityValid(old)) return { code: 'ARCHIVE_IDENTITY_MISMATCH' };
+            if (!_adminShapeValid(old)) return { code: 'INVALID_ARCHIVE_ADMIN_FIELD' };
+            const cmp = _compareRootToArchive(rd, old);
+            if (cmp.conflicts.length) return { code: 'HISTORICAL_CONFLICT' };
+            if (cmp.nonEntryAdditive.length) return { code: 'ADDITIVE_NON_ENTRY_DIFFERENCE' };
+            if (!cmp.exact) {
+              if (!chainOk) return { code: 'PREDECESSOR_UNVERIFIED' };
+              writes.push({ ref: oldRef, data: cmp.merged });   // old archive + only the missing records; whole-object write: no field paths are built from user keys
+            }
+          } else {
+            if (!chainOk) return { code: 'PREDECESSOR_UNVERIFIED' };
+            writes.push({ ref: oldRef, data: rd });   // root-only predecessor archived verbatim before rotating
+          }
+          return { old, chainOk };
+        };
+        // T894: a record the mesocycle of the new plan only holds because it was copied from the predecessor.
+        const _carriedFromPredecessor = (entries, previous) => Object.keys(entries).some(k => {
+          if (!_has(previous, k) || !_sameDoc(entries[k], previous[k], true)) return false;
+          if (entries[k] && typeof entries[k] === 'object') return true;
+          const session = /^(?:done|postsession|progrec)_(\d+)_(\d+)$/.exec(k);
+          return !!session && !Object.keys(entries).some(x => x.startsWith('log_' + session[1] + '_' + session[2] + '_'));
+        });
         if (rd && md) {
           if (_matchingInitializedLogs(rd, md, planId)) {
             if (!_identityValid(md)) return _pending('MIRROR_IDENTITY_MISMATCH');
@@ -10249,7 +10281,29 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
             return _ready();
           }
           if (unbound && _hasLogEvidence(rd)) return _pending('LEGACY_UNBOUND_ROOT');
-          return _pending(rd.planId === planId ? 'MIRROR_MISMATCH' : 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
+          if (rd.planId === planId) return _pending('MIRROR_MISMATCH');
+          // T894: the Client trained the new plan before the Coach integrated it. The mesocycle already exists and the root is
+          // still on the predecessor. The root adopts it when the predecessor is verified and preserved and the mesocycle
+          // holds only records of the new plan; Client records are never rewritten.
+          const notRotated = 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED';
+          if (unbound || md.planId !== planId || !Number.isSafeInteger(md.currentWeek) || md.currentWeek < 1) return _pending(notRotated);
+          if (!_safeComparable(rd) || !_safeComparable(md)) return _pending('UNSAFE_ROOT_VALUES');
+          if (!_mapsValid(rd) || !_mapsValid(md)) return _pending('INVALID_LOG_MAP');
+          if (!_adminValid(rd) || !_identityValid(md)) return _pending('ROOT_IDENTITY_MISMATCH');
+          if (!_adminShapeValid(rd) || !_adminShapeValid(md)) return _pending('INVALID_ROOT_ADMIN_FIELD');
+          const planSnap = await tx.get(doc(db, 'plans', planId));
+          if (!planSnap.exists()) return _pending('ACTIVE_PLAN_MISSING');
+          const entries = md.entries || {};
+          if (_foreignExecutionKeys(entries, planSnap.data()).length) return _pending('FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
+          const archived = await _archivePredecessor();
+          if (archived.code) return _pending(archived.code);
+          if (!archived.chainOk) return _pending('PREDECESSOR_UNVERIFIED');
+          if (_carriedFromPredecessor(entries, Object.assign({}, archived.old && archived.old.entries, rd.entries))) return _pending(notRotated);
+          const adopted = { exerciseHistory: Object.assign({}, _histOf(archived.old), _histOf(rd), _histOf(md)), exerciseUnits: md.exerciseUnits || {}, updatedAt: Date.now() };
+          writes.push({ ref: mesoRef, data: adopted, opts: { mergeFields: ['exerciseHistory', 'exerciseUnits', 'updatedAt'] } },
+            { ref: rootRef, data: Object.assign({ planId, currentWeek: md.currentWeek, entries }, adopted),
+              opts: { mergeFields: ['entries', 'currentWeek', 'planId', 'exerciseHistory', 'exerciseUnits', 'updatedAt'] } });
+          return flush();
         }
         if (!rd && md) return _pending('NEW_MESO_WITHOUT_ROOT');
         if (!rd && !md) {
@@ -10272,28 +10326,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           writes.push({ ref: mesoRef, data: payload, opts: { mergeFields: fields } }, { ref: rootRef, data: payload, opts: { mergeFields: fields } });
           return flush();
         }
-        const oldId = rd.planId;
-        if (!/^[A-Za-z0-9_-]{1,128}$/.test(oldId)) return _pending('INVALID_PREDECESSOR_ID');
-        const oldRef = doc(db, 'logs', clientId, 'mesos', oldId);
-        const oldSnap = await tx.get(oldRef);
-        const old = oldSnap.exists() ? oldSnap.data() : null;
-        const chainOk = await _hasVerifiedLogPredecessor(tx, clientId, client.data().coachId, oldId, planId);
-        if (old) {
-          if (old.planId !== oldId) return _pending('ARCHIVE_BELONGS_TO_OTHER_PLAN');
-          if (!_safeComparable(old) || !_mapsValid(old)) return _pending('INVALID_ARCHIVE');
-          if (!_identityValid(old)) return _pending('ARCHIVE_IDENTITY_MISMATCH');
-          if (!_adminShapeValid(old)) return _pending('INVALID_ARCHIVE_ADMIN_FIELD');
-          const cmp = _compareRootToArchive(rd, old);
-          if (cmp.conflicts.length) return _pending('HISTORICAL_CONFLICT');
-          if (cmp.nonEntryAdditive.length) return _pending('ADDITIVE_NON_ENTRY_DIFFERENCE');
-          if (!cmp.exact) {
-            if (!chainOk) return _pending('PREDECESSOR_UNVERIFIED');
-            writes.push({ ref: oldRef, data: cmp.merged });   // old archive + only the missing records; whole-object write: no field paths are built from user keys
-          }
-        } else {
-          if (!chainOk) return _pending('PREDECESSOR_UNVERIFIED');
-          writes.push({ ref: oldRef, data: rd });   // root-only predecessor archived verbatim before rotating
-        }
+        const archived = await _archivePredecessor();
+        if (archived.code) return _pending(archived.code);
+        const old = archived.old;
         const payload = payloadOf(Object.assign({}, _histOf(old), _histOf(rd)));
         writes.push({ ref: mesoRef, data: payload, opts: { mergeFields: fields } }, { ref: rootRef, data: payload, opts: { mergeFields: fields } });
         return flush();

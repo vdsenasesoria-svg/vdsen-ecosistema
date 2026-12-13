@@ -148,6 +148,54 @@ for (const route of ['_initNewPlanWeekOne', '_recoverAmbiguousLogInitialization'
     await pendingNoWrites(makeDb(base({ 'logs/cl': root(), 'logs/cl/mesos/NEW': mine })), run, 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
   });
 
+  // T894: the Client trained the new plan before the Coach integrated it.
+  const OWN = { log_1_1_0_s0: { carga: 60, reps: 8, done: true, ts: 5 }, done_1_1: true };
+  const newPlan = { coachId: 'c1', clientId: 'cl', status: 'active', days: [{ exercises: [{ prescriptionExerciseId: 'pid-new' }] }] };
+  const trained = (x) => Object.assign({ planId: 'NEW', currentWeek: 1, entries: OWN, exerciseHistory: { Remo: [9] }, updatedAt: 7 }, x);
+  const world = (extra) => base(Object.assign({ 'plans/NEW': newPlan, 'logs/cl': root(), 'logs/cl/mesos/NEW': trained() }, extra));
+
+  T('trained new mesocycle is adopted: predecessor preserved, Client records untouched, valid mirror, idempotent', async () => {
+    const m = makeDb(world({}));
+    assert.equal(await run(m), 'READY'); mirrorOk(m);
+    assert.deepEqual(m.data['logs/cl/mesos/OLD'], root(), 'root-only predecessor archived verbatim');
+    assert.deepEqual(m.data['logs/cl'].entries, OWN); assert.equal(m.data['logs/cl'].currentWeek, 1);
+    assert.deepEqual(m.data['logs/cl/mesos/NEW'].entries, OWN);
+    assert.deepEqual(m.data['logs/cl'].exerciseHistory, { Press: [1], Remo: [9] });
+    const before = JSON.stringify(m.data), c = m.commits();
+    assert.equal(await run(m), 'READY'); assert.equal(JSON.stringify(m.data), before); assert.equal(m.commits(), c);
+  });
+
+  T('an existing archive is kept and the same exercise history key takes the newer value of the new mesocycle', async () => {
+    const m = makeDb(world({ 'logs/cl/mesos/OLD': root(), 'logs/cl/mesos/NEW': trained({ exerciseHistory: { Press: [2] } }) }));
+    assert.equal(await run(m), 'READY'); mirrorOk(m);
+    assert.deepEqual(m.data['logs/cl/mesos/OLD'], root());
+    assert.deepEqual(m.data['logs/cl'].exerciseHistory, { Press: [2] });
+  });
+
+  T('copies of predecessor records in the new mesocycle are never adopted', async () => {
+    const copy = { log_1_0_0_s0: E.log_1_0_0_s0 };
+    await pendingNoWrites(makeDb(world({ 'logs/cl/mesos/NEW': trained({ entries: Object.assign({}, OWN, copy) }) })), run, 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
+    const marked = root({ entries: Object.assign({ done_2_0: true }, E) });
+    await pendingNoWrites(makeDb(world({ 'logs/cl': marked, 'logs/cl/mesos/NEW': trained({ entries: Object.assign({ done_2_0: true }, OWN) }) })), run,
+      'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
+    const ownSession = root({ entries: Object.assign({ done_1_1: true }, E) });   // same mark, but the new plan trained that session itself
+    const m = makeDb(world({ 'logs/cl': ownSession })); assert.equal(await run(m), 'READY'); mirrorOk(m);
+  });
+
+  T('foreign records, unverified predecessor, conflicting archive or unreadable week stay PENDING with zero writes', async () => {
+    const foreign = { log_1_0_0_s1: { prescriptionExerciseId: 'pid-old', carga: 1, ts: 9 } };
+    await pendingNoWrites(makeDb(world({ 'logs/cl/mesos/NEW': trained({ entries: Object.assign({}, OWN, foreign) }) })), run, 'FOREIGN_PLAN_EXECUTION_IN_LOGBOOK');
+    await pendingNoWrites(makeDb(world({ 'plans/OLD': { coachId: 'c1', clientId: 'cl', status: 'active' } })), run, 'PREDECESSOR_UNVERIFIED');
+    await pendingNoWrites(makeDb(world({ 'logs/cl/mesos/OLD': root({ entries: { log_1_0_0_s0: { carga: 1 } } }) })), run, 'HISTORICAL_CONFLICT');
+    await pendingNoWrites(makeDb(world({ 'logs/cl/mesos/NEW': trained({ currentWeek: undefined }) })), run, 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED');
+  });
+
+  T('concurrent adoptions commit once and end consistent', async () => {
+    const m = makeDb(world({}));
+    assert.deepEqual(await Promise.all([run(m), run(m), run(m)]), ['READY', 'READY', 'READY']);
+    assert.equal(m.commits(), 1); mirrorOk(m); assert.deepEqual(m.data['logs/cl/mesos/OLD'], root());
+  });
+
   T('concurrent recoveries commit once and end consistent (valid mirror, archive intact)', async () => {
     const m = makeDb(base({ 'logs/cl': root({ entries: E2 }), 'logs/cl/mesos/OLD': root() }));
     assert.deepEqual(await Promise.all([run(m), run(m), run(m)]), ['READY', 'READY', 'READY']);
