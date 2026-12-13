@@ -13,6 +13,7 @@ const repo = path.resolve(__dirname, '..');
 const PROJECT = 'demo-vdsen-shadow';
 const JAR_NAME = 'cloud-firestore-emulator-v1.19.8.jar';
 const JAR_SHA256 = '9d43599ed6151199e8d604dc87fac51218e49e5f3a48519b1ae560bbe5e3382d';
+const JAR_URL = 'https://storage.googleapis.com/firebase-preview-drop/emulator/' + JAR_NAME;
 const TEST_PACKAGES = ['firebase@10.12.0', 'firebase-admin@13.10.0'];
 const isWin = process.platform === 'win32';
 const JAVA_LOCALE_ARGS = [
@@ -59,7 +60,13 @@ function httpOk(p) {
 async function ensureJar() {
   const cached = path.join(os.homedir(), '.cache', 'firebase', 'emulators', JAR_NAME);
   if (fs.existsSync(cached) && sha256(cached) === JAR_SHA256) return cached;
-  throw new Error('Jar not found in cache');
+  // CI runners start without the cache: download the pinned jar and verify it, as the canonical runner does.
+  const target = path.join(runtime, JAR_NAME);
+  const response = await fetch(JAR_URL);
+  if (!response.ok) throw new Error('Emulator download failed: HTTP ' + response.status);
+  fs.writeFileSync(target, Buffer.from(await response.arrayBuffer()));
+  if (sha256(target) !== JAR_SHA256) throw new Error('Firestore Emulator JAR checksum mismatch.');
+  return target;
 }
 
 function installTestPackages() {
