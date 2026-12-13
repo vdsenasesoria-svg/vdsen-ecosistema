@@ -215,8 +215,6 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assertPublishedRulesCoherence(STATE);
 
   // T890 aligns rollback roles to the live accredited SAFE_OFF_BASELINE; every accredited release event retains its exact provenance.
-  assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
-  assert.equal(STATE.app_release.safe_recovery_runtime_sha, NEW_SHA);
   assert.notEqual(STATE.production_deployment, STATE.rollback_deployment);
   assert.notEqual(STATE.runtime_sha, STATE.rollback_runtime_sha);
   assert.ok(STATE.observation_source.includes('Historical rollback provenance remains dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8'));
@@ -224,14 +222,20 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   assert.ok(STATE.observation_source.includes('dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT'));
   assert.ok(STATE.observation_source.includes('sha256:05e67f626c98e128963d55485dff86d11279072a8215ca2cdb3702b87c404b82'));
   assert.equal(STATE.numeric_apply_enabled, false);
-  // T896: a Rules-only package records the runtime that is really served and leaves the accredited app-release history untouched. The app-release roles below are
+  // T896: a Rules-only package records the runtime that is really served (its app_release must describe it, or the cohort recovery seal cannot be built). The app-release roles below are
   // asserted only for app_only states, which are the ones that claim an app release.
   if (STATE.release_mode === 'rules_only') {
-    assert.equal(STATE.app_release.source_release_run, '47455778218');
-    assert.equal(STATE.app_release.completed_at, '2026-12-05T00:48:44Z');
+    assert.equal(STATE.app_release.runtime_sha, STATE.runtime_sha);
+    assert.equal(STATE.app_release.deployment, STATE.production_deployment);
+    assert.equal(STATE.app_release.source_release_run, '49130493572');
+    assert.equal(STATE.app_release.completed_at, '2026-12-13T15:54:27Z');
+    assert.equal(STATE.app_release.safe_recovery_deployment, STATE.rollback_deployment);
+    assert.equal(STATE.app_release.safe_recovery_runtime_sha, STATE.rollback_runtime_sha);
     assert.ok(STATE.observation_source.includes(NEW_DEPLOYMENT) && STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST));
     return;
   }
+  assert.equal(STATE.app_release.safe_recovery_deployment, NEW_DEPLOYMENT);
+  assert.equal(STATE.app_release.safe_recovery_runtime_sha, NEW_SHA);
   assert.equal(STATE.rollback_deployment, NEW_DEPLOYMENT);
   assert.equal(STATE.rollback_runtime_sha, NEW_SHA);
   assert.ok(
