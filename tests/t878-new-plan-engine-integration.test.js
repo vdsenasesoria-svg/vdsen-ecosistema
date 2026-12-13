@@ -566,8 +566,12 @@ test('T878-JSON-03 & T878-JSON-12 — All activation routes auto-trigger /api/pl
   assert.match(statusHtml, /cohort-01/);
 });
 
-test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roster, fails closed when switch off or shard syncer missing, and completes verified renewal + safe retry', async () => {
-  const bundledRoster = JSON.parse(fs.readFileSync(path.join(ROOT, '.release/commercial-roster-t876.json'), 'utf8'));
+test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roster, fails closed when switch off or shard syncer missing, and completes verified renewal + safe retry', async (t) => {
+  // The committed roster holds digests only, so the handler is given the synthetic one for this test.
+  const bundledRoster = require('./fixtures/t876-commercial-roster-synthetic.json');
+  const rosterFile = require.resolve(path.join(ROOT, '.release/commercial-roster-t876.json'));
+  require.cache[rosterFile] = { id: rosterFile, filename: rosterFile, loaded: true, exports: bundledRoster };
+  t.after(() => { delete require.cache[rosterFile]; });
   const ACTIVE_UID = bundledRoster.activeUids[0];
   const OTHER_COHORT_UID = bundledRoster.activeUids[10];
   const INACTIVE_UID = bundledRoster.inactiveUids[0];

@@ -12,6 +12,13 @@ assert.ok(
 );
 
 const repoRoot = process.cwd();
+
+// The CLI reads the committed roster, which holds no usable ids: the reproduction gets the synthetic one.
+const COMMITTED_ROSTER = path.join(repoRoot, '.release', 'commercial-roster-t876.json');
+const SYNTHETIC_ROSTER = path.join(repoRoot, 'tests', 'fixtures', 't876-commercial-roster-synthetic.json');
+const readFileSync = fs.readFileSync;
+fs.readFileSync = (file, ...rest) => readFileSync.call(fs,
+  typeof file === 'string' && path.resolve(file) === COMMITTED_ROSTER ? SYNTHETIC_ROSTER : file, ...rest);
 const A = require(path.join(repoRoot, 'scripts/release/app-live.cjs'));
 const RB = require(path.join(repoRoot, 'scripts/release/rollback-readiness.cjs'));
 const probeId = require(path.join(repoRoot, 'scripts/pilot/recovery-probe-identity.cjs'));

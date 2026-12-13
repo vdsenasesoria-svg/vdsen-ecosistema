@@ -12,7 +12,7 @@ const { executeWindowAction, AUTHORIZED_PID } = require('../scripts/pilot/ayrton
 
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
-const PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
+const PLAN = 'syntheticPlan0000001';
 const OP_ID = 'op-t848-recovery-check';
 const RUNTIME_SHA = 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f';
 const OFF_BASELINE = 'dpl_4H91D85NYxvq4FSaJRvtdzRH3bcT';

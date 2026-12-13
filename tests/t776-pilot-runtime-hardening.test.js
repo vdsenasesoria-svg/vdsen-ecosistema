@@ -17,7 +17,7 @@ const P = require('../scripts/pilot/window-protocol.cjs');
 
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
-const PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
+const PLAN = 'syntheticPlan0000001';
 const PID = 'ab150537-0d02-423b-a7e0-2b2f1a8a9a83';
 const RUNTIME_SHA = '3fc264e23d67a8ecb1611a6c8af04ad739f422da';
 const DEPLOYMENT = 'dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8';

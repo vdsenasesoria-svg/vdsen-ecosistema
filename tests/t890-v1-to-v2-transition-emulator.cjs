@@ -241,7 +241,7 @@ async function run() {
 
     // 4. Full CLI entrypoint reproduction (`node -r mock-adapters numeric-cohort-ops.cjs v1-to-v2-transition`)
     const { spawnSync } = require('node:child_process');
-    const rosterJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.release', 'commercial-roster-t876.json'), 'utf8'));
+    const rosterJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 't876-commercial-roster-synthetic.json'), 'utf8'));
     const cliUids = rosterJson.activeUids.slice(0, 10);
     assert.equal(cliUids.length, 10);
 

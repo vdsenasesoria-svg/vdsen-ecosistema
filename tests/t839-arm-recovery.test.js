@@ -43,7 +43,7 @@ test('T839-A3: missing or invalid off-baseline fails validateBaseline before sta
       pid: 'ab150537-0d02-423b-a7e0-2b2f1a8a9a83',
       uid: 'z82EDPvsCaabfMN3eGAP3rpxeMt1',
       coachId: 'z82EDPvsCaabfMN3eGAP3rpxeMt1',
-      planId: 'D5fVjlS3NysTD6Yg2ZpW',
+      planId: 'syntheticPlan0000001',
       runtimeSha: '38ee4cb26691ff54e1e331a2c60f2f453b1c2469',
       deployment: 'dpl_7ByavXXqB8m8SzKtz3W5erWJherU',
       expiresAt: new Date(Date.now() + 3600e3).toISOString().replace(/\.\d{3}Z$/, 'Z'),

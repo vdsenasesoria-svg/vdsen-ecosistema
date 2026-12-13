@@ -87,7 +87,7 @@ La implementación existente de `armCohort` construye `ledgerWindows` y `windows
    - Ejecutar `evaluateIndependentWindowInventory(...)` offline sobre la evidencia capturada para acreditar `EXACT_MATCH_UNATTESTED` (0 huérfanos, 0 omitidos, 0 drift).
 5. **Compatibilidad de escritores y renovaciones pendientes (sin dependencia circular)**:
    - `verifyAndUpgradeV2CoverageTransaction` promueve la operación `REQUESTED` de `PARTIAL` a `EXACT` (`exactCoverageVerified: true`, `transitionFromV1: true`) leyendo en transacción los mapas reales, verificando `EXACT_MATCH_UNATTESTED` y vinculando el recibo de custodia cifrada T890 **sin escribir todavía `windowInventory` en `numericPilot_cohort_{cohortId}`**, evitando disparar `LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT` antes del rearmado V2.
-   - Verificar que no queden renovaciones pendientes de clientes prioritarios (incluidas Barbara Orihuela y Augusto Zelaya Castro, ya confirmadas por el propietario, y Ayrton Vázquez) atrapadas en un estado intermedio.
+   - Verificar que no queden renovaciones pendientes de clientes prioritarios (incluidas Cliente B y Cliente A, ya confirmadas por el propietario, y Ayrton Vázquez) atrapadas en un estado intermedio.
 6. **Inicialización y transición atómica V1→V2**:
    - Con autorización explícita de escritura productiva del propietario, ejecutar `runProtectedV2RenewWorkflow` con `v2ProtectedWorkflowEnabled: true` y `coverageEvidence` (`transitionMode: 'V1_TO_V2_ATOMIC'`). `rearmV2Transaction` escribe **atómicamente en una sola transacción** `bindingVersion: 2`, `fenceGeneration: 1`, `windows` y `windowInventory` (con `initializedFromVersion` y `custodyDigest`).
 7. **Postcondiciones**:

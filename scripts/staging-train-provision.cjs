@@ -21,7 +21,7 @@ const put = async (t, p, d, q) => { let r; for (let i = 0; i < 4; i++) { r = awa
   const tag = kind === 'human' ? 'train' : 'auto' + crypto.randomBytes(2).toString('hex'), pw = kind === 'human' ? humanPw : autoPw;
   const coach = await signUp('coach.' + tag + '@staging-ui.invalid', autoPw()), ath = await signUp('ayrton.' + tag + '@staging-ui.invalid', pw());
   await put(coach.token, 'coaches/' + coach.uid, { role: 'coach', displayName: 'Coach VDSEN (staging ' + kind + ')', email: coach.email, createdAt: new Date().toISOString() });
-  await put(coach.token, 'clients/' + ath.uid, { coachId: coach.uid, email: ath.email, displayName: 'Ayrton VD', role: 'client', objetivo: 'Hipertrofia', profileType: 'hipertrofia', phone: '+525500000000', phoneConfirmedAt: Date.now(), nutritionPlan: {}, supplementPlan: {} });
+  await put(coach.token, 'clients/' + ath.uid, { coachId: coach.uid, email: ath.email, displayName: 'Atleta Piloto', role: 'client', objetivo: 'Hipertrofia', profileType: 'hipertrofia', phone: '+525500000000', phoneConfirmedAt: Date.now(), nutritionPlan: {}, supplementPlan: {} });
   const planId = 'plan-ayrton-' + kind + '-' + crypto.randomBytes(3).toString('hex');
   // environment rebinding ONLY: clientId, coachId and the plan's updatedAt (= the source createdAt: its true last prescription revision; the source export carries none). Everything else is the raw source data.
   const data = JSON.parse(JSON.stringify(SRC)); data.clientId = ath.uid; data.coachId = coach.uid; data.status = 'active'; if (typeof data.updatedAt !== 'string') data.updatedAt = data.createdAt;

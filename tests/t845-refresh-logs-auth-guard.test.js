@@ -32,7 +32,7 @@ function loadRefreshLogs(authCurrentUser, opts) {
   const toasts = [];
   const sandbox = {
     USER: { uid: 'z82EDPvsCaabfMN3eGAP3rpxeMt1' },
-    ACTIVE_PLAN_ID: 'D5fVjlS3NysTD6Yg2ZpW',
+    ACTIVE_PLAN_ID: 'syntheticPlan0000001',
     REAL_WEEK: 1,
     CURRENT_WEEK: 1,
     LOGS: {},
@@ -59,7 +59,7 @@ function loadRefreshLogs(authCurrentUser, opts) {
         if (opts.succeed === true) {
           return {
             exists: () => true,
-            data: () => ({ planId: 'D5fVjlS3NysTD6Yg2ZpW', currentWeek: 2, entries: {}, updatedAt: Date.now() }),
+            data: () => ({ planId: 'syntheticPlan0000001', currentWeek: 2, entries: {}, updatedAt: Date.now() }),
             metadata: { hasPendingWrites: false, fromCache: false }
           };
         }

@@ -135,8 +135,8 @@ test('T864.1 Contract binds Ayrton active plan and D2 quadriceps PID, rejecting 
   assert.equal(C.PLAN, ACTIVE_PLAN);
   assert.equal(C.PID, ACTIVE_PID);
   assert.equal(C.windowValid(makeWindow(), NOW_MS), true);
-  assert.equal(C.windowValid(makeWindow({ planId: '2wywK0y0pKtXRzGS8dNx' }), NOW_MS), false);
-  assert.equal(C.windowValid(makeWindow({ planId: 'D5fVjlS3NysTD6Yg2ZpW' }), NOW_MS), false);
+  assert.equal(C.windowValid(makeWindow({ planId: 'syntheticPlan0000003' }), NOW_MS), false);
+  assert.equal(C.windowValid(makeWindow({ planId: 'syntheticPlan0000001' }), NOW_MS), false);
   assert.equal(C.windowValid(makeWindow({ pid: '831ccbbe-ab09-4669-a0ef-4c652ca84b7a' }), NOW_MS), false);
   assert.equal(C.windowValid(makeWindow({ pid: '453d6665-79a7-4052-a5a4-6cfc0f410187' }), NOW_MS), false);
 });

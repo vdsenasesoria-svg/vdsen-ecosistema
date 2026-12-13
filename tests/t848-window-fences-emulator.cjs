@@ -27,7 +27,7 @@ const adminDb = getAdminFirestore(adminApp);
 
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
-const PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
+const PLAN = 'syntheticPlan0000001';
 const RUNTIME_SHA = 'af2629a8e6f9f4473bd583005d5ed2a5f2be9d5f';
 const STAGE1_DEPLOYMENT = 'dpl_7voyJqHZSo1vY2rb8dawPwCbWfRK';
 const FUTURE_EXP = new Date(Date.now() + 2 * 3600e3).toISOString().replace(/\.\d{3}Z$/, 'Z');

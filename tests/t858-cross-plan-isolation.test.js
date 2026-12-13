@@ -1,6 +1,6 @@
 'use strict';
 // T858 — Cross-plan log isolation & Week-1 activation regression suite
-// Reproduces Ayrton's exact real transition (D5fVjlS3NysTD6Yg2ZpW Sem 3 -> ucwGfeXn2NGPhnY6CZjb 13-week virgin -> Sem 1 D1 19 sets).
+// Reproduces Ayrton's exact real transition (syntheticPlan0000001 Sem 3 -> syntheticPlan0000002 13-week virgin -> Sem 1 D1 19 sets).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,8 +13,8 @@ const COACH_HTML = fs.readFileSync(path.join(ROOT, 'vdsen-coach.html'), 'utf8');
 const shadow = require(path.join(ROOT, 'assets/progression-auto-apply-shadow.js'));
 const eligibility = require(path.join(ROOT, 'api/_clientEligibility.js'));
 
-const OLD_PLAN = 'D5fVjlS3NysTD6Yg2ZpW';
-const NEW_PLAN = 'ucwGfeXn2NGPhnY6CZjb';
+const OLD_PLAN = 'syntheticPlan0000001';
+const NEW_PLAN = 'syntheticPlan0000002';
 const OLD_PID = '49211d1e-1223-42f5-b679-92fe1ccdb6a1';
 const NEW_D1_PIDS = [
   'c1755fad-dcd4-4a66-bb7c-e688df1ba641',
