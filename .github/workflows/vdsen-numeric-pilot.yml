@@ -136,6 +136,9 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    defaults:
+      run:
+        shell: bash scripts/ci/redacted-shell.sh {0}
     env:
       VDSEN_NUMERIC_PILOT_RELEASE_ENABLED: ${{ vars.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED }}
       VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED: ${{ vars.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED }}
@@ -152,7 +155,6 @@ jobs:
       INPUT_APPROVED_BY: ${{ inputs.approved_by }}
       INPUT_APPROVAL_MODEL: ${{ inputs.approval_model }}
       INPUT_TARGET_GENERATION: ${{ inputs.target_generation }}
-      INPUT_CONTROL_PAYLOAD_JSON: ${{ inputs.control_payload_json }}
       GITHUB_ENVIRONMENT: Production
       GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
       GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
@@ -168,10 +170,6 @@ jobs:
       INPUT_RECOVERY_STAGE_RUN_ID: ${{ inputs.recovery_stage_run_id }}
       VDSEN_V2_RECOVERY_APPROVED_SHA: ${{ vars.VDSEN_V2_RECOVERY_APPROVED_SHA }}
       INPUT_DEPLOYMENT: ${{ inputs.deployment_id }}
-      INPUT_UID: ${{ inputs.pilot_uid }}
-      INPUT_PLAN: ${{ inputs.plan_id }}
-      INPUT_COACH: ${{ inputs.coach_id }}
-      INPUT_PID: ${{ inputs.prescription_exercise_id }}
       INPUT_STARTS: ${{ inputs.starts_at }}
       INPUT_EXPIRES: ${{ inputs.expires_at }}
       INPUT_STOP_REASON: ${{ inputs.stop_reason }}
@@ -185,6 +183,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
+
+      # Public repository: mask client identifiers before any step header or output can print them (T894).
+      - name: Mask client identifiers
+        run: node scripts/ci/log-redaction.cjs mask
 
       - name: Enforce invocation authorization and canonical constraints
         run: node -e "require('./scripts/pilot/numeric-pilot-ops.cjs').invocation(process.env, process.env.INPUT_ACTION)"
@@ -545,8 +547,13 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --out "$REPORT_DIR/arm-fences-result.json"
 
-      - name: Upload evidence artifact
+      - name: Redact client identifiers from the evidence artifact
+        id: redact
         if: always() && inputs.action != 'diagnose-scoped-drift'
+        run: node scripts/ci/log-redaction.cjs artifacts "$REPORT_DIR"
+
+      - name: Upload evidence artifact
+        if: always() && inputs.action != 'diagnose-scoped-drift' && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: numeric-pilot-evidence-${{ github.run_id }}
