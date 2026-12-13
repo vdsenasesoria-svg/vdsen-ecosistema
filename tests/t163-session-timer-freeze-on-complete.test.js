@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Bug report (Loreley García's plan): "aunque termine la sesión el tiempo
+ * Bug report (Cliente C's plan): "aunque termine la sesión el tiempo
  * de la sesión sigue corriendo" — the "tiempo" stat cell in the Client
  * Entrenamiento tab kept ticking upward in real time even after the
  * session was marked complete.

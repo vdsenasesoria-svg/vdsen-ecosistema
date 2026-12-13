@@ -53,7 +53,7 @@ Inspección en memoria de las salidas cifradas `age` del diagnóstico `472231926
 
 - **Línea base agregada verificada sobre los 25 clientes elegibles** (`aggregateBaselineSha256: 0903a07bb5fae8d472e55bfd54d059e5ce7188eed41203d47c350e921f049c0a`):
   - `23` bitácoras raíz, `23` mesociclos activos, `24` mesociclos históricos, `5283` entradas activas, `4473` entradas históricas, `8085` registros en `exerciseHistory`.
-  - Clientes prioritarios verificados: Barbara Orihuela (`cohort-01`, `30` PIDs, `544` `exerciseHistory`, `5` mesos históricos), Augusto Zelaya Castro (`cohort-01`, `34` PIDs, `29` entradas activas, `324` `exerciseHistory`, `2` mesos históricos) y Ayrton VD (`cohort-03`, `36` PIDs, `109` entradas activas, `1524` `exerciseHistory`, `12` mesos históricos).
+  - Clientes prioritarios verificados: Cliente B (`cohort-01`, `30` PIDs, `544` `exerciseHistory`, `5` mesos históricos), Cliente A (`cohort-01`, `34` PIDs, `29` entradas activas, `324` `exerciseHistory`, `2` mesos históricos) y Atleta Piloto (`cohort-03`, `36` PIDs, `109` entradas activas, `1524` `exerciseHistory`, `12` mesos históricos).
   - Regla de comparación post-paso: `compareLogbookBaseline` solo acepta `INTACT_UNCHANGED` o `LEGITIMATE_APPEND`.
 - **Activación dinámica de clientes nuevos (`SINGLE_COACH_MULTI_CLIENT`)**:
   - En `api/_planActivationSync.js`, cuando el onboarding dinámico (`VDSEN_SINGLE_COACH_DYNAMIC_COHORTS=true`) se habilita tras la transición V2, el único Coach puede crear y activar clientes nuevos en App Coach con asignación automática de cohorte (`cohort-01..10`, máximo `10` por cohorte, tope `100` clientes) y creación de solicitud V2 sin depender de listas estáticas en `.release/commercial-roster-t876.json`.
@@ -67,6 +67,6 @@ Se ejecuta **únicamente después** de completar `APP-ONLY` + sincronización de
 1. Por cada cohorte en orden estricto (`cohort-01`, luego `cohort-02`, luego `cohort-03`):
    - Pre-verificación de drift cifrado y línea base de bitácoras.
    - Ejecución controlada mediante workflows protegidos (`STOP` → inicialización `windowInventory` V2 → `ARM`).
-   - Post-verificación: `audit-status`, `diagnose-scoped-drift` y `compareLogbookBaseline` (`INTACT_UNCHANGED` o `LEGITIMATE_APPEND`), validando explícitamente a Barbara Orihuela y Augusto Zelaya Castro (`cohort-01`), los 10 clientes de `cohort-02` y Ayrton VD (`cohort-03`).
+   - Post-verificación: `audit-status`, `diagnose-scoped-drift` y `compareLogbookBaseline` (`INTACT_UNCHANGED` o `LEGITIMATE_APPEND`), validando explícitamente a Cliente B y Cliente A (`cohort-01`), los 10 clientes de `cohort-02` y Atleta Piloto (`cohort-03`).
 2. **Plan de rollback V1→V2**: `STOP` inmediato + `RESTORE` al `SAFE_OFF_BASELINE` acreditado (`dpl_t5jwPtXWFT5jRs6KXY9R1W3JNoXP`).
 3. Nota de evidencia: `SIMULATED_MIRROR_DRY_RUN_PASS` acredita únicamente el mecanismo sobre espejo sintético y nunca sustituye evidencia productiva real.

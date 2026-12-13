@@ -11,6 +11,7 @@ const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { RosterSet } = require('../../api/_rosterIds.js');
 const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
 const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
@@ -112,13 +113,13 @@ function loadCommercialRoster(filePath = COMMERCIAL_ROSTER_PATH) {
   assert.ok(Array.isArray(raw.activeUids) && raw.activeUids.length >= 1, 'COMMERCIAL_ROSTER_EMPTY_ACTIVE_UIDS');
   assert.ok(Array.isArray(raw.inactiveUids), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UIDS');
 
-  const activeSet = new Set();
+  const activeSet = new RosterSet();
   for (const uid of raw.activeUids) {
     assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_ACTIVE_UID_' + String(uid));
     assert.ok(!activeSet.has(uid), 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID_' + uid);
     activeSet.add(uid);
   }
-  const inactiveSet = new Set();
+  const inactiveSet = new RosterSet();
   for (const uid of raw.inactiveUids) {
     assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UID_' + String(uid));
     assert.ok(!inactiveSet.has(uid), 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID_' + uid);
@@ -148,8 +149,8 @@ function buildCohortsFromRoster(clients, plansById, opts = {}) {
   const startsAt = opts.startsAt || '';
   const expiresAt = opts.expiresAt || '';
   const reg = opts.commercialRegistry || null;
-  const activeSet = reg ? (reg.activeSet || new Set(reg.activeUids || [])) : null;
-  const inactiveSet = reg ? (reg.inactiveSet || new Set(reg.inactiveUids || [])) : null;
+  const activeSet = reg ? (reg.activeSet || new RosterSet(reg.activeUids || [])) : null;
+  const inactiveSet = reg ? (reg.inactiveSet || new RosterSet(reg.inactiveUids || [])) : null;
   const eligible = [];
   const excluded = [];
   const classifications = [];

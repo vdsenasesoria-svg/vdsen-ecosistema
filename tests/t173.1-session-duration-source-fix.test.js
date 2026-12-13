@@ -1,7 +1,7 @@
 'use strict';
 /**
  * T173.1 — Fix completed-session duration at the source (production bug:
- * Loreley García's completed session displayed "95:25:40").
+ * Cliente C's completed session displayed "95:25:40").
  *
  * STEP 1 — TRACED CONTRACT (grep-only, real code):
  *   START SOURCE:   _calcSessionStats(logs, di, week) — min(ts) across all
@@ -104,7 +104,7 @@ ok(CLIENT.includes('window._sesTimerStart = _sesStats.sessionStart;') &&
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4 — THE PRODUCTION BUG: stale start from 4 days ago + a just-now completion
-// must NOT render ~96 hours. This is the exact Loreley García shape.
+// must NOT render ~96 hours. This is the exact Cliente C shape.
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function test4StaleFourDaysAgo() {

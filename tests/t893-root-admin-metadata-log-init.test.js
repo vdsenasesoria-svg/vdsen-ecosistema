@@ -5,7 +5,7 @@
 //   - real history (entries, exerciseHistory, exerciseUnits, canonical progression fields, unknown keys) stays fail-closed;
 //   - the REAL _assignPlanTxn + _recoverAmbiguousLogInitialization run end to end against an in-memory Firestore with transactions
 //     and mergeFields semantics; only the HTTP motor synchronization is scripted.
-// Ayrton / Danauri are reproduced as ANONYMIZED regression shapes (opaque ids, no real data).
+// Ayrton / Cliente D are reproduced as ANONYMIZED regression shapes (opaque ids, no real data).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -202,7 +202,7 @@ test('B3 anonymized regression "Ayrton": previous plan superseded after a root b
   assert.deepEqual(h.st.data['logs/cl1/mesos/p0'].entries, root.entries, 'the additive record was merged into the archive: nothing lost');
 });
 
-test('B4 anonymized regression "Danauri": summaries plus administrative fields, with and without an archive', async () => {
+test('B4 anonymized regression "Cliente D": summaries plus administrative fields, with and without an archive', async () => {
   const root = rootOld({ clientId: 'cl1', seguimientoRequests: REQS, seguimientoSummary: { s: 2 }, progressionApplicationSummary: { a: 1 } });
   const noArchive = (await e2e({ 'logs/cl1': root }, verified)).h;
   assert.equal((await noArchive.ctx._assignPlanTxn(reqFor('k1'))).integrationVerified, true); assert.deepEqual(noArchive.st.data['logs/cl1/mesos/p0'], root, 'root archived verbatim');

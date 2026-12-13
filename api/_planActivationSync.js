@@ -18,6 +18,7 @@ const { activationReply, errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTI
 const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
 const eligibility = require('./_clientEligibility');
+const { RosterSet, rosterIndexOf } = require('./_rosterIds');
 const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
@@ -48,14 +49,14 @@ function validateCommercialRoster(raw) {
   }
   const activeUids = Array.isArray(raw.activeUids) ? raw.activeUids : null;
   if (!activeUids || activeUids.length < 1) throw new Error('COMMERCIAL_ROSTER_EMPTY_ACTIVE_UIDS');
-  const activeSet = new Set();
+  const activeSet = new RosterSet();
   for (const uid of activeUids) {
     if (typeof uid !== 'string' || uid.trim().length < 8 || uid !== uid.trim()) throw new Error('COMMERCIAL_ROSTER_INVALID_UID');
     if (activeSet.has(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID');
     activeSet.add(uid);
   }
   const inactiveUids = Array.isArray(raw.inactiveUids) ? raw.inactiveUids : [];
-  const inactiveSet = new Set();
+  const inactiveSet = new RosterSet();
   for (const uid of inactiveUids) {
     if (typeof uid !== 'string' || uid.trim().length < 8 || uid !== uid.trim()) throw new Error('COMMERCIAL_ROSTER_INVALID_INACTIVE_UID');
     if (inactiveSet.has(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID');
@@ -687,7 +688,7 @@ function findClientCohortMemberships(clientId, liveCohortDocs) {
 function resolveCohortIdForClient(clientId, roster, liveCohortDocs, opts) {
   const memberships = findClientCohortMemberships(clientId, liveCohortDocs);
   if (memberships.length > 0) return memberships[0];
-  const idx = roster && Array.isArray(roster.activeUids) ? roster.activeUids.indexOf(clientId) : -1;
+  const idx = roster ? rosterIndexOf(roster.activeUids, clientId) : -1;
   if (idx >= 0) {
     const num = Math.floor(idx / MAX_COHORT_CLIENTS) + 1;
     return 'cohort-' + String(num).padStart(2, '0');
