@@ -12494,7 +12494,12 @@ var _logsBaseline = null, _unitsBaseline = null, _histBaseline = null, _logsHeal
 // T891: true while this device's last root write was fenced/deferred (the root does not yet carry this device's week); a transactional root write has no local echo.
 var _rootWriteUnconfirmed = false;
 function _ownRootWritePending() { return _rootWriteUnconfirmed || _logsWriteInFlight > 0 || !!_saveLogsTimer; }
+// T896: a root write that was deferred (no connection) heals on the next save. Do not wait for another set: retry when the connection or the app comes back.
 function _retryDeferredRootWrite() { if (_rootWriteUnconfirmed && USER && FB && !_saveLogsTimer && !_logsWriteInFlight) saveLogs(); }
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', _retryDeferredRootWrite);
+  document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') _retryDeferredRootWrite(); });
+}
 function _cloneJ(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 function _deepEq(a, b) {
   if (a === b) return true;
@@ -12855,9 +12860,6 @@ function _recoverTrustedProgression(force) {
 }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('online', function() { _recoverTrustedProgression(true); });
-  // T896: a root write that was deferred (no connection) heals on the next save. Do not wait for another set: retry when the connection or the app comes back.
-  window.addEventListener('online', _retryDeferredRootWrite);
-  document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') _retryDeferredRootWrite(); });
   window.addEventListener('pageshow', function() { _recoverTrustedProgression(true); });
   document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') _recoverTrustedProgression(true); });
   document.addEventListener('focusout', function() { setTimeout(_flushTrustedProgressionRender, 0); });

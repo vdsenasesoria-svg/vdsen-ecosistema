@@ -114,3 +114,10 @@ test('a deferred root write is retried when the connection returns, and only the
   assert.equal(count({ _logsWriteInFlight: 1 }), 0);
   assert.match(html, /addEventListener\('online', _retryDeferredRootWrite\)/);
 });
+
+test('the deployment stays within the 12 serverless functions of the hosting plan', () => {
+  const ignore = fs.readFileSync(path.resolve(__dirname, '../.vercelignore'), 'utf8');
+  assert.match(ignore, /^api\/\*\.test\.js$/m);
+  const functions = fs.readdirSync(path.resolve(__dirname, '../api')).filter(f => f.endsWith('.js') && !f.startsWith('_') && !f.endsWith('.test.js'));
+  assert.ok(functions.length <= 12, functions.join(','));
+});
