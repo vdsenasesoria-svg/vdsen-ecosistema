@@ -10284,7 +10284,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           if (rd.planId === planId) return _pending('MIRROR_MISMATCH');
           // T894: the Client trained the new plan before the Coach integrated it. The mesocycle already exists and the root is
           // still on the predecessor. The root adopts it when the predecessor is verified and preserved and the mesocycle
-          // holds only records of the new plan; the Client's records are never rewritten.
+          // holds only records of the new plan; Client records are never rewritten.
           const notRotated = 'NEW_MESO_EXISTS_ROOT_NOT_ROTATED';
           if (unbound || md.planId !== planId || !Number.isSafeInteger(md.currentWeek) || md.currentWeek < 1) return _pending(notRotated);
           if (!_safeComparable(rd) || !_safeComparable(md)) return _pending('UNSAFE_ROOT_VALUES');
