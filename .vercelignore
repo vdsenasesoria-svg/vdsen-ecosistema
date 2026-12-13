@@ -1,0 +1,2 @@
+# Every file under api/ without a leading underscore counts as a serverless function (plan limit: 12). Tests are not functions.
+api/*.test.js
