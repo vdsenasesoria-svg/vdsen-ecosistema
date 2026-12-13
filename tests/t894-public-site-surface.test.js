@@ -48,3 +48,27 @@ test('everything the pages load is reachable', () => {
   }
   assert.deepEqual(loads, []);
 });
+
+// Vercel turns every file under api/ without a leading underscore into a public function, so tests and
+// helper modules that live there would be invocable. Only the declared endpoints may be reached.
+const ENDPOINTS = ['autonomous-progression-trigger', 'generate-plan', 'vdsen-generate'];
+
+test('only the declared API endpoints are reachable', () => {
+  const functions = tracked.filter(f => /^api\/[^_/][^/]*\.js$/.test(f)).map(f => f.slice(4, -3));
+  assert.deepEqual(ENDPOINTS.filter(name => !functions.includes(name)), []);
+  for (const name of functions) {
+    const urls = [`/api/${name}`, `/api/${name}.js`];
+    assert.deepEqual(urls.filter(blocked), ENDPOINTS.includes(name) ? [] : urls, name);
+  }
+  const probes = ['/api/', '/api/vdsen-contracts%2Etest', '/API/vdsen-contracts', '/api/generate-plan.test', '/api/vdsen-generate/x', '/api/nuevo'];
+  assert.deepEqual(probes.filter(p => !blocked(p)), []);
+});
+
+test('every /api/ path the app calls is a declared endpoint', () => {
+  const pages = tracked.filter(f => /^[^/]+\.(html|js)$/.test(f));
+  const unknown = [];
+  for (const file of pages) {
+    for (const m of fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/fetch\(\s*["'`]\/api\/([A-Za-z0-9_-]+)/g)) if (!ENDPOINTS.includes(m[1])) unknown.push(file + ' -> ' + m[1]);
+  }
+  assert.deepEqual(unknown, []);
+});
