@@ -63,7 +63,7 @@ coincide con uno de los dos y la autoridad operacional de ese componente falla c
 | B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (misma variable, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
 | C | Cloud Run (bloques de abajo): build, revisión sin tráfico, verificar, mover tráfico | `/readyz` devuelve `<SHA>` y `<DPL>` | readiness ≠ 200, SHA/DPL distintos |
 | D | `provision-operational-controls` con la política de 3 cohortes | runtime = `<SHA>`/`<DPL>`; `stopEpoch` 3; STOP activo | `CONTROL_PROVISION_*` |
-| E1 | Integración del mesociclo pendiente desde Coach (§4.1) | espejo válido | la Coach App muestra «requiere revisión» |
+| E1 | Expediente → «Recuperar integración» (§4.1) | raíz ligada al plan activo, series intactas | «Bitácora pendiente de revisión» |
 | E2 | `remove-plan-carryover`: `dry-run`, comparar, `commit` (§4.2) | `REMOVED`; espejo válido | `BLOCKED` con cualquier código |
 | F | `realign-cohort-operational` 01, 02, 03 | `ALIGNED_CLOSED` en cada una | rechazo (no forzar; diagnosticar) |
 | G | `audit-status` + diagnóstico de flota | 24/24 espejos válidos, 3 cohortes cerradas, runtime ligado | cualquier miembro inválido |
@@ -144,9 +144,17 @@ Con la función real ejecutada en memoria sobre los documentos reales (solo lect
 idénticas, 274 claves de historial previas sin cambios más 6 de la sesión, archivo y planes intactos; después cohort-03 queda
 `ALIGNED_CLOSED`.
 
-Exige publicar (B) primero. Paso del coach: abrir el expediente del cliente en la Coach App nueva; el reintento es automático
-una vez y queda el botón de recuperación. No se sustituye el plan ni se crean registros. Después, F para cohort-03. El cliente
-puede seguir entrenando.
+Exige publicar (B) primero. Paso del coach en la Coach App nueva: abrir el expediente y pulsar **«Recuperar integración»**. No
+hay reintento automático en este caso: el plan nuevo no tiene operación de activación y el servidor responde 404 (verificado en
+solo lectura con el manejador real), por lo que la app muestra «Integración sin estado verificable.» y el botón. No se sustituye
+el plan ni se crean registros. Después, F para cohort-03. El cliente puede seguir entrenando.
+
+El éxito de E1 es la bitácora raíz ligada al plan activo con las series intactas, **no** el texto de la app: con STOP activo la
+activación posterior se rechaza antes de escribir (`assertStopAllows` dentro de la transacción de reserva) y es esperable ver
+«integración pendiente» o «integración requiere revisión». Aborta solo «Bitácora pendiente de revisión (motivo)».
+
+Probado en Chrome con la Coach App real, el manejador de estado real y las reglas del repositorio contra emuladores: adopción
+`OK`, 3 series conservadas; el caso con copias del plan anterior queda sin ninguna escritura.
 
 ### 4.2 Registros del plan anterior en la bitácora activa (cohort-01)
 
