@@ -36,7 +36,7 @@ ligadas a runtimes anteriores (`8942631`, `8799e97`): requieren `realign-cohort-
 
 | Componente | Cambia | Cómo |
 |---|---|---|
-| Vercel: `vdsen-coach.html` (T893, sustituciones), `api/_numericPilotContract.js`, `api/_autonomousProgression.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
+| Vercel: `vdsen-coach.html` (T893, sustituciones, adopción de mesociclo ya entrenado), reintento de transacción cerrada, `api/_numericPilotContract.js`, `api/_autonomousProgression.js`, fence de renovación cargado por la API | Sí | `vdsen-numeric-pilot.yml`, recovery STAGE/PROMOTE |
 | Cloud Run `vdsen-operational-executor` | Sí (carga `scripts/pilot` y `api`) | Cloud Shell del propietario (§3.C) |
 | Runtime operacional y política | Sí | `provision-operational-controls` |
 | Acciones protegidas (`release-operational-stop` ligado a ventana, `shorten-…`, `realign-…`, `remove/restore-plan-carryover`) | Sí | se ejecutan desde `codex/client-app-next`; no requieren despliegue |
@@ -59,8 +59,8 @@ coincide con uno de los dos y la autoridad operacional de ese componente falla c
 | Paso | Acción | Comprobación para continuar | Abortar si |
 |---|---|---|---|
 | A | `audit-status` (fleet) + diagnóstico de solo lectura | igual a §1; CI verde en `<SHA>` | cualquier diferencia no explicada |
-| B1 | `prepare-runtime`, `FLEET:RECOVERY-STAGE`, `recover_closed_v2`, deployment actual `dpl_GccSi…` | candidato staged atesta `<SHA>` | falla la atestación o una cohorte aparece abierta |
-| B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (variable `VDSEN_V2_RECOVERY_APPROVED_SHA=<SHA>`, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
+| B1 | fijar `VDSEN_V2_RECOVERY_APPROVED_SHA=<SHA>`; `prepare-runtime`, `FLEET:RECOVERY-STAGE`, `recover_closed_v2`, deployment actual `dpl_GccSi…` | candidato staged atesta `<SHA>` | falla la atestación o una cohorte aparece abierta |
+| B2 | `prepare-runtime`, `FLEET:RECOVERY-PROMOTE` (misma variable, `recovery_stage_run_id` de B1) | alias sirve `<SHA>`; anotar `<DPL>` | alias distinto del staged |
 | C | Cloud Run (bloques de abajo): build, revisión sin tráfico, verificar, mover tráfico | `/readyz` devuelve `<SHA>` y `<DPL>` | readiness ≠ 200, SHA/DPL distintos |
 | D | `provision-operational-controls` con la política de 3 cohortes | runtime = `<SHA>`/`<DPL>`; `stopEpoch` 3; STOP activo | `CONTROL_PROVISION_*` |
 | E1 | Integración del mesociclo pendiente desde Coach (§4.1) | espejo válido | la Coach App muestra «requiere revisión» |
@@ -222,7 +222,11 @@ Cada decisión del motor se guarda como un registro en `progressionApplications`
 - Ensayado en memoria con datos reales (solo lectura): realineación — 02 pasa tal cual; 01 pasa tras §4.2; 03 pasa tras §4.1;
   en las tres se conservan miembros, planes y vencimiento, ventanas cerradas. El doble en memoria no es Firestore: el paso F
   puede aún rechazar.
-- No verificado: build real de la imagen, despliegues, `FLEET:RECOVERY-*` con el estado de hoy, rollback en producción.
+- Puertas de datos de `FLEET:RECOVERY-STAGE` ejecutadas en solo lectura con los datos del 2026-12-12: roster de 3 cohortes y 24
+  clientes y proyección cerrada V2 construida, cero escrituras. Los tres artefactos del release anterior existen hasta 2027-03.
+  `VDSEN_NUMERIC_PILOT_RELEASE_ENABLED` está en `false`, como exige.
+- No verificado: build real de la imagen, despliegues, el sondeo de atestación contra el deployment vigente y el guard de
+  Vercel que STAGE comprueba al ejecutarse, rollback en producción.
 - Transacción cerrada bajo contención (`INVALID_ARGUMENT`, que el SDK no reintenta): causa de INT-08 (3 de 25 rondas), de
   una prueba de renovación T890 (2 de 30) y de T709 en CI (6 de 30), las tres reproducidas **en el emulador**. No está
   comprobado que Firestore de producción emita ese mensaje; el reintento no actúa si no aparece. Se reintenta en el motor y
