@@ -2362,7 +2362,7 @@ async function main() {
         newOperationId: env.INPUT_MIGRATION_ID,
         generation,
         runtimeSha: verifiedRuntime.runtimeSha,
-        deploymentId: verifiedRuntime.deploymentId,
+        deploymentId: verifiedRuntime.deployment,
         approvedBy: governance.approvedBy,
         approvalContext: governance,
         operationalRealignment: true,
