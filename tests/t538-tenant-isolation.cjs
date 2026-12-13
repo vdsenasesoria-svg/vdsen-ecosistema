@@ -128,7 +128,11 @@ test('T06 phone index: an unrelated Coach cannot redirect or delete the login en
   }
   await allowed(setDoc(R(w, 'O', 'phone_index/5215500000000'), { email: 'a@x.com', uid: w.C, updatedAt: 'now' }, { merge: true }), 'owner repair');
   await allowed(setDoc(R(w, 'O', 'phone_index/5215511111111'), { email: 'n@x.com', uid: w.C }), 'owner new entry for its client');
-  await allowed(getDoc(doc(await as('anon-' + w.id), 'phone_index/5215500000000')), 'public read (login by phone) is unchanged');
+  await allowed(getDoc(R(w, 'O', 'phone_index/5215500000000')), 'owner coach reads its client entry');
+  // T896: phone sign-in goes through the server, so nobody else reads an entry, and a missing number looks the same.
+  for (const who of ['anon-' + w.id, w.M, w.X, w.C]) await denied(getDoc(doc(await as(who), 'phone_index/5215500000000')), who + ' get');
+  await denied(getDoc(doc(await as('anon-' + w.id), 'phone_index/5215599999999')), 'missing entry, anonymous');
+  await denied(getDoc(R(w, 'X', 'phone_index/5215599999999')), 'missing entry, another coach');
   // T896: the index is readable one entry at a time, never as a collection, by anyone.
   for (const who of ['anon-' + w.id, w.M, w.O, w.C]) await denied(getDocs(collection(await as(who), 'phone_index')), who + ' list');
   await denied(getDocs(query(collection(await as('anon-' + w.id), 'phone_index'), where('uid', '==', w.C))), 'filtered list');
