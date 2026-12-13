@@ -77,11 +77,11 @@ function installTestPackages() {
   if (r.status !== 0) throw new Error('Installing test packages failed');
 }
 
-async function startEmulator(jar) {
+async function startEmulator(jar, rulesFile) {
   port = await freePort();
   const out = fs.openSync(path.join(runtime, 'firestore-stdout.log'), 'w');
   const err = fs.openSync(path.join(runtime, 'firestore-stderr.log'), 'w');
-  const rulesFile = 'firestore.t689.rules';
+
   emulator = spawn('java', [...JAVA_LOCALE_ARGS, '-jar', jar, '--host', '127.0.0.1', '--port', String(port),
     '--project_id', PROJECT, '--rules', path.join(repo, rulesFile),
     '--single_project_mode'], { cwd: repo, stdio: ['ignore', out, err], windowsHide: true });
@@ -119,7 +119,8 @@ async function main() {
   installTestPackages();
   const jar = await ensureJar();
   console.log('[T761/T764] Starting Firestore emulator...');
-  await startEmulator(jar);
+  let rules = 'firestore.t689.rules';
+  await startEmulator(jar, rules);
   console.log('[T761/T764] Emulator ready at 127.0.0.1:' + port);
 
   const env = Object.assign({}, process.env, {
@@ -131,11 +132,21 @@ async function main() {
 
   const suites = [
     { name: 'T761: Full Autonomous Cycle E2E', file: 'tests/t761-autonomous-e2e-cycle-emulator.cjs' },
-    { name: 'T764: Concurrent Multi-Client Cohort', file: 'tests/t764-concurrent-multiclient-emulator.cjs' }
+    { name: 'T764: Concurrent Multi-Client Cohort', file: 'tests/t764-concurrent-multiclient-emulator.cjs' },
+    // T896: tenant boundaries and public access of the repository rules. Known baseline failures there are a local
+    // locale artifact; here they run strictly.
+    { name: 'T538: Tenant isolation and public access (rules)', file: 'tests/t538-tenant-isolation.cjs', rules: 'firestore.rules' }
   ];
 
   let totalPass = 0, totalFail = 0, overallStatus = 0;
   for (const s of suites) {
+    if (s.rules && s.rules !== rules) {
+      // The published rules file, not the variant the engine suites use.
+      rules = s.rules;
+      await stopEmulator();
+      await startEmulator(jar, rules);
+      env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:' + port;
+    }
     console.log('\n--- Running ' + s.name + ' ---');
     const r = spawnSync(process.execPath, ['--test', s.file], { cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     process.stdout.write(r.stdout || '');
