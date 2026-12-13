@@ -51,7 +51,7 @@ test('everything the pages load is reachable', () => {
 
 // Vercel turns every file under api/ without a leading underscore into a public function, so tests and
 // helper modules that live there would be invocable. Only the declared endpoints may be reached.
-const ENDPOINTS = ['autonomous-progression-trigger', 'generate-plan', 'vdsen-generate'];
+const ENDPOINTS = ['autonomous-progression-trigger', 'generate-plan', 'phone-login', 'vdsen-generate'];
 
 test('only the declared API endpoints are reachable', () => {
   const functions = tracked.filter(f => /^api\/[^_/][^/]*\.js$/.test(f)).map(f => f.slice(4, -3));
