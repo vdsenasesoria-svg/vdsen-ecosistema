@@ -4,6 +4,11 @@
     { "source": "/cliente", "destination": "/vdsen-cliente.html" },
     { "source": "/ficha", "destination": "/ficha-publica.html" }
   ],
+  "redirects": [
+    { "source": "/(\\.release|\\.claude|\\.github|docs|tests|scripts|services)/(.*)", "destination": "/404", "permanent": false },
+    { "source": "/([^/]+\\.md)", "destination": "/404", "permanent": false },
+    { "source": "/([^/]+\\.txt)", "destination": "/404", "permanent": false }
+  ],
   "crons": [{ "path": "/api/autonomous-progression-trigger", "schedule": "0 9 * * *" }],
   "headers": [
     {
