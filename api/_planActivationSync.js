@@ -52,15 +52,15 @@ function validateCommercialRoster(raw) {
   const activeSet = new RosterSet();
   for (const uid of activeUids) {
     if (typeof uid !== 'string' || uid.trim().length < 8 || uid !== uid.trim()) throw new Error('COMMERCIAL_ROSTER_INVALID_UID');
-    if (activeSet.has(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID');
+    if (activeSet.hasEntry(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID');
     activeSet.add(uid);
   }
   const inactiveUids = Array.isArray(raw.inactiveUids) ? raw.inactiveUids : [];
   const inactiveSet = new RosterSet();
   for (const uid of inactiveUids) {
     if (typeof uid !== 'string' || uid.trim().length < 8 || uid !== uid.trim()) throw new Error('COMMERCIAL_ROSTER_INVALID_INACTIVE_UID');
-    if (inactiveSet.has(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID');
-    if (activeSet.has(uid)) throw new Error('COMMERCIAL_ROSTER_OVERLAP');
+    if (inactiveSet.hasEntry(uid)) throw new Error('COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID');
+    if (activeSet.hasEntry(uid)) throw new Error('COMMERCIAL_ROSTER_OVERLAP');
     inactiveSet.add(uid);
   }
   return {

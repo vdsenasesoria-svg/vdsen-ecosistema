@@ -116,14 +116,14 @@ function loadCommercialRoster(filePath = COMMERCIAL_ROSTER_PATH) {
   const activeSet = new RosterSet();
   for (const uid of raw.activeUids) {
     assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_ACTIVE_UID_' + String(uid));
-    assert.ok(!activeSet.has(uid), 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID_' + uid);
+    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID_' + uid);
     activeSet.add(uid);
   }
   const inactiveSet = new RosterSet();
   for (const uid of raw.inactiveUids) {
     assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UID_' + String(uid));
-    assert.ok(!inactiveSet.has(uid), 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID_' + uid);
-    assert.ok(!activeSet.has(uid), 'COMMERCIAL_ROSTER_OVERLAP_' + uid);
+    assert.ok(!inactiveSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID_' + uid);
+    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_OVERLAP_' + uid);
     inactiveSet.add(uid);
   }
   return {

@@ -735,6 +735,10 @@ test('T876.10 the committed commercial roster holds only digests and matches cli
   const sample = 'syntheticLookupClient0000001';
   const listed = new (require('../api/_rosterIds.js').RosterSet)([rosterKey(sample)]);
   assert.ok(listed.has(sample) && !listed.has('syntheticOtherClient00000001'));
+  // A published digest is not an identity: presenting it as a client id is refused.
+  assert.equal(listed.has(rosterKey(sample)), false);
+  assert.equal(rosterIndexOf([rosterKey(sample)], rosterKey(sample)), -1);
+  assert.equal(reg.activeSet.has(raw.activeUids[0]), false);
   assert.equal(rosterIndexOf(['x', rosterKey(sample)], sample), 1);
   assert.equal(rosterIndexOf([rosterKey(sample)], 'syntheticOtherClient00000001'), -1);
 });
