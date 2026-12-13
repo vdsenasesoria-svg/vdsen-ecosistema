@@ -2865,6 +2865,20 @@ function _normalizeLoginId(raw) {
   return { kind: 'phone', email: digits + '@phone.vdsen.app', phone: '+' + digits };
 }
 
+// T896: null = el servidor no está disponible y se intenta con el correo sintético. Una contraseña incorrecta o
+// demasiados intentos se reportan con los mismos códigos que Firebase Auth.
+async function _resolvePhoneEmail(phone, password) {
+  let res;
+  try {
+    res = await fetch('/api/phone-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ phone: String(phone).replace(/[^\d]/g, ''), password: password }) });
+  } catch (_) { return null; }
+  if (res.status === 401) throw Object.assign(new Error('auth/invalid-credential'), { code: 'auth/invalid-credential' });
+  if (res.status === 429) throw Object.assign(new Error('auth/too-many-requests'), { code: 'auth/too-many-requests' });
+  if (!res.ok) return null;
+  const data = await res.json().catch(function() { return null; });
+  return data && typeof data.email === 'string' && data.email ? data.email.toLowerCase() : null;
+}
+
 async function doLogin() {
   const rawId = document.getElementById('liEmail').value.trim();
   const pass  = document.getElementById('liPass').value;
@@ -2894,31 +2908,11 @@ async function doLogin() {
   // Feedback visual en botón
   if (btn) { btn.disabled = true; btn.textContent = 'VERIFICANDO...'; }
   try {
-    // Si entró por celular, primero intentar resolver el email real vía
-    // phone_index (para clientes viejos migrados que conservan su email de
-    // Auth original). Si no hay entrada, se cae al email sintético.
-    let authEmail = email; // synthetic by default
-    const syntheticEmail = email;
-    if (norm.kind === 'phone') {
-      try {
-        const digits = norm.phone.replace(/[^\d]/g, '');
-        const idxSnap = await FB.getDoc(FB.doc(FB.db, 'phone_index', digits));
-        if (idxSnap.exists() && idxSnap.data().email) {
-          authEmail = String(idxSnap.data().email).toLowerCase();
-        }
-      } catch(_lookupErr) { /* sin phone_index seguimos con sintético */ }
-    }
-    try {
-      await FB.signInWithEmailAndPassword(FB.auth, authEmail, pass);
-    } catch(firstErr) {
-      // If phone_index pointed to a real email and it failed, try synthetic as fallback
-      // (handles stale phone_index or clients created with only phone after being edited)
-      if (norm.kind === 'phone' && authEmail !== syntheticEmail && firstErr.code === 'auth/invalid-credential') {
-        await FB.signInWithEmailAndPassword(FB.auth, syntheticEmail, pass);
-      } else {
-        throw firstErr;
-      }
-    }
+    // T896: con celular, el servidor resuelve el correo de la cuenta SOLO si la contraseña es correcta
+    // (cuentas que conservaron su correo original). El índice ya no se lee desde la app.
+    let authEmail = email; // sintético por defecto
+    if (norm.kind === 'phone') authEmail = (await _resolvePhoneEmail(norm.phone, pass)) || email;
+    await FB.signInWithEmailAndPassword(FB.auth, authEmail, pass);
     // onAuthStateChanged se dispara automáticamente → loadPlan → showScreen('scrApp')
   } catch(e) {
     const msgs = {
@@ -12500,6 +12494,12 @@ var _logsBaseline = null, _unitsBaseline = null, _histBaseline = null, _logsHeal
 // T891: true while this device's last root write was fenced/deferred (the root does not yet carry this device's week); a transactional root write has no local echo.
 var _rootWriteUnconfirmed = false;
 function _ownRootWritePending() { return _rootWriteUnconfirmed || _logsWriteInFlight > 0 || !!_saveLogsTimer; }
+// T896: a root write that was deferred (no connection) heals on the next save. Do not wait for another set: retry when the connection or the app comes back.
+function _retryDeferredRootWrite() { if (_rootWriteUnconfirmed && USER && FB && !_saveLogsTimer && !_logsWriteInFlight) saveLogs(); }
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', _retryDeferredRootWrite);
+  document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') _retryDeferredRootWrite(); });
+}
 function _cloneJ(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 function _deepEq(a, b) {
   if (a === b) return true;
@@ -12707,7 +12707,7 @@ async function _doSaveLogs() {
     if (!USER || USER.uid !== _uidAtStart) return false;
     // T593-R: the baseline advances by exactly what was sent, and only once the server confirmed it (a held write keeps it dirty so it is re-sent if it is ever rejected)
     var _authW = _rootWrite || _mesoWrite;
-    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) { _commitSentToBaseline(_dE, _dU, _dH, _isHeal); if (_rootOutcome.deferred) _logsHeal = true; } }, function() { /* reported by the queue */ });
+    if (_authW && _authW.state === 'queued') _authW.done.then(function() { if (USER && USER.uid === _uidAtStart) { _commitSentToBaseline(_dE, _dU, _dH, _isHeal); if (_rootOutcome.deferred) { _logsHeal = true; _rootWriteUnconfirmed = true; } } }, function() { /* reported by the queue */ });
     else if (_authW) _commitSentToBaseline(_dE, _dU, _dH, _isHeal);
     if (_rootOutcome.deferred) _logsHeal = true;   // T891: the root missed this save; the next one rewrites every local key once the binding is confirmed
     if (ACTIVE_PLAN_ID === _payload.planId) _logsAuthorityUpdatedAt = _payload.updatedAt;

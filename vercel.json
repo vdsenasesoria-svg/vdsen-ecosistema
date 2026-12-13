@@ -6,7 +6,7 @@
   ],
   "redirects": [
     { "source": "/((?!api/|assets/|fonts/|references/|peds(?:/|$)|_vercel/|\\.well-known/|coach$|cliente$|ficha$|404$|vdsen-cliente\\.html$|vdsen-coach\\.html$|ficha-publica\\.html$|sw\\.js$|vdsen-push\\.js$|manifest\\.json$|firebase\\.json$|\\.firebaserc$|firestore\\.rules$|firestore\\.indexes\\.json$).+)", "destination": "/404", "permanent": false },
-    { "source": "/api/((?!(?:autonomous-progression-trigger|generate-plan|vdsen-generate)(?:\\.js)?$).*)", "destination": "/404", "permanent": false }
+    { "source": "/api/((?!(?:autonomous-progression-trigger|generate-plan|phone-login|vdsen-generate)(?:\\.js)?$).*)", "destination": "/404", "permanent": false }
   ],
   "crons": [{ "path": "/api/autonomous-progression-trigger", "schedule": "0 9 * * *" }],
   "headers": [
