@@ -131,15 +131,22 @@ inválido → 503. Sin credenciales en los archivos copiados. Diferencias: Node 
 
 ### 4.1 Integración de mesociclo pendiente (cohort-03, prioridad)
 
-El plan activo sustituyó al anterior (`supersededBy` correcto); la bitácora raíz sigue ligada al anterior, cuyo archivo la
-preserva; no hay mesociclo del plan nuevo. Con la función real ejecutada en memoria sobre los documentos reales:
+El plan activo sustituyó al anterior (`supersededBy` correcto) y la bitácora raíz sigue ligada al anterior, cuyo archivo la
+preserva. El 2026-12-12 el cliente ya entrenó el plan nuevo (25 series en su mesociclo) antes de integrarlo. En ese estado la
+Coach App desplegada responde `PENDING NEW_MESO_EXISTS_ROOT_NOT_ROTATED` sin ninguna salida, y la recuperación de vínculo
+T891 lo rechaza (plan nuevo entrenado). Le ocurre a cualquier cliente que entrene un plan antes de que se integre.
 
-- Coach App **desplegada**: `PENDING` `ADDITIVE_NON_ENTRY_DIFFERENCE` (cero escrituras).
-- Coach App del **candidato**: `READY`; espejo válido, semana 1, `exerciseHistory` conservado, archivo y planes intactos.
+Este release añade la adopción en el flujo habitual: la raíz pasa al mesociclo ya entrenado solo si el plan anterior está
+verificado y preservado, el mesociclo contiene únicamente registros del plan nuevo y no hay copias del anterior. Las series
+del cliente no se reescriben; el historial por ejercicio es la unión, y manda el más reciente.
 
-Por tanto exige publicar (B) primero. Paso del coach: abrir el expediente del cliente en la Coach App nueva; el reintento es
-automático una vez y queda el botón de recuperación. No se sustituye el plan ni se crean registros. Después, F para cohort-03.
-No debe entrenar entre B y E1 con la App abierta sobre el plan anterior.
+Con la función real ejecutada en memoria sobre los documentos reales (solo lectura): `READY`, espejo válido, 25 series
+idénticas, 274 claves de historial previas sin cambios más 6 de la sesión, archivo y planes intactos; después cohort-03 queda
+`ALIGNED_CLOSED`.
+
+Exige publicar (B) primero. Paso del coach: abrir el expediente del cliente en la Coach App nueva; el reintento es automático
+una vez y queda el botón de recuperación. No se sustituye el plan ni se crean registros. Después, F para cohort-03. El cliente
+puede seguir entrenando.
 
 ### 4.2 Registros del plan anterior en la bitácora activa (cohort-01)
 
