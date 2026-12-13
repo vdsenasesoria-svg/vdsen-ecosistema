@@ -52,4 +52,6 @@ jobs:
       - name: Enforce both baseline gates
         if: steps.unit.outcome != 'success' || steps.emulator.outcome != 'success'
         run: exit 1
+      - name: Autonomous cycle and concurrent cohort suites (emulator)
+        run: node scripts/test-t761-t764-emulator.cjs
       - run: git diff --check
