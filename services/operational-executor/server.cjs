@@ -10,6 +10,7 @@ const {
 } = require('../../scripts/pilot/isolated-operational-executor.cjs');
 const { runSweep } = require('../../api/_autonomousProgressionSweep.js');
 const { readRuntimeConfig } = require('./config.cjs');
+const loginThrottle = require('../../api/_loginThrottle.js');
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const DPL_RE = /^dpl_[A-Za-z0-9]+$/;
@@ -118,6 +119,7 @@ function createOperationalExecutorServer(deps = {}) {
     : null;
 
   let sweepInFlight = false;
+  const countLoginAttempt = deps.db ? loginThrottle.createCounter({ db: deps.db, now: nowMs }) : null;
 
   const verifyOidc = async (token, allowedEmails) => {
     if (!token) throw Object.assign(new Error('OIDC_TOKEN_MISSING'), { statusCode: 401 });
@@ -211,6 +213,29 @@ function createOperationalExecutorServer(deps = {}) {
         runtimeSha: runtime.sha,
         deploymentId: runtime.deploymentId,
       });
+    }
+
+    // T896: counts one phone sign-in attempt for the web, whose identity cannot write Firestore. It takes two keyed
+    // hashes and answers yes or no; it reads no account and grants nothing.
+    if (urlPath === '/v1/login-attempt') {
+      if (req.method !== 'POST') return jsonReply(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+      if (!cfg.enabled || cfg.emergencyKill || !countLoginAttempt) return jsonReply(res, 503, { error: 'EXECUTOR_DISABLED' });
+      try {
+        await verifyOidc(extractBearer(req.headers && req.headers.authorization), cfg.allowedCallerServiceAccounts);
+        const raw = await readRawBody(req, 512);
+        let body;
+        try { body = JSON.parse(raw); } catch (_) { return jsonReply(res, 400, { error: 'INVALID_JSON' }); }
+        const names = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+        if (names !== 'address,phone' || ![body.address, body.phone].every(k => typeof k === 'string' && loginThrottle.KEY_RE.test(k))) {
+          return jsonReply(res, 400, { error: 'REQUEST_INVALID' });
+        }
+        const allowed = await withTimeout(() => loginThrottle.countAttempt(countLoginAttempt, body), cfg.requestTimeoutMs);
+        return jsonReply(res, 200, { ok: true, allowed });
+      } catch (err) {
+        const statusCode = mapDomainErrorStatus(err);
+        log({ event: 'VDSEN_CLOUD_RUN_LOGIN_ATTEMPT_REJECTED', statusCode });
+        return jsonReply(res, statusCode, { ok: false, error: 'LOGIN_ATTEMPT_REJECTED' });
+      }
     }
 
     if (urlPath === '/v1/execute') {
