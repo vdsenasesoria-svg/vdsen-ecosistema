@@ -35,8 +35,10 @@ function createHandler(deps) {
       if (!(await deps.allow('address', address, PER_ADDRESS)) || !(await deps.allow('phone', phone, PER_PHONE))) return reply(res, 429, { error: 'TOO_MANY_REQUESTS' });
       var synthetic = phone + PHONE_DOMAIN;
       var indexed = String((await deps.lookupEmail(phone)) || '').trim().toLowerCase();
-      // Always two candidates, so the number of checks does not tell whether the phone is in the index.
-      var candidates = [indexed || synthetic, synthetic];
+      // Always two candidates, so the number of checks does not tell whether the phone is in the index. They are always two
+      // different addresses: checking one account twice per request halves the attempts Firebase allows it. Without a
+      // real e-mail the first one is an address no account has.
+      var candidates = [indexed && indexed !== synthetic ? indexed : 'none.' + synthetic, synthetic];
       for (var i = 0; i < candidates.length; i++) {
         var result = await deps.checkPassword(candidates[i], password);
         if (result.ok) return reply(res, 200, { email: candidates[i] });

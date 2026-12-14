@@ -59,6 +59,16 @@ test('existing accounts keep working: synthetic account without an index entry, 
   assert.deepEqual((await call(stale.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: SYNTHETIC });
 });
 
+test('one request never checks the same account twice', async () => {
+  for (const index of [{}, { [PHONE]: SYNTHETIC }, { [PHONE]: REAL }]) {
+    const s = setup({ index });
+    assert.equal((await call(s.handler, { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
+    assert.equal(s.checked.length, 2);
+    assert.equal(new Set(s.checked).size, 2);
+    assert.equal(s.checked[1], SYNTHETIC);
+  }
+});
+
 test('invalid requests never reach the index or Auth', async () => {
   let touched = 0;
   const handler = createHandler({ allow: async () => { touched++; return true; }, lookupEmail: async () => { touched++; }, checkPassword: async () => { touched++; return { ok: true }; } });
