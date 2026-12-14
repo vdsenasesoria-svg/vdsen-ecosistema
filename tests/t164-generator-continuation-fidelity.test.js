@@ -3,7 +3,7 @@
  * T164 — Generator continuation fidelity.
  *
  * INPUT CONTRACT (mapped, PASO 1):
- *   ACTIVE/PREVIOUS PLAN: api/vdsen-build-request.js's _mapPreviousPlan()
+ *   ACTIVE/PREVIOUS PLAN: api/_vdsen-build-request.js's _mapPreviousPlan()
  *     passes plans/{id} through as-is (already carries prescriptionExerciseId
  *     per exercise, stamped by the coach app's existing _stampPrescriptionIds
  *     path — no transformation here, verified unchanged).
@@ -52,7 +52,7 @@ const fs     = require('fs');
 const path   = require('path');
 
 const COACH = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
-const B = require(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'));
+const B = require(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'));
 const _mapExerciseProgressionHistory = B._mapExerciseProgressionHistory;
 const _mapPreviousPlan = B._mapPreviousPlan;
 
@@ -254,8 +254,8 @@ function categorizeForGenerator(pidEntry) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function testInvariantsUnaffected() {
-  const BUILD_REQUEST_SRC = fs.readFileSync(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'), 'utf8');
-  ok(BUILD_REQUEST_SRC.includes('function _mapExerciseProgressionHistory(progrecs)'), 'T160/T164 regression: _mapExerciseProgressionHistory unchanged (lives in api/vdsen-build-request.js, not touched by this prompt-only ticket)');
+  const BUILD_REQUEST_SRC = fs.readFileSync(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'), 'utf8');
+  ok(BUILD_REQUEST_SRC.includes('function _mapExerciseProgressionHistory(progrecs)'), 'T160/T164 regression: _mapExerciseProgressionHistory unchanged (lives in api/_vdsen-build-request.js, not touched by this prompt-only ticket)');
   const CLIENT = fs.readFileSync(path.join(__dirname, '..', 'vdsen-cliente.html'), 'utf8');
   // T165 added a further "&& !_progRecStale" clause (coach-edit staleness) —
   // the PID-verification intent this test checks is unchanged.

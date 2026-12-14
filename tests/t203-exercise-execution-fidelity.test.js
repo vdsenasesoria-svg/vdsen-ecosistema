@@ -8,7 +8,7 @@
  * rule), so this classifier can never mislabel one exercise using another's
  * data by matching name.
  *
- * Identical in api/vdsen-build-request.js and vdsen-coach.html's ported
+ * Identical in api/_vdsen-build-request.js and vdsen-coach.html's ported
  * copy (mirrors the T205/T166 duplication pattern already used for
  * _mapExerciseProgressionHistory itself).
  *
@@ -22,7 +22,7 @@ const path   = require('path');
 let pass = 0;
 function ok(cond, msg) { assert.ok(cond, msg); pass++; console.log('  ✓ ' + msg); }
 
-const { _classifyExerciseExecutionFidelity, _mapExerciseProgressionHistory } = require('../api/vdsen-build-request.js');
+const { _classifyExerciseExecutionFidelity, _mapExerciseProgressionHistory } = require('../api/_vdsen-build-request.js');
 
 (function testTiers() {
   ok(_classifyExerciseExecutionFidelity(1) === 'HIGH', '100% completion -> HIGH');

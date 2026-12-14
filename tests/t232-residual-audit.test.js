@@ -105,7 +105,7 @@ ok(!restOfFile.includes('_ATTN_BADGE['), 'P3-1 confirmed: _ATTN_BADGE is never i
 // additive context field this session).
 // ─────────────────────────────────────────────────────────────────────────────
 
-ok(!fs.readFileSync(path.join(__dirname, '..', 'api', 'vdsen-contracts.js'), 'utf8').includes('coachSupervision'),
+ok(!fs.readFileSync(path.join(__dirname, '..', 'api', '_vdsen-contracts.js'), 'utf8').includes('coachSupervision'),
   'GENERATOR: the request-shape validator has no knowledge of coachSupervision -- confirms it is purely additive, never required, consistent with weeklyDecision/learnedState/prescriptionEffectiveness before it');
 
 console.log('');

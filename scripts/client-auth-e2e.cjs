@@ -194,6 +194,38 @@ async function main() {
   };
   const protectedBefore = { A: await readProtected(accountA, planA), B: await readProtected(accountB, planB) };
 
+  // T896: phone sign-in runs the real server handler against the Auth and Firestore emulators.
+  const realPhone = '520000000001', syntheticPhone = '520000000002', unknownPhone = '520000000009';
+  const accountC = { email: 'athlete-c@e2e.invalid', uid: await signUp(ports.auth, 'athlete-c@e2e.invalid', password), name: 'Atleta Gama' };
+  const accountD = { email: `${syntheticPhone}@phone.vdsen.app`, uid: await signUp(ports.auth, `${syntheticPhone}@phone.vdsen.app`, password), name: 'Atleta Delta' };
+  await seed(accountC, 'GAMA'); await seed(accountD, 'DELTA');
+  await db.doc(`phone_index/${realPhone}`).set({ email: accountC.email, uid: accountC.uid });
+  const phoneServer = { down: false, calls: 0 };
+  const { createHandler } = require(path.join(productRoot, 'api', 'phone-login.js'));
+  const { createThrottle } = require(path.join(productRoot, 'api', '_loginThrottle.js'));
+  const phoneLogin = createHandler({
+    allow: createThrottle({ db, secret: 'synthetic-secret' }),
+    lookupEmail: async phone => (await db.doc(`phone_index/${phone}`).get()).data()?.email || null,
+    checkPassword: async (email, pass) => {
+      const response = await fetch(`http://127.0.0.1:${ports.auth}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: pass, returnSecureToken: false })
+      });
+      return response.ok ? { ok: true } : { ok: false, code: (await response.json()).error?.message };
+    }
+  });
+  const servePhoneLogin = (request, response) => {
+    phoneServer.calls++;
+    if (phoneServer.down) { response.writeHead(503, { 'content-type': 'application/json' }); return response.end('{"error":"UNAVAILABLE"}'); }
+    let raw = '';
+    request.on('data', chunk => { raw += chunk; });
+    request.on('end', () => {
+      const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(code) { this.statusCode = code; return this; },
+        json(value) { response.writeHead(this.statusCode, { ...this.headers, 'content-type': 'application/json' }); response.end(JSON.stringify(value)); return this; } };
+      let body = {}; try { body = JSON.parse(raw); } catch (_) {}
+      phoneLogin({ method: request.method, headers: request.headers, body }, res);
+    });
+  };
+
   const server = http.createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://local').pathname);
     // The real endpoint is authenticated and background-only. This local
@@ -204,6 +236,7 @@ async function main() {
       response.writeHead(authorized ? 202 : 401, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       return response.end(JSON.stringify({ accepted: authorized }));
     }
+    if (pathname === '/api/phone-login') return servePhoneLogin(request, response);
     let file;
     if (pathname.startsWith('/sdk/')) file = path.join(sdk, pathname.slice(5));
     else file = pathname === '/' || pathname === '/cliente' || pathname === '/vdsen-cliente.html' ? clientFile : path.join(productRoot, pathname.slice(1));
@@ -286,6 +319,44 @@ async function main() {
     await login(accountB); await page.evaluate(() => goTab(2));
     const sessionB = await page.evaluate(() => ({ name: PLAN?.nombre, nutrition: PLAN?.nutricion?.texto, supplements: PLAN?.suplementacion?.texto, active: window.__qaSnapshotStats.active, body: document.getElementById('scrApp').innerText }));
     check('C12', sessionB.name === 'Atleta Beta' && sessionB.nutrition.includes('NUTRITION_BETA_INITIAL') && sessionB.supplements.includes('SUPPLEMENTS_BETA_INITIAL') && sessionB.active === 3 && !/ALFA/.test(sessionB.body + sessionB.nutrition + sessionB.supplements), JSON.stringify({ name: sessionB.name, active: sessionB.active }));
+
+    const signOut = async () => {
+      if (await welcome.isVisible().catch(() => false)) await welcome.click();
+      await page.evaluate(() => doLogout());
+      await page.waitForFunction(() => document.getElementById('scrLogin')?.classList.contains('on'));
+    };
+    const signedInAs = () => page.evaluate(() => (USER ? USER.email : null));
+    const enter = async (id, pass) => {
+      await page.fill('#liEmail', id); await page.fill('#liPass', pass); await page.click('.login-btn');
+    };
+    const inApp = name => page.waitForFunction(expected => document.getElementById('scrApp')?.classList.contains('on') && PLAN?.nombre === expected, name);
+    const failure = async (id, pass) => {
+      await enter(id, pass);
+      await page.waitForFunction(() => { const t = document.getElementById('liErr').textContent; return !!t && !t.includes('⏳'); });
+      return page.textContent('#liErr');
+    };
+    const errorsBeforePhone = browserErrors.length;
+
+    await signOut(); await enter('0000000001', password); await inApp(accountC.name);
+    check('P01', await signedInAs() === accountC.email, 'phone sign-in of an account that kept its e-mail');
+    await page.reload({ waitUntil: 'domcontentloaded' }); await inApp(accountC.name);
+    check('P02', await signedInAs() === accountC.email, 'the session survives reopening the app');
+    await signOut(); await enter(syntheticPhone, password); await inApp(accountD.name);
+    check('P03', await signedInAs() === accountD.email, 'phone sign-in of a phone-only account');
+    await signOut();
+    const wrong = await failure(realPhone, 'Wrong-pass-123');
+    const unknown = await failure(unknownPhone, 'Wrong-pass-123');
+    check('P04', wrong === unknown && await signedInAs() === null, `same answer: ${wrong}`);
+    const callsBefore = phoneServer.calls;
+    await enter(accountA.email, password); await inApp(accountA.name);
+    check('P05', await signedInAs() === accountA.email && phoneServer.calls === callsBefore, 'e-mail sign-in does not use the phone endpoint');
+    await signOut(); phoneServer.down = true;
+    await enter(syntheticPhone, password); await inApp(accountD.name);
+    check('P06', await signedInAs() === accountD.email, 'phone-only accounts still sign in if the endpoint is down');
+    phoneServer.down = false;
+    // Only the expected rejections may have been logged during the failed attempts.
+    const unexpected = browserErrors.splice(errorsBeforePhone).filter(e => !/status of (400|401|503)|auth\/invalid-credential/.test(e));
+    check('P07', unexpected.length === 0, unexpected.join(' | ').slice(0, 500));
 
     const protectedAfter = { A: await readProtected(accountA, planA), B: await readProtected(accountB, planB) };
     check('C13', canonical(protectedAfter) === canonical(protectedBefore), 'plans, prescriptions and execution logs unchanged');

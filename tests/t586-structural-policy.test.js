@@ -212,7 +212,7 @@ test('T586-C1 the Coach carries ONLY a declared, in-vocabulary muscleGroup and m
 
 // ---- Motor output contract: muscle priority is optional, declared, validated, never invented ----
 test('T586-M1 the Motor contract states muscleGroup / musclePriorities (optional, declared only, one vocabulary shared by prompt, normalizer, Coach, Client table and server policy)', () => {
-  const normalizer = require('../api/vdsen-plan-normalizer.js'), generate = require('../api/vdsen-generate.js');
+  const normalizer = require('../api/_vdsen-plan-normalizer.js'), generate = require('../api/vdsen-generate.js');
   const prompt = generate._internal.buildSystemPrompt();
   assert.match(prompt, /23\. PRIORIDAD MUSCULAR \(OPCIONAL/); assert.match(prompt, /nunca inferida/); assert.match(prompt, /NO_PRIORITARIO NO significa mantenimiento/); assert.match(prompt, /nunca los deduzcas del nombre/);
   Object.keys(S.MEV_MRV).forEach((k) => assert.ok(prompt.includes(k), 'prompt lists ' + k));
@@ -224,7 +224,7 @@ test('T586-M1 the Motor contract states muscleGroup / musclePriorities (optional
   const bad = normalizer.validateVdsenPlan(planWith({ exerciseName: 'Press', muscleGroup: 'chest', sets }));
   assert.equal(bad.ok, false); assert.equal(bad.error, normalizer.ERROR_CODES.INVALID_MUSCLE_GROUP);
   // one vocabulary everywhere
-  const norm = fs.readFileSync(path.join(__dirname, '..', 'api', 'vdsen-plan-normalizer.js'), 'utf8'), keys = /var MUSCLE_KEYS = \[([^\]]*)\]/.exec(norm)[1].split(',').map((x) => x.trim().replace(/'/g, ''));
+  const norm = fs.readFileSync(path.join(__dirname, '..', 'api', '_vdsen-plan-normalizer.js'), 'utf8'), keys = /var MUSCLE_KEYS = \[([^\]]*)\]/.exec(norm)[1].split(',').map((x) => x.trim().replace(/'/g, ''));
   assert.deepEqual(keys.slice().sort(), Object.keys(S.MEV_MRV).sort());
 });
 

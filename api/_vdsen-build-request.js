@@ -20,7 +20,7 @@
  * Firestore layout is NOT modified by this file.
  */
 
-var contracts = require('./vdsen-contracts');
+var contracts = require('./_vdsen-contracts');
 var validateGenerationRequest = contracts.validateGenerationRequest;
 var MODULE_CRITICALITY        = contracts.MODULE_CRITICALITY;
 

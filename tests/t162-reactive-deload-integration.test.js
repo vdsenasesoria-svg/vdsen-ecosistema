@@ -52,7 +52,7 @@
  *       (buildPrescriptionContext): derived entirely from
  *       entries.engine_state.deloadTriggered (the ENGINE's own prior-cycle
  *       output) and real check-in WHO-5 averages — never from week number.
- *       api/vdsen-topology.js's `readiness` parameter is a pure consumer of
+ *       api/_vdsen-topology.js's `readiness` parameter is a pure consumer of
  *       this same already-reactive signal. No Generator-side conflict found.
  *
  * PASO 2 — INPUTS ACTUALLY USED (unchanged by this ticket, verified):

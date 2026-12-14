@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const generate = require('../api/vdsen-generate.js');
-const normalizer = require('../api/vdsen-plan-normalizer.js');
+const normalizer = require('../api/_vdsen-plan-normalizer.js');
 const { importLikeCoach } = require('./helpers/coach-plan-import.js');
 
 const E = normalizer.ERROR_CODES;

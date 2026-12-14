@@ -6,7 +6,7 @@
  * _decideAdaptivePrescription -> _decideMesocycleTransition ->
  * _computeExecutionFidelityForRequest. No case re-derives any of these
  * functions -- all extracted verbatim from vdsen-coach.html (or required
- * from api/vdsen-build-request.js for progressionHistory), same as every
+ * from api/_vdsen-build-request.js for progressionHistory), same as every
  * other ticket's test suite in this repo.
  *
  * Followed by a short residual audit across the whole chain (max 5
@@ -20,7 +20,7 @@ const fs     = require('fs');
 const path   = require('path');
 
 const COACH = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
-const { _mapExerciseProgressionHistory } = require('../api/vdsen-build-request.js');
+const { _mapExerciseProgressionHistory } = require('../api/_vdsen-build-request.js');
 
 function extractFunction(src, decl) {
   const idx = src.indexOf(decl);

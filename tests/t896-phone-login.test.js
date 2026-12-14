@@ -6,6 +6,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createHandler } = require('../api/phone-login.js');
+const { createThrottle, WINDOW_MS } = require('../api/_loginThrottle.js');
+
+// Minimal Firestore double: transactions run one at a time, which is what Firestore guarantees for one document.
+function fakeDb() {
+  const docs = new Map(); let chain = Promise.resolve(); let writes = 0;
+  const tx = { get: async ref => ({ exists: docs.has(ref.id), data: () => ({ ...docs.get(ref.id) }) }),
+    set: (ref, v) => { writes++; docs.set(ref.id, { ...v }); }, update: (ref, v) => { writes++; docs.set(ref.id, { ...docs.get(ref.id), ...v }); } };
+  return { docs, writes: () => writes, collection: () => ({ doc: id => ({ id }) }), runTransaction: fn => (chain = chain.then(() => fn(tx))) };
+}
+const shared = (db, now) => createThrottle({ db, now, secret: 'synthetic-secret' });
 
 const PHONE = '520000000001';
 const SYNTHETIC = PHONE + '@phone.vdsen.app';
@@ -19,7 +29,7 @@ function call(handler, body, extra = {}) {
 // accounts: { email: password }; index: { phone: email }
 function setup({ accounts = {}, index = {}, now } = {}) {
   const checked = [];
-  const handler = createHandler({ now,
+  const handler = createHandler({ allow: shared(fakeDb(), now),
     lookupEmail: async phone => index[phone] || null,
     checkPassword: async (email, password) => { checked.push(email); return accounts[email] === password ? { ok: true } : { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }; } });
   return { handler, checked };
@@ -51,7 +61,7 @@ test('existing accounts keep working: synthetic account without an index entry, 
 
 test('invalid requests never reach the index or Auth', async () => {
   let touched = 0;
-  const handler = createHandler({ lookupEmail: async () => { touched++; }, checkPassword: async () => { touched++; return { ok: true }; } });
+  const handler = createHandler({ allow: async () => { touched++; return true; }, lookupEmail: async () => { touched++; }, checkPassword: async () => { touched++; return { ok: true }; } });
   for (const body of [undefined, {}, { phone: '52abc', password: 'correct-pass' }, { phone: PHONE, password: '123' }, { phone: [PHONE], password: 'correct-pass' }, { phone: PHONE + '/x', password: 'correct-pass' }]) {
     assert.equal((await call(handler, body)).statusCode, 400);
   }
@@ -68,13 +78,44 @@ test('attempts are limited per phone and the window expires', async () => {
   assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 200);
 });
 
+test('the limit holds across server instances, under concurrency, and stores no phone or address', async () => {
+  const db = fakeDb(); let t = 1000; let checks = 0;
+  const instance = () => createHandler({ allow: shared(db, () => t), lookupEmail: async () => null,
+    checkPassword: async () => { checks++; return { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }; } });
+  const instances = [instance(), instance(), instance()];
+  const results = await Promise.all(Array.from({ length: 24 }, (_, i) => call(instances[i % 3], { phone: PHONE, password: 'wrong-pass' })));
+  assert.equal(results.filter(r => r.statusCode === 401).length, 10);
+  assert.equal(results.filter(r => r.statusCode === 429).length, 14);
+  assert.equal(checks, 20);
+  for (const [id, data] of db.docs) assert.ok(!(id + JSON.stringify(data)).includes(PHONE) && !(id + JSON.stringify(data)).includes('203.0.113'));
+  const before = db.writes();
+  for (let i = 0; i < 40; i++) await call(instances[0], { phone: PHONE, password: 'wrong-pass' });
+  assert.ok(db.writes() - before <= 20, 'a blocked caller stops causing writes');
+  t += WINDOW_MS;
+  assert.equal((await call(instances[1], { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
+});
+
+test('without the shared counter no password is checked', async () => {
+  let checks = 0;
+  const handler = createHandler({ allow: async () => { throw new Error('unavailable'); }, lookupEmail: async () => REAL, checkPassword: async () => { checks++; return { ok: true }; } });
+  assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 503);
+  assert.equal(checks, 0);
+});
+
+test('no rule gives a client access to the counters or lists the phone index', () => {
+  const rules = fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf8');
+  assert.ok(!rules.includes('loginThrottle'));
+  assert.ok(!/match\s+\/\{\w+=\*\*\}/.test(rules), 'no recursive wildcard may open unnamed collections');
+});
+
 test('server or provider failures are reported as unavailable, never as a wrong password, and leak nothing', async () => {
-  const down = createHandler({ lookupEmail: async () => { throw new Error('boom ' + REAL); }, checkPassword: async () => ({ ok: true }) });
+  const open = async () => true;
+  const down = createHandler({ allow: open, lookupEmail: async () => { throw new Error('boom ' + REAL); }, checkPassword: async () => ({ ok: true }) });
   const a = await call(down, { phone: PHONE, password: 'correct-pass' });
   assert.equal(a.statusCode, 503); assert.ok(!JSON.stringify(a.body).includes('@'));
-  const odd = createHandler({ lookupEmail: async () => null, checkPassword: async () => ({ ok: false, code: 'API_KEY_HTTP_REFERRER_BLOCKED' }) });
+  const odd = createHandler({ allow: open, lookupEmail: async () => null, checkPassword: async () => ({ ok: false, code: 'API_KEY_HTTP_REFERRER_BLOCKED' }) });
   assert.equal((await call(odd, { phone: PHONE, password: 'correct-pass' })).statusCode, 503);
-  const throttled = createHandler({ lookupEmail: async () => null, checkPassword: async () => ({ ok: false, code: 'TOO_MANY_ATTEMPTS_TRY_LATER : wait' }) });
+  const throttled = createHandler({ allow: open, lookupEmail: async () => null, checkPassword: async () => ({ ok: false, code: 'TOO_MANY_ATTEMPTS_TRY_LATER : wait' }) });
   assert.equal((await call(throttled, { phone: PHONE, password: 'correct-pass' })).statusCode, 429);
 });
 
@@ -119,5 +160,6 @@ test('the deployment stays within the 12 serverless functions of the hosting pla
   const ignore = fs.readFileSync(path.resolve(__dirname, '../.vercelignore'), 'utf8');
   assert.match(ignore, /^api\/\*\.test\.js$/m);
   const functions = fs.readdirSync(path.resolve(__dirname, '../api')).filter(f => f.endsWith('.js') && !f.startsWith('_') && !f.endsWith('.test.js'));
-  assert.ok(functions.length <= 12, functions.join(','));
+  // Only the real endpoints become functions: libraries are named with a leading underscore.
+  assert.deepEqual(functions.map(f => f.slice(0, -3)).sort(), ['autonomous-progression-trigger', 'generate-plan', 'phone-login', 'vdsen-generate']);
 });

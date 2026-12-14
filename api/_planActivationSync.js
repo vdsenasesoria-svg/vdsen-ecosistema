@@ -19,7 +19,7 @@ const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
 const eligibility = require('./_clientEligibility');
 const { RosterSet, rosterIndexOf } = require('./_rosterIds');
-const { exerciseTypeOf } = require('./vdsen-plan-normalizer');
+const { exerciseTypeOf } = require('./_vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 const LEDGER_SCHEMA = 'vdsen-numeric-operations-ledger-v1';
