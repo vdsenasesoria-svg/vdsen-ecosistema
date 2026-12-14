@@ -72,7 +72,8 @@ const SUITES = [
   { name: 'T891 device isolation', file: path.join('tests', 't891-device-isolation-emulator.cjs') },
   { name: 'T892 operational STOP release', file: path.join('tests', 't892-operational-stop-release-emulator.cjs') },
   { name: 'T894 temporary window', file: path.join('tests', 't894-temporary-window-emulator.cjs') },
-  { name: 'T894 plan carry-over', file: path.join('tests', 't894-plan-carryover-emulator.cjs') }
+  { name: 'T894 plan carry-over', file: path.join('tests', 't894-plan-carryover-emulator.cjs') },
+  { name: 'T897 renewal rules', file: path.join('tests', 't897-renewals-emulator.cjs') }
 ].filter(x => fs.existsSync(path.join(__dirname, '..', x.file)));
 const ONLY = process.env.VDSEN_EMU_ONLY;   // e.g. "rules" to run a single suite (used for RED demonstrations)
 const isWin = process.platform === 'win32';

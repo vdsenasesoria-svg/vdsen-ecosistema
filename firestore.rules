@@ -294,6 +294,90 @@ service cloud.firestore {
       allow read, delete: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
       allow create: if isCoachUser() && request.resource.data.coachId == request.auth.uid;
     }
+    // ── T897: advisory renewals ────────────────────────────────────────────────────────────────────────────────────
+    // Commercial validity of the advisory (never the mesocycle length). Coach-private.
+    match /advisory/{clientId} {
+      allow read: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
+      allow create, update: if ownsClient(clientId)
+        && request.resource.data.coachId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['coachId', 'validUntil', 'updatedAt'])
+        && request.resource.data.validUntil is string
+        && request.resource.data.validUntil.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      allow delete: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
+    }
+    // One document per renewal: the history is kept (a renewal is cancelled, never deleted). Coach-private.
+    match /renewals/{renewalId} {
+      allow read: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
+      allow create: if isCoachUser() && request.resource.data.coachId == request.auth.uid
+        && ownsClient(request.resource.data.clientId);
+      allow update: if isCoachUser() && resource.data.coachId == request.auth.uid
+        && request.resource.data.coachId == resource.data.coachId
+        && request.resource.data.clientId == resource.data.clientId;
+      allow delete: if false;
+    }
+    // Individual renewal link. The token in the URL is the credential (256 random bits): one document can be read with
+    // it while it is open, nothing can be listed, and the document holds no identifier of the athlete.
+    match /renewal_links/{token} {
+      allow get: if resource != null && ((resource.data.revoked == false && request.time < resource.data.expiresAt)
+        || (isCoachUser() && resource.data.coachId == request.auth.uid));
+      allow list: if false;
+      allow create: if isCoachUser() && token.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['coachId', 'greeting', 'createdAt', 'expiresAt', 'revoked'])
+        && request.resource.data.keys().hasAll(['coachId', 'greeting', 'createdAt', 'expiresAt', 'revoked'])
+        && request.resource.data.coachId == request.auth.uid
+        && request.resource.data.greeting is string && request.resource.data.greeting.size() <= 40
+        && request.resource.data.revoked == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt <= request.time + duration.value(45, 'd');
+      // The owner can only revoke. The holder of an open link can only mark it answered, together with the answer.
+      allow update: if (isCoachUser() && resource.data.coachId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])
+          && request.resource.data.revoked == true)
+        || (resource.data.revoked == false && request.time < resource.data.expiresAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submittedAt'])
+          && request.resource.data.submittedAt == request.time
+          && !exists(/databases/$(database)/documents/renewal_responses/$(token))
+          && existsAfter(/databases/$(database)/documents/renewal_responses/$(token)));
+      allow delete: if false;
+    }
+    // The answer to a link: created once (a second write is an update, which nobody has), read only by the owner coach.
+    match /renewal_responses/{token} {
+      function link() {
+        return get(/databases/$(database)/documents/renewal_links/$(token)).data;
+      }
+      function shortText(answers, key) {
+        return !(key in answers) || (answers[key] is string && answers[key].size() <= 1500);
+      }
+      function validAnswers(a) {
+        return a is map
+          && a.keys().hasOnly(['dias_semana', 'horarios', 'adherencia', 'rendimiento', 'recuperacion', 'sueno', 'fatiga',
+            'molestias', 'preferencias', 'dificultades', 'cambios', 'objetivos', 'comentarios', 'fotos'])
+          && shortText(a, 'dias_semana') && shortText(a, 'horarios') && shortText(a, 'adherencia') && shortText(a, 'rendimiento')
+          && shortText(a, 'recuperacion') && shortText(a, 'sueno') && shortText(a, 'fatiga') && shortText(a, 'molestias')
+          && shortText(a, 'preferencias') && shortText(a, 'dificultades') && shortText(a, 'cambios') && shortText(a, 'objetivos')
+          && shortText(a, 'comentarios') && shortText(a, 'fotos');
+      }
+      allow read: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
+      allow create: if request.resource.data.keys().hasOnly(['coachId', 'submittedAt', 'answers'])
+        && request.resource.data.keys().hasAll(['coachId', 'submittedAt', 'answers'])
+        && request.resource.data.submittedAt == request.time
+        && exists(/databases/$(database)/documents/renewal_links/$(token))
+        && link().revoked == false && request.time < link().expiresAt
+        && request.resource.data.coachId == link().coachId
+        && validAnswers(request.resource.data.answers);
+    }
+    // Re-evaluation photographs: kept by the owner coach only. No public URL exists for them.
+    match /clients/{clientId}/renewal_photos/{photoId} {
+      allow read, delete: if ownsClient(clientId);
+      allow create: if ownsClient(clientId)
+        && request.resource.data.keys().hasOnly(['coachId', 'clientId', 'renewalId', 'image', 'createdAt'])
+        && request.resource.data.coachId == request.auth.uid
+        && request.resource.data.clientId == clientId
+        && request.resource.data.image is string
+        && request.resource.data.image.size() <= 900000
+        && request.resource.data.image[0:11] == 'data:image/';
+    }
     // Particular exercise photographs isolated per-client (other clients of the same Coach cannot read them).
     match /clients/{clientId}/exercise_photos/{photoId} {
       allow read: if isSelfOrOwnerCoach(clientId);
