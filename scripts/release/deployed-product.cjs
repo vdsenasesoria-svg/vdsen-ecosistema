@@ -175,13 +175,13 @@ function verify(runtime, manifestPath) {
 //   2. every one can be hashed, so the artifact is readable
 //   3. the HTML entry points do not reference a local browser asset the registry forgot, which would
 //      ship something unverified
-function verifyCandidate(candidateSha, { entryPoints = ['vdsen-cliente.html', 'vdsen-coach.html'] } = {}) {
+function verifyCandidate(candidateSha, { entryPoints = ['vdsen-cliente.html', 'vdsen-coach.html'], served = SERVED } = {}) {
   const problems = [];
-  for (const f of SERVED) {
+  for (const f of served) {
     try { hashCommitFile(candidateSha, f); }
     catch (e) { problems.push('candidate is missing a registered served path: ' + f); }
   }
-  const declared = new Set(SERVED);
+  const declared = new Set(served);
   for (const ep of entryPoints) {
     let html;
     try { html = gitBytes(['show', candidateSha + ':' + ep]).toString('utf8'); } catch (e) { continue; } // entry point absent at this commit
@@ -191,7 +191,7 @@ function verifyCandidate(candidateSha, { entryPoints = ['vdsen-cliente.html', 'v
     }
   }
   if (problems.length) { const e = new Error(problems.join('; ')); e.problems = problems; throw e; }
-  return { paths: SERVED.length, candidate_only: CANDIDATE_ONLY.length, entryPoints };
+  return { paths: served.length, candidate_only: CANDIDATE_ONLY.length, entryPoints };
 }
 
 if (require.main === module) {
