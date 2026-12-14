@@ -2928,7 +2928,7 @@ async function doLogin() {
       await FB.signInWithEmailAndPassword(FB.auth, resolved || email, pass);
     } catch (first) {
       // Sin servidor, una cuenta creada antes de T898 todavía usa el dominio anterior.
-      if (norm.kind !== 'phone' || resolved || first.code !== 'auth/invalid-credential') throw first;
+      if (norm.kind !== 'phone' || resolved || !/^auth\/(invalid-credential|invalid-login-credentials|user-not-found)$/.test(first.code)) throw first;
       await FB.signInWithEmailAndPassword(FB.auth, norm.phone.slice(1) + '@phone.vdsen.app', pass);
     }
     // onAuthStateChanged se dispara automáticamente → loadPlan → showScreen('scrApp')
