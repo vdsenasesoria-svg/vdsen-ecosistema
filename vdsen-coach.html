@@ -4164,6 +4164,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const errEl = document.getElementById("loginErr");
           if (!email) { errEl.textContent = 'Escribe tu correo primero'; return; }
           try {
+            if (email.toLowerCase().endsWith('@phone.vdsen.app')) { errEl.textContent = 'Esta cuenta usa solo celular: no tiene correo donde recibir el enlace.'; return; }
             await sendPasswordResetEmail(auth, email);
             errEl.style.color = '#3a9460';
             errEl.textContent = '✓ Enlace enviado a ' + email + '. Revisa tu correo.';
@@ -4888,7 +4889,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const ncEmail = document.getElementById('nc-email')?.value?.trim() || email;
           const useReset = await _askConfirm(`El email ya existe con otra contraseña.<br><span style="color:#888;font-size:12px">¿Enviar un enlace de reseteo de contraseña al correo ${_escH(ncEmail)}?</span>`);
           if (useReset) {
-            try { await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
+            try { if (ncEmail.toLowerCase().endsWith('@phone.vdsen.app')) throw new Error('la cuenta usa solo celular y no tiene correo'); await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
             catch(re) { showToast('Error al enviar: ' + re.message, true); }
           }
         } else {
@@ -27135,6 +27136,8 @@ El esfuerzo no es negociable.
       const st = overlay.querySelector('#eci-reset-status');
       const targetEmail = overlay.querySelector('#eci-email').value.trim();
       if (!targetEmail) { st.style.color='#c94a3a'; st.textContent='Sin email'; return; }
+      // Phone-only accounts have no mailbox: there is nothing to send.
+      if (targetEmail.toLowerCase().endsWith('@phone.vdsen.app')) { st.style.color='#c94a3a'; st.textContent='Cuenta solo con celular: no tiene correo donde recibir el enlace.'; return; }
       try {
         await sendPasswordResetEmail(auth, targetEmail);
         st.style.color = '#44BB88';
