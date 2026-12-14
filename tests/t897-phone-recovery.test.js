@@ -26,8 +26,10 @@ test('a reset link goes only to the real mailbox already on the account, and eve
   const known = build({ [PHONE]: 'atleta@example.invalid' });
   const phoneOnly = build({ [PHONE]: PHONE + '@phone.vdsen.app' });
   const unknown = build({});
+  const reserved = build({ [PHONE]: PHONE + '@phone.vdsen.invalid' });
   const answers = [];
-  for (const b of [known, phoneOnly, unknown]) answers.push(await call(b.handler, { phone: PHONE, recover: true }));
+  for (const b of [known, phoneOnly, unknown, reserved]) answers.push(await call(b.handler, { phone: PHONE, recover: true }));
+  assert.deepEqual(reserved.sent, ['none@example.invalid']);
   for (const answer of answers) assert.deepEqual(answer, { code: 200, body: { sent: true } });
   assert.deepEqual(known.sent, ['atleta@example.invalid']);
   // Without a mailbox the provider is still called once, with an address that belongs to no one.
@@ -62,6 +64,9 @@ test('signing in is unchanged: a password is still required unless recovery is a
 test('neither app asks for a reset link for an account without a mailbox', () => {
   const client = fs.readFileSync('vdsen-cliente.html', 'utf8'), coach = fs.readFileSync('vdsen-coach.html', 'utf8');
   assert.match(client, /recover: true/);
-  assert.match(client, /email\.endsWith\('@phone\.vdsen\.app'\)/);
-  assert.match(coach, /targetEmail\.toLowerCase\(\)\.endsWith\('@phone\.vdsen\.app'\)/);
+  assert.ok(client.includes('if (/@phone\\.vdsen\\.(app|invalid)$/.test(email)) {'));
+  assert.ok(coach.includes('if (_isPhoneAddress(targetEmail)) {'));
+  // New phone accounts are created on the reserved domain, which can never receive mail.
+  assert.ok(coach.includes('email = phoneNormalized.replace(/^\\+/, "") + "@phone.vdsen.invalid";'));
+  assert.ok(client.includes("email: digits + '@phone.vdsen.invalid'"));
 });

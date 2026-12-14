@@ -10,7 +10,10 @@
  * answer. Nothing from the request or the index is ever logged.
  */
 
-var PHONE_DOMAIN = '@phone.vdsen.app';
+// Phone accounts use an address without a mailbox. The domain is reserved (.invalid, RFC 2606): it can never receive mail.
+var PHONE_DOMAIN = '@phone.vdsen.invalid';
+// Accounts created before T898 keep this one until they are moved.
+var OLD_PHONE_DOMAIN = '@phone.vdsen.app';
 var NO_MAILBOX = 'none@example.invalid';
 // Public Web API keys (the same value every visitor downloads with the app), never a secret.
 var WEB_API_KEYS = { 'vdsen-ecosistema': 'AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI' };
@@ -36,17 +39,17 @@ function createHandler(deps) {
       var attempt = { address: address, phone: phone, requestToken: req.headers && req.headers['x-vercel-oidc-token'] };
       if (!(await deps.allow(attempt))) return reply(res, 429, { error: 'TOO_MANY_REQUESTS' });
       if (recover && !allowRecovery(phone)) return reply(res, 429, { error: 'TOO_MANY_REQUESTS' });
-      var synthetic = phone + PHONE_DOMAIN;
+      var synthetic = phone + PHONE_DOMAIN, older = phone + OLD_PHONE_DOMAIN;
       var indexed = String((await deps.lookupEmail(phone)) || '').trim().toLowerCase();
       if (recover) {
         // Same answer and same number of provider calls whether or not there is a mailbox for this phone.
-        await deps.sendReset(indexed && !indexed.endsWith(PHONE_DOMAIN) ? indexed : NO_MAILBOX);
+        await deps.sendReset(indexed && !indexed.endsWith(PHONE_DOMAIN) && !indexed.endsWith(OLD_PHONE_DOMAIN) ? indexed : NO_MAILBOX);
         return reply(res, 200, { sent: true });
       }
-      // Always two candidates, so the number of checks does not tell whether the phone is in the index. They are always two
+      // Always the same number of candidates, so it does not tell whether the phone is in the index. They are always
       // different addresses: checking one account twice per request halves the attempts Firebase allows it. Without a
       // real e-mail the first one is an address no account has.
-      var candidates = [indexed && indexed !== synthetic ? indexed : 'none.' + synthetic, synthetic];
+      var candidates = [indexed && indexed !== synthetic && indexed !== older ? indexed : 'none.' + synthetic, synthetic, older];
       for (var i = 0; i < candidates.length; i++) {
         var result = await deps.checkPassword(candidates[i], password);
         if (result.ok) return reply(res, 200, { email: candidates[i] });

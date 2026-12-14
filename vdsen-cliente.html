@@ -2823,7 +2823,7 @@ async function resetPassword() {
   if (norm.kind === 'phone') { await _recoverByPhone(norm.phone.slice(1), errEl); return; }
   var email = norm.email;
   // Phone-only accounts have no mailbox: there is nothing to send.
-  if (email.endsWith('@phone.vdsen.app')) { errEl.style.color = ''; errEl.textContent = 'Tu cuenta usa solo celular. Pide ayuda a tu coach para entrar.'; return; }
+  if (/@phone\.vdsen\.(app|invalid)$/.test(email)) { errEl.style.color = ''; errEl.textContent = 'Tu cuenta usa solo celular. Pide ayuda a tu coach para entrar.'; return; }
   try {
     await FB.sendPasswordResetEmail(FB.auth, email);
     errEl.style.color = 'var(--grn)';
@@ -2863,7 +2863,7 @@ window._togglePwd = _togglePwd;
 // ── Normalización de identificador de login (teléfono o correo) ─────────
 // Devuelve {kind:'email', email, phone:null} o {kind:'phone', email, phone}
 // donde `email` es el que efectivamente se manda a Firebase Auth (para
-// teléfonos se usa un correo sintético <digits>@phone.vdsen.app).
+// teléfonos se usa un correo sintético <digits>@phone.vdsen.invalid; las cuentas anteriores a T898 usan .app).
 // Los clientes viejos con correo real siguen funcionando sin cambios.
 function _normalizeLoginId(raw) {
   var s = String(raw || '').trim();
@@ -2875,7 +2875,7 @@ function _normalizeLoginId(raw) {
   if (digits.length < 10) return null;
   // Si son 10 dígitos, asume México (52). Si ya trae código de país (≥11), úsalo tal cual.
   if (digits.length === 10) digits = '52' + digits;
-  return { kind: 'phone', email: digits + '@phone.vdsen.app', phone: '+' + digits };
+  return { kind: 'phone', email: digits + '@phone.vdsen.invalid', phone: '+' + digits };
 }
 
 // T896: null = el servidor no está disponible y se intenta con el correo sintético. Una contraseña incorrecta o
@@ -2923,9 +2923,14 @@ async function doLogin() {
   try {
     // T896: con celular, el servidor resuelve el correo de la cuenta SOLO si la contraseña es correcta
     // (cuentas que conservaron su correo original). El índice ya no se lee desde la app.
-    let authEmail = email; // sintético por defecto
-    if (norm.kind === 'phone') authEmail = (await _resolvePhoneEmail(norm.phone, pass)) || email;
-    await FB.signInWithEmailAndPassword(FB.auth, authEmail, pass);
+    const resolved = norm.kind === 'phone' ? await _resolvePhoneEmail(norm.phone, pass) : null;
+    try {
+      await FB.signInWithEmailAndPassword(FB.auth, resolved || email, pass);
+    } catch (first) {
+      // Sin servidor, una cuenta creada antes de T898 todavía usa el dominio anterior.
+      if (norm.kind !== 'phone' || resolved || first.code !== 'auth/invalid-credential') throw first;
+      await FB.signInWithEmailAndPassword(FB.auth, norm.phone.slice(1) + '@phone.vdsen.app', pass);
+    }
     // onAuthStateChanged se dispara automáticamente → loadPlan → showScreen('scrApp')
   } catch(e) {
     const msgs = {

@@ -2480,6 +2480,8 @@
   
   // Helper: toast no bloqueante
   // ── Modal de confirmación propio (confirm() nativo es bloqueado en Safari iOS) ──
+  // Phone accounts have no mailbox (.invalid since T898; .app for older ones).
+  function _isPhoneAddress(email) { return /@phone\.vdsen\.(app|invalid)$/i.test(String(email || '')); }
   function _askConfirm(msg) {
     return new Promise(resolve => {
       const ov = document.createElement('div');
@@ -3725,7 +3727,7 @@ El esfuerzo no es negociable — y la consistencia se construye ciclo a ciclo.
     const email = client.email || '';
     const pass = password || '[CONTRASEÑA]';
     // Si el email es sintético (phone.vdsen.app), mostrar sólo el celular como usuario.
-    const isSynth = /@phone\.vdsen\.app$/i.test(email);
+    const isSynth = _isPhoneAddress(email);
     const userLine = phone
       ? `📱 Usuario (celular): ${phone}${isSynth ? '' : `\n📧 (o correo): ${email}`}`
       : `📧 Usuario (correo): ${email}`;
@@ -4165,7 +4167,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const errEl = document.getElementById("loginErr");
           if (!email) { errEl.textContent = 'Escribe tu correo primero'; return; }
           try {
-            if (email.toLowerCase().endsWith('@phone.vdsen.app')) { errEl.textContent = 'Esta cuenta usa solo celular: no tiene correo donde recibir el enlace.'; return; }
+            if (_isPhoneAddress(email)) { errEl.textContent = 'Esta cuenta usa solo celular: no tiene correo donde recibir el enlace.'; return; }
             await sendPasswordResetEmail(auth, email);
             errEl.style.color = '#3a9460';
             errEl.textContent = '✓ Enlace enviado a ' + email + '. Revisa tu correo.';
@@ -4473,7 +4475,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const c = d.data();
         if (!c.phone || !c.email) { skipped++; continue; }
         // Skip clients whose Auth account already uses the synthetic email (no phone_index needed)
-        if (String(c.email).endsWith('@phone.vdsen.app')) { skipped++; continue; }
+        if (_isPhoneAddress(c.email)) { skipped++; continue; }
         let digits = String(c.phone).replace(/[^\d]/g, '');
         if (digits.length === 10) digits = '52' + digits;
         if (digits.length < 11) { skipped++; continue; }
@@ -4839,7 +4841,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
 
       // Si no dio email pero sí celular, generar email sintético (mismo formato que usa la app cliente)
       if (!email && phoneNormalized) {
-        email = phoneNormalized.replace(/^\+/, "") + "@phone.vdsen.app";
+        email = phoneNormalized.replace(/^\+/, "") + "@phone.vdsen.invalid";
       }
       const btn = document.getElementById("nc-submit");
       btn.disabled = true; btn.textContent = "Creando...";
@@ -4892,7 +4894,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const ncEmail = document.getElementById('nc-email')?.value?.trim() || email;
           const useReset = await _askConfirm(`El email ya existe con otra contraseña.<br><span style="color:#888;font-size:12px">¿Enviar un enlace de reseteo de contraseña al correo ${_escH(ncEmail)}?</span>`);
           if (useReset) {
-            try { if (ncEmail.toLowerCase().endsWith('@phone.vdsen.app')) throw new Error('la cuenta usa solo celular y no tiene correo'); await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
+            try { if (_isPhoneAddress(ncEmail)) throw new Error('la cuenta usa solo celular y no tiene correo'); await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
             catch(re) { showToast('Error al enviar: ' + re.message, true); }
           }
         } else {
@@ -27192,7 +27194,7 @@ El esfuerzo no es negociable.
       const targetEmail = overlay.querySelector('#eci-email').value.trim();
       if (!targetEmail) { st.style.color='#c94a3a'; st.textContent='Sin email'; return; }
       // Phone-only accounts have no mailbox: there is nothing to send.
-      if (targetEmail.toLowerCase().endsWith('@phone.vdsen.app')) { st.style.color='#c94a3a'; st.textContent='Cuenta solo con celular: no tiene correo donde recibir el enlace.'; return; }
+      if (_isPhoneAddress(targetEmail)) { st.style.color='#c94a3a'; st.textContent='Cuenta solo con celular: no tiene correo donde recibir el enlace.'; return; }
       try {
         await sendPasswordResetEmail(auth, targetEmail);
         st.style.color = '#44BB88';
@@ -27320,12 +27322,12 @@ El esfuerzo no es negociable.
               const ok = idxEmail.toLowerCase() === (c.email||'').toLowerCase();
               lines.push(`<b>phone_index:</b> <span style="color:${ok?'#44BB88':'#FF8844'}">✓ existe → email: ${idxEmail}${ok?' (coincide)':' ⚠ no coincide con Firestore email'}</span>`);
             } else {
-              const isSynth = (c.email||'').endsWith('@phone.vdsen.app');
+              const isSynth = _isPhoneAddress(c.email);
               lines.push(`<b>phone_index:</b> ${isSynth ? '<span style="color:#aaa">no necesario (email sintético)</span>' : '<span style="color:#FF8844">⚠ falta — si su Auth usa email real, no puede entrar con celular</span>'}`);
             }
           } catch(_ie) {
             // T896: las reglas niegan igual una entrada ajena que una inexistente.
-            if (_ie && _ie.code === 'permission-denied') lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin entrada propia${(c.email||'').endsWith('@phone.vdsen.app') ? ' (email sintético)' : ' — si su Auth usa email real, vuelve a guardar el cliente'}</span>`);
+            if (_ie && _ie.code === 'permission-denied') lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin entrada propia${_isPhoneAddress(c.email) ? ' (email sintético)' : ' — si su Auth usa email real, vuelve a guardar el cliente'}</span>`);
             else lines.push(`<b>phone_index:</b> <span style="color:#FF6B6B">error: ${_escH(_ie.message||'')}</span>`);
           }
         }
@@ -27333,7 +27335,7 @@ El esfuerzo no es negociable.
         lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin celular registrado</span>`);
       }
       // 4. Email sintético vs real
-      const isSynthEmail = (c.email||'').endsWith('@phone.vdsen.app');
+      const isSynthEmail = _isPhoneAddress(c.email);
       lines.push(`<b>Tipo de cuenta Auth:</b> ${isSynthEmail ? '<span style="color:#aaa">celular (email sintético)</span>' : '<span style="color:#4488cc">email real</span>'}`);
       // 5. Credenciales de acceso
       if (isSynthEmail) {
