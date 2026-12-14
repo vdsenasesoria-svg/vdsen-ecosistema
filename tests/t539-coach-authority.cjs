@@ -27,11 +27,12 @@ const allowed = async (p, why) => { try { return await p; } catch (e) { assert.f
 const uid = p => p + '-' + randomUUID().slice(0, 8);
 
 // ------------------------------------------------------------------------------------------------ Coach doc protected fields
-test('A01 self-created Coach docs cannot carry the API entitlement; ordinary registration still works', { timeout: 60000 }, async () => {
+test('A01 no account can create a Coach document from a client; the administrator provisions it', { timeout: 60000 }, async () => {
   const u = uid('reg'), db = await as(u);
   await denied(setDoc(doc(db, 'coaches', u), { role: 'coach', displayName: 'x', apiAccessEnabled: true }), 'create with apiAccessEnabled=true');
   await denied(setDoc(doc(db, 'coaches', u), { role: 'coach', apiAccessEnabled: false }), 'create with apiAccessEnabled=false (the field is server-managed too)');
-  await allowed(setDoc(doc(db, 'coaches', u), { role: 'coach', displayName: 'x', email: 'x@x.com', createdAt: 'now' }), 'ordinary registration (open by product design)');
+  await denied(setDoc(doc(db, 'coaches', u), { role: 'coach', displayName: 'x', email: 'x@x.com', createdAt: 'now' }), 'T896: self-registration grants nothing');
+  await adminDb.doc('coaches/' + u).set({ role: 'coach', displayName: 'x', email: 'x@x.com' });
   assert.equal((await adminDb.doc('coaches/' + u).get()).data().apiAccessEnabled, undefined, 'default: no entitlement');
 });
 test('A02 a Coach cannot set, flip, drop, delete-and-recreate the entitlement; normal profile updates stay allowed', { timeout: 60000 }, async () => {
@@ -48,10 +49,11 @@ test('A02 a Coach cannot set, flip, drop, delete-and-recreate the entitlement; n
   await allowed(setDoc(doc(dOn, 'coaches', on), { displayName: 'd', email: 'e@x.com', role: 'coach' }, { merge: true }), 'ensureCoachDoc merge');
   await allowed(updateDoc(doc(dOff, 'coaches', off), { displayName: 'ok' }), 'profile update of a non-entitled coach');
   assert.equal((await adminDb.doc('coaches/' + on).get()).data().apiAccessEnabled, true); assert.equal((await adminDb.doc('coaches/' + off).get()).data().apiAccessEnabled, false);
-  // a non-entitled doc without the field can be deleted and re-registered, but never re-created WITH the field
+  // a non-entitled doc without the field can be deleted by its owner, but never re-created from the client
   const plain = uid('plain'), dP = await as(plain); await adminDb.doc('coaches/' + plain).set({ role: 'coach' });
   await allowed(deleteDoc(doc(dP, 'coaches', plain)), 'delete a doc with no server-managed field');
   await denied(setDoc(doc(dP, 'coaches', plain), { role: 'coach', apiAccessEnabled: true }), 'recreate with the entitlement');
+  await denied(setDoc(doc(dP, 'coaches', plain), { role: 'coach' }), 'recreate without it');
 });
 function deleteFieldSentinel() { return require('firebase/firestore').deleteField(); }
 test('A03 the Admin SDK (trusted server) manages the entitlement: grant and revoke bypass client rules; the coach only reads it', { timeout: 60000 }, async () => {
