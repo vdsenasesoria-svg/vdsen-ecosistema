@@ -8,6 +8,9 @@ const G = require('../scripts/release/numeric-guard.cjs');
 const packet = JSON.parse(fs.readFileSync('.release/t671-app-candidate.json', 'utf8'));
 const RUNTIME = 'a8cf462c78c4bd795cc9f485a82f64429c179f00';
 const BASELINE = '21dc0e2b211facfb0df9f3079c58488c2f86952c';
+// The packet is a snapshot: paths registered after T671 cannot exist at its commit.
+const ADDED_LATER = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js'];
+const SERVED_THEN = D.SERVED.filter(p => !ADDED_LATER.includes(p));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 test('T672 the prepared candidate binds the canonical T671 commit and full Git tree without claiming publication', () => {
@@ -20,7 +23,7 @@ test('T672 the prepared candidate binds the canonical T671 commit and full Git t
 });
 
 test('T672 candidate browser/config and trusted server source hashes match immutable blobs; product delta is exactly T671', () => {
-  const expected = [...new Set([...D.SERVED, 'api/autonomous-progression-trigger.js', 'api/_autonomousProgression.js', 'api/_autonomousProgressionSweep.js', 'api/_firebaseAdmin.js'])].sort();
+  const expected = [...new Set([...SERVED_THEN, 'api/autonomous-progression-trigger.js', 'api/_autonomousProgression.js', 'api/_autonomousProgressionSweep.js', 'api/_firebaseAdmin.js'])].sort();
   assert.deepEqual(Object.keys(packet.files).sort(), expected);
   const changed = [];
   for (const p of expected) {
@@ -29,7 +32,7 @@ test('T672 candidate browser/config and trusted server source hashes match immut
   }
   assert.deepEqual(changed, ['api/autonomous-progression-trigger.js', 'vdsen-cliente.html']);
   assert.deepEqual(packet.changed_product_surfaces, changed);
-  assert.ok(D.verifyCandidate(RUNTIME).paths > 0);
+  assert.ok(D.verifyCandidate(RUNTIME, { served: SERVED_THEN }).paths > 0);
 });
 
 test('T672 the candidate preserves its historical deployed baseline and a sensitive progression flag still blocks the release', () => {

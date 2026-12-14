@@ -935,6 +935,7 @@
       <button type="button" data-pend-filter="planes" class="vdsen-chip" onclick="window._setPendientesFilter('planes')">Planes</button>
       <button type="button" data-pend-filter="motor" class="vdsen-chip" onclick="window._setPendientesFilter('motor')">Incidencias motor</button>
     </div>
+    <div id="renewalsPanel" hidden></div>
     <div id="pendientesList"></div>
   </div>
 
@@ -2440,6 +2441,8 @@
   <script src="assets/progression-effective-prescription.js"></script>
   <script src="assets/progression-application-consumer.js"></script>
   <script src="assets/progression-auto-apply-shadow.js"></script>
+  <script src="assets/renewals.js"></script>
+  <script src="assets/coach-renewals.js"></script>
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -4078,6 +4081,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         if (coachDoc.exists()) {
           currentCoach = user;
           initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
+          _startRenewals(user.uid);
         } else {
           // T896: access is granted by the administrator; signing in never creates a Coach.
           _coachAccessDenied = true;
@@ -4098,6 +4102,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       // coach's in-memory client-detail state (selected client, imported plan draft, cached
       // client/plan/ficha/logs data) until they happened to open a client themselves.
       currentCoach = null;
+      if (window.VDSENCoachRenewals) window.VDSENCoachRenewals.stop();
       _detailClientId = null;
       _detailClientData = null;
       _detailPlanData = null;
@@ -4351,7 +4356,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             : '';
 
           const search = _escH(((c.displayName || '') + ' ' + (c.email || '') + ' ' + (c.phone || '')).toLowerCase());
-          return `<div class="vdsen-row _client-row" data-search="${search}" data-status="${isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
+          return `<div class="vdsen-row _client-row" data-search="${search}" data-status="${isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-cid="${_escH(c.id)}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <strong style="font-size:15px;color:var(--text-primary)">${_escH(c.displayName || c.email || c.id)}</strong>${liveBadge}
@@ -9513,6 +9518,25 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   window._renderInicioQuickSearch = _renderInicioQuickSearch;
 
+  // Advisory renewals (assets/coach-renewals.js): this module only provides Firestore and the screen hooks.
+  function _startRenewals(uid) {
+    const renewals = window.VDSENCoachRenewals;
+    if (!renewals) return;
+    renewals.init({
+      db, origin: location.origin, escH: _escH, showToast, confirm: _askConfirm,
+      fs: { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot, serverTimestamp, writeBatch },
+      coach: () => currentCoach,
+      clients: () => {
+        const list = (_lastCoachRowData || []).map(r => r && r.c).filter(Boolean);
+        if (_detailClientId && _detailClientData && !list.some(c => c.id === _detailClientId)) list.push(Object.assign({ id: _detailClientId }, _detailClientData));
+        return list;
+      },
+      openClient: id => showClientDetail(id, { tab: 'plan' }),
+      changed: () => { _renderPendientesInbox(); _applyClientListFilters(); }
+    });
+    renewals.start(uid);
+  }
+
   function _buildPendientesItems() {
     const items = [];
     // 1. Fichas públicas recibidas (prospectos sin convertir) + fichas enviadas por clientes existentes
@@ -9648,6 +9672,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }
     });
 
+    (window.VDSENCoachRenewals ? window.VDSENCoachRenewals.inboxItems() : []).forEach(adv => {
+      const meso = items.findIndex(it => it.id === 'ren_' + adv.targetId);
+      if (meso >= 0) adv.detail += ' · ' + items.splice(meso, 1)[0].detail;
+      items.push(adv);
+    });
+
     items.sort((a, b) => (a.severity - b.severity) || ((b.ts || 0) - (a.ts || 0)) || a.title.localeCompare(b.title, 'es'));
     return items;
   }
@@ -9691,6 +9721,12 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       btn.textContent = n > 0 && k !== 'all' ? `${baseLabels[k] || k} (${n})` : (k === 'all' && n > 0 ? `Todos (${n})` : (baseLabels[k] || k));
       btn.classList.toggle('active', k === _pendientesFilter);
     });
+
+    const renewalsEl = document.getElementById('renewalsPanel');
+    if (renewalsEl) {
+      renewalsEl.hidden = _pendientesFilter !== 'renovaciones';
+      if (!renewalsEl.hidden && window.VDSENCoachRenewals && !renewalsEl.contains(document.activeElement)) window.VDSENCoachRenewals.renderPanel(renewalsEl);
+    }
 
     const listEl = document.getElementById('pendientesList');
     if (!listEl) return;
@@ -9738,7 +9774,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       else if (_clientListFilter === 'active') filterOk = r.dataset.status === 'active';
       else if (_clientListFilter === 'inactive') filterOk = r.dataset.status === 'inactive';
       else if (_clientListFilter === 'noplan') filterOk = r.dataset.noplan === '1';
-      else if (_clientListFilter === 'renew') filterOk = r.dataset.renew === '1';
+      else if (_clientListFilter === 'renew') filterOk = r.dataset.renew === '1' || !!(window.VDSENCoachRenewals && window.VDSENCoachRenewals.needsRenewal(r.dataset.cid));
       else if (_clientListFilter === 'logerr') filterOk = r.dataset.logerr === '1';
       const show = searchOk && filterOk;
       r.style.display = show ? '' : 'none';
@@ -16996,6 +17032,14 @@ El esfuerzo no es negociable.
       </details>`;
     const _notasHost = document.getElementById('expedienteNotasSection');
     if (_notasHost && typeof _renderClientTabNotas === 'function') _renderClientTabNotas(_notasHost);
+
+    if (window.VDSENCoachRenewals) {
+      const _renewal = document.createElement('details');
+      _renewal.className = 'card p-4 mb-3';
+      _renewal.innerHTML = '<summary style="cursor:pointer;font-weight:700;min-height:32px">Renovación de asesoría</summary><div style="margin-top:10px"></div>';
+      cont.prepend(_renewal);
+      window.VDSENCoachRenewals.renderClientBlock(_renewal.lastElementChild, clientId);
+    }
   }
   window._renderClientTabFicha = _renderClientTabFicha;
 
@@ -19784,6 +19828,7 @@ El esfuerzo no es negociable.
       </div>
       <div id="planValidationBanner"></div>
       <div id="_importPlanArea" class="mb-4"></div>
+      <div id="advisoryRenewalBlock" class="card p-4 mb-3"></div>
       <div id="planRenewalDrawer" style="display:none;margin-bottom:16px;padding:14px;border:1px solid var(--border-strong);border-radius:4px;background:var(--bg-elevated)"></div>
 
       <div class="mb-5">
@@ -19810,6 +19855,8 @@ El esfuerzo no es negociable.
         <div id="supplement-view">${renderSupplementView(c.supplementPlan || {})}</div>
         <div id="supplement-editor" style="display:none;">${renderSupplementEditor(c.supplementPlan || {})}</div>
       </div>`;
+    const _renewalEl = cont.querySelector('#advisoryRenewalBlock');
+    if (_renewalEl && window.VDSENCoachRenewals) window.VDSENCoachRenewals.renderClientBlock(_renewalEl, clientId);
     _hydratePlanExercisePhotoThumbs(cont);
     if (_coachSecondaryLoaded && !_coachSecondaryLoaded.catalogo && typeof _ensureSecondaryLoaded === 'function') {
       _ensureSecondaryLoaded('catalogo').then(function () {

@@ -16,7 +16,7 @@ const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8',
 const served = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, '.release/deployed-product.json'), 'utf8')).files);
 
 const PUBLIC_DIRS = /^(assets|fonts|references|peds)\//;
-const PUBLIC_FILES = new Set([...served.filter(f => f !== 'vercel.json'), 'ficha-publica.html']);
+const PUBLIC_FILES = new Set([...served.filter(f => f !== 'vercel.json'), 'ficha-publica.html', 'renovacion.html']);
 
 test('every tracked file is blocked unless it is part of the declared public surface', () => {
   const open = tracked.filter(f => !blocked('/' + f) && !PUBLIC_DIRS.test(f) && !PUBLIC_FILES.has(f) && !f.startsWith('api/'));
@@ -26,7 +26,7 @@ test('every tracked file is blocked unless it is part of the declared public sur
 test('the released product and the app routes stay reachable', () => {
   const product = [...PUBLIC_FILES, ...tracked.filter(f => PUBLIC_DIRS.test(f))];
   assert.deepEqual(product.filter(f => blocked('/' + f)), []);
-  const routes = ['/coach', '/cliente', '/ficha', '/api/autonomous-progression-trigger', '/sw.js', '/404', '/.well-known/x', '/peds'];
+  const routes = ['/coach', '/cliente', '/ficha', '/renovacion', '/api/autonomous-progression-trigger', '/sw.js', '/404', '/.well-known/x', '/peds'];
   assert.deepEqual(routes.filter(blocked), []);
 });
 

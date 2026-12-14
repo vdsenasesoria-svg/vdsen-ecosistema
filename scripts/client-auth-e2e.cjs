@@ -202,9 +202,12 @@ async function main() {
   await db.doc(`phone_index/${realPhone}`).set({ email: accountC.email, uid: accountC.uid });
   const phoneServer = { down: false, calls: 0 };
   const { createHandler } = require(path.join(productRoot, 'api', 'phone-login.js'));
-  const { createThrottle } = require(path.join(productRoot, 'api', '_loginThrottle.js'));
+  // Same composition as production: the per-instance floor plus the shared count the executor writes.
+  const T = require(path.join(productRoot, 'api', '_loginThrottle.js'));
+  const count = T.createCounter({ db });
   const phoneLogin = createHandler({
-    allow: createThrottle({ db, secret: 'synthetic-secret' }),
+    allow: T.createLayeredThrottle({ local: T.createMemoryThrottle(), shared: attempt => T.countAttempt(count, {
+      address: T.attemptKey('synthetic-secret', 'address', attempt.address), phone: T.attemptKey('synthetic-secret', 'phone', attempt.phone) }) }),
     lookupEmail: async phone => (await db.doc(`phone_index/${phone}`).get()).data()?.email || null,
     checkPassword: async (email, pass) => {
       const response = await fetch(`http://127.0.0.1:${ports.auth}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {

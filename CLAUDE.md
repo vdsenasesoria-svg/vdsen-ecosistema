@@ -30,6 +30,7 @@
 - `plans/{id}` — planes de entrenamiento `{ weeks, daysPerWeek, days:[{dayIndex, label, exercises:[{exerciseName, sets:[{setIndex, repsTarget, rirTarget, load, restSeconds}]}]}], coachId, clientId, status, generatedBy, createdAt }`
 - `logs/{uid}` — registros de entrenamiento del cliente (ID = UID del cliente) `{ entries: {key: value}, currentWeek }`
 - `compendio/{coachId}` — texto extraído del PDF del compendio
+- Renovaciones (T897, vigencia comercial, nunca el mesociclo): `advisory/{clientId}` y `renewals/{id}` (privadas del coach, historial sin borrado), `renewal_links/{token}` + `renewal_responses/{token}` (ficha individual en `/renovacion#token`: se lee una a una, se contesta una sola vez), `clients/{uid}/renewal_photos/{id}` (solo el coach). Lógica en `assets/renewals.js` y `assets/coach-renewals.js`.
 
 ## Estructura LOGS (cliente)
 

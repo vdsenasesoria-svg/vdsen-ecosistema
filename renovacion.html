@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>VDSEN — Ficha de renovación</title>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0A0A0A;--sf:#111113;--bd:rgba(244,244,240,.14);--tx:#F4F4F0;--mt:#9a9a94;--ac:#C6FF00;--red:#E05555;--inp:#0E0F11}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:16px;line-height:1.55;padding:24px 16px 80px}
+main{max-width:600px;margin:0 auto}
+h1,.logo{font-family:'Big Shoulders Display',sans-serif;text-transform:uppercase;letter-spacing:.5px}
+.logo{font-size:26px;font-weight:800;margin-bottom:18px}
+h1{font-size:28px;line-height:1.1;margin-bottom:8px}
+p{color:var(--mt);font-size:14px}
+.fld{background:var(--sf);border:1px solid var(--bd);border-radius:4px;padding:14px;margin-top:12px}
+.fld label{display:block;font-weight:500;font-size:14px;margin-bottom:8px}
+input[type=text],textarea{width:100%;background:var(--inp);color:var(--tx);border:1px solid var(--bd);border-radius:4px;padding:11px 12px;font:inherit;font-size:16px}
+textarea{min-height:76px;resize:vertical}
+input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{min-height:44px;min-width:44px;padding:8px 14px;border-radius:4px;border:1px solid var(--bd);background:var(--inp);color:var(--tx);font:inherit;font-size:14px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:#0A0A0A;font-weight:600}
+#send{width:100%;min-height:52px;margin-top:18px;border:none;border-radius:4px;background:var(--ac);color:#0A0A0A;font:inherit;font-weight:600;cursor:pointer}
+#send[disabled]{opacity:.6;cursor:default}
+#err{color:var(--red);font-size:14px;margin-top:10px;min-height:20px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">VDSEN</div>
+
+  <section id="loading" aria-live="polite"><p>Abriendo tu ficha…</p></section>
+
+  <section id="closed" hidden aria-live="polite">
+    <h1 id="closedTitle">Enlace no disponible</h1>
+    <p id="closedText">Este enlace venció o ya no está activo. Pide a tu coach uno nuevo.</p>
+  </section>
+
+  <section id="formView" hidden>
+    <h1 id="hello">Tu ficha de renovación</h1>
+    <p>Cuéntame cómo te fue en este periodo. Todas las preguntas son opcionales: contesta solo lo que haya cambiado o quieras decirme. Solo tu coach puede leer tus respuestas.</p>
+    <div id="fields"></div>
+    <p style="margin-top:14px">Las fotografías son voluntarias, con ropa deportiva habitual, y se envían por tu canal privado con tu coach, no desde esta página.</p>
+    <button id="send" type="button">Enviar ficha a mi coach</button>
+    <div id="err" role="alert"></div>
+  </section>
+
+  <section id="done" hidden aria-live="polite">
+    <h1>Ficha recibida</h1>
+    <p>Gracias. Avísale a tu coach que ya la completaste.</p>
+  </section>
+</main>
+
+<script src="/assets/renewals.js"></script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getFirestore, doc, getDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+const app = initializeApp({
+  apiKey: 'AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI',
+  authDomain: 'vdsen-ecosistema.firebaseapp.com',
+  projectId: 'vdsen-ecosistema',
+  appId: '1:1066774387899:web:77e7f3570636b71bf61d9e'
+});
+// Memory cache only: nothing of the form stays on a shared device.
+const db = getFirestore(app);
+const R = window.VDSENRenewals;
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1);
+const answers = {};
+let link = null;
+
+function show(id) { ['loading', 'closed', 'formView', 'done'].forEach(s => { $(s).hidden = s !== id; }); }
+function closed(title, text) { $('closedTitle').textContent = title; $('closedText').textContent = text; show('closed'); }
+
+function render() {
+  const box = $('fields');
+  R.ANSWER_FIELDS.forEach(f => {
+    const wrap = document.createElement('div');
+    wrap.className = 'fld';
+    const label = document.createElement('label');
+    label.textContent = f.label;
+    label.id = 'l_' + f.key;
+    wrap.appendChild(label);
+    if (f.type === 'choice') {
+      const chips = document.createElement('div');
+      chips.className = 'chips';
+      chips.setAttribute('role', 'group');
+      chips.setAttribute('aria-labelledby', label.id);
+      f.options.forEach(value => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.textContent = value;
+        chip.dataset.key = f.key;
+        chip.setAttribute('aria-pressed', 'false');
+        chip.addEventListener('click', () => {
+          answers[f.key] = answers[f.key] === value ? '' : value;
+          chips.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.textContent === answers[f.key])));
+        });
+        chips.appendChild(chip);
+      });
+      wrap.appendChild(chips);
+    } else {
+      const input = document.createElement(f.type === 'long' ? 'textarea' : 'input');
+      if (f.type !== 'long') input.type = 'text';
+      input.id = 'a_' + f.key;
+      input.maxLength = R.MAX_ANSWER;
+      input.addEventListener('input', () => { answers[f.key] = input.value; });
+      label.htmlFor = input.id;
+      wrap.appendChild(input);
+    }
+    box.appendChild(wrap);
+  });
+}
+
+async function read() {
+  const snap = await getDoc(doc(db, 'renewal_links', token));
+  return snap.exists() ? snap.data() : null;
+}
+
+async function open() {
+  if (!/^[a-f0-9]{64}$/.test(token)) return closed('Enlace no válido', 'Abre el enlace completo que te envió tu coach.');
+  try {
+    link = await read();
+  } catch (e) {
+    if (e && e.code === 'permission-denied') return closed('Enlace no disponible', 'Este enlace venció o ya no está activo. Pide a tu coach uno nuevo.');
+    return closed('Sin conexión', 'No pudimos abrir tu ficha. Revisa tu internet y vuelve a abrir el enlace.');
+  }
+  if (!link) return closed('Enlace no disponible', 'Este enlace ya no está activo. Pide a tu coach uno nuevo.');
+  if (link.submittedAt) return show('done');
+  if (link.greeting) $('hello').textContent = 'Hola, ' + link.greeting;
+  render();
+  show('formView');
+}
+
+$('send').addEventListener('click', async () => {
+  const clean = R.cleanAnswers(answers);
+  $('err').textContent = '';
+  if (!Object.keys(clean).length) { $('err').textContent = 'Contesta al menos una pregunta antes de enviar.'; return; }
+  const btn = $('send');
+  btn.disabled = true;
+  btn.textContent = 'Enviando…';
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'renewal_responses', token), { coachId: link.coachId, submittedAt: serverTimestamp(), answers: clean });
+  batch.update(doc(db, 'renewal_links', token), { submittedAt: serverTimestamp() });
+  // Offline writes stay queued, so a slow connection is reported without losing or duplicating the answer.
+  const slow = setTimeout(() => { $('err').textContent = 'Está tardando. No cierres esta página: se enviará al recuperar la conexión.'; }, 8000);
+  try {
+    await batch.commit();
+    show('done');
+  } catch (e) {
+    // A refusal can also mean it had already arrived from another tab or a retry.
+    const now = await read().catch(() => null);
+    if (now && now.submittedAt) return show('done');
+    if (!now) return closed('Enlace no disponible', 'Este enlace venció o ya no está activo. Pide a tu coach uno nuevo.');
+    $('err').textContent = 'No se pudo enviar. Inténtalo de nuevo.';
+    btn.disabled = false;
+    btn.textContent = 'Enviar ficha a mi coach';
+  } finally {
+    clearTimeout(slow);
+  }
+});
+
+window.addEventListener('hashchange', () => location.reload());
+open();
+</script>
+</body>
+</html>

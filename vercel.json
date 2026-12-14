@@ -2,14 +2,23 @@
   "rewrites": [
     { "source": "/coach", "destination": "/vdsen-coach.html" },
     { "source": "/cliente", "destination": "/vdsen-cliente.html" },
-    { "source": "/ficha", "destination": "/ficha-publica.html" }
+    { "source": "/ficha", "destination": "/ficha-publica.html" },
+    { "source": "/renovacion", "destination": "/renovacion.html" }
   ],
   "redirects": [
-    { "source": "/((?!api/|assets/|fonts/|references/|peds(?:/|$)|_vercel/|\\.well-known/|coach$|cliente$|ficha$|404$|vdsen-cliente\\.html$|vdsen-coach\\.html$|ficha-publica\\.html$|sw\\.js$|vdsen-push\\.js$|manifest\\.json$|firebase\\.json$|\\.firebaserc$|firestore\\.rules$|firestore\\.indexes\\.json$).+)", "destination": "/404", "permanent": false },
+    { "source": "/((?!api/|assets/|fonts/|references/|peds(?:/|$)|_vercel/|\\.well-known/|coach$|cliente$|ficha$|renovacion$|404$|vdsen-cliente\\.html$|vdsen-coach\\.html$|ficha-publica\\.html$|renovacion\\.html$|sw\\.js$|vdsen-push\\.js$|manifest\\.json$|firebase\\.json$|\\.firebaserc$|firestore\\.rules$|firestore\\.indexes\\.json$).+)", "destination": "/404", "permanent": false },
     { "source": "/api/((?!(?:autonomous-progression-trigger|generate-plan|phone-login|vdsen-generate)(?:\\.js)?$).*)", "destination": "/404", "permanent": false }
   ],
   "crons": [{ "path": "/api/autonomous-progression-trigger", "schedule": "0 9 * * *" }],
   "headers": [
+    {
+      "source": "/(renovacion\\.html|renovacion)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
     {
       "source": "/(vdsen-cliente\\.html|vdsen-coach\\.html|cliente|coach)",
       "headers": [
