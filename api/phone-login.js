@@ -21,7 +21,7 @@ function reply(res, status, body) {
   res.status(status).json(body);
 }
 
-// deps.allow(kind, value, limit) -> Promise<boolean> must be shared by all instances (see _loginThrottle.js).
+// deps.allow(kind, value, limit) -> Promise<boolean>. Attempt limiter, see _loginThrottle.js.
 function createHandler(deps) {
   return async function handler(req, res) {
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return reply(res, 405, { error: 'METHOD_NOT_ALLOWED' }); }
@@ -45,8 +45,9 @@ function createHandler(deps) {
         if (WRONG_CREDENTIAL.indexOf(code) < 0) return reply(res, 503, { error: 'UNAVAILABLE' });
       }
       return reply(res, 401, { error: 'INVALID_CREDENTIALS' });
-    } catch (_) {
-      console.error('PHONE_LOGIN_UNAVAILABLE');
+    } catch (error) {
+      // Only a numeric provider status is logged, never a message.
+      console.error('PHONE_LOGIN_UNAVAILABLE', error && typeof error.code === 'number' ? error.code : '');
       return reply(res, 503, { error: 'UNAVAILABLE' });
     }
   };
@@ -57,13 +58,21 @@ function adminDb() {
   return require('firebase-admin').firestore(app);
 }
 
-// Fails closed: without the shared counter no password is checked here (the app then signs in directly with Firebase Auth).
-async function allow(kind, value, limit) {
+// Per instance always; shared across instances when the server identity may write the counters. Any other failure of
+// the counters fails closed (the app then signs in directly with Firebase Auth).
+async function sharedAllow(kind, value, limit) {
   var db = adminDb();
   var secret = process.env.FIREBASE_PRIVATE_KEY;
   if (!secret) throw new Error('PHONE_LOGIN_NOT_CONFIGURED');
   return require('./_loginThrottle').createThrottle({ db: db, secret: secret })(kind, value, limit);
 }
+
+var sharedDeniedLogged = false;
+var allow = require('./_loginThrottle').createLayeredThrottle({
+  local: require('./_loginThrottle').createMemoryThrottle(),
+  shared: sharedAllow,
+  onDenied: function() { if (!sharedDeniedLogged) { sharedDeniedLogged = true; console.warn('PHONE_LOGIN_SHARED_COUNTER_DENIED'); } }
+});
 
 async function lookupEmail(phone) {
   var snap = await adminDb().collection('phone_index').doc(phone).get();
