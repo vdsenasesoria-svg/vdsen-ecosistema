@@ -119,5 +119,5 @@ test('M01 principal matrix: tenant ownership does NOT need the API entitlement; 
   // UNAUTHENTICATED
   for (const p of ['clients/' + w.C, 'logs/' + w.C, 'coaches/' + w.O, 'fichas_onboarding/' + w.C, 'compendio/' + w.O]) await denied(getDoc(doc(w.db.U, p)), 'unauthenticated read ' + p);
   await denied(setDoc(doc(w.db.U, 'logs', w.C), { currentWeek: 9 }, { merge: true }), 'unauthenticated write');
-  await allowed(getDoc(doc(w.db.U, 'phone_index', 'x')), 'the phone-login index stays public-read');
+  await denied(getDoc(doc(w.db.U, 'phone_index', 'x')), 'T896: phone sign-in goes through the server, the index is not public');
 });
