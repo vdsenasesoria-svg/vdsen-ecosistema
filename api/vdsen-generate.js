@@ -16,7 +16,7 @@
  * NO persistence. Response is returned to caller only.
  */
 
-var contracts    = require('./vdsen-contracts');
+var contracts    = require('./_vdsen-contracts');
 var validateReq  = contracts.validateGenerationRequest;
 var validateResp = contracts.validateGenerationResponse;
 

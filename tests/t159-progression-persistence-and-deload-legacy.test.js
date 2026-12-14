@@ -7,7 +7,7 @@
  * calendar-based), PID-first identity, explainable persistence, Coach/
  * Generator consumption. Auditing the actual codebase (calculateProgression
  * in vdsen-cliente.html, _getPrevWeekData, the embedded Generator prompt in
- * vdsen-coach.html, and api/vdsen-build-request.js) found the engine is
+ * vdsen-coach.html, and api/_vdsen-build-request.js) found the engine is
  * ALREADY mature and covers most of the directive:
  *   - PID-first identity resolution with ambiguity guard (no silent
  *     mutation on duplicate/ambiguous prescriptionExerciseId), legacy
@@ -44,7 +44,7 @@
  *    evidence behind it, per the "no just a text opinion, a why" goal.
  *
  * Remaining, real gap NOT fixed here (documented, out of this pass's
- * scope): api/vdsen-build-request.js does not yet pluck the newly-added
+ * scope): api/_vdsen-build-request.js does not yet pluck the newly-added
  * prescriptionExerciseId through to the Generator's per-exercise context
  * (it only forwards the aggregate engineState + raw trainingLogs) — a
  * natural Fase I follow-up once this persistence groundwork exists.

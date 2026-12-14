@@ -3,7 +3,7 @@
  * T160 — Knowledge-first progression integration: close the longitudinal
  * chain per exercise into the Generator request.
  *
- * Scope A (this file): api/vdsen-build-request.js — new
+ * Scope A (this file): api/_vdsen-build-request.js — new
  * _mapExerciseProgressionHistory() that turns the raw progrec_W_D entries
  * (already carrying prescriptionExerciseId/exerciseId/prescribedRIR/
  * observedRIR/repRangeTarget/trend since the T159 persistence fix) into a
@@ -22,7 +22,7 @@
 
 const assert = require('assert');
 const path   = require('path');
-const B = require(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'));
+const B = require(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'));
 const _mapExerciseProgressionHistory = B._mapExerciseProgressionHistory;
 const _mapLogs = B._mapLogs;
 

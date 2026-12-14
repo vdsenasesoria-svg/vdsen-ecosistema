@@ -6,7 +6,7 @@
 
 var shadow = require('../assets/progression-auto-apply-shadow.js');
 var consumer = require('../assets/progression-application-consumer.js');
-var exerciseTypeOf = require('./vdsen-plan-normalizer.js').exerciseTypeOf;
+var exerciseTypeOf = require('./_vdsen-plan-normalizer.js').exerciseTypeOf;
 
 var RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
 var RELEASE_MAX_CLIENTS = 10;

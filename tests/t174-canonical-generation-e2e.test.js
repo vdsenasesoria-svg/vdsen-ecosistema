@@ -44,7 +44,7 @@ const path   = require('path');
 
 const COACH  = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
 const CLIENT = fs.readFileSync(path.join(__dirname, '..', 'vdsen-cliente.html'), 'utf8');
-const { _mapExerciseProgressionHistory, _mapPreviousPlan } = require(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'));
+const { _mapExerciseProgressionHistory, _mapPreviousPlan } = require(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'));
 
 let pass = 0;
 function ok(cond, msg) { assert.ok(cond, msg); pass++; console.log('  ✓ ' + msg); }

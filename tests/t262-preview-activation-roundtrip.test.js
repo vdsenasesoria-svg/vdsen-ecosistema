@@ -9,7 +9,7 @@
  * Explicitly hunts the bug patterns this ticket calls out: JSON
  * normalization (_normalizePlan), destructuring defaults, `|| []`/`|| ""`,
  * missing-vs-empty collapse, preview sanitization. Confirmed clean at the
- * server/dead-code layer too (api/vdsen-plan-normalizer.js already uses
+ * server/dead-code layer too (api/_vdsen-plan-normalizer.js already uses
  * the correct `if (x) obj.x = x` pattern, though unused by the live
  * /api/vdsen-generate response path -- audited, not modified, no bug).
  *

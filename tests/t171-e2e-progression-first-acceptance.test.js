@@ -5,7 +5,7 @@
  * No new architecture: chains REAL extracted functions from vdsen-cliente.html
  * (_computeDeloadTriggers, getAdjustedRIR, _getProgRecForExercise, _normName)
  * and vdsen-coach.html (_stampPrescriptionIds, _genPrescriptionId) plus the
- * real, Node-requireable api/vdsen-build-request.js (_mapExerciseProgressionHistory)
+ * real, Node-requireable api/_vdsen-build-request.js (_mapExerciseProgressionHistory)
  * through the 4 required CASOs. calculateProgression's own math is NOT
  * re-tested here (tests/progression-engine.test.js already covers it with
  * 2286 assertions) — this suite instead proves the HANDOFFS between stages
@@ -31,7 +31,7 @@ const path   = require('path');
 
 const CLIENT = fs.readFileSync(path.join(__dirname, '..', 'vdsen-cliente.html'), 'utf8');
 const COACH  = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
-const { _mapExerciseProgressionHistory } = require(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'));
+const { _mapExerciseProgressionHistory } = require(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'));
 
 let pass = 0;
 function ok(cond, msg) { assert.ok(cond, msg); pass++; console.log('  ✓ ' + msg); }
