@@ -70,6 +70,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/coaches/$(request.auth.uid))
         && resource.data.coachId == request.auth.uid
         && request.resource.data.coachId == resource.data.coachId;
+      // T898: the athlete may only copy onto its record the address it has just verified for its own account.
+      allow update: if request.auth != null && request.auth.uid == clientId
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email'])
+        && request.resource.data.email == request.auth.token.email;
       // T539: the legacy "claim an unowned client" branch was REMOVED. coachId is assigned only at creation and is immutable afterwards; recovering an
       // unowned legacy client is an ADMIN (Admin SDK) operation until a signed invite / token flow exists.
       // Coach: eliminar solo clientes propios

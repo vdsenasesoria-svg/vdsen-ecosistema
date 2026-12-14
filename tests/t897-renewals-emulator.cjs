@@ -155,3 +155,32 @@ test('RN06 T898: an answer and the use of its link cannot happen separately', { 
   await adminDb.doc('renewal_links/' + used).set({ coachId: w.O, greeting: 'Cliente', createdAt: AdminTimestamp.now(), expiresAt: AdminTimestamp.fromMillis(Date.now() + DAY), revoked: false, submittedAt: AdminTimestamp.now() });
   await denied(setDoc(doc(w.db.anon, 'renewal_responses', used), answer(w.O)), 'a used link without its answer stays used');
 });
+
+// T898: a confirmed recovery address. The account may copy it onto its own record, and nothing else.
+test('T898 RC01: only the verified owner copies its own new address onto its record; the index stays closed', async () => {
+  const id = randomUUID().slice(0, 8), athlete = 'athlete-' + id, other = 'other-' + id, coach = 'coach-' + id;
+  const phone = '52999' + Math.floor(Math.random() * 1e7).toString().padStart(7, '0'), mine = id + '@example.com';
+  await adminDb.doc('coaches/' + coach).set({ role: 'coach' });
+  await adminDb.doc('clients/' + athlete).set({ coachId: coach, email: phone + '@phone.vdsen.invalid', activePlanId: 'plan-' + id });
+  await adminDb.doc('phone_index/' + phone).set({ uid: athlete, email: phone + '@phone.vdsen.invalid' });
+  const session = async (uid, claims) => {
+    const app = initializeApp({ apiKey: 'demo-key', authDomain: projectId + '.firebaseapp.com', projectId }, 't898-' + apps.length);
+    apps.push(app);
+    const db = getFirestore(app);
+    const [host, port] = process.env.FIRESTORE_EMULATOR_HOST.split(':');
+    connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { sub: uid, ...claims } });
+    return db;
+  };
+  const verified = await session(athlete, { email: mine, email_verified: true });
+  const unverified = await session(athlete, { email: mine, email_verified: false });
+  const stranger = await session(other, { email: mine, email_verified: true });
+  const record = (db) => doc(db, 'clients', athlete);
+  await denied(updateDoc(record(unverified), { email: mine }), 'unverified address');
+  await denied(updateDoc(record(stranger), { email: mine }), 'another record');
+  await denied(updateDoc(record(verified), { email: 'someone-else@example.com' }), 'an address that is not its own');
+  await denied(updateDoc(record(verified), { email: mine, activePlanId: null }), 'nothing but the address');
+  await denied(updateDoc(doc(verified, 'phone_index', phone), { email: mine }), 'the athlete never writes the index');
+  await denied(getDoc(doc(verified, 'phone_index', phone)), 'nor reads it');
+  await allowed(updateDoc(record(verified), { email: mine }), 'own record');
+  assert.deepEqual((await adminDb.doc('clients/' + athlete).get()).data(), { coachId: coach, email: mine, activePlanId: 'plan-' + id });
+});

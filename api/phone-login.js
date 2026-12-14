@@ -83,10 +83,23 @@ var allow = throttle.createLayeredThrottle({
   onUnavailable: function(reason) { if (!unavailableLogged[reason]) { unavailableLogged[reason] = true; console.warn('PHONE_LOGIN_SHARED_COUNTER_UNAVAILABLE', reason); } }
 });
 
-async function lookupEmail(phone) {
-  var snap = await adminDb().collection('phone_index').doc(phone).get();
-  return snap.exists && snap.data() ? snap.data().email : null;
+// The address to try for a phone number. An entry that only holds an internal address yields to the recovery address the
+// athlete verified (copied onto its record, see firestore.rules). The password is still checked by Firebase Auth.
+function createLookup(getDb) {
+  return async function lookupEmail(phone) {
+    var db = getDb();
+    var snap = await db.collection('phone_index').doc(phone).get();
+    var entry = snap.exists ? snap.data() : null;
+    if (!entry) return null;
+    var indexed = String(entry.email || '').trim().toLowerCase();
+    if (!isInternal(indexed) || !entry.uid) return indexed || null;
+    var record = await db.collection('clients').doc(String(entry.uid)).get();
+    var confirmed = String((record.exists && record.data() && record.data().email) || '').trim().toLowerCase();
+    return confirmed && !isInternal(confirmed) ? confirmed : indexed;
+  };
 }
+function isInternal(email) { return email.endsWith(PHONE_DOMAIN) || email.endsWith(OLD_PHONE_DOMAIN); }
+var lookupEmail = createLookup(adminDb);
 
 async function checkPassword(email, password) {
   var key = WEB_API_KEYS[process.env.FIREBASE_PROJECT_ID] || process.env.FIREBASE_WEB_API_KEY;
@@ -113,3 +126,4 @@ async function sendReset(email) {
 
 module.exports = createHandler({ allow: allow, lookupEmail: lookupEmail, checkPassword: checkPassword, sendReset: sendReset });
 module.exports.createHandler = createHandler;
+module.exports.createLookup = createLookup;
