@@ -4047,12 +4047,34 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
 
   let _coachAccessDenied = false;
+  // T896: the access check must answer before the panel opens. A transient failure is retried; a late or stale answer
+  // (the account changed meanwhile) is discarded.
+  async function _readCoachDoc(uid, attempts = 4, wait = ms => new Promise(r => setTimeout(r, ms))) {
+    for (let i = 1; ; i++) {
+      try { return await getDoc(doc(db, "coaches", uid)); }
+      catch (error) { if (i >= attempts || error?.code !== 'unavailable') throw error; await wait(400 * i); }
+    }
+  }
+  function _showCoachVerifyError(retry) {
+    document.getElementById('coachVerifyError')?.remove();
+    const box = document.createElement('div');
+    box.id = 'coachVerifyError';
+    box.setAttribute('role', 'alertdialog');
+    box.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;background:var(--bg-base);padding:16px';
+    box.innerHTML = '<div class="card p-6" style="max-width:380px;width:100%;text-align:center"><p class="mb-3">No se pudo verificar tu acceso. Revisa tu conexión.</p><button id="coachVerifyRetry" class="btn-primary w-full mb-2">Reintentar</button><button id="coachVerifyLogout" class="w-full">Cerrar sesión</button></div>';
+    document.body.appendChild(box);
+    box.querySelector('#coachVerifyRetry').addEventListener('click', () => { box.remove(); retry(); });
+    box.querySelector('#coachVerifyLogout').addEventListener('click', () => { box.remove(); signOut(auth); });
+  }
   onAuthStateChanged(auth, async (user) => {
+    document.getElementById('coachVerifyError')?.remove();
     if (user) {
       // CN1: devolver el shell ANTES de inicializar la UI, o initCoachUI escribiría sobre el login.
       _restoreCoachShell();
+      const enter = async () => {
       try {
-        const coachDoc = await getDoc(doc(db, "coaches", user.uid));
+        const coachDoc = await _readCoachDoc(user.uid);
+        if (auth.currentUser && auth.currentUser.uid !== user.uid) return;
         if (coachDoc.exists()) {
           currentCoach = user;
           initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
@@ -4064,9 +4086,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         }
       } catch (_coachAuthErr) {
         console.warn('[AUTH] coaches/{uid} init warning:', _coachAuthErr && (_coachAuthErr.code || _coachAuthErr.message));
-        currentCoach = user;
-        initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
+        if (auth.currentUser && auth.currentUser.uid !== user.uid) return;
+        currentCoach = null;
+        _showCoachVerifyError(enter);
       }
+      };
+      await enter();
     } else {
       // T129: full session-scoped reset — the coach app never reloads on logout, so without
       // this, a second coach logging in on the same device/tab would inherit the previous
