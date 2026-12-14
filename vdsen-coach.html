@@ -4046,6 +4046,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     document.body.appendChild(frag);
   }
 
+  let _coachAccessDenied = false;
   onAuthStateChanged(auth, async (user) => {
     if (user) {
       // CN1: devolver el shell ANTES de inicializar la UI, o initCoachUI escribiría sobre el login.
@@ -4056,15 +4057,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           currentCoach = user;
           initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
         } else {
-          await setDoc(doc(db, "coaches", user.uid), {
-            displayName: user.displayName || user.email.split("@")[0],
-            email: user.email,
-            role: "coach",
-            createdAt: new Date().toISOString()
-          });
-          currentCoach = user;
-          showToast("Perfil de coach creado. Bienvenido.");
-          initCoachUI(); _recoverPendingLogInitializations().catch(() => {});
+          // T896: access is granted by the administrator; signing in never creates a Coach.
+          _coachAccessDenied = true;
+          await signOut(auth);
+          return;
         }
       } catch (_coachAuthErr) {
         console.warn('[AUTH] coaches/{uid} init warning:', _coachAuthErr && (_coachAuthErr.code || _coachAuthErr.message));
@@ -4120,22 +4116,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _parkCoachShell();
         document.body.innerHTML = `<div class="flex items-center justify-center h-screen" style="background:var(--bg-base);min-height:100vh"><div class="card p-6" style="max-width:380px;width:calc(100% - 32px)"><div style="text-align:center;margin-bottom:20px"><div style="font-family:'Big Shoulders Display','Inter',sans-serif;font-size:32px;font-weight:800;letter-spacing:2px;color:var(--text-primary)">VDSEN<span style="display:inline-block;width:7px;height:7px;background:var(--accent);transform:rotate(45deg);margin-left:6px;vertical-align:middle"></span></div><div style="font-size:9px;letter-spacing:2px;color:var(--platinum);text-transform:uppercase;margin-top:4px;font-weight:700">Coach 3.0</div></div>
         <!-- LOGIN -->
-        <div id="loginSection"><h2 class="text-base mb-3" style="letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);font-weight:700">Iniciar sesión</h2><input id="loginEmail" class="input-field mb-2" placeholder="Email" autocomplete="username"><div style="position:relative" class="mb-3"><input id="loginPass" class="input-field" type="password" placeholder="Contraseña" autocomplete="current-password" style="padding-right:70px;width:100%;box-sizing:border-box"><button type="button" onclick="(function(b){var i=document.getElementById('loginPass');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ocultar':'Ver';})(this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:var(--text-muted);font-size:11px;font-weight:700;text-transform:uppercase;cursor:pointer;padding:6px">Ver</button></div><button id="loginBtn" class="btn-primary w-full">Ingresar</button><div id="loginErr" class="text-sm mt-2" style="color:#E05A5A"></div><div class="text-center mt-4" style="display:flex;flex-direction:column;gap:8px"><a href="#" id="forgotBtn" class="text-xs" style="color:var(--text-muted);text-decoration:underline">¿Olvidaste tu contraseña?</a><a href="#" id="showRegisterBtn" class="text-xs" style="color:var(--accent);text-decoration:underline">Registrar nueva cuenta coach</a></div></div>
-        <!-- REGISTRO -->
-        <div id="registerSection" style="display:none"><h2 class="text-base mb-3" style="letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);font-weight:700">Crear cuenta coach</h2><input id="regName" class="input-field mb-2" placeholder="Nombre completo"><input id="regEmail" class="input-field mb-2" placeholder="Email" autocomplete="username"><div style="position:relative" class="mb-3"><input id="regPass" class="input-field" type="password" placeholder="Contraseña (mín. 6 caracteres)" autocomplete="new-password" style="padding-right:70px;width:100%;box-sizing:border-box"><button type="button" onclick="(function(b){var i=document.getElementById('regPass');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ocultar':'Ver';})(this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:var(--text-muted);font-size:11px;font-weight:700;text-transform:uppercase;cursor:pointer;padding:6px">Ver</button></div><button id="registerBtn" class="btn-primary w-full">Crear cuenta</button><div id="regErr" class="text-sm mt-2" style="color:#E05A5A"></div><div class="text-center mt-4"><a href="#" id="showLoginBtn" class="text-xs" style="color:var(--text-muted);text-decoration:underline">Ya tengo cuenta — iniciar sesión</a></div></div>
+        <div id="loginSection"><h2 class="text-base mb-3" style="letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);font-weight:700">Iniciar sesión</h2><input id="loginEmail" class="input-field mb-2" placeholder="Email" autocomplete="username"><div style="position:relative" class="mb-3"><input id="loginPass" class="input-field" type="password" placeholder="Contraseña" autocomplete="current-password" style="padding-right:70px;width:100%;box-sizing:border-box"><button type="button" onclick="(function(b){var i=document.getElementById('loginPass');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ocultar':'Ver';})(this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:var(--text-muted);font-size:11px;font-weight:700;text-transform:uppercase;cursor:pointer;padding:6px">Ver</button></div><button id="loginBtn" class="btn-primary w-full">Ingresar</button><div id="loginErr" class="text-sm mt-2" style="color:#E05A5A"></div><div class="text-center mt-4" style="display:flex;flex-direction:column;gap:8px"><a href="#" id="forgotBtn" class="text-xs" style="color:var(--text-muted);text-decoration:underline">¿Olvidaste tu contraseña?</a></div></div>
         </div></div>`;
 
-        // Toggle entre login y registro
-        document.getElementById("showRegisterBtn")?.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          document.getElementById("loginSection").style.display = "none";
-          document.getElementById("registerSection").style.display = "block";
-        });
-        document.getElementById("showLoginBtn")?.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          document.getElementById("registerSection").style.display = "none";
-          document.getElementById("loginSection").style.display = "block";
-        });
 
         document.getElementById("loginBtn")?.addEventListener("click", () => {
           const email = document.getElementById("loginEmail").value;
@@ -4144,6 +4127,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             document.getElementById("loginErr").textContent = e.message;
           });
         });
+        if (_coachAccessDenied) { _coachAccessDenied = false; document.getElementById("loginErr").textContent = 'Esta cuenta no tiene acceso de Coach. Pídelo al administrador.'; }
         document.getElementById("forgotBtn")?.addEventListener("click", async (ev) => {
           ev.preventDefault();
           const email = document.getElementById("loginEmail").value.trim();
@@ -4156,33 +4140,6 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           } catch(e) {
             errEl.style.color = '#c94a3a';
             errEl.textContent = e.code === 'auth/user-not-found' ? 'No existe ese correo' : e.message;
-          }
-        });
-        document.getElementById("registerBtn")?.addEventListener("click", async () => {
-          const name  = document.getElementById("regName").value.trim();
-          const email = document.getElementById("regEmail").value.trim();
-          const pass  = document.getElementById("regPass").value;
-          const errEl = document.getElementById("regErr");
-          errEl.style.color = '#c94a3a';
-          if (!name)  { errEl.textContent = 'Escribe tu nombre'; return; }
-          if (!email) { errEl.textContent = 'Escribe tu email'; return; }
-          if (pass.length < 6) { errEl.textContent = 'La contraseña debe tener al menos 6 caracteres'; return; }
-          const btn = document.getElementById("registerBtn");
-          btn.disabled = true; btn.textContent = 'Creando cuenta...';
-          try {
-            const cred = await createUserWithEmailAndPassword(auth, email, pass);
-            await setDoc(doc(db, "coaches", cred.user.uid), {
-              displayName: name,
-              email: email,
-              role: "coach",
-              createdAt: new Date().toISOString()
-            });
-            // onAuthStateChanged tomará el control desde aquí
-          } catch(e) {
-            btn.disabled = false; btn.textContent = 'Crear cuenta';
-            errEl.textContent = e.code === 'auth/email-already-in-use'
-              ? 'Ese email ya tiene una cuenta — usá "Iniciar sesión"'
-              : e.message;
           }
         });
       }
