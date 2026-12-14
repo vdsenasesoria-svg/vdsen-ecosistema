@@ -1,0 +1,103 @@
+// VDSEN engine diagnosis: pure, read-only description of why a plan is or is not integrated with the engine.
+// It reports state; it never grants eligibility or authority.
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.VDSENEngineDiagnostics = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var PID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+  var VERIFIED = { AUTHORIZED_VERIFIED: 1, RENEWED_VERIFIED: 1 };
+
+  var REASONS = {
+    PLAN_NOT_FOUND: 'No se encontró el plan.',
+    PLAN_UPDATED_AT_MISSING_OR_INVALID: 'El plan no tiene una fecha de revisión válida.',
+    PLAN_DAYS_EMPTY: 'El plan no tiene días.',
+    MISSING_PRESCRIPTION_EXERCISE_ID: 'Hay ejercicios de fuerza sin identificador estable.',
+    DUPLICATE_PRESCRIPTION_EXERCISE_ID: 'Hay ejercicios con el identificador repetido.',
+    NO_STRENGTH_PIDS: 'El plan no tiene ejercicios de fuerza que el motor pueda seguir.',
+    NOT_COMMERCIALLY_AUTHORIZED: 'El cliente no está en el padrón comercial.',
+    RENEWAL_STOPPED: 'La integración está detenida (STOP).',
+    AUTHORIZATION_PENDING: 'Falta autorización del motor.',
+    PLAN_NOT_ACTIVE: 'El plan consultado ya no es el activo.',
+    LOG_EVIDENCE_MISMATCH: 'La bitácora no coincide con el plan activo.',
+    COHORT_CAPACITY_EXHAUSTED: 'No queda cupo en las cohortes.',
+    ACTIVE_PLAN_MISMATCH: 'El plan consultado ya no es el activo.',
+    AUTHORIZATION_BINDING_MISMATCH: 'La autorización guardada no coincide con el plan.',
+  };
+
+  // Same integrity rules as the activation endpoint (api/_planActivationSync.js, validateNewPlanForEngine);
+  // tests/t898-engine-diagnostics.test.js keeps the two in step.
+  function isCardio(ex) { return String(ex.exerciseType || ex.tipo || '').toLowerCase().trim() === 'cardio'; }
+  function planReadiness(plan) {
+    var reasons = [];
+    if (!plan || typeof plan !== 'object') return { ok: false, reasons: ['PLAN_NOT_FOUND'], pidCount: 0 };
+    if (typeof plan.updatedAt !== 'string' || !isFinite(Date.parse(plan.updatedAt))) reasons.push('PLAN_UPDATED_AT_MISSING_OR_INVALID');
+    var seen = Object.create(null), cardioPids = Object.create(null), missing = 0, duplicate = 0;
+    var days = Array.isArray(plan.days) ? plan.days : [];
+    if (!days.length) reasons.push('PLAN_DAYS_EMPTY');
+    days.forEach(function (day) {
+      var inDay = Object.create(null);
+      (day && Array.isArray(day.exercises) ? day.exercises : []).forEach(function (ex) {
+        if (!ex) return;
+        var raw = ex.prescriptionExerciseId;
+        if (raw != null && typeof raw !== 'string') { missing++; return; }
+        var pid = raw || '';
+        if (pid && !PID_RE.test(pid)) { missing++; return; }
+        if (pid && inDay[pid]) duplicate++;
+        if (pid) inDay[pid] = 1;
+        if (isCardio(ex)) { if (pid) cardioPids[pid] = 1; return; }
+        if (!pid) missing++; else seen[pid] = 1;
+      });
+    });
+    Object.keys(cardioPids).forEach(function (pid) { if (seen[pid]) duplicate++; });
+    if (missing) reasons.push('MISSING_PRESCRIPTION_EXERCISE_ID');
+    if (duplicate) reasons.push('DUPLICATE_PRESCRIPTION_EXERCISE_ID');
+    var count = Object.keys(seen).length;
+    if (!count) reasons.push('NO_STRENGTH_PIDS');
+    return { ok: reasons.length === 0, reasons: reasons, pidCount: count };
+  }
+
+  function explain(code) {
+    return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : (code ? 'Motivo técnico: ' + String(code).slice(0, 60) : '');
+  }
+
+  // input: { clientId, activePlanId, plan, meso (object, null = absent, undefined = not readable), status (server reply or null) }
+  // Returns rows { key, label, state: 'ok' | 'pending' | 'blocked' | 'unknown', detail }.
+  function diagnose(input) {
+    var i = input || {}, rows = [];
+    var add = function (key, label, state, detail) { rows.push({ key: key, label: label, state: state, detail: detail }); };
+    if (!i.activePlanId) {
+      add('plan', 'Plan activo', 'pending', 'Sin plan activo.');
+      return rows;
+    }
+    var plan = i.plan || null;
+    var own = !!plan && (!plan.clientId || plan.clientId === i.clientId);
+    add('plan', 'Plan activo', own ? 'ok' : 'blocked', own ? 'Asignado.' : (plan ? 'El plan pertenece a otro expediente.' : explain('PLAN_NOT_FOUND')));
+    var readiness = planReadiness(plan);
+    add('contract', 'Preparación técnica', readiness.ok ? 'ok' : 'blocked',
+      readiness.ok ? readiness.pidCount + ' ejercicios con identificador estable.' : readiness.reasons.map(explain).join(' '));
+    if (i.meso === undefined) add('log', 'Bitácora del mesociclo', 'unknown', 'No se pudo leer.');
+    else if (!i.meso) add('log', 'Bitácora del mesociclo', 'pending', 'Aún no está inicializada.');
+    else if (i.meso.planId && i.meso.planId !== i.activePlanId) add('log', 'Bitácora del mesociclo', 'blocked', explain('LOG_EVIDENCE_MISMATCH'));
+    else {
+      var entries = i.meso.entries || {};
+      var done = Object.keys(entries).filter(function (k) { return k.indexOf('done_') === 0 && entries[k]; }).length;
+      add('log', 'Bitácora del mesociclo', 'ok', 'Inicializada · semana ' + (i.meso.currentWeek || 1) + ' · ' + done + ' sesiones completadas.');
+    }
+    var s = i.status && typeof i.status === 'object' ? i.status : null;
+    var code = s ? (s.errorCode || s.status || '') : '';
+    var verified = !!(s && s.numericApplyAuthorized === true && VERIFIED[s.status]);
+    if (!s) add('integration', 'Integración', 'unknown', 'El servidor no informó un estado.');
+    else if (verified) add('integration', 'Integración', 'ok', 'Integrado.');
+    else if (s.engineState === 'AUTHORIZATION_PENDING' || s.engineState === 'AUTHORIZATION_PREPARING') add('integration', 'Integración', 'pending', explain(code) || 'Pendiente.');
+    else add('integration', 'Integración', 'blocked', explain(code) || 'No disponible.');
+    if (!s || typeof s.commercialAuthorized !== 'boolean') add('eligibility', 'Elegibilidad comercial', 'unknown', 'No informada.');
+    else add('eligibility', 'Elegibilidad comercial', s.commercialAuthorized ? 'ok' : 'blocked', s.commercialAuthorized ? 'En el padrón.' : explain('NOT_COMMERCIALLY_AUTHORIZED'));
+    add('authority', 'Autoridad numérica', verified ? 'ok' : 'pending', verified ? 'Concedida.' : 'No concedida: el motor no cambia cargas ni repeticiones.');
+    return rows;
+  }
+
+  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain };
+});

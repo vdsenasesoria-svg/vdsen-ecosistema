@@ -36,6 +36,29 @@ function isDiagnosticCategory(code) {
 }
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+// One line per decision, without identities: what was answered and whether anything was granted. `planRef` is a prefix
+// of the digest of the exercise identifiers, enough to follow a plan revision across requests.
+function observedResponse(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
+  let httpStatus = 200;
+  return {
+    setHeader(k, v) { if (typeof res.setHeader === 'function') res.setHeader(k, v); },
+    status(code) { httpStatus = code; res.status(code); return this; },
+    json(body) {
+      if (httpStatus < 400 && body && typeof body.status === 'string') {
+        try {
+          (log || console.info)(JSON.stringify({ event: event + '_OUTCOME', httpStatus, status: body.status,
+            engineState: body.engineState || null, commercialAuthorized: body.commercialAuthorized === true,
+            numericApplyAuthorized: body.numericApplyAuthorized === true, renewed: body.renewed === true,
+            idempotent: body.idempotent === true, technicalReady: typeof body.technicalReady === 'boolean' ? body.technicalReady : null,
+            pidCount: Number.isInteger(body.pidCount) ? body.pidCount : null,
+            planRef: typeof body.pidsHash === 'string' ? body.pidsHash.slice(0, 12) : null }));
+        } catch (_) { /* Diagnostics must never change a response. */ }
+      }
+      return res.json(body);
+    },
+  };
+}
+
 function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
   const requestId = randomUUID();
   return (httpStatus, body, category) => {
@@ -51,4 +74,4 @@ function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
 }
 
 module.exports = { errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES, PROGRESSION_STAGES,
-  isDiagnosticCategory, REQUEST_ID, activationReply };
+  isDiagnosticCategory, REQUEST_ID, activationReply, observedResponse };

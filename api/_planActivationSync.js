@@ -1,5 +1,5 @@
 'use strict';
-const { activationReply, errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES } = require('./_progressionDiagnostics');
+const { activationReply, observedResponse, errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES } = require('./_progressionDiagnostics');
 // T878 — Server-Only Automatic Plan-Activation Engine Sync & Controlled Cohort Renewal.
 // Called automatically by App Coach right after any plan activation (Pegar JSON, import,
 // manual, template, duplicate, AI draft_approved) via POST /api/autonomous-progression-trigger?action=plan-activation-sync.
@@ -869,7 +869,11 @@ function makeHandler(deps) {
       (dynamicOnboarding && eligibility.isClientStatusValid(clientDoc))
     );
     if (!isCommerciallyAllowed) {
-      return res.status(200).json({
+      // Read-only readiness so the Coach can see whether the prescription is complete; it grants nothing.
+      const readiness = validateNewPlanForEngine(planDoc);
+      return send(200, {
+        technicalReady: readiness.ok,
+        reasons: readiness.reasons,
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'NOT_COMMERCIALLY_AUTHORIZED',
         engineState: 'BLOCKED_COMMERCIAL',
@@ -2035,7 +2039,8 @@ function makeHandler(deps) {
     }
   }
 
-  return async function handler(req, res) {
+  return async function handler(req, rawRes) {
+    const res = observedResponse(rawRes, deps.log);
     const send = activationReply(res, deps.log);
     try { return await handle(req, res, send); }
     catch (err) { return send(500, { error: 'PLAN_ACTIVATION_SYNC_FAILED' }, errorCategoryOf(err)); }

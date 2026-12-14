@@ -2443,6 +2443,7 @@
   <script src="assets/progression-auto-apply-shadow.js"></script>
   <script src="assets/renewals.js"></script>
   <script src="assets/coach-renewals.js"></script>
+  <script src="assets/engine-diagnostics.js"></script>
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -15887,6 +15888,37 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  // Read-only diagnosis (assets/engine-diagnostics.js): technical state, integration, eligibility and authority, with
+  // the reason for each. It dispatches nothing and offers no way to grant authority.
+  async function _showEngineDiagnosis(clientId, planId, coachId) {
+    const box = document.getElementById('clientEngineDiagBody');
+    const engine = window.VDSENEngineDiagnostics;
+    if (!box || !engine) return;
+    const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
+      document.getElementById('clientEngineDiagBody') === box;
+    box.textContent = 'Revisando…';
+    let plan = null, meso, status = null;
+    try { const s = await getDocFromServer(doc(db, 'plans', planId)); plan = s.exists() ? s.data() : null; } catch (_) { plan = null; }
+    try { const s = await getDocFromServer(doc(db, 'logs', clientId, 'mesos', planId)); meso = s.exists() ? s.data() : null; } catch (_) { meso = undefined; }
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const response = await fetch('/api/autonomous-progression-trigger?check=plan-activation-status&clientId=' + encodeURIComponent(clientId),
+        { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data && data.clientId === clientId && data.planId === planId) status = data;
+      else if (response.status === 409 && data && typeof data.error === 'string') status = { errorCode: data.error, engineState: 'BLOCKED_INCOMPATIBLE' };
+    } catch (_) { status = null; }
+    const last = window._lastPlanEngineSync;
+    if (!status && last && last.clientId === clientId && last.planId === planId) status = last;
+    if (!isCurrent()) return;
+    const color = { ok: '#44BB88', pending: '#e8a040', blocked: '#ff6060', unknown: '#888' };
+    const word = { ok: 'Correcto', pending: 'Pendiente', blocked: 'Bloqueado', unknown: 'Sin dato' };
+    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status }).map((row) =>
+      '<div data-diag="' + _escH(row.key) + '" data-state="' + _escH(row.state) + '" class="py-1" style="border-bottom:1px solid #222">' +
+      '<span style="color:#ddd">' + _escH(row.label) + '</span> <span style="color:' + color[row.state] + ';font-weight:700">· ' + word[row.state] + '</span>' +
+      '<div style="color:#888;font-size:11px">' + _escH(row.detail) + '</div></div>').join('');
+  }
+
   async function _recoverActivePlanIntegration(clientId, planId, coachId) {
     if (!clientId || !planId || !coachId || !currentCoach || currentCoach.uid !== coachId) {
       return { ok: false, stage: 'AUTH_INVALID', dispatched: false };
@@ -16180,6 +16212,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           <button type="button" onclick="notifyPlanReady('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Avisar plan</button>
         </div>
       </div>
+      ${c.activePlanId ? '<details id="clientEngineDiag" class="mb-3"><summary class="text-sm text-[#888] cursor-pointer" style="min-height:32px">Diagnóstico del motor</summary><div id="clientEngineDiagBody" role="status" aria-live="polite" class="text-sm mt-2"></div></details>' : ''}
       <div class="vdsen-tab-bar" role="tablist" aria-label="Pestañas del expediente" onkeydown="(function(e){if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;var tabs=Array.from(e.currentTarget.querySelectorAll('[role=tab]'));var idx=tabs.indexOf(document.activeElement);if(idx<0)return;var next=tabs[(idx+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length];if(next){e.preventDefault();next.focus();next.click();}})(event)">
         <button id="ctab_ficha" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('ficha')">Expediente</button>
         <button id="ctab_plan" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('plan')">Plan activo<span id="dirtyPlanDot" hidden style="color:#E05A5A;margin-left:4px;font-size:10px">●</span></button>
@@ -16198,6 +16231,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         });
       }
       void _showActivePlanIntegrationState(clientId, c.activePlanId, currentCoach.uid);
+      const _diag = document.getElementById('clientEngineDiag');
+      if (_diag) {
+        const _diagPlan = c.activePlanId, _diagCoach = currentCoach.uid;
+        _diag.addEventListener('toggle', () => { if (_diag.open) void _showEngineDiagnosis(clientId, _diagPlan, _diagCoach); });
+      }
     }
     window._detailPendingPlanOpts = (opts && (opts.openRenewal || opts.openImport)) ? { openRenewal: !!opts.openRenewal, openImport: opts.openImport || null } : null;
     await _switchClientTab(_initialTab);
