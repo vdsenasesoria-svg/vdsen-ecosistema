@@ -284,3 +284,18 @@ test('the root is only reported as lagging for the same plan', () => {
   assert.equal(lags({ planId: 'plan-b', entries: { a: 1 } }, { planId: 'plan-a', entries: {} }), false);
 });
 
+test('the web sign-in route never writes to Firestore itself: its server identity is read-only', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../api/phone-login.js'), 'utf8');
+  assert.ok(!/\.(set|update|create|delete)\(|runTransaction|\.batch\(|createCounter\(/.test(source));
+});
+
+test('a release fails when phone sign-in does not refuse an impossible number', async () => {
+  const { verifyPhoneLogin } = require('../scripts/release/app-live.cjs');
+  const s = { production_origin: 'https://app.synthetic.invalid' };
+  const answering = list => { const seen = []; return { seen, fetch: async url => { seen.push(url); const v = list[Math.min(seen.length - 1, list.length - 1)]; if (v === 0) throw new Error('net'); return { status: v }; } }; };
+  const none = async () => {};
+  assert.equal(await verifyPhoneLogin(s, answering([401]).fetch, none), 401);
+  assert.equal(await verifyPhoneLogin(s, answering([0, 503, 429]).fetch, none), 429);
+  for (const bad of [503, 500, 404, 200]) await assert.rejects(verifyPhoneLogin(s, answering([bad]).fetch, none), /Phone sign-in check failed/);
+});
+
