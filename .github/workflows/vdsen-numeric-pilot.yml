@@ -294,6 +294,12 @@ jobs:
           RECOVERY_PROMOTION_CLAIM_ID: ${{ steps.recovery-claim.outputs.artifact-id }}
         run: node scripts/pilot/numeric-cohort-ops.cjs prepare-fleet-runtime
 
+      # T896: the attested bytes matched while the server answered 503 to every phone sign-in. A failed check leaves this
+      # run red, so no baseline or realignment can be built on a release where nobody can sign in by phone.
+      - name: The promoted app still refuses an impossible phone sign-in
+        if: inputs.recover_closed_v2 && inputs.pilot_uid == 'FLEET:RECOVERY-PROMOTE'
+        run: node -e "require('./scripts/release/app-live.cjs').verifyPhoneLogin({production_origin:'https://vdsen-ecosistema.vercel.app'}).then((s)=>console.log('PHONE_SIGN_IN_STATUS',s),(e)=>{console.error(e.message);process.exit(1)})"
+
       - name: Reconcile the released lock of an attested V2 renewal
         if: inputs.action == 'reconcile-v2-lock'
         env:
