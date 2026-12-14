@@ -3581,6 +3581,7 @@ async function loadPlan(user) {
       }
       if (_clientPhotosSnapPF) {
         _clientPhotosSnapPF.forEach(function(d) {
+          if (d.data() && d.data().kind === 'renewal') return; // private re-evaluation photographs, not exercise images
           var ov = d.data();
           if (!ov) return;
           if (ov.clientId && String(ov.clientId) !== String(user.uid)) return;

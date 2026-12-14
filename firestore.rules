@@ -363,20 +363,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['coachId', 'submittedAt', 'answers'])
         && request.resource.data.submittedAt == request.time
         && exists(/databases/$(database)/documents/renewal_links/$(token))
-        && link().revoked == false && request.time < link().expiresAt
+        && link().revoked == false && request.time < link().expiresAt && !('submittedAt' in link())
+        && getAfter(/databases/$(database)/documents/renewal_links/$(token)).data.get('submittedAt', null) == request.time
         && request.resource.data.coachId == link().coachId
         && validAnswers(request.resource.data.answers);
-    }
-    // Re-evaluation photographs: kept by the owner coach only. No public URL exists for them.
-    match /clients/{clientId}/renewal_photos/{photoId} {
-      allow read, delete: if ownsClient(clientId);
-      allow create: if ownsClient(clientId)
-        && request.resource.data.keys().hasOnly(['coachId', 'clientId', 'renewalId', 'image', 'createdAt'])
-        && request.resource.data.coachId == request.auth.uid
-        && request.resource.data.clientId == clientId
-        && request.resource.data.image is string
-        && request.resource.data.image.size() <= 900000
-        && request.resource.data.image[0:11] == 'data:image/';
     }
     // Particular exercise photographs isolated per-client (other clients of the same Coach cannot read them).
     match /clients/{clientId}/exercise_photos/{photoId} {

@@ -132,15 +132,26 @@ test('RN04 revoked and expired links are refused', { timeout: 60000 }, async () 
   await allowed(getDoc(doc(w.db.O, 'renewal_links', old)), 'owner still sees it');
 });
 
-test('RN05 re-evaluation photos stay with the owner coach', { timeout: 60000 }, async () => {
+test('RN05 the photo index belongs to the owner coach; the earlier image collection is closed', { timeout: 60000 }, async () => {
   const w = await world();
-  const photo = { coachId: w.O, clientId: w.C, renewalId: 'r', image: 'data:image/jpeg;base64,AAAA', createdAt: 1 };
-  const path = 'clients/' + w.C + '/renewal_photos/p1';
-  await allowed(setDoc(doc(w.db.O, path), photo), 'owner stores');
-  await allowed(getDoc(doc(w.db.O, path)), 'owner reads');
+  const entry = { coachId: w.O, clientId: w.C, kind: 'renewal', renewalId: 'r', path: 'exercise-media/x', consentAt: 1, createdAt: 1 };
+  const path = 'clients/' + w.C + '/exercise_photos/p1';
+  await allowed(setDoc(doc(w.db.O, path), entry), 'owner indexes a photo');
+  await allowed(getDocs(query(collection(w.db.O, 'clients/' + w.C + '/exercise_photos'), where('kind', '==', 'renewal'), where('renewalId', '==', 'r'))), 'owner lists by renewal');
+  await allowed(getDoc(doc(w.db.C, path)), 'the athlete sees its own entry');
   await denied(getDoc(doc(w.db.U, path)), 'other coach reads');
   await denied(getDoc(doc(w.db.anon, path)), 'visitor reads');
-  await denied(getDoc(doc(w.db.C, path)), 'athlete session reads');
-  await denied(setDoc(doc(w.db.O, 'clients/' + w.C + '/renewal_photos/p2'), Object.assign({}, photo, { image: 'https://example.com/x.jpg' })), 'an external address');
-  await denied(setDoc(doc(w.db.U, 'clients/' + w.C + '/renewal_photos/p3'), Object.assign({}, photo, { coachId: w.U })), 'foreign upload');
+  await denied(setDoc(doc(w.db.C, 'clients/' + w.C + '/exercise_photos/p2'), entry), 'the athlete writes an entry');
+  await denied(setDoc(doc(w.db.U, 'clients/' + w.C + '/exercise_photos/p3'), Object.assign({}, entry, { coachId: w.U })), 'foreign upload');
+  await denied(setDoc(doc(w.db.O, 'clients/' + w.C + '/renewal_photos/p1'), { coachId: w.O, clientId: w.C, image: 'data:image/jpeg;base64,AAAA' }), 'image bytes in the database');
+});
+
+test('RN06 T898: an answer and the use of its link cannot happen separately', { timeout: 60000 }, async () => {
+  const w = await world();
+  const token = await openLink(w);
+  await denied(setDoc(doc(w.db.anon, 'renewal_responses', token), answer(w.O)), 'an answer that leaves the link open');
+  await allowed(submit(w.db.anon, token, answer(w.O)), 'answer and mark together');
+  const used = newToken();
+  await adminDb.doc('renewal_links/' + used).set({ coachId: w.O, greeting: 'Cliente', createdAt: AdminTimestamp.now(), expiresAt: AdminTimestamp.fromMillis(Date.now() + DAY), revoked: false, submittedAt: AdminTimestamp.now() });
+  await denied(setDoc(doc(w.db.anon, 'renewal_responses', used), answer(w.O)), 'a used link without its answer stays used');
 });

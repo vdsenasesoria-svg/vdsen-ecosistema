@@ -99,8 +99,8 @@ test('renewals never write plans, client documents, membership or engine state',
   const written = [...app.matchAll(/ref\('([a-z_]+)'/g)].map(m => m[1]);
   assert.deepEqual([...new Set(written)].sort(), ['advisory', 'coaches', 'renewal_links', 'renewals']);
   assert.doesNotMatch(app, /ref\('(plans|clients|logs|releaseControl)'|releaseControl|NUMERIC|autoApplyCanary/);
-  // The only write under clients/ is the private photo subcollection; on the coach document only the notice days.
-  assert.deepEqual([...new Set([...app.matchAll(/'clients', [a-zA-Z.]+, '([a-z_]+)'/g)].map(m => m[1]))], ['renewal_photos']);
+  // The only place touched under clients/ is the private photo library; on the coach document only the notice days.
+  assert.deepEqual([...new Set([...app.matchAll(/'clients', [a-zA-Z.]+, '([a-z_]+)'/g)].map(m => m[1]))], ['exercise_photos']);
   assert.match(app, /updateDoc\(ref\('coaches', state\.uid\), \{ renewalNoticeDays: days \}\)/);
   const page = read('renovacion.html');
   assert.doesNotMatch(page, /firebase-auth|clients\/|'clients'|'plans'|localStorage|persistentLocalCache/);
@@ -113,4 +113,17 @@ test('the Coach app loads the module and the route is published', () => {
   for (const id of ['id="renewalsPanel"', 'id="advisoryRenewalBlock"', '_startRenewals(user.uid)', 'VDSENCoachRenewals.stop()']) assert.ok(coach.includes(id), id);
   const vercel = JSON.parse(read('vercel.json'));
   assert.ok(vercel.rewrites.some(r => r.source === '/renovacion' && r.destination === '/renovacion.html'));
+});
+
+test('T898: renewal photographs are private Storage files indexed without image bytes or links', () => {
+  const app = read('assets/coach-renewals.js'), coach = read('vdsen-coach.html'), client = read('vdsen-cliente.html'), rules = read('firestore.rules');
+  assert.doesNotMatch(app, /toDataURL|getDownloadURL|renewal_photos/);
+  assert.match(app, /'exercise-media\/' \+ state\.uid \+ '\/clients\/' \+ clientId \+ '\/' \+ photoId \+ '\/image-'/);
+  assert.match(app, /MAX_PHOTO_BYTES = 500 \* 1024/);
+  assert.match(app, /if \(!\(await deps\.confirm\('¿Confirmas que el cliente envió estas fotografías voluntariamente/);
+  assert.match(coach, /blob: path => getBlob\(storageRef\(getStorage\(app\), path\)\)/);
+  // The photo library is also the exercise photo override list: both apps leave renewal entries out of it.
+  assert.match(coach, /snap\.docs\.filter\(d => d\.data\(\)\.kind !== 'renewal'\)/);
+  assert.match(client, /d\.data\(\)\.kind === 'renewal'\) return;/);
+  assert.doesNotMatch(rules, /renewal_photos/);
 });

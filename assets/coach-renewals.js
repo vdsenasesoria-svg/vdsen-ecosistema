@@ -57,6 +57,7 @@
 
   function stop() {
     state.unsubs.forEach(function (u) { try { u(); } catch (_) {} });
+    release();
     state = empty();
   }
 
@@ -137,7 +138,11 @@
     await batch.commit();
   }
 
-  // ── Photographs: re-encoded in the browser and stored where only the owner coach can read them. ──
+  // ── Photographs: private files in Storage (never a public link), one index document each in the client's photo library. ──
+  // The index lives in clients/{id}/exercise_photos with kind 'renewal'; the file under the per-client path of that library,
+  // which only this coach can write and only this coach or that athlete can read.
+  var MAX_PHOTO_BYTES = 500 * 1024;
+  var shown = [];
   function encodePhoto(file) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
@@ -145,53 +150,85 @@
       img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('No se pudo leer la imagen')); };
       img.onload = function () {
         URL.revokeObjectURL(url);
-        var side = 1280, data = '';
-        for (var i = 0; i < 4; i++) {
+        var side = 1600;
+        var attempt = function (left) {
           var scale = Math.min(1, side / Math.max(img.width, img.height));
           var canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(img.width * scale));
           canvas.height = Math.max(1, Math.round(img.height * scale));
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          data = canvas.toDataURL('image/jpeg', 0.8);
-          if (data.length <= 700000) return resolve(data);
-          side = Math.round(side * 0.75);
-        }
-        reject(new Error('La imagen es demasiado grande'));
+          canvas.toBlob(function (blob) {
+            if (blob && blob.size <= MAX_PHOTO_BYTES) return resolve(blob);
+            if (!left) return reject(new Error('La imagen es demasiado grande'));
+            side = Math.round(side * 0.75);
+            attempt(left - 1);
+          }, 'image/jpeg', 0.82);
+        };
+        attempt(4);
       };
       img.src = url;
     });
   }
-  function photosRef(clientId) { return f().collection(deps.db, 'clients', clientId, 'renewal_photos'); }
+  function photoDoc(clientId, id) { return f().doc(deps.db, 'clients', clientId, 'exercise_photos', id); }
+  function photoQuery(clientId, renewalId) {
+    return f().query(f().collection(deps.db, 'clients', clientId, 'exercise_photos'), f().where('kind', '==', 'renewal'), f().where('renewalId', '==', renewalId));
+  }
+  function filePath(clientId, photoId) { return 'exercise-media/' + state.uid + '/clients/' + clientId + '/' + photoId + '/image-' + R.newToken(root.crypto).slice(0, 16); }
   async function addPhotos(c, r, files) {
     for (var i = 0; i < files.length; i++) {
-      var image = await encodePhoto(files[i]);
+      var blob = await encodePhoto(files[i]);
       var id = R.newToken(root.crypto).slice(0, 24);
-      await f().setDoc(f().doc(deps.db, 'clients', c.id, 'renewal_photos', id), { coachId: state.uid, clientId: c.id, renewalId: r.id, image: image, createdAt: Date.now() });
+      var path = filePath(c.id, id);
+      // The index goes first: the file rule only accepts a file whose index document exists.
+      await f().setDoc(photoDoc(c.id, id), { coachId: state.uid, clientId: c.id, kind: 'renewal', renewalId: r.id, path: path, consentAt: Date.now(), createdAt: Date.now() });
+      try {
+        await deps.storage.upload(path, blob, { contentType: 'image/jpeg' });
+      } catch (error) {
+        await f().deleteDoc(photoDoc(c.id, id)).catch(function () {});
+        throw error;
+      }
     }
     await f().updateDoc(ref('renewals', r.id), { photosReceivedAt: Date.now() });
   }
+  async function removePhoto(clientId, photo) {
+    try { await deps.storage.remove(photo.path); } catch (error) { if (!error || error.code !== 'storage/object-not-found') throw error; }
+    await f().deleteDoc(photoDoc(clientId, photo.id));
+  }
+  function release() { shown.forEach(function (u) { URL.revokeObjectURL(u); }); shown = []; }
   async function paintPhotos(box, clientId, renewalId) {
-    var snap = await f().getDocs(f().query(photosRef(clientId), f().where('renewalId', '==', renewalId)));
+    var snap = await f().getDocs(photoQuery(clientId, renewalId));
     var list = [];
     snap.forEach(function (d) { list.push(Object.assign({ id: d.id }, d.data())); });
     list.sort(function (a, b) { return a.createdAt - b.createdAt; });
+    release();
     box.textContent = list.length ? '' : 'Sin fotografías guardadas.';
-    list.forEach(function (p) {
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
       var wrap = document.createElement('div');
-      wrap.style.cssText = 'display:inline-block;margin:0 8px 8px 0;text-align:center';
-      var img = document.createElement('img');
-      img.src = p.image; img.alt = 'Fotografía de reevaluación del ' + fmt(p.createdAt);
-      img.style.cssText = 'width:110px;height:146px;object-fit:cover;border:1px solid var(--border);border-radius:4px;display:block';
+      wrap.style.cssText = 'display:inline-block;margin:0 8px 8px 0;text-align:center;vertical-align:top;max-width:130px';
+      try {
+        var url = URL.createObjectURL(await deps.storage.blob(p.path));
+        shown.push(url);
+        var img = document.createElement('img');
+        img.src = url; img.alt = 'Fotografía de reevaluación del ' + fmt(p.createdAt);
+        img.style.cssText = 'width:110px;height:146px;object-fit:cover;border:1px solid var(--border);border-radius:4px;display:block';
+        wrap.appendChild(img);
+      } catch (error) {
+        var failed = document.createElement('div');
+        failed.textContent = 'No se pudo descargar la foto del ' + fmt(p.createdAt) + ' (' + (error && error.code || 'error') + ').';
+        wrap.appendChild(failed);
+      }
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'btn-secondary'; del.textContent = 'Quitar';
       del.style.cssText = 'font-size:11px;margin-top:4px;min-height:32px';
-      del.onclick = async function () {
-        if (!(await deps.confirm('¿Eliminar definitivamente esta fotografía?'))) return;
-        await f().deleteDoc(f().doc(deps.db, 'clients', clientId, 'renewal_photos', p.id));
-        await paintPhotos(box, clientId, renewalId);
-      };
-      wrap.appendChild(img); wrap.appendChild(del); box.appendChild(wrap);
-    });
+      del.onclick = (function (photo) {
+        return async function () {
+          if (!(await deps.confirm('¿Eliminar definitivamente esta fotografía?'))) return;
+          try { await removePhoto(clientId, photo); await paintPhotos(box, clientId, renewalId); } catch (error) { fail(error); }
+        };
+      })(p);
+      wrap.appendChild(del); box.appendChild(wrap);
+    }
   }
 
   // ── Message dialog ────────────────────────────────────────────────────────
@@ -260,10 +297,12 @@
       if (linkAlive(r) && !r.receivedAt) dates.push('enlace vigente hasta ' + fmt(r.linkExpiresAt));
       if (r.photosReceivedAt) dates.push('fotos ' + fmt(r.photosReceivedAt));
       html += '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">' + esc(dates.join(' · ')) + '</div>';
-      if (r.receivedAt) html += '<div style="border-top:1px solid var(--border);margin-top:10px;padding-top:4px">' + answersHtml(r.answers) + '</div>';
+      if (r.receivedAt) html += '<div style="border-top:1px solid var(--border);margin-top:10px;padding-top:4px">' + answersHtml(r.answers) + '</div>' +
+        (deps.nextPlan ? row(btn('nextplan', 'Preparar siguiente plan', true)) : '');
       html += '<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px"><strong style="font-size:13px">Reevaluación visual</strong>' +
         row('<label class="btn-secondary" style="min-height:44px;font-size:12px;display:inline-flex;align-items:center;cursor:pointer">Guardar fotos recibidas<input type="file" accept="image/*" multiple data-photos style="display:none"></label>' +
-          btn('photos', 'Ver fotos') + (r.reevaluation === 'PENDIENTE' ? '' : btn('reeval', 'Dejar pendiente')) + (r.reevaluation === 'COMPLETADA' ? '' : btn('reevaldone', 'Marcar reevaluada'))) +
+          btn('photos', 'Ver fotos') + (r.photosReceivedAt ? '' : btn('photosok', 'Marcar fotos recibidas')) + (r.reevaluation === 'PENDIENTE' ? '' : btn('reeval', 'Dejar pendiente')) + (r.reevaluation === 'COMPLETADA' ? '' : btn('reevaldone', 'Marcar reevaluada'))) +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:6px">Voluntarias y con ropa deportiva habitual. Se guardan en privado hasta que las quites o elimines al cliente.</div>' +
         '<div data-photo-box style="margin-top:8px;font-size:12px;color:var(--text-muted)"></div></div>';
       html += '<div style="margin-top:8px"><textarea data-notes class="input-field" rows="3" style="width:100%" placeholder="Observaciones del coach sobre este periodo">' + esc(r.coachNotes || '') + '</textarea></div>' + row(btn('notes', 'Guardar observaciones'));
       html += '<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:4px">' + row('<label style="font-size:12px;color:var(--text-muted)">Nueva vigencia <input type="date" data-next class="input-field" style="width:auto;margin-left:6px" value="' +
@@ -294,6 +333,8 @@
       if (act === 'copy') { var made = await ensureLink(c); await copy(made.url, 'Enlace copiado'); }
       if (act === 'share') { var share = await ensureLink(c); try { await root.navigator.share({ title: 'Ficha de renovación VDSEN', url: share.url }); } catch (_) {} }
       if (act === 'revoke' && r && await deps.confirm('El enlace dejará de funcionar. ¿Revocarlo?')) await revoke(r);
+      if (act === 'nextplan' && r) await deps.nextPlan(clientId);
+      if (act === 'photosok' && r) { await f().updateDoc(ref('renewals', r.id), { photosReceivedAt: Date.now() }); deps.showToast('Recepción registrada'); }
       if (act === 'photos' && r) await paintPhotos(el.querySelector('[data-photo-box]'), clientId, r.id);
       if (act === 'oldphotos') await paintPhotos(el.querySelector('[data-old="' + target.getAttribute('data-renewal') + '"]'), clientId, target.getAttribute('data-renewal'));
       if (act === 'reeval' && r) await f().updateDoc(ref('renewals', r.id), { reevaluation: 'PENDIENTE' });
@@ -313,9 +354,12 @@
       if (!e.target.hasAttribute('data-photos') || !e.target.files.length) return;
       var c = client(clientId), r = R.currentRenewal(renewalsOf(clientId));
       if (!c || !r) return;
+      var input = e.target, files = Array.prototype.slice.call(input.files);
+      input.value = '';
+      if (!(await deps.confirm('¿Confirmas que el cliente envió estas fotografías voluntariamente, con ropa deportiva habitual, y autoriza que las guardes para su reevaluación?'))) return;
       try {
         deps.showToast('Guardando fotografías…');
-        await addPhotos(c, r, e.target.files);
+        await addPhotos(c, r, files);
         deps.showToast('Fotografías guardadas');
         await paintPhotos(el.querySelector('[data-photo-box]'), clientId, r.id);
       } catch (error) { fail(error); }
@@ -386,6 +430,16 @@
     return !!(s.notice || (s.renewal && R.isOpen(s.renewal)));
   }
 
-  root.VDSENCoachRenewals = { init: init, start: start, stop: stop, summary: summary, renderClientBlock: renderClientBlock,
+  async function forget(clientId) {
+    var snap = await f().getDocs(f().query(f().collection(deps.db, 'clients', clientId, 'exercise_photos'), f().where('kind', '==', 'renewal')));
+    var photos = [];
+    snap.forEach(function (d) { photos.push(Object.assign({ id: d.id }, d.data())); });
+    for (var i = 0; i < photos.length; i++) await removePhoto(clientId, photos[i]);
+    var own = renewalsOf(clientId);
+    for (var j = 0; j < own.length; j++) if (own[j].token && !own[j].linkRevoked && !own[j].receivedAt) await revoke(own[j]);
+    if (state.advisory[clientId]) await setValidUntil(clientId, '');
+  }
+
+  root.VDSENCoachRenewals = { forget: forget, init: init, start: start, stop: stop, summary: summary, renderClientBlock: renderClientBlock,
     renderPanel: renderPanel, inboxItems: inboxItems, needsRenewal: needsRenewal };
 })(window);

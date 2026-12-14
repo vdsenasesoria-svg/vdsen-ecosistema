@@ -2447,7 +2447,7 @@
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-  import { getStorage, ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
+  import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
   const firebaseConfig = {
@@ -4763,6 +4763,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       }
       // Delete logs
       try { await deleteDoc(doc(db, 'logs', uid)); } catch(e){ console.warn('deleteClient: logs delete failed:', e.message); }
+      // Renewal photographs, open renewal links and validity go first (they need the client doc to still exist).
+      try { if (window.VDSENCoachRenewals) await window.VDSENCoachRenewals.forget(uid); } catch(e){ console.warn('deleteClient: renewal cleanup failed:', e.message); }
       // Delete per-client particular exercise photos subcollection before removing client doc
       try {
         const epSnap = await getDocs(collection(db, 'clients', uid, 'exercise_photos'));
@@ -4908,7 +4910,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     try {
       const snap = await getDocs(collection(db, "clients", clientId, "exercise_photos"));
       if (_detailClientId !== clientId) return [];
-      _prescriptionPhotoOverrides = snap.docs.map(d => ({
+      // The same library holds the private renewal photographs; they are not exercise images.
+      _prescriptionPhotoOverrides = snap.docs.filter(d => d.data().kind !== 'renewal').map(d => ({
         id: d.id,
         ...d.data(),
         visualScope: 'prescription',
@@ -9533,6 +9536,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         return list;
       },
       openClient: id => showClientDetail(id, { tab: 'plan' }),
+      // Renewal photographs: files in Storage, read as bytes (no download link is ever created for them).
+      storage: {
+        upload: (path, blob, meta) => uploadBytes(storageRef(getStorage(app), path), blob, meta),
+        blob: path => getBlob(storageRef(getStorage(app), path)),
+        remove: path => deleteObject(storageRef(getStorage(app), path))
+      },
+      // Opens the plan generator with review; nothing is generated or activated by itself.
+      nextPlan: async id => {
+        await _switchClientTab('ficha');
+        const button = document.getElementById('_fichaGenBtn_' + id);
+        if (!button) return showToast('Genera o importa el plan desde el Expediente');
+        for (let node = button; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
+        button.scrollIntoView({ block: 'center' });
+      },
       changed: () => { _renderPendientesInbox(); _applyClientListFilters(); }
     });
     renewals.start(uid);
