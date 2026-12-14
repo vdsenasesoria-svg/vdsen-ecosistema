@@ -19,8 +19,8 @@
  *   (LIVE)                          exerciseConfidenceByPid,          + PID-scoped (exercise) number; per-PID confidence)  / T204/T205/T207                                                               from directly justifying a plan change.
  *                                   muscleExecution
  *   trainingTopologyState /         currentTopology, confidence,      Unspecified            confidence (none/low/        NONE -- no writer anywhere.     Only its own tests                              N/A -- disconnected from the live
- *   learnedState                    sessionPerformanceTrend,                                  medium/high)                api/vdsen-topology.js is not                                                    generation pipeline entirely.
- *   (api/vdsen-topology.js)         lateSequencePerformanceTrend,                                                         required by vdsen-coach.html or
+ *   learnedState                    sessionPerformanceTrend,                                  medium/high)                api/_vdsen-topology.js is not                                                    generation pipeline entirely.
+ *   (api/_vdsen-topology.js)         lateSequencePerformanceTrend,                                                         required by vdsen-coach.html or
  *                                   recoveryTrend                                                                         any wired api/*.js file.
  *   clientData.learnedState         {status:'ACTIVE'/'STALE'/         Unspecified            record.confidence, string    NONE -- no writer anywhere.      _getActivePersistedLearnedState /            Would outrank heuristic score for
  *   "Learned State Activation v1"   'INVALID', topologyState:         (persisted per-client,                              No `.learnedState =` or          _applyLearnedTopologyAdjustment /            candidate exercise/topology/spacing
@@ -47,7 +47,7 @@
  *
  * MISMATCH FOUND #2 (documented, NOT fixed -- confirmed dead code, zero
  * live-behavior risk either way): TWO fully-built "learned_state" consumer
- * systems exist with NO producer at all -- api/vdsen-topology.js's
+ * systems exist with NO producer at all -- api/_vdsen-topology.js's
  * `learnedState`/`trainingTopologyState` (unreferenced outside its own
  * tests) and vdsen-coach.html's FASE 45/46 "Learned State Activation v1"
  * (`clientData.learnedState`, wired into exercise/topology/distribution
@@ -99,9 +99,9 @@ const learnedStateWrites = (COACH.match(/\.learnedState\s*=\s*\{/g) || []).lengt
 ok(learnedStateWrites === 0, 'MISMATCH #2 confirmed: zero `.learnedState = {...}` writes anywhere in vdsen-coach.html -- FASE 45/46 is permanently dormant (no producer)');
 
 const fs2 = require('fs');
-const TOPOLOGY = fs2.readFileSync(path.join(__dirname, '..', 'api', 'vdsen-topology.js'), 'utf8');
-ok(TOPOLOGY.includes('function _learnedStateScore'), 'api/vdsen-topology.js\'s own separate learnedState concept confirmed present');
-ok(!COACH.includes('vdsen-topology'), 'confirmed api/vdsen-topology.js is not required/referenced by vdsen-coach.html -- disconnected from the live pipeline');
+const TOPOLOGY = fs2.readFileSync(path.join(__dirname, '..', 'api', '_vdsen-topology.js'), 'utf8');
+ok(TOPOLOGY.includes('function _learnedStateScore'), 'api/_vdsen-topology.js\'s own separate learnedState concept confirmed present');
+ok(!COACH.includes('_vdsen-topology'), 'confirmed api/_vdsen-topology.js is not required/referenced by vdsen-coach.html -- disconnected from the live pipeline');
 
 ok(COACH.includes("var conf = String(record.confidence || 'none').toLowerCase();") && COACH.includes("if (conf === 'none' || conf === 'low') return enriched;"),
   'FASE 46\'s confidence gate (NONE/LOW -> neutral) confirmed -- useful precedent for T210\'s own confidence rule, even though this system is dormant');

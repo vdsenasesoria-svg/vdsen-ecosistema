@@ -60,7 +60,7 @@ test('only the declared API endpoints are reachable', () => {
     const urls = [`/api/${name}`, `/api/${name}.js`];
     assert.deepEqual(urls.filter(blocked), ENDPOINTS.includes(name) ? [] : urls, name);
   }
-  const probes = ['/api/', '/api/vdsen-contracts%2Etest', '/API/vdsen-contracts', '/api/generate-plan.test', '/api/vdsen-generate/x', '/api/nuevo'];
+  const probes = ['/api/', '/api/vdsen-contracts%2Etest', '/API/_vdsen-contracts', '/api/generate-plan.test', '/api/vdsen-generate/x', '/api/nuevo'];
   assert.deepEqual(probes.filter(p => !blocked(p)), []);
 });
 

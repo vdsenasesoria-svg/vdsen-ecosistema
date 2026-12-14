@@ -27,7 +27,7 @@ test('T538.2 logs / forms / phone index are gated by tenant ownership, not by co
   for (const n of ['fichas_onboarding', 'fichas_renovacion']) assert.ok(/isSelfOrOwnerCoach\(docId\)/.test(B[n]));
   assert.ok(/ownsClient\(request\.resource\.data\.uid\)/.test(B.phone_index) && /ownsClient\(resource\.data\.uid\)/.test(B.phone_index));
   assert.ok(/allow read: if request\.auth != null && \(request\.auth\.uid == clientId \|\| resource\.data\.get\('coachId', ''\) == request\.auth\.uid\);/.test(B.clients));
-  assert.ok(/!exists\(\/databases\/\$\(database\)\/documents\/clients\/\$\(coachId\)\)/.test(B.coaches), 'an athlete account cannot create a coach document');
+  assert.ok(/allow create: if false;/.test(B.coaches), 'no client account can create a coach document');
 });
 
 test('T538.3 the Coach app only issues tenant-scoped queries on tenant-scoped collections (rules would reject an unscoped list)', () => {

@@ -39,7 +39,7 @@ function facts() {
   const boundary = /function canonicalKeys\(\)/.test(rulesSrc) && /function ownsClient\(/.test(rulesSrc) && /function receiptsAppendOnly\(/.test(rulesSrc) &&
     fs.existsSync(path.join(repo, 'tests/t536-rules-security.cjs')) && fs.existsSync(path.join(repo, 'tests/t537-write-boundary.test.js')) &&
     !/_recordShadowProgression|progressionApplications\s*:/.test(clientSrc) && coachSrc2.includes('_materializeShadowRecords') ? 'PASS / READY' : 'NOT_READY';
-  const tenant = /function isSelfOrOwnerCoach\(/.test(rulesSrc) && /!exists\(\/databases\/\$\(database\)\/documents\/clients\/\$\(coachId\)\)/.test(rulesSrc) &&
+  const tenant = /function isSelfOrOwnerCoach\(/.test(rulesSrc) && /match \/coaches\/\{coachId\} \{[\s\S]{0,900}?allow create: if false;/.test(rulesSrc) &&
     fs.existsSync(path.join(repo, 'tests/t538-tenant-isolation.cjs')) && fs.existsSync(path.join(repo, 'tests/t538-tenant-boundary.test.js')) ? 'PASS / READY' : 'NOT_READY';
   const authorityRules = /function protectedCoachKeys\(\)/.test(rulesSrc) && !/reclamar cliente LEGACY/i.test(rulesSrc) &&
     /apiAccessEnabled === true/.test(readFile('api/_firebaseAdmin.js')) && fs.existsSync(path.join(repo, 'tests/t539-coach-authority.cjs')) && fs.existsSync(path.join(repo, 'docs/COACH_API_ENTITLEMENT.md')) ? 'PASS / READY' : 'NOT_READY';

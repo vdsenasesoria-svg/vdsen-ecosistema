@@ -49,9 +49,8 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == coachId;
       // T538: an existing ATHLETE account (it has a clients/{uid} document) cannot promote itself. Registration of a brand-new coach account
       // stays open (product design): it is a COACH APP account, NOT an API entitlement, and grants no access to other coaches' tenants.
-      allow create: if request.auth != null && request.auth.uid == coachId
-        && !exists(/databases/$(database)/documents/clients/$(coachId))
-        && !request.resource.data.keys().hasAny(protectedCoachKeys());
+      // T896: a Firebase account never becomes a Coach by registering. Coach documents are provisioned by the administrator (Admin SDK).
+      allow create: if false;
       // Ordinary profile updates only: a coach can neither set, flip nor drop a server-managed field.
       allow update: if request.auth != null && request.auth.uid == coachId
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedCoachKeys());

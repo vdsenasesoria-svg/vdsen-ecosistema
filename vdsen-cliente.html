@@ -3635,6 +3635,8 @@ async function loadPlan(user) {
         var planChanged = _logsPlanChanged(logData, activePlanId, flagSession, localPlanId);   // T552: extracted unchanged so the cross-plan fence is testable
         _setBaselines(logData.entries, logData.exerciseUnits, logData.exerciseHistory); _remoteWeekSeen = parseInt(logData.currentWeek || 1) || 0;
         _logsHeal = _logsMirrorDiverged(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null);   // T593-R: the state this device starts from (a plan switch then deletes the old entries explicitly)
+        if (typeof _noteRootKeys === 'function') { var _rootAtLoad = rootSnap && rootSnap.exists() ? rootSnap.data() : null; _noteRootKeys(_rootAtLoad && _rootAtLoad.planId === activePlanId ? _rootAtLoad.entries : {}); }
+        var _rootLagged = _rootLagsMeso(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null, activePlanId);
 
         if (planChanged) {
           // ── Plan nuevo asignado por el coach ──
@@ -3694,6 +3696,8 @@ async function loadPlan(user) {
     try { if (sessionStorage.getItem('vdsen_plan_updated_info') === '1') { sessionStorage.removeItem('vdsen_plan_updated_info'); _showBitacoraInfo = true; } } catch(e2) {}
 
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
+    // T896: a root write lost before the app was closed is repaired now that LOGS is loaded, without waiting for another set.
+    if (typeof _rootLagged !== 'undefined' && _rootLagged && !planChanged) { _rootWriteUnconfirmed = true; setTimeout(_retryDeferredRootWrite, 2000); }
     document.getElementById('hdName').textContent = (PLAN.nombre||'').toUpperCase();
     document.getElementById('hdGoal').textContent = PLAN.objetivo || '—';
     _updateHdrWeek();
@@ -3820,6 +3824,7 @@ async function loadPlan(user) {
         _rootLogUnbound = _isLegacyUnboundLog(d); if (_rootLogUnbound) return;   // T553: never adopt an unbound root as this plan's log
         if (d.planId && ACTIVE_PLAN_ID && d.planId !== ACTIVE_PLAN_ID) return;   // T891/T858: a root bound to another plan is never this plan's log (entries or week) until the Coach rotates it
         var ts = d.updatedAt || 0;
+        if (typeof _noteRootKeys === 'function' && _logsLastSeen && ts <= _logsLastSeen + 500) _noteRootKeys(d.entries);   // T896: this tab's own echo
         var newerRoot = _selectLogAuthority({ planId: ACTIVE_PLAN_ID, updatedAt: _logsAuthorityUpdatedAt, entries: LOGS },
           d, ACTIVE_PLAN_ID) === d;
         var _hasNews = _remoteHasNews(d.entries);   // T593-R: an entry this device never saw counts even when the remote clock is older
@@ -12529,7 +12534,13 @@ function _logsMirrorDiverged(mesoData, rootData) {
   return m.some(function(k) { return !_hasKey(rootData.entries, k); });
 }
 function _setBaselines(entries, units, hist) { _logsBaseline = _cloneJ(entries || {}); _unitsBaseline = _cloneJ(units || {}); _histBaseline = _cloneJ(hist || {}); }
-function _resetLogsConcurrencyState() { _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; _rootWriteUnconfirmed = false; }
+// T896: true only when the root mirror of THIS plan is missing something the plan-bound log already has.
+function _rootLagsMeso(mesoData, rootData, planId) {
+  if (!mesoData || mesoData.planId !== planId || (rootData && rootData.planId !== planId)) return false;
+  var root = (rootData && rootData.entries) || {};
+  return Object.keys(mesoData.entries || {}).some(function(k) { return !_hasKey(root, k); });
+}
+function _resetLogsConcurrencyState() { if (typeof _rootSeenKeys !== 'undefined') _rootSeenKeys = null; _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; _rootWriteUnconfirmed = false; }
 function _applyDiffToBaseline(base, d) {
   base = base || {};
   Object.keys(d.set).forEach(function(k) { base[k] = _cloneJ(d.set[k]); });
@@ -12567,8 +12578,22 @@ function _journalLogConflicts(list) {
   if (list.some(function(c) { return c.kept === 'remote'; })) { try { showToast('Otro dispositivo registró esta serie más recientemente: se conservó el registro más reciente.', false); } catch (e2) {} }
 }
 // Adopt the server copy of the logbook WITHOUT losing what this device has not confirmed yet. `confirmed` = a server-confirmed snapshot (not served from cache / pending writes).
+// T896: keys the root mirror of this plan has ever shown. A key the root never had is a write that is still on its way (or was
+// lost), never a deletion: it must not disappear from the athlete's screen or backup when a lagging root snapshot arrives.
+var _rootSeenKeys = null;
+function _noteRootKeys(entries) {
+  if (!_rootSeenKeys) _rootSeenKeys = {};
+  Object.keys(entries || {}).forEach(function(k) { _rootSeenKeys[k] = true; });
+}
+function _withUnmirrored(remoteEntries) {
+  var out = Object.assign({}, remoteEntries || {});
+  if (!_rootSeenKeys || !_logsBaseline) return out;
+  Object.keys(_logsBaseline).forEach(function(k) { if (!_hasKey(out, k) && !_rootSeenKeys[k]) out[k] = _logsBaseline[k]; });
+  return out;
+}
 function _adoptRemoteLogs(remoteEntries, remoteUnits, remoteHist, confirmed) {
   var conflicts = [];
+  if (typeof _withUnmirrored === 'function') { var _seenNow = remoteEntries; remoteEntries = _withUnmirrored(remoteEntries); _noteRootKeys(_seenNow); }
   LOGS = _overlayDirty(remoteEntries, LOGS, _logsBaseline, conflicts);
   if (remoteUnits) EXERCISE_UNITS = _overlayDirty(remoteUnits, EXERCISE_UNITS, _unitsBaseline, null);
   if (remoteHist) EXERCISE_HISTORY = _overlayDirty(remoteHist, EXERCISE_HISTORY, _histBaseline, null);
@@ -13161,6 +13186,7 @@ function _showSaveOk() {
   // every existing caller of _doSaveLogs()/_showSaveOk() is unaffected.
   var _offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
   el.textContent = _offline ? '⏳ GUARDADO LOCAL — pendiente de sincronizar' : '✓ GUARDADO';
+  if (typeof _rootWriteUnconfirmed !== 'undefined' && _rootWriteUnconfirmed === true) el.textContent = '⏳ GUARDADO LOCAL — pendiente de sincronizar';   // T896: the copy the coach reads is still behind
   el.style.opacity = '1';
   setTimeout(function(){ el.style.opacity = '0'; }, 2000);
 }

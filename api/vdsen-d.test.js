@@ -5,9 +5,9 @@
 // server-side validation behaviour the UI preview flow depends on.
 // All pure unit tests — no network, no Firestore.
 
-var contracts = require('./vdsen-contracts');
-var buildMod  = require('./vdsen-build-request');
-var topology  = require('./vdsen-topology');
+var contracts = require('./_vdsen-contracts');
+var buildMod  = require('./_vdsen-build-request');
+var topology  = require('./_vdsen-topology');
 
 var validateGenerationRequest  = contracts.validateGenerationRequest;
 var validateGenerationResponse = contracts.validateGenerationResponse;
@@ -922,9 +922,9 @@ test('T-D70: D.1.6 no hace writes Firestore (pure local logic, no async side-eff
   // _normalizePlan, _checkResponseConsistency, _vdsenUpdateReviewPanel son pure functions
   // sin acceso a Firestore. Este test es estructural: si alguna de estas funciones
   // tuviera imports de Firebase, el test file fallaría al cargar.
-  assert(typeof require('./vdsen-contracts').validateGenerationResponse === 'function',
+  assert(typeof require('./_vdsen-contracts').validateGenerationResponse === 'function',
     'contracts importados correctamente — sin Firebase en scope de pruebas');
-  assert(typeof require('./vdsen-build-request').buildGenerationRequest === 'function',
+  assert(typeof require('./_vdsen-build-request').buildGenerationRequest === 'function',
     'build-request importado correctamente — sin Firebase en scope de pruebas');
 });
 
@@ -2201,7 +2201,7 @@ test('T-D185: topology: fixture 3 — learned state (high/THREE_ON_ONE_OFF) prev
 
 // ─── Plan Normalizer Tests (T-N01..T-N09) ────────────────────────────────────
 
-var normalizer         = require('./vdsen-plan-normalizer');
+var normalizer         = require('./_vdsen-plan-normalizer');
 var normalizeVdsenPlan = normalizer.normalizeVdsenPlan;
 var validateVdsenPlan  = normalizer.validateVdsenPlan;
 var N_ERR              = normalizer.ERROR_CODES;

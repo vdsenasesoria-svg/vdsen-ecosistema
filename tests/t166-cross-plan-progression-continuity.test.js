@@ -30,7 +30,7 @@
  * window.VDSEN_BUILD.buildGenerationRequest, wired at the onclick handler
  * that calls it) — a copy that predates T160 and was never updated: it
  * computed trainingLogs/checkins/engineState but NOT progressionHistory,
- * and never wired it into the assembled request. api/vdsen-build-request.js
+ * and never wired it into the assembled request. api/_vdsen-build-request.js
  * (the tested, T160-complete module) is a SEPARATE file not required by
  * vdsen-coach.html at runtime (browser, no require()) — so the two had
  * silently diverged. Net effect: the live Generator request sent from the
@@ -39,7 +39,7 @@
  * how correct the prompt or the tested module were.
  *
  * FIX: ported _mapExerciseProgressionHistory into vdsen-coach.html
- * (byte-identical logic to api/vdsen-build-request.js), wired it into this
+ * (byte-identical logic to api/_vdsen-build-request.js), wired it into this
  * file's own _mapLogs, and added progressionHistory to buildGenerationRequest's
  * assembled request object.
  *
@@ -75,7 +75,7 @@ function extractFunction(src, decl) {
 
 (function testEmbeddedMapLogsCarriesProgressionHistory() {
   const src = extractFunction(COACH, 'function _mapExerciseProgressionHistory(progrecs)');
-  ok(src, 'vdsen-coach.html now has its own _mapExerciseProgressionHistory (ported from api/vdsen-build-request.js)');
+  ok(src, 'vdsen-coach.html now has its own _mapExerciseProgressionHistory (ported from api/_vdsen-build-request.js)');
   const fidelitySrc = extractFunction(COACH, 'function _classifyExerciseExecutionFidelity(setCompletionRate)');
 
   const fn = new Function(fidelitySrc + ';\nreturn ' + src)();
@@ -88,7 +88,7 @@ function extractFunction(src, decl) {
     ]}
   };
   const result = fn(progrecs);
-  ok(result.byPrescriptionExerciseId['pid-x'] && result.byPrescriptionExerciseId['pid-x'].history.length === 2, 'the ported function correctly builds PID-indexed longitudinal history (matches api/vdsen-build-request.js behavior)');
+  ok(result.byPrescriptionExerciseId['pid-x'] && result.byPrescriptionExerciseId['pid-x'].history.length === 2, 'the ported function correctly builds PID-indexed longitudinal history (matches api/_vdsen-build-request.js behavior)');
   ok(result.byPrescriptionExerciseId['pid-x'].confidence === 'low', 'confidence scale matches the tested module (2 weeks -> low)');
 
   ok(COACH.includes('result.progressionHistory = _mapExerciseProgressionHistory(progrecs);'), '_mapLogs (embedded) now computes progressionHistory from the same progrecs it already collects');
@@ -120,7 +120,7 @@ function extractFunction(src, decl) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // C/E — no silent name/position association (behavioral, via the ported
-// _mapExerciseProgressionHistory — identical guarantee to api/vdsen-build-request.js).
+// _mapExerciseProgressionHistory — identical guarantee to api/_vdsen-build-request.js).
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function testNoSilentNameAssociation() {

@@ -1,6 +1,6 @@
 'use strict';
 
-var B = require('./vdsen-build-request');
+var B = require('./_vdsen-build-request');
 var buildGenerationRequest     = B.buildGenerationRequest;
 var summarizeGenerationRequest = B.summarizeGenerationRequest;
 var _mapClientProfile    = B._mapClientProfile;
@@ -394,7 +394,7 @@ test('T-B27: logsDoc no mutado por adapter (Firestore schema intacto)', function
 // T-B28: Anthropic current flow is intact — adapter does NOT call fetch/API
 test('T-B28: adapter no llama a fetch ni API (Anthropic flow intacto)', function() {
   // Verify buildGenerationRequest doesn't contain fetch or XMLHttpRequest
-  var src = require('fs').readFileSync(__dirname + '/vdsen-build-request.js', 'utf8');
+  var src = require('fs').readFileSync(__dirname + '/_vdsen-build-request.js', 'utf8');
   return src.indexOf('fetch(') === -1 && src.indexOf('XMLHttpRequest') === -1
       && src.indexOf('openai') === -1 && src.indexOf('anthropic') === -1;
 });
