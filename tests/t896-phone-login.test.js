@@ -163,3 +163,28 @@ test('the deployment stays within the 12 serverless functions of the hosting pla
   // Only the real endpoints become functions: libraries are named with a leading underscore.
   assert.deepEqual(functions.map(f => f.slice(0, -3)).sort(), ['autonomous-progression-trigger', 'generate-plan', 'phone-login', 'vdsen-generate']);
 });
+
+test('a lagging root never removes a set, and a real deletion still propagates', () => {
+  const source = slice('var _rootSeenKeys = null;', 'function _adoptRemoteLogs');
+  const ctx = { Object, _logsBaseline: { log_1_0_0_s0: 1, log_1_0_0_s1: 2 }, _hasKey: (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k) };
+  vm.createContext(ctx); vm.runInContext(source, ctx);
+  const keys = remote => Object.keys(vm.runInContext('_withUnmirrored(' + JSON.stringify(remote) + ')', ctx)).sort();
+  assert.deepEqual(keys({ log_1_0_0_s0: 1 }), ['log_1_0_0_s0'], 'nothing is assumed before the root has been observed');
+  vm.runInContext('_noteRootKeys({ log_1_0_0_s0: 1 })', ctx);
+  assert.deepEqual(keys({ log_1_0_0_s0: 1 }), ['log_1_0_0_s0', 'log_1_0_0_s1'], 'the set the root never had is kept');
+  vm.runInContext('_noteRootKeys({ log_1_0_0_s1: 2 })', ctx);
+  assert.deepEqual(keys({ log_1_0_0_s0: 1 }), ['log_1_0_0_s0'], 'once the root had it, its absence is a deletion');
+});
+
+test('the root is only reported as lagging for the same plan', () => {
+  const source = slice('function _rootLagsMeso', 'function _resetLogsConcurrencyState');
+  const ctx = { Object, _hasKey: (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k) };
+  vm.createContext(ctx); vm.runInContext(source, ctx);
+  const lags = (m, r) => ctx._rootLagsMeso(m, r, 'plan-a');
+  assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, { planId: 'plan-a', entries: {} }), true);
+  assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, null), true);
+  assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, { planId: 'plan-a', entries: { a: 1, b: 2 } }), false);
+  assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, { planId: 'plan-b', entries: {} }), false);
+  assert.equal(lags({ planId: 'plan-b', entries: { a: 1 } }, { planId: 'plan-a', entries: {} }), false);
+});
+

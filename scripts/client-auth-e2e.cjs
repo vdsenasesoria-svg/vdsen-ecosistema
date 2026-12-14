@@ -358,6 +358,39 @@ async function main() {
     const unexpected = browserErrors.splice(errorsBeforePhone).filter(e => !/status of (400|401|503)|auth\/invalid-credential/.test(e));
     check('P07', unexpected.length === 0, unexpected.join(' | ').slice(0, 500));
 
+    // T896: a set whose root copy could not be written is recovered when the connection returns or the app reopens.
+    const set = carga => ({ carga, reps: 8, unit: 'kg', done: true, ts: Date.now() });
+    const rootRef = db.doc(`logs/${accountD.uid}`), mesoRef = db.doc(`logs/${accountD.uid}/mesos/plan-DELTA`);
+    const entriesOf = async ref => (await ref.get()).data()?.entries || {};
+    const until = async (ref, key) => {
+      for (let i = 0; i < 90; i++) { if ((await entriesOf(ref))[key]) return true; await sleep(500); }
+      return false;
+    };
+    const planDBefore = canonical((await db.doc('plans/plan-DELTA').get()).data());
+    await page.evaluate(() => { if (window.USER) return; }); // session of the phone-only account is active
+    const errorsBeforeOffline = browserErrors.length;
+    await context.setOffline(true);
+    await page.evaluate(value => { LOGS['log_1_0_0_s0'] = value; saveLogs(); }, set(50));
+    await sleep(8000);
+    const offlineRoot = await entriesOf(rootRef);
+    await context.setOffline(false);
+    check('R01', !offlineRoot['log_1_0_0_s0'] && await until(rootRef, 'log_1_0_0_s0') && await until(mesoRef, 'log_1_0_0_s0'), 'set recorded offline reaches both copies after reconnecting');
+
+    // The app was closed before the root write happened: only the plan-bound log has the second set.
+    await page.waitForTimeout(3000);
+    await mesoRef.set({ entries: { log_1_0_0_s1: set(55) } }, { merge: true });
+    await page.reload({ waitUntil: 'domcontentloaded' }); await inApp(accountD.name);
+    check('R02', await until(rootRef, 'log_1_0_0_s1'), 'reopening the app repairs the root copy without recording another set');
+    const [root, meso] = [await entriesOf(rootRef), await entriesOf(mesoRef)];
+    check('R03', canonical(Object.keys(root).sort()) === canonical(Object.keys(meso).sort()) && root.log_1_0_0_s0.carga === 50 && root.log_1_0_0_s1.carga === 55 && Object.keys(root).filter(k => k.startsWith('log_')).length === 2, 'no loss, no duplicate, values kept');
+    await page.waitForTimeout(4000);
+    const stamp = (await rootRef.get()).updateTime.toMillis();
+    await page.reload({ waitUntil: 'domcontentloaded' }); await inApp(accountD.name);
+    await page.waitForTimeout(5000);
+    check('R04', (await rootRef.get()).updateTime.toMillis() === stamp, 'a repaired copy is not written again');
+    check('R05', canonical((await db.doc('plans/plan-DELTA').get()).data()) === planDBefore, 'prescription unchanged');
+    browserErrors.splice(errorsBeforeOffline);   // the offline window logs expected network errors
+
     const protectedAfter = { A: await readProtected(accountA, planA), B: await readProtected(accountB, planB) };
     check('C13', canonical(protectedAfter) === canonical(protectedBefore), 'plans, prescriptions and execution logs unchanged');
     check('C14', browserErrors.length === 0, browserErrors.join(' | ').slice(0, 500));
