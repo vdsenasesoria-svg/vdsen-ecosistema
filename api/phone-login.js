@@ -14,14 +14,12 @@ var PHONE_DOMAIN = '@phone.vdsen.app';
 var WEB_API_KEYS = { 'vdsen-ecosistema': 'AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI' };
 var WRONG_CREDENTIAL = ['INVALID_LOGIN_CREDENTIALS', 'INVALID_PASSWORD', 'EMAIL_NOT_FOUND', 'USER_DISABLED', 'INVALID_EMAIL'];
 
-var PER_PHONE = 10, PER_ADDRESS = 30;
-
 function reply(res, status, body) {
   res.setHeader('Cache-Control', 'no-store');
   res.status(status).json(body);
 }
 
-// deps.allow(kind, value, limit) -> Promise<boolean> must be shared by all instances (see _loginThrottle.js).
+// deps.allow({ address, phone, requestToken }) -> Promise<boolean>. Attempt limiter, see _loginThrottle.js.
 function createHandler(deps) {
   return async function handler(req, res) {
     if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return reply(res, 405, { error: 'METHOD_NOT_ALLOWED' }); }
@@ -31,12 +29,14 @@ function createHandler(deps) {
     if (!/^\d{11,15}$/.test(phone) || password.length < 6 || password.length > 128) return reply(res, 400, { error: 'INVALID_REQUEST' });
     var address = String((req.headers && (req.headers['x-real-ip'] || req.headers['x-forwarded-for'])) || '').split(',')[0].trim() || 'unknown';
     try {
-      // Address first: a blocked address cannot spend the attempts of a phone number.
-      if (!(await deps.allow('address', address, PER_ADDRESS)) || !(await deps.allow('phone', phone, PER_PHONE))) return reply(res, 429, { error: 'TOO_MANY_REQUESTS' });
+      var attempt = { address: address, phone: phone, requestToken: req.headers && req.headers['x-vercel-oidc-token'] };
+      if (!(await deps.allow(attempt))) return reply(res, 429, { error: 'TOO_MANY_REQUESTS' });
       var synthetic = phone + PHONE_DOMAIN;
       var indexed = String((await deps.lookupEmail(phone)) || '').trim().toLowerCase();
-      // Always two candidates, so the number of checks does not tell whether the phone is in the index.
-      var candidates = [indexed || synthetic, synthetic];
+      // Always two candidates, so the number of checks does not tell whether the phone is in the index. They are always two
+      // different addresses: checking one account twice per request halves the attempts Firebase allows it. Without a
+      // real e-mail the first one is an address no account has.
+      var candidates = [indexed && indexed !== synthetic ? indexed : 'none.' + synthetic, synthetic];
       for (var i = 0; i < candidates.length; i++) {
         var result = await deps.checkPassword(candidates[i], password);
         if (result.ok) return reply(res, 200, { email: candidates[i] });
@@ -45,8 +45,9 @@ function createHandler(deps) {
         if (WRONG_CREDENTIAL.indexOf(code) < 0) return reply(res, 503, { error: 'UNAVAILABLE' });
       }
       return reply(res, 401, { error: 'INVALID_CREDENTIALS' });
-    } catch (_) {
-      console.error('PHONE_LOGIN_UNAVAILABLE');
+    } catch (error) {
+      // Only a numeric provider status is logged, never a message.
+      console.error('PHONE_LOGIN_UNAVAILABLE', error && typeof error.code === 'number' ? error.code : '');
       return reply(res, 503, { error: 'UNAVAILABLE' });
     }
   };
@@ -57,13 +58,17 @@ function adminDb() {
   return require('firebase-admin').firestore(app);
 }
 
-// Fails closed: without the shared counter no password is checked here (the app then signs in directly with Firebase Auth).
-async function allow(kind, value, limit) {
-  var db = adminDb();
-  var secret = process.env.FIREBASE_PRIVATE_KEY;
-  if (!secret) throw new Error('PHONE_LOGIN_NOT_CONFIGURED');
-  return require('./_loginThrottle').createThrottle({ db: db, secret: secret })(kind, value, limit);
-}
+// Per instance always; shared across instances through the executor, which is allowed to write the counters.
+var throttle = require('./_loginThrottle');
+var unavailableLogged = {};
+var allow = throttle.createLayeredThrottle({
+  local: throttle.createMemoryThrottle(),
+  shared: throttle.createRemoteCounter({
+    secret: function() { return process.env.FIREBASE_PRIVATE_KEY; },
+    getToken: function(audience, requestToken) { return require('./_firebaseAdmin').getExecutorServiceOidcToken(audience, requestToken); }
+  }),
+  onUnavailable: function(reason) { if (!unavailableLogged[reason]) { unavailableLogged[reason] = true; console.warn('PHONE_LOGIN_SHARED_COUNTER_UNAVAILABLE', reason); } }
+});
 
 async function lookupEmail(phone) {
   var snap = await adminDb().collection('phone_index').doc(phone).get();

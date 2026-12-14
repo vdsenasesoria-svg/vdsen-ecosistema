@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createHandler } = require('../api/phone-login.js');
-const { createThrottle, WINDOW_MS } = require('../api/_loginThrottle.js');
+const { attemptKey, createCounter, countAttempt, createMemoryThrottle, createRemoteCounter, createLayeredThrottle, WINDOW_MS } = require('../api/_loginThrottle.js');
+const { createOperationalExecutorServer } = require('../services/operational-executor/server.cjs');
 
 // Minimal Firestore double: transactions run one at a time, which is what Firestore guarantees for one document.
 function fakeDb() {
@@ -15,7 +16,27 @@ function fakeDb() {
     set: (ref, v) => { writes++; docs.set(ref.id, { ...v }); }, update: (ref, v) => { writes++; docs.set(ref.id, { ...docs.get(ref.id), ...v }); } };
   return { docs, writes: () => writes, collection: () => ({ doc: id => ({ id }) }), runTransaction: fn => (chain = chain.then(() => fn(tx))) };
 }
-const shared = (db, now) => createThrottle({ db, now, secret: 'synthetic-secret' });
+const SECRET = 'synthetic-secret';
+const keysOf = attempt => ({ address: attemptKey(SECRET, 'address', attempt.address), phone: attemptKey(SECRET, 'phone', attempt.phone) });
+const shared = (db, now) => { const count = createCounter({ db, now }); return attempt => countAttempt(count, keysOf(attempt)); };
+
+const EXECUTOR_URL = 'https://executor.synthetic.invalid';
+const CALLER = 'web-invoker@synthetic.iam.gserviceaccount.com';
+// A real executor on a local port; only the Google token check is replaced.
+async function executor(t, db, now = () => 1000, config = {}) {
+  const server = createOperationalExecutorServer({
+    db, clock: now, log: () => {},
+    config: { enabled: true, emergencyKill: false, expectedServiceAudience: EXECUTOR_URL, allowedCallerServiceAccounts: new Set([CALLER]), requestTimeoutMs: 5000, ...config },
+    verifyServiceOidcToken: async token => ({ iss: 'https://accounts.google.com', aud: EXECUTOR_URL, exp: Math.floor(now() / 1000) + 600,
+      email: token === 'web-token' ? CALLER : 'someone-else@synthetic.invalid', email_verified: true, sub: 's' }),
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return { base, fetch: (url, init) => fetch(url.replace(EXECUTOR_URL, base), init) };
+}
+const post = (base, body, token = 'web-token', method = 'POST') =>
+  fetch(base + '/v1/login-attempt', { method, headers: token ? { Authorization: 'Bearer ' + token } : {}, body: method === 'POST' ? body : undefined });
 
 const PHONE = '520000000001';
 const SYNTHETIC = PHONE + '@phone.vdsen.app';
@@ -59,6 +80,16 @@ test('existing accounts keep working: synthetic account without an index entry, 
   assert.deepEqual((await call(stale.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: SYNTHETIC });
 });
 
+test('one request never checks the same account twice', async () => {
+  for (const index of [{}, { [PHONE]: SYNTHETIC }, { [PHONE]: REAL }]) {
+    const s = setup({ index });
+    assert.equal((await call(s.handler, { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
+    assert.equal(s.checked.length, 2);
+    assert.equal(new Set(s.checked).size, 2);
+    assert.equal(s.checked[1], SYNTHETIC);
+  }
+});
+
 test('invalid requests never reach the index or Auth', async () => {
   let touched = 0;
   const handler = createHandler({ allow: async () => { touched++; return true; }, lookupEmail: async () => { touched++; }, checkPassword: async () => { touched++; return { ok: true }; } });
@@ -78,28 +109,93 @@ test('attempts are limited per phone and the window expires', async () => {
   assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 200);
 });
 
-test('the limit holds across server instances, under concurrency, and stores no phone or address', async () => {
-  const db = fakeDb(); let t = 1000; let checks = 0;
-  const instance = () => createHandler({ allow: shared(db, () => t), lookupEmail: async () => null,
+test('the limit holds across web instances through the executor, under concurrency, and stores no phone or address', async t => {
+  const db = fakeDb(); let now = 1000; let checks = 0;
+  const service = await executor(t, db, () => now);
+  const instance = () => createHandler({
+    // A generous local floor, so only the shared count can be what blocks.
+    allow: createLayeredThrottle({ local: () => true, shared: createRemoteCounter({ env: { VDSEN_OPERATIONAL_EXECUTOR_URL: EXECUTOR_URL }, secret: () => SECRET,
+      getToken: async () => 'web-token', fetch: service.fetch, timeoutMs: 10000 }), onUnavailable: reason => assert.fail(reason) }),
+    lookupEmail: async () => null,
     checkPassword: async () => { checks++; return { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }; } });
   const instances = [instance(), instance(), instance()];
   const results = await Promise.all(Array.from({ length: 24 }, (_, i) => call(instances[i % 3], { phone: PHONE, password: 'wrong-pass' })));
   assert.equal(results.filter(r => r.statusCode === 401).length, 10);
   assert.equal(results.filter(r => r.statusCode === 429).length, 14);
   assert.equal(checks, 20);
-  for (const [id, data] of db.docs) assert.ok(!(id + JSON.stringify(data)).includes(PHONE) && !(id + JSON.stringify(data)).includes('203.0.113'));
+  assert.equal(db.docs.size, 2);
+  for (const [id, data] of db.docs) {
+    assert.match(id, /^(address|phone)_[0-9a-f]{4}$/);
+    assert.ok(!JSON.stringify(data).includes(PHONE) && !JSON.stringify(data).includes('203.0.113'));
+  }
   const before = db.writes();
   for (let i = 0; i < 40; i++) await call(instances[0], { phone: PHONE, password: 'wrong-pass' });
   assert.ok(db.writes() - before <= 20, 'a blocked caller stops causing writes');
-  t += WINDOW_MS;
+  now += WINDOW_MS;
   assert.equal((await call(instances[1], { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
 });
 
-test('without the shared counter no password is checked', async () => {
-  let checks = 0;
-  const handler = createHandler({ allow: async () => { throw new Error('unavailable'); }, lookupEmail: async () => REAL, checkPassword: async () => { checks++; return { ok: true }; } });
-  assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 503);
-  assert.equal(checks, 0);
+test('the counting route answers only the web identity and only two keyed hashes', async t => {
+  const db = fakeDb();
+  const { base } = await executor(t, db);
+  const good = JSON.stringify(keysOf({ address: '203.0.113.7', phone: PHONE }));
+  assert.equal((await post(base, good, '')).status, 401);
+  assert.equal((await post(base, good, 'stranger')).status, 403);
+  assert.equal((await post(base, good, 'web-token', 'GET')).status, 405);
+  for (const body of ['{', '[]', '{}', JSON.stringify({ address: '203.0.113.7', phone: PHONE }),
+    JSON.stringify({ ...JSON.parse(good), limit: 1000 }), JSON.stringify({ phone: JSON.parse(good).phone })]) {
+    assert.equal((await post(base, body)).status, 400, body);
+  }
+  assert.equal(db.writes(), 0);
+  assert.deepEqual(await (await post(base, good)).json(), { ok: true, allowed: true });
+  const off = await executor(t, fakeDb(), () => 1000, { enabled: false });
+  assert.equal((await post(off.base, good)).status, 503);
+});
+
+test('the web sends only keyed hashes to the executor', async () => {
+  const sent = [];
+  const remote = createRemoteCounter({ env: { VDSEN_OPERATIONAL_EXECUTOR_URL: EXECUTOR_URL + '/' }, secret: () => SECRET,
+    getToken: async (audience, requestToken) => { sent.push({ audience, requestToken }); return 'web-token'; },
+    fetch: async (url, init) => { sent.push({ url, init }); return { ok: true, json: async () => ({ ok: true, allowed: false }) }; } });
+  assert.equal(await remote({ address: '203.0.113.7', phone: PHONE, requestToken: 'vercel-request-token' }), false);
+  assert.deepEqual(sent[0], { audience: EXECUTOR_URL, requestToken: 'vercel-request-token' });
+  assert.equal(sent[1].url, EXECUTOR_URL + '/v1/login-attempt');
+  assert.ok(!sent[1].init.body.includes(PHONE) && !sent[1].init.body.includes('203.0.113'));
+});
+
+test('when the shared count is unavailable, sign-in continues on the per-instance limit', async () => {
+  const env = { VDSEN_OPERATIONAL_EXECUTOR_URL: EXECUTOR_URL };
+  const failing = {
+    NOT_CONFIGURED: { env: {}, getToken: async () => 'web-token' },
+    NO_SERVICE_IDENTITY: { env, getToken: async () => { throw new Error('no oidc'); } },
+    HTTP_503: { env, getToken: async () => 'web-token', fetch: async () => ({ ok: false, status: 503 }) },
+    BAD_ANSWER: { env, getToken: async () => 'web-token', fetch: async () => ({ ok: true, json: async () => ({}) }) },
+    TIMEOUT: { env, getToken: () => new Promise(() => {}), timeoutMs: 20 },
+    ERROR: { env, getToken: async () => 'web-token', fetch: async () => { throw new Error('offline'); } },
+  };
+  for (const [reason, options] of Object.entries(failing)) {
+    const seen = [];
+    const allow = createLayeredThrottle({ local: createMemoryThrottle(), shared: createRemoteCounter({ secret: () => SECRET, ...options }), onUnavailable: r => seen.push(r) });
+    const handler = createHandler({ allow, lookupEmail: async () => REAL,
+      checkPassword: async (email, password) => (email === REAL && password === 'correct-pass' ? { ok: true } : { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }) });
+    assert.deepEqual((await call(handler, { phone: PHONE, password: 'correct-pass' })).body, { email: REAL }, reason);
+    assert.equal(seen[0], reason);
+  }
+});
+
+test('the per-instance limit still blocks on its own, and its memory of keys is bounded', async () => {
+  let t = 0;
+  const allow = createLayeredThrottle({ local: createMemoryThrottle({ now: () => t }), shared: async () => { throw new Error('down'); } });
+  const attempt = { address: '203.0.113.7', phone: PHONE };
+  for (let i = 0; i < 10; i++) assert.equal(await allow(attempt), true);
+  assert.equal(await allow(attempt), false);
+  t += WINDOW_MS;
+  assert.equal(await allow(attempt), true);
+  const memory = createMemoryThrottle({ max: 2 });
+  for (let i = 0; i < 10; i++) assert.equal(memory('phone', 'a'), true);
+  assert.equal(memory('phone', 'a'), false);
+  memory('phone', 'b'); memory('phone', 'c');
+  assert.equal(memory('phone', 'a'), true, 'the oldest key was dropped');
 });
 
 test('no rule gives a client access to the counters or lists the phone index', () => {
@@ -186,5 +282,20 @@ test('the root is only reported as lagging for the same plan', () => {
   assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, { planId: 'plan-a', entries: { a: 1, b: 2 } }), false);
   assert.equal(lags({ planId: 'plan-a', entries: { a: 1 } }, { planId: 'plan-b', entries: {} }), false);
   assert.equal(lags({ planId: 'plan-b', entries: { a: 1 } }, { planId: 'plan-a', entries: {} }), false);
+});
+
+test('the web sign-in route never writes to Firestore itself: its server identity is read-only', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../api/phone-login.js'), 'utf8');
+  assert.ok(!/\.(set|update|create|delete)\(|runTransaction|\.batch\(|createCounter\(/.test(source));
+});
+
+test('a release fails when phone sign-in does not refuse an impossible number', async () => {
+  const { verifyPhoneLogin } = require('../scripts/release/app-live.cjs');
+  const s = { production_origin: 'https://app.synthetic.invalid' };
+  const answering = list => { const seen = []; return { seen, fetch: async url => { seen.push(url); const v = list[Math.min(seen.length - 1, list.length - 1)]; if (v === 0) throw new Error('net'); return { status: v }; } }; };
+  const none = async () => {};
+  assert.equal(await verifyPhoneLogin(s, answering([401]).fetch, none), 401);
+  assert.equal(await verifyPhoneLogin(s, answering([0, 503, 429]).fetch, none), 429);
+  for (const bad of [503, 500, 404, 200]) await assert.rejects(verifyPhoneLogin(s, answering([bad]).fetch, none), /Phone sign-in check failed/);
 });
 

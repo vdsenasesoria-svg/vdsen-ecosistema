@@ -728,6 +728,23 @@ async function verifyPublicBytes(s, runtime, paths) {
   return results;
 }
 
+// T896: identical bytes do not show that the server can do its job. A release whose server identity lacked a permission
+// answered 503 to every phone sign-in. A number that cannot exist must be refused (401) or rate limited (429).
+async function verifyPhoneLogin(s, fetchFn = fetch, wait = (ms) => new Promise((done) => setTimeout(done, ms))) {
+  let status = 0;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await wait(5000);
+    try {
+      status = (await fetchFn(s.production_origin + '/api/phone-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({ phone: '999999999999999', password: 'release-probe-not-an-account' }),
+      })).status;
+    } catch (e) { status = 0; }
+    if (status === 401 || status === 429) return status;
+  }
+  throw new Error('Phone sign-in check failed: HTTP ' + status);
+}
+
 // Optional, read-only, and never fatal: an observation of what rules are live, so the
 // artifact can show the app release did not touch them. Requires a Google token only if
 // the caller chooses to provide one.
@@ -1043,6 +1060,8 @@ async function apply(steps = {}) {
     const d = await deploymentFn(s, aliasDeploymentId);
     assertPromoted(d, { runtime, project: s.production_project, team: s.vercel_team, productionDeploymentId: aliasDeploymentId, targetDeployment });
     const verified = await verifyFn(s, runtime, surfaceFn());
+    const phoneFn = steps.verifyPhoneLogin || (steps.promote ? null : verifyPhoneLogin);
+    if (phoneFn) await phoneFn(s);
     // T677: the bytes were read over HTTP and say nothing about WHICH deployment answered. Re-read the alias after them;
     // a change here forbids VERIFIED and is handled by the recovery decision below.
     assert.equal(await currentAppFn(s), targetDeployment, 'ALIAS_CHANGED_AFTER_VERIFICATION: production no longer points to the authorized deployment');
@@ -1319,7 +1338,7 @@ if (require.main === module) {
   main().catch((e) => fail(e, 'main'));
 }
 
-module.exports = {
+module.exports = { verifyPhoneLogin,
   SAFE_OFF_BASELINE, verifySafeOffBaseline, assertSafeRollbackProof, assertExplicitRuntime, assertKillSwitch, assertAppOnlySources, assertCandidate,
   assertCandidateNotAlreadyProduction, assertBaseline, assertEnvironment,
   assertFirebaseProject, assertPromoted, assertRollbackArtifact,

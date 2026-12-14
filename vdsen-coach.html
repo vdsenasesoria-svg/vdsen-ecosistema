@@ -27218,7 +27218,11 @@ El esfuerzo no es negociable.
               const isSynth = (c.email||'').endsWith('@phone.vdsen.app');
               lines.push(`<b>phone_index:</b> ${isSynth ? '<span style="color:#aaa">no necesario (email sintético)</span>' : '<span style="color:#FF8844">⚠ falta — si su Auth usa email real, no puede entrar con celular</span>'}`);
             }
-          } catch(_ie) { lines.push(`<b>phone_index:</b> <span style="color:#FF6B6B">error: ${_escH(_ie.message||'')}</span>`); }
+          } catch(_ie) {
+            // T896: las reglas niegan igual una entrada ajena que una inexistente.
+            if (_ie && _ie.code === 'permission-denied') lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin entrada propia${(c.email||'').endsWith('@phone.vdsen.app') ? ' (email sintético)' : ' — si su Auth usa email real, vuelve a guardar el cliente'}</span>`);
+            else lines.push(`<b>phone_index:</b> <span style="color:#FF6B6B">error: ${_escH(_ie.message||'')}</span>`);
+          }
         }
       } else {
         lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin celular registrado</span>`);
