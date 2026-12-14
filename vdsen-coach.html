@@ -4047,8 +4047,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
 
   let _coachAccessDenied = false;
+  let _sessionUid = null;
   onAuthStateChanged(auth, async (user) => {
     if (user) {
+      // T896: a different account in the same tab starts from a fresh page. In the emulator the first read after a switch kept
+      // answering "unavailable", so the Coach check could not be decided; a reload also drops the previous account's memory.
+      if (_sessionUid && _sessionUid !== user.uid) { location.reload(); return; }
+      _sessionUid = user.uid;
       // CN1: devolver el shell ANTES de inicializar la UI, o initCoachUI escribiría sobre el login.
       _restoreCoachShell();
       try {
