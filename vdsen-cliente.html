@@ -2820,12 +2820,10 @@ async function resetPassword() {
   if (!FB) { errEl.textContent = 'Espera a que cargue la conexión'; return; }
   var norm = _normalizeLoginId(raw);
   if (!norm) { errEl.textContent = 'Escribe un correo válido'; return; }
-  if (norm.kind === 'phone') {
-    errEl.style.color = '';
-    errEl.textContent = 'Para recuperar contraseña necesitas correo. Pide a tu coach que te lo asigne o que reinicie tu contraseña.';
-    return;
-  }
+  if (norm.kind === 'phone') { await _recoverByPhone(norm.phone.slice(1), errEl); return; }
   var email = norm.email;
+  // Phone-only accounts have no mailbox: there is nothing to send.
+  if (email.endsWith('@phone.vdsen.app')) { errEl.style.color = ''; errEl.textContent = 'Tu cuenta usa solo celular. Pide ayuda a tu coach para entrar.'; return; }
   try {
     await FB.sendPasswordResetEmail(FB.auth, email);
     errEl.style.color = 'var(--grn)';
@@ -2834,6 +2832,21 @@ async function resetPassword() {
     errEl.style.color = '';
     if (e.code === 'auth/user-not-found') errEl.textContent = 'No existe una cuenta con ese correo';
     else errEl.textContent = 'Error: ' + e.message;
+  }
+}
+
+// T897: the reset link goes to the e-mail already on the account; the answer never says whether there is one.
+async function _recoverByPhone(digits, errEl) {
+  errEl.style.color = '';
+  errEl.textContent = 'Enviando…';
+  try {
+    var response = await fetch('/api/phone-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: digits, recover: true }) });
+    if (response.status === 429) { errEl.textContent = 'Demasiados intentos. Espera unos minutos.'; return; }
+    if (!response.ok) throw new Error('UNAVAILABLE');
+    errEl.style.color = 'var(--grn)';
+    errEl.textContent = 'Si tu cuenta tiene un correo registrado, te enviamos un enlace. Revisa tu correo (y spam). Si entras solo con celular, pide ayuda a tu coach.';
+  } catch (_) {
+    errEl.textContent = 'No pudimos enviar el enlace ahora. Intenta más tarde o pide ayuda a tu coach.';
   }
 }
 

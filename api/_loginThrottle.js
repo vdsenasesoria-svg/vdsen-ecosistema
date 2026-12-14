@@ -56,6 +56,26 @@ function createMemoryThrottle(opts) {
   };
 }
 
+var RECOVERY_WINDOW_MS = 15 * 60 * 1000;
+var RECOVERY_LIMIT = 3;
+
+// Per instance, on top of the sign-in limiter: a reset link is a message to a real person.
+function createRecoveryLimit(now) {
+  var clock = now || Date.now, sent = new Map();
+  return function(phone) {
+    var at = clock(), data = sent.get(phone);
+    if (!data || !(at - data.since < RECOVERY_WINDOW_MS)) {
+      sent.delete(phone);
+      sent.set(phone, { since: at, count: 1 });
+      if (sent.size > 5000) sent.delete(sent.keys().next().value);
+      return true;
+    }
+    if (data.count >= RECOVERY_LIMIT) return false;
+    data.count++;
+    return true;
+  };
+}
+
 function fail(code) { return Object.assign(new Error(code), { reason: code }); }
 
 // Web side: asks the executor to count the attempt, proving the service identity with the request's Vercel token.
@@ -105,4 +125,4 @@ function createLayeredThrottle(opts) {
 
 module.exports = { attemptKey: attemptKey, createCounter: createCounter, countAttempt: countAttempt,
   createMemoryThrottle: createMemoryThrottle, createRemoteCounter: createRemoteCounter,
-  createLayeredThrottle: createLayeredThrottle, COLLECTION: COLLECTION, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };
+  createLayeredThrottle: createLayeredThrottle, createRecoveryLimit: createRecoveryLimit, COLLECTION: COLLECTION, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };
