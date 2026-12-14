@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createHandler } = require('../api/phone-login.js');
-const { createThrottle, WINDOW_MS } = require('../api/_loginThrottle.js');
+const { createThrottle, createMemoryThrottle, createLayeredThrottle, WINDOW_MS } = require('../api/_loginThrottle.js');
 
 // Minimal Firestore double: transactions run one at a time, which is what Firestore guarantees for one document.
 function fakeDb() {
@@ -100,6 +100,32 @@ test('without the shared counter no password is checked', async () => {
   const handler = createHandler({ allow: async () => { throw new Error('unavailable'); }, lookupEmail: async () => REAL, checkPassword: async () => { checks++; return { ok: true }; } });
   assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 503);
   assert.equal(checks, 0);
+});
+
+// The web runtime identity is read-only on Firestore: the transaction reads, then its commit is refused.
+const readOnlyDb = () => ({ collection: () => ({ doc: id => ({ id }) }),
+  runTransaction: async () => { throw Object.assign(new Error('7 PERMISSION_DENIED: Missing or insufficient permissions.'), { code: 7 }); } });
+
+test('a read-only server identity still signs in, with the per-instance limit', async () => {
+  let t = 0, denied = 0;
+  const allow = createLayeredThrottle({ local: createMemoryThrottle({ now: () => t }), shared: shared(readOnlyDb(), () => t), onDenied: () => denied++ });
+  const handler = createHandler({ allow, lookupEmail: async () => REAL,
+    checkPassword: async (email, password) => (email === REAL && password === 'correct-pass' ? { ok: true } : { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }) });
+  assert.deepEqual((await call(handler, { phone: PHONE, password: 'correct-pass' })).body, { email: REAL });
+  for (let i = 0; i < 9; i++) assert.equal((await call(handler, { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
+  assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 429);
+  assert.ok(denied > 0);
+  t += WINDOW_MS;
+  assert.equal((await call(handler, { phone: PHONE, password: 'correct-pass' })).statusCode, 200);
+});
+
+test('only a permission refusal is tolerated; the memory of keys is bounded', async () => {
+  const broken = createLayeredThrottle({ local: () => true, shared: async () => { throw Object.assign(new Error('unavailable'), { code: 14 }); } });
+  await assert.rejects(broken('phone', PHONE, 10));
+  const memory = createMemoryThrottle({ max: 2 });
+  assert.equal(memory('phone', 'a', 1), true); assert.equal(memory('phone', 'a', 1), false);
+  memory('phone', 'b', 1); memory('phone', 'c', 1);
+  assert.equal(memory('phone', 'a', 1), true, 'the oldest key was dropped');
 });
 
 test('no rule gives a client access to the counters or lists the phone index', () => {
