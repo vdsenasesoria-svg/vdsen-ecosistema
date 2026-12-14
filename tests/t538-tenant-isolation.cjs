@@ -136,7 +136,8 @@ test('T06 phone index: an unrelated Coach cannot redirect or delete the login en
 });
 
 // ------------------------------------------------------------------------------------------------ identity / role escalation
-test('T07 an ATHLETE (existing client account) cannot turn itself into a Coach; a fresh account cannot register as a Coach either', { timeout: 60000 }, async () => {
+// The title is the id recorded in the test baseline; since T896 a fresh account can no longer create a Coach document either.
+test('T07 an ATHLETE (existing client account) cannot turn itself into a Coach; a fresh account can register but gains nothing', { timeout: 60000 }, async () => {
   const w = await world();
   await denied(setDoc(R(w, 'C', 'coaches/' + w.C), { role: 'coach', email: 'a@x.com' }), 'athlete self-promotion');
   await denied(setDoc(R(w, 'C2', 'coaches/' + w.C2), { role: 'coach' }), 'another athlete');
