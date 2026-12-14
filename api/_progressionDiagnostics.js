@@ -39,10 +39,10 @@ const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 // One line per decision, without identities: what was answered and whether anything was granted. `planRef` is a prefix
 // of the digest of the exercise identifiers, enough to follow a plan revision across requests.
 function observedResponse(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
-  let httpStatus = 200;
+  let httpStatus = 200, target = res;
   return {
     setHeader(k, v) { if (typeof res.setHeader === 'function') res.setHeader(k, v); },
-    status(code) { httpStatus = code; res.status(code); return this; },
+    status(code) { httpStatus = code; target = res.status(code) || res; return this; },
     json(body) {
       if (httpStatus < 400 && body && typeof body.status === 'string') {
         try {
@@ -54,7 +54,7 @@ function observedResponse(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
             planRef: typeof body.pidsHash === 'string' ? body.pidsHash.slice(0, 12) : null }));
         } catch (_) { /* Diagnostics must never change a response. */ }
       }
-      return res.json(body);
+      return target.json(body);
     },
   };
 }
