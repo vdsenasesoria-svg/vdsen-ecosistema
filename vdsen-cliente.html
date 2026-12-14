@@ -13185,8 +13185,8 @@ function _showSaveOk() {
   // -- no new offline-sync system, no changed return value/control flow,
   // every existing caller of _doSaveLogs()/_showSaveOk() is unaffected.
   var _offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
-  var _pending = _offline || (typeof _rootWriteUnconfirmed !== 'undefined' && _rootWriteUnconfirmed === true);   // T896: the root copy the coach reads is still behind
-  el.textContent = _pending ? '⏳ GUARDADO LOCAL — pendiente de sincronizar' : '✓ GUARDADO';
+  el.textContent = _offline ? '⏳ GUARDADO LOCAL — pendiente de sincronizar' : '✓ GUARDADO';
+  if (typeof _rootWriteUnconfirmed !== 'undefined' && _rootWriteUnconfirmed === true) el.textContent = '⏳ GUARDADO LOCAL — pendiente de sincronizar';   // T896: the copy the coach reads is still behind
   el.style.opacity = '1';
   setTimeout(function(){ el.style.opacity = '0'; }, 2000);
 }
