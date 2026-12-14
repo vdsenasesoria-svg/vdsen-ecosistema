@@ -74,6 +74,10 @@ const SERVED = [
   'assets/client-export/runner.js',
   'assets/client-export/ui.js',
   'assets/client-export/expediente-txt.js',
+  // T897: advisory renewals.
+  'renovacion.html',
+  'assets/renewals.js',
+  'assets/coach-renewals.js',
 ];
 
 // Paths the CANDIDATE intends to serve but that are NOT yet in production.
@@ -93,7 +97,8 @@ const SERVED = [
 // regenerated as part of an authorized release.
 // In T698, all previously candidate-only paths (SRA, client-export, coach-image-upload) were
 // deployed and verified live in official release 41950979614.
-const CANDIDATE_ONLY = [];
+// T897: not in production until the renewal release regenerates the manifest.
+const CANDIDATE_ONLY = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js'];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));
 
