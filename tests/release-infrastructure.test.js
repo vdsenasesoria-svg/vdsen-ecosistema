@@ -417,9 +417,9 @@ test('release apply path is rules_only: pinned immutable provenance, no deploy/p
   // Rollback order and pinned identities.
   const rec = src.slice(src.indexOf('async function recover'), src.indexOf('async function apply()'));
   assert.ok(rec.indexOf('restoreRules(') < rec.indexOf('switchApp('));
-  // T896: Vercel retention removed the previously pinned rollback deployment (GET returns 404), and the release preflight verifies the pinned one live. The role now pins the
-  // production deployment that preceded the served runtime. It answers 503 on phone sign-in, so a Rules-only revert must never restore it as the app.
-  assert.equal(state.rollback_deployment, 'dpl_Dy6fjBNYq6ohSpffGK51jwodV9Lp'); assert.equal(state.rollback_runtime_sha, 'f3aa4164007e2c6c4eecfcaa9a39ede07c6f41d8');
+  // The role pins the production deployment that preceded the served runtime: it must still exist, because the release
+  // preflight verifies it live.
+  assert.equal(state.rollback_deployment, 'dpl_BW3GXNhJ57dNDMe8CU3e9p4ogoUS'); assert.equal(state.rollback_runtime_sha, 'ddf7d562f55e7ec88de9bfda78c41eb76e75d0f9');
   assert.match(state.runtime_sha, /^[0-9a-f]{40}$/);
   assert.notEqual(state.runtime_sha, state.rollback_runtime_sha);
   assert.equal(state.rules_transition.rollback_order, 'rules_then_app');
