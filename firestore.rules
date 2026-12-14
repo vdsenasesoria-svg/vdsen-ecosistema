@@ -257,13 +257,13 @@ service cloud.firestore {
     match /fichas_renovacion/{docId} {
       allow read, write: if isSelfOrOwnerCoach(docId);
     }
-    // Índice público celular → email para permitir login por teléfono a
-    // clientes cuya cuenta de Auth quedó registrada con correo real.
-    // La lectura es pública (sin auth) porque se consulta ANTES del login.
+    // Índice celular → email de las cuentas que conservaron su correo real. El login por celular lo resuelve el
+    // servidor (/api/phone-login), así que ningún navegador sin sesión necesita leerlo.
     // La escritura la hace el coach al migrar/crear un cliente.
     match /phone_index/{phoneDigits} {
-      // T896: one entry by its exact number only. Listing would hand the whole phone/email/uid index to anyone without a session.
-      allow get: if true;
+      // T896: only the coach who owns the client may read an entry. A missing entry is denied too, so the answer never
+      // reveals whether a phone number is registered.
+      allow get: if isCoachUser() && resource != null && ownsClient(resource.data.get('uid', ''));
       allow list: if false;
       // T538: an entry may only be created / redirected / deleted by the owner coach of the client it points to (and of the client it
       // pointed to before): no coach can hijack another coach's phone login.

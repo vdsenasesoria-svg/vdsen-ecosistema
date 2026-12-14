@@ -215,8 +215,8 @@ service cloud.firestore {
     // La lectura es pública (sin auth) porque se consulta ANTES del login.
     // La escritura la hace el coach al migrar/crear un cliente.
     match /phone_index/{phoneDigits} {
-      // T896: same as firestore.rules, one entry by its exact number and never the whole index.
-      allow get: if true;
+      // T896: same as firestore.rules, only the owner coach of the client reads an entry and nobody lists the index.
+      allow get: if isCoachUser() && resource != null && ownsClient(resource.data.get('uid', ''));
       allow list: if false;
       // T538: an entry may only be created / redirected / deleted by the owner coach of the client it points to (and of the client it
       // pointed to before): no coach can hijack another coach's phone login.
