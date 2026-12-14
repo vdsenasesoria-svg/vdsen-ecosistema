@@ -156,6 +156,16 @@ test('RN06 T898: an answer and the use of its link cannot happen separately', { 
   await denied(setDoc(doc(w.db.anon, 'renewal_responses', used), answer(w.O)), 'a used link without its answer stays used');
 });
 
+test('RN07 T898: two devices answering at once leave one answer and one used link', { timeout: 60000 }, async () => {
+  const w = await world();
+  const token = await openLink(w);
+  const phone = await as(null), laptop = await as(null);
+  const results = await Promise.allSettled([submit(phone, token, answer(w.O)), submit(laptop, token, answer(w.O))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const stored = await adminDb.doc('renewal_responses/' + token).get(), link = await adminDb.doc('renewal_links/' + token).get();
+  assert.equal(stored.data().submittedAt.toMillis(), link.data().submittedAt.toMillis());
+});
+
 // T898: a confirmed recovery address. The account may copy it onto its own record, and nothing else.
 test('T898 RC01: only the verified owner copies its own new address onto its record; the index stays closed', async () => {
   const id = randomUUID().slice(0, 8), athlete = 'athlete-' + id, other = 'other-' + id, coach = 'coach-' + id;
