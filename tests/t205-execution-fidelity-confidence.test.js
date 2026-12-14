@@ -11,7 +11,7 @@
  * "A progression recommendation must not receive high confidence from one
  * partially executed set when 4 sets were prescribed."
  *
- * Fix (identical in api/vdsen-build-request.js and vdsen-coach.html's
+ * Fix (identical in api/_vdsen-build-request.js and vdsen-coach.html's
  * ported copy): each history entry now carries setCompletionRate (sourced
  * from the already-computed, already-PID-scoped, already-autoFilled-
  * excluding rec.setMetrics.setCompletionRate). The count-based confidence
@@ -41,10 +41,10 @@ function makeProgrecs(weeks, completionRates) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// api/vdsen-build-request.js — the canonical Node module.
+// api/_vdsen-build-request.js — the canonical Node module.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { _mapExerciseProgressionHistory } = require('../api/vdsen-build-request.js');
+const { _mapExerciseProgressionHistory } = require('../api/_vdsen-build-request.js');
 
 (function testWorkedExample_LowCompletionNeverHigh() {
   // 5 weeks of history (would be 'high' by count alone) but only 1-of-4 sets
@@ -118,7 +118,7 @@ const coachMapFn = new Function(coachFidelitySrc + ';\n' + coachSrc + ';\nreturn
   const progrecs = makeProgrecs([1, 2, 3, 4, 5], [0.25, 0.25, 0.25, 0.25, 0.25]);
   const result = coachMapFn(progrecs);
   const pidEntry = result.byPrescriptionExerciseId['pid-1'];
-  ok(pidEntry.confidence === 'low', "vdsen-coach.html's ported copy produces the SAME low-adherence-caps-confidence result as api/vdsen-build-request.js");
+  ok(pidEntry.confidence === 'low', "vdsen-coach.html's ported copy produces the SAME low-adherence-caps-confidence result as api/_vdsen-build-request.js");
 })();
 
 console.log('');

@@ -21,7 +21,7 @@ const fs     = require('fs');
 const path   = require('path');
 
 const COACH = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
-const { _mapExerciseProgressionHistory } = require('../api/vdsen-build-request.js');
+const { _mapExerciseProgressionHistory } = require('../api/_vdsen-build-request.js');
 
 function extractFunction(src, decl) {
   const idx = src.indexOf(decl);

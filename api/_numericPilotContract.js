@@ -3,7 +3,7 @@
 // Independent numeric pilot and multi-cohort contract. This validator grants no authority by itself.
 var crypto = require('node:crypto');
 var isDeepStrictEqual = require('node:util').isDeepStrictEqual;
-var planNormalizer = require('./vdsen-plan-normalizer.js');
+var planNormalizer = require('./_vdsen-plan-normalizer.js');
 var exerciseTypeOf = planNormalizer.exerciseTypeOf;
 var UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 var PLAN = 'yoQVsI7drVJbcHOg4sZQ';

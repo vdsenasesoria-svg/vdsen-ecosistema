@@ -34,7 +34,7 @@ const fs     = require('fs');
 const path   = require('path');
 
 const COACH = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
-const { _mapExerciseProgressionHistory, _mapPreviousPlan } = require(path.join(__dirname, '..', 'api', 'vdsen-build-request.js'));
+const { _mapExerciseProgressionHistory, _mapPreviousPlan } = require(path.join(__dirname, '..', 'api', '_vdsen-build-request.js'));
 
 let pass = 0;
 function ok(cond, msg) { assert.ok(cond, msg); pass++; console.log('  ✓ ' + msg); }
@@ -65,7 +65,7 @@ function ok(cond, msg) { assert.ok(cond, msg); pass++; console.log('  ✓ ' + ms
 
   const planDoc = { days: [{ dayIndex: 0, exercises: [{ exerciseName: 'Press Banca', prescriptionExerciseId: 'pid-real-123' }] }] };
   const mapped = _mapPreviousPlan(planDoc);
-  ok(mapped.days[0].exercises[0].prescriptionExerciseId === 'pid-real-123', 'the canonical pipeline\'s previousPlan mapper preserves the real PID string end to end (api/vdsen-build-request.js, unmodified)');
+  ok(mapped.days[0].exercises[0].prescriptionExerciseId === 'pid-real-123', 'the canonical pipeline\'s previousPlan mapper preserves the real PID string end to end (api/_vdsen-build-request.js, unmodified)');
 })();
 
 // ─────────────────────────────────────────────────────────────────────────────

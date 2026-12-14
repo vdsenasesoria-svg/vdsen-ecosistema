@@ -12,7 +12,7 @@ const { execFileSync } = require('node:child_process');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { RosterSet } = require('../../api/_rosterIds.js');
-const { exerciseTypeOf } = require('../../api/vdsen-plan-normalizer.js');
+const { exerciseTypeOf } = require('../../api/_vdsen-plan-normalizer.js');
 const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
 

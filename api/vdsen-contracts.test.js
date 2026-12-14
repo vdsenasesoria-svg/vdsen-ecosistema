@@ -1,6 +1,6 @@
 'use strict';
 
-var C = require('./vdsen-contracts');
+var C = require('./_vdsen-contracts');
 var validateGenerationRequest  = C.validateGenerationRequest;
 var validateCoachEvaluation    = C.validateCoachEvaluation;
 var validateGenerationResponse = C.validateGenerationResponse;
