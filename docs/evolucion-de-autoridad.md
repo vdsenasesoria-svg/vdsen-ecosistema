@@ -24,3 +24,10 @@ Cada etapa se abre solo con autorización específica y después de acreditar la
 ## Condiciones para pasar de 1 a 2
 Numeric Apply en emulador en verde (ya en CI), W3 con PASS de al menos un cliente y revisión del propietario de
 las recomendaciones registradas.
+
+## Estado de implementación (T904)
+Modelo verificable en `scripts/pilot/authority-grant.cjs` con pruebas `tests/t904-authority-grant.test.js` (identidades sintéticas, almacén en memoria).
+Es un modelo: no está conectado a producción ni concede nada. Cubre autoridad explícita, alcance por identidad y por revisión de plan, ventana con caducidad,
+revocación desde un instante (no retroactiva), vínculo a runtime y época de STOP, pertenencia y generación de cohorte, separación entre evaluar y aplicar números
+(aplicar exige etapa ≥ 2 y el interruptor global), un solo uso por concesión de etapa 2, idempotencia por identificador de petición y registro encadenado por hash.
+Siguiente paso (con autorización específica): leerlo desde el ejecutor aislado en staging, detrás de bandera apagada.
