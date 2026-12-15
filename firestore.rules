@@ -305,9 +305,12 @@ service cloud.firestore {
       allow read: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
       allow create, update: if ownsClient(clientId)
         && request.resource.data.coachId == request.auth.uid
-        && request.resource.data.keys().hasOnly(['coachId', 'validUntil', 'updatedAt'])
-        && request.resource.data.validUntil is string
-        && request.resource.data.validUntil.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+        && request.resource.data.keys().hasOnly(['coachId', 'validUntil', 'status', 'updatedAt'])
+        // T899: a validity date, the commercial classification, or both.
+        && request.resource.data.keys().hasAny(['validUntil', 'status'])
+        && (!('validUntil' in request.resource.data) || (request.resource.data.validUntil is string
+          && request.resource.data.validUntil.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('status' in request.resource.data) || request.resource.data.status in ['ACTIVO', 'INACTIVO']);
       allow delete: if isCoachUser() && resource.data.get('coachId', '') == request.auth.uid;
     }
     // One document per renewal: the history is kept (a renewal is cancelled, never deleted). Coach-private.
