@@ -9,6 +9,8 @@ var WINDOW_MS = 5 * 60 * 1000;
 var LIMITS = Object.freeze({ address: 30, phone: 10 });
 var KEY_RE = /^[0-9a-f]{64}$/;
 var SHARED_DEADLINE_MS = 3000;
+// Shorter than the web's deadline: an answer that arrives after it is read as "no count", which lets the sign-in on.
+var QUEUE_BUDGET_MS = 2000;
 
 function attemptKey(secret, kind, value) {
   return crypto.createHmac('sha256', secret).update(kind + ':' + value).digest('hex');
@@ -47,7 +49,9 @@ function createCounter(opts) {
   return function count(kind, key) {
     var limit = LIMITS[kind], id = kind + '_' + key.slice(0, 4);
     if (exhausted.get(id) > now()) return Promise.resolve(false);
-    var run = function() { return take(id, limit); };
+    var asked = now();
+    // A request that waited this long behind others on its own counter is part of a burst: it is told "no" in time.
+    var run = function() { return now() - asked > QUEUE_BUDGET_MS ? false : take(id, limit); };
     var result = (chains.get(id) || Promise.resolve()).then(run, run);
     var tail = result.then(function() {}, function() {}).then(function() { if (chains.get(id) === tail) chains.delete(id); });
     chains.set(id, tail);
