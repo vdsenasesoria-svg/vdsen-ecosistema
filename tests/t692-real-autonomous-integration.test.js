@@ -429,7 +429,8 @@ test('T692.2: complete 10-step automatic progression lifecycle from authentic lo
   assert.equal(elig.eligible, true, 'client passes real eligibility checks');
 
   // Pasos 4 & 5: Materializar y generar automáticamente el registro PENDING
-  const matResult = await autonomous.materialize(db, clientId, planId, CLOCK_FN, { enforceActiveEligibility: false });
+  const matResult = await autonomous.materialize(db, clientId, planId, CLOCK_FN, { enforceActiveEligibility: false,
+    causeRef: '11111111-2222-4333-8444-555555555555' });
   assert.equal(matResult.status, 'MATERIALIZED');
   assert.ok(matResult.created.length > 0, 'PENDING record was generated automatically from clean entries');
   const recordKey = matResult.created[0];
@@ -437,6 +438,7 @@ test('T692.2: complete 10-step automatic progression lifecycle from authentic lo
   const mesoAfterMat = (await db.doc('logs/' + clientId + '/mesos/' + planId).get()).data();
   const autoPendingRec = mesoAfterMat.progressionApplications[recordKey];
   assert.equal(autoPendingRec.state, 'PENDING');
+  assert.equal(autoPendingRec.causeRef, '11111111-2222-4333-8444-555555555555', 'T899 the creating request is kept beside the recommendation');
   assert.ok(autoPendingRec.sraTrace, 'SRA trace attached automatically');
   assert.match(autoPendingRec.key, /^v1_[a-f0-9]{16}$/, 'valid canonical idempotency key');
 

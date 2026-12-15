@@ -237,6 +237,7 @@ function makeHandler(deps) {
         db: deps.db,
         verifyIdToken: deps.verifyIdToken,
         commercialRoster: deps.commercialRoster,
+        commercialRosterSource: deps.commercialRosterSource,
         autoRenewalEnabled: deps.autoRenewalEnabled,
         autoRenewalMode: deps.autoRenewalMode,
         singleCoachDynamicOnboarding: deps.singleCoachDynamicOnboarding,
@@ -276,7 +277,7 @@ function makeHandler(deps) {
           payload: {
             clientId: uid,
             planId: planId,
-            ...(requestedAction === 'materialize-progression' ? { enforceActiveEligibility: true } : {}),
+            ...(requestedAction === 'materialize-progression' ? { enforceActiveEligibility: true, causeRef: trace.requestId } : {}),
           },
         });
         if (!singleRes.confirmed) {
@@ -305,7 +306,7 @@ function makeHandler(deps) {
       var matHttp = await deps.operationalExecutorClient.execute({
         verb: 'materialize-progression',
         firebaseIdToken: token[1],
-        payload: { clientId: uid, planId: planId, enforceActiveEligibility: true },
+        payload: { clientId: uid, planId: planId, enforceActiveEligibility: true, causeRef: trace.requestId },
       });
       if (!matHttp.confirmed) {
         trace.errorCategory = matHttp.code || 'EXECUTOR_UNAVAILABLE';
@@ -351,6 +352,7 @@ function makeHandler(deps) {
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
         operationalShadow: deps.operationalShadow, operationalRehearsal: deps.operationalRehearsal,
         operationalAuthority: deps.operationalAuthority,
+        causeRef: trace.requestId,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;
@@ -396,7 +398,7 @@ async function defaultHandler(req, res) {
     allowProbe: admin.isFederatedMode(process.env, req.headers && req.headers['x-vercel-oidc-token']),
     enabled: process.env.AUTONOMOUS_PROGRESSION_ENABLED === 'true',
     numericApplyEnabled: process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true',
-    commercialRoster: function() { return planSyncLib.loadBundledCommercialRoster(); },
+    commercialRosterSource: planSyncLib.createDefaultRosterSource(require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app))),
     autoRenewalEnabled: process.env.VDSEN_AUTO_COHORT_RENEWAL_ENABLED === 'true',
     autoRenewalMode: process.env.VDSEN_AUTO_COHORT_RENEWAL_MODE,
     singleCoachDynamicOnboarding: process.env.VDSEN_SINGLE_COACH_DYNAMIC_COHORTS === 'true',

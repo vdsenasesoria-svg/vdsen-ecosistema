@@ -136,6 +136,7 @@ function createIsolatedOperationalExecutor({
         result = await progression.materialize(db, clientId, planId, isoClock, {
           enforceActiveEligibility: request.enforceActiveEligibility === true,
           operationalAuthority: authorityOpts,
+          causeRef: request.causeRef,
         });
       } else if (verb === 'apply-pending') {
         result = await progression.applyPending(db, clientId, planId, isoClock, {
