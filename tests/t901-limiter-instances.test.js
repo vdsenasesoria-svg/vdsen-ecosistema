@@ -58,14 +58,14 @@ test('LI03 a collision between instances counts as no; another failure reaches t
   await assert.rejects(failing(14)('phone', KEY), /x/);
 });
 
-test('LI04 an unreachable or late counter leaves the floor in charge and says so', async () => {
+test('LI04 an unreachable or late counter leaves the degraded allowance in charge (T903 contract v1) and says so', async () => {
   const seen = [];
   const shared = T.createRemoteCounter({ secret: () => 's', env: { VDSEN_OPERATIONAL_EXECUTOR_URL: 'https://executor.invalid' },
     getToken: async () => 'token', timeoutMs: 20, fetch: () => new Promise(() => {}) });
   const allow = T.createLayeredThrottle({ local: T.createMemoryThrottle(), shared, onUnavailable: (reason) => seen.push(reason) });
   const results = [];
-  for (let i = 0; i <= T.LIMITS.phone; i++) results.push(await allow({ address: 'a', phone: 'p' }));
-  assert.equal(results.filter(Boolean).length, T.LIMITS.phone);
-  assert.equal(results[T.LIMITS.phone], false);
+  for (let i = 0; i <= T.DEGRADED_LIMITS.phone; i++) results.push(await allow({ address: 'a', phone: 'p' }));
+  assert.equal(results.filter(Boolean).length, T.DEGRADED_LIMITS.phone);
+  assert.equal(results[T.DEGRADED_LIMITS.phone], false);
   assert.deepEqual([...new Set(seen)], ['TIMEOUT']);
 });

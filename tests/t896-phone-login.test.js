@@ -126,14 +126,19 @@ test('the limit holds across web instances through the executor, under concurren
   const service = await executor(t, db, () => now);
   const instance = () => createHandler({
     // A generous local floor, so only the shared count can be what blocks.
-    allow: createLayeredThrottle({ local: () => true, shared: createRemoteCounter({ env: { VDSEN_OPERATIONAL_EXECUTOR_URL: EXECUTOR_URL }, secret: () => SECRET,
+    allow: createLayeredThrottle({ now: () => now, local: () => true, shared: createRemoteCounter({ env: { VDSEN_OPERATIONAL_EXECUTOR_URL: EXECUTOR_URL }, secret: () => SECRET,
       getToken: async () => 'web-token', fetch: service.fetch, timeoutMs: 10000 }), onUnavailable: reason => assert.fail(reason) }),
     lookupEmail: async () => null,
     checkPassword: async () => { checks++; return { ok: false, code: 'INVALID_LOGIN_CREDENTIALS' }; } });
   const instances = [instance(), instance(), instance()];
   const results = await Promise.all(Array.from({ length: 24 }, (_, i) => call(instances[i % 3], { phone: PHONE, password: 'wrong-pass' })));
-  assert.equal(results.filter(r => r.statusCode === 401).length, 10);
-  assert.equal(results.filter(r => r.statusCode === 429).length, 14);
+  // T903: a parallel burst is cut at the in-flight cap of each instance (3 x 3), so it can only pass fewer than the limit.
+  const passed = results.filter(r => r.statusCode === 401).length;
+  assert.ok(passed <= 10 && passed >= 9, 'passed ' + passed);
+  assert.equal(results.filter(r => r.statusCode === 429).length, 24 - passed);
+  assert.equal(checks, passed * 3);
+  // The rest of the allowance is still available in turn, and the limit is exact when the count is healthy.
+  for (let i = 0; i < 6; i++) await call(instances[i % 3], { phone: PHONE, password: 'wrong-pass' });
   assert.equal(checks, 30);
   assert.equal(db.docs.size, 2);
   for (const [id, data] of db.docs) {
@@ -195,11 +200,13 @@ test('when the shared count is unavailable, sign-in continues on the per-instanc
   }
 });
 
-test('the per-instance limit still blocks on its own, and its memory of keys is bounded', async () => {
+test('without the shared count an instance admits only the degraded allowance, and the floor keeps its memory bounded', async () => {
+  // T903 (contract v1, was: ten attempts admitted on the floor alone). Evidence: a burst through a slow counter let each
+  // instance admit the whole floor of ten; the degraded allowance of five halves what a counter outage can hand out.
   let t = 0;
-  const allow = createLayeredThrottle({ local: createMemoryThrottle({ now: () => t }), shared: async () => { throw new Error('down'); } });
+  const allow = createLayeredThrottle({ now: () => t, local: createMemoryThrottle({ now: () => t }), shared: async () => { throw new Error('down'); } });
   const attempt = { address: '203.0.113.7', phone: PHONE };
-  for (let i = 0; i < 10; i++) assert.equal(await allow(attempt), true);
+  for (let i = 0; i < 5; i++) assert.equal(await allow(attempt), true);
   assert.equal(await allow(attempt), false);
   t += WINDOW_MS;
   assert.equal(await allow(attempt), true);
