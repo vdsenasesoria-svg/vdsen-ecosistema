@@ -322,9 +322,12 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     });
     out.changed = out.created.length > 0 || out.staled.length > 0;
     var sessionMonitoring = out.created.length ? sra.sessionMonitoring({ clientId: clientId, planDoc: plan, entries: cleanEntries }) : null;
+    // T899: the request that created a recommendation is kept beside it, so the diagnostic log line and the stored
+    // record are joined by cause and not by timestamps. A random request id: no person, plan or session data.
+    var cause = typeof opts.causeRef === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(opts.causeRef) ? { causeRef: opts.causeRef } : null;
     out.created.forEach(function(key) {
       var record = out.records[key];
-      out.records[key] = Object.assign({}, record, { sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
+      out.records[key] = Object.assign({}, record, cause, { sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
         planDoc: plan, entries: cleanEntries, recommendation: record.action || 'MONITOR', sessionMonitoring: sessionMonitoring }) });
     });
     var summary = shadow.summarize(out.records, requestedPlanId);
