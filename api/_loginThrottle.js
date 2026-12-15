@@ -7,6 +7,14 @@ var crypto = require('crypto');
 var COLLECTION = 'loginThrottle';
 var WINDOW_MS = 5 * 60 * 1000;
 var LIMITS = Object.freeze({ address: 30, phone: 10 });
+// T903: attempts admitted without a shared count (counter slow or down) spend this smaller allowance per instance, so
+// a burst that outruns the counter cannot take the whole floor. Versioned: DEGRADED_VERSION changes with the numbers.
+var DEGRADED_VERSION = 1;
+var DEGRADED_LIMITS = Object.freeze({ address: 15, phone: 5 });
+// Sign-ins of one phone being decided at once in one instance. A person never signs in twice in parallel.
+var MAX_IN_FLIGHT = 3;
+// A refusal from the shared count is remembered this long for the same address and phone, which spares the counter.
+var DENY_MEMORY_MS = 15000;
 var KEY_RE = /^[0-9a-f]{64}$/;
 var SHARED_DEADLINE_MS = 3000;
 // Shorter than the web's deadline: an answer that arrives after it is read as "no count", which lets the sign-in on.
@@ -67,6 +75,7 @@ async function countAttempt(count, keys) {
 // Per-instance floor, same window. Bounded: the oldest key is dropped first.
 function createMemoryThrottle(opts) {
   var now = (opts && opts.now) || Date.now, max = (opts && opts.max) || 5000, hits = new Map();
+  var limits = (opts && opts.limits) || LIMITS;
   return function allow(kind, value) {
     var key = kind + ':' + value, at = now(), data = hits.get(key);
     if (!data || !(at - data.since < WINDOW_MS)) {
@@ -75,7 +84,7 @@ function createMemoryThrottle(opts) {
       if (hits.size > max) hits.delete(hits.keys().next().value);
       return true;
     }
-    if (data.count >= LIMITS[kind]) return false;
+    if (data.count >= limits[kind]) return false;
     data.count++;
     return true;
   };
@@ -135,19 +144,37 @@ function createRemoteCounter(opts) {
   };
 }
 
-// The floor always applies. When the shared count cannot be obtained, sign-in continues on the floor and on the per
-// account limit that Firebase Auth enforces itself: an outage of the counter must not lock every account out.
+// The floor always applies. When the shared count cannot be obtained, sign-in continues on the smaller degraded
+// allowance and on the per account limit that Firebase Auth enforces itself: an outage of the counter must not lock every
+// account out, and a slow counter must not hand every parallel request the whole floor.
 function createLayeredThrottle(opts) {
+  var now = opts.now || Date.now;
+  var degraded = opts.degraded || createMemoryThrottle({ now: now, limits: DEGRADED_LIMITS });
+  var inFlight = new Map(), denied = new Map();
   return async function allow(attempt) {
+    var pair = attempt.address + '|' + attempt.phone;
+    if (denied.get(pair) > now()) return false;
+    if ((inFlight.get(attempt.phone) || 0) >= MAX_IN_FLIGHT) return false;
     if (!opts.local('address', attempt.address) || !opts.local('phone', attempt.phone)) return false;
-    try { return await opts.shared(attempt); }
-    catch (e) {
+    inFlight.set(attempt.phone, (inFlight.get(attempt.phone) || 0) + 1);
+    try {
+      var allowed = await opts.shared(attempt);
+      if (!allowed) {
+        denied.delete(pair);
+        denied.set(pair, now() + DENY_MEMORY_MS);
+        if (denied.size > 5000) denied.delete(denied.keys().next().value);
+      }
+      return allowed;
+    } catch (e) {
       if (opts.onUnavailable) opts.onUnavailable((e && e.reason) || 'ERROR');
-      return true;
+      return degraded('address', attempt.address) && degraded('phone', attempt.phone);
+    } finally {
+      var left = (inFlight.get(attempt.phone) || 1) - 1;
+      if (left > 0) inFlight.set(attempt.phone, left); else inFlight.delete(attempt.phone);
     }
   };
 }
 
 module.exports = { attemptKey: attemptKey, createCounter: createCounter, countAttempt: countAttempt,
   createMemoryThrottle: createMemoryThrottle, createRemoteCounter: createRemoteCounter,
-  createLayeredThrottle: createLayeredThrottle, createRecoveryLimit: createRecoveryLimit, COLLECTION: COLLECTION, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };
+  createLayeredThrottle: createLayeredThrottle, createRecoveryLimit: createRecoveryLimit, COLLECTION: COLLECTION, DEGRADED_LIMITS: DEGRADED_LIMITS, DEGRADED_VERSION: DEGRADED_VERSION, MAX_IN_FLIGHT: MAX_IN_FLIGHT, DENY_MEMORY_MS: DENY_MEMORY_MS, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };
