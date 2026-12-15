@@ -6,7 +6,7 @@
   var deps = null;
   var state = empty();
 
-  function empty() { return { uid: null, advisory: {}, status: {}, renewals: [], responses: [], noticeDays: R.DEFAULT_NOTICE_DAYS, coachName: '', unsubs: [], error: '', ready: 0 }; }
+  function empty() { return { uid: null, advisory: {}, status: {}, renewals: [], responses: [], noticeDays: R.DEFAULT_NOTICE_DAYS, coachName: '', unsubs: [], error: '', ready: 0, reviewOpen: {} }; }
   function today() { return R.dayOf(Date.now()); }
   function esc(v) { return deps.escH(String(v == null ? '' : v)); }
   function f() { return deps.fs; }
@@ -417,14 +417,24 @@
     };
     var count = function (code) { return rows.filter(function (x) { return x.s.commercial.code === code; }).length; };
     var pending = rows.filter(function (x) { return x.s.commercial.code === 'PENDIENTE'; });
+    var classified = rows.filter(function (x) { return x.s.commercial.code !== 'PENDIENTE'; });
+    // What the owner needs to decide: the plan, the validity, an open renewal; "Ver" opens the record and its engine diagnosis.
+    var reviewRow = function (x) {
+      var name = x.c.displayName || 'Cliente';
+      return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-size:13px;margin-right:auto">' + esc(name) + '</span>' +
+        chip(x.c.activePlanId ? 'Con plan' : 'Sin plan', '#A8A8A0') + chip(x.s.validity.label, validityColor(x.s.validity.code)) +
+        (x.s.renewal ? chip(x.s.process.label, '#F4F4F0') : '') +
+        '<button type="button" data-view="' + esc(x.c.id) + '" class="btn-secondary" style="min-height:36px;font-size:12px" aria-label="Ver ficha y diagnóstico de ' + esc(name) + '">Ver</button>' +
+        statusSelect(x.c.id, 'data-status="' + esc(x.c.id) + '"', 'Clasificación de ' + name) + '</div>';
+    };
+    var group = function (key, title, list) {
+      return list.length ? '<details style="margin-top:8px"' + (state.reviewOpen[key] ? ' open' : '') + '><summary data-review="' + key + '" style="cursor:pointer;font-size:12px;color:var(--text-muted);min-height:32px">' +
+        title + ' (' + list.length + ')</summary>' + list.map(reviewRow).join('') + '</details>' : '';
+    };
     var review = '<div class="card p-4 mb-3"><strong>Clasificación comercial</strong>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + chip('Activos confirmados ' + count('ACTIVO'), '#44BB88') +
       chip('Inactivos ' + count('INACTIVO'), '#A8A8A0') + chip('Por clasificar ' + pending.length, '#C6FF00') + '</div>' +
-      (pending.length ? '<details style="margin-top:8px"' + (state.reviewOpen ? ' open' : '') + '><summary data-review style="cursor:pointer;font-size:12px;color:var(--text-muted);min-height:32px">Revisar pendientes (' + pending.length + ')</summary>' +
-        pending.map(function (x) {
-          return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-size:13px;margin-right:auto">' + esc(x.c.displayName || 'Cliente') + '</span>' +
-            chip(x.c.activePlanId ? 'Con plan' : 'Sin plan', '#A8A8A0') + statusSelect(x.c.id, 'data-status="' + esc(x.c.id) + '"', 'Clasificación de ' + (x.c.displayName || 'cliente')) + '</div>';
-        }).join('') + '</details>' : '') +
+      group('pending', 'Revisar pendientes', pending) + group('done', 'Ver clasificados', classified) +
       '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">Es tu registro comercial. No activa planes ni cambia quién usa el motor.</div></div>';
     return review + '<div class="card p-4 mb-3">' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><strong style="margin-right:auto">Vigencia de asesorías</strong>' +
@@ -442,9 +452,10 @@
     var paint = function () { el.innerHTML = panelHtml(); };
     el.onclick = function (e) {
       // The list being reviewed stays open while each choice repaints the panel.
-      if (e.target.closest('[data-review]')) state.reviewOpen = !e.target.closest('details').open;
-      var target = e.target.closest('[data-open]');
-      if (target) deps.openClient(target.getAttribute('data-open'));
+      var summaryEl = e.target.closest('[data-review]');
+      if (summaryEl) state.reviewOpen[summaryEl.getAttribute('data-review')] = !summaryEl.closest('details').open;
+      var target = e.target.closest('[data-open],[data-view]');
+      if (target) deps.openClient(target.getAttribute('data-open') || target.getAttribute('data-view'));
     };
     el.onchange = async function (e) {
       try {
