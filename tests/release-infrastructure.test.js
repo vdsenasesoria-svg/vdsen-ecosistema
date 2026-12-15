@@ -419,7 +419,7 @@ test('release apply path is rules_only: pinned immutable provenance, no deploy/p
   assert.ok(rec.indexOf('restoreRules(') < rec.indexOf('switchApp('));
   // The role pins the production deployment that preceded the served runtime: it must still exist, because the release
   // preflight verifies it live.
-  assert.equal(state.rollback_deployment, 'dpl_BW3GXNhJ57dNDMe8CU3e9p4ogoUS'); assert.equal(state.rollback_runtime_sha, 'ddf7d562f55e7ec88de9bfda78c41eb76e75d0f9');
+  assert.equal(state.rollback_deployment, 'dpl_BPaZfFbsiZMDf6XGZMb1wG9HqUz6'); assert.equal(state.rollback_runtime_sha, '1da17f28fbaf2f280920ff8ab8018e64664af026');
   assert.match(state.runtime_sha, /^[0-9a-f]{40}$/);
   assert.notEqual(state.runtime_sha, state.rollback_runtime_sha);
   assert.equal(state.rules_transition.rollback_order, 'rules_then_app');
