@@ -567,11 +567,14 @@ test('T878-JSON-03 & T878-JSON-12 — All activation routes auto-trigger /api/pl
 });
 
 test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roster, fails closed when switch off or shard syncer missing, and completes verified renewal + safe retry', async (t) => {
-  // The committed roster holds digests only, so the handler is given the synthetic one for this test.
+  // The handler reads the private copy and checks it against the committed pin: both are synthetic here.
   const bundledRoster = require('./fixtures/t876-commercial-roster-synthetic.json');
-  const rosterFile = require.resolve(path.join(ROOT, '.release/commercial-roster-t876.json'));
-  require.cache[rosterFile] = { id: rosterFile, filename: rosterFile, loaded: true, exports: bundledRoster };
-  t.after(() => { delete require.cache[rosterFile]; });
+  const { membershipDigest, PIN_SCHEMA } = require('../api/_commercialRosterSource');
+  const pinFile = require.resolve(path.join(ROOT, '.release/commercial-roster.pin.json'));
+  require.cache[pinFile] = { id: pinFile, filename: pinFile, loaded: true, exports: { schema: PIN_SCHEMA,
+    firebaseProject: bundledRoster.firebaseProject, activeCount: bundledRoster.activeUids.length,
+    inactiveCount: bundledRoster.inactiveUids.length, membershipDigest: membershipDigest(bundledRoster) } };
+  t.after(() => { delete require.cache[pinFile]; });
   const ACTIVE_UID = bundledRoster.activeUids[0];
   const OTHER_COHORT_UID = bundledRoster.activeUids[10];
   const INACTIVE_UID = bundledRoster.inactiveUids[0];
@@ -583,6 +586,7 @@ test('T878-PROD-01 — Real production defaultHandler() wires bundled T876 roste
 
   const store = new Map();
   const clone = v => JSON.parse(JSON.stringify(v));
+  store.set('private_config/commercialRoster', clone(bundledRoster));
   const mkRef = (p) => ({
     path: p,
     id: p.split('/').pop(),

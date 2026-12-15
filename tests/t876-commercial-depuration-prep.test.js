@@ -720,17 +720,16 @@ test('T876.9 stopCohorts(ALL) post-verification detects a fence that stayed enab
   assert.ok(!rep.stoppedCohorts.includes('cohort-02'));
 });
 
-test('T876.10 the committed commercial roster holds only digests and matches clients by their real id', () => {
-  const raw = require('../.release/commercial-roster-t876.json');
+test('T876.10 the repository holds no roster, only its pin, and clients are matched by their real id', () => {
+  const fs = require('node:fs');
+  assert.equal(fs.existsSync(require('node:path').join(__dirname, '..', '.release', 'commercial-roster-t876.json')), false);
+  const pin = require('../.release/commercial-roster.pin.json');
+  assert.deepEqual(Object.keys(pin).sort(),
+    ['activeCount', 'confirmedAt', 'confirmedBy', 'firebaseProject', 'inactiveCount', 'membershipDigest', 'schema']);
+  assert.equal(pin.activeCount, 25);
+  assert.equal(pin.inactiveCount, 4);
+  assert.match(pin.membershipDigest, /^[a-f0-9]{64}$/);
   const { ROSTER_KEY_RE, rosterKey, rosterIndexOf } = require('../api/_rosterIds.js');
-  const all = [...raw.activeUids, ...raw.inactiveUids];
-  assert.equal(raw.activeUids.length, 25);
-  assert.equal(raw.inactiveUids.length, 4);
-  assert.ok(all.every(entry => ROSTER_KEY_RE.test(entry)), 'the public roster must never store a uid');
-  assert.equal(new Set(all).size, all.length);
-  const reg = cohortOps.loadCommercialRoster();
-  assert.equal(reg.activeSet.size, 25);
-  assert.equal(reg.inactiveSet.has('syntheticPendingClient000001'), false);
   // Membership and order are resolved from the real id without the id ever being stored.
   const sample = 'syntheticLookupClient0000001';
   const listed = new (require('../api/_rosterIds.js').RosterSet)([rosterKey(sample)]);
@@ -738,7 +737,6 @@ test('T876.10 the committed commercial roster holds only digests and matches cli
   // A published digest is not an identity: presenting it as a client id is refused.
   assert.equal(listed.has(rosterKey(sample)), false);
   assert.equal(rosterIndexOf([rosterKey(sample)], rosterKey(sample)), -1);
-  assert.equal(reg.activeSet.has(raw.activeUids[0]), false);
   assert.equal(rosterIndexOf(['x', rosterKey(sample)], sample), 1);
   assert.equal(rosterIndexOf([rosterKey(sample)], 'syntheticOtherClient00000001'), -1);
 });

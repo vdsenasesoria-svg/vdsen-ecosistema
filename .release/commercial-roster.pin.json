@@ -1,0 +1,9 @@
+{
+  "schema": "vdsen-commercial-roster-pin-v1",
+  "firebaseProject": "vdsen-ecosistema",
+  "confirmedBy": "owner",
+  "confirmedAt": "2026-11-24T22:43:46Z",
+  "activeCount": 25,
+  "inactiveCount": 4,
+  "membershipDigest": "ca5a6e7699797787dd123f920c65586c840ae829b696e40a25e8e63c4496550d"
+}
