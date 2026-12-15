@@ -4479,6 +4479,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         let digits = String(c.phone).replace(/[^\d]/g, '');
         if (digits.length === 10) digits = '52' + digits;
         if (digits.length < 11) { skipped++; continue; }
+        // T901: an existing entry holds the address the account signs in with; the record may have been edited since.
+        if (await _ownPhoneEntry(digits)) { skipped++; continue; }
         try {
           await setDoc(doc(db, 'phone_index', digits), {
             email: String(c.email).toLowerCase(),
@@ -4689,6 +4691,29 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   window.showMergeModal = showMergeModal;
 
+  function _phoneDigits(phone) {
+    let digits = String(phone || '').replace(/[^\d]/g, '');
+    if (digits.length === 10) digits = '52' + digits;
+    return digits.length >= 11 ? digits : '';
+  }
+
+  // Rules let a coach read only entries of their own clients; a missing entry reads as denied.
+  async function _ownPhoneEntry(digits) {
+    try { const snap = await getDoc(doc(db, 'phone_index', digits)); return snap.exists() ? snap.data() : null; }
+    catch(_) { return null; }
+  }
+
+  // Anything a failed read cannot rule out counts as held.
+  async function _clientHoldsTraining(clientId, data, rootLogSnap) {
+    if (data.activePlanId) return true;
+    const logHasData = (d) => !!d && (Object.keys(d.entries || {}).length > 0 || Object.keys(d.exerciseHistory || {}).length > 0 || !!d.planId);
+    if (rootLogSnap.exists() && logHasData(rootLogSnap.data())) return true;
+    const mesos = await getDocs(collection(db, 'logs', clientId, 'mesos'));
+    if (mesos.docs.some((d) => logHasData(d.data()))) return true;
+    const plans = await getDocs(query(collection(db, 'plans'), where('coachId', '==', currentCoach.uid), where('clientId', '==', clientId)));
+    return !plans.empty;
+  }
+
   async function mergeClients(keepId, deleteId) {
     await ensureCoachDoc();
     const [keepSnap, delSnap, keepLogsSnap, delLogsSnap, keepFichaSnap, delFichaSnap] = await Promise.all([
@@ -4703,40 +4728,41 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const keepData = keepSnap.data();
     const delData  = delSnap.data();
 
-    // Copiar al keeper los campos que le falten
-    const updates = {};
-    if (!keepData.activePlanId && delData.activePlanId) updates.activePlanId = delData.activePlanId;
-    if (!keepData.phone       && delData.phone)         updates.phone       = delData.phone;
-    if (!keepData.email       && delData.email)         updates.email       = delData.email;
-    if (Object.keys(updates).length) await updateDoc(doc(db, 'clients', keepId), updates);
-
-    // Copiar logs si el keeper no tiene pero el duplicado sí
-    if (!keepLogsSnap.exists() && delLogsSnap.exists()) {
-      await setDoc(doc(db, 'logs', keepId), { ...delLogsSnap.data(), updatedAt: Date.now() });
+    // T901: a plan belongs to the client it was written for, and a logbook to its account. Neither can move to another
+    // record, so a duplicate that has either one is not merged: nothing is written or deleted.
+    if (await _clientHoldsTraining(deleteId, delData, delLogsSnap)) {
+      throw new Error('El registro a eliminar tiene plan o historial de entrenamiento y no se puede trasladar. ' +
+        'No se cambió nada. Fusiona al revés (conservando ese registro) o deja ambos.');
     }
+
+    // Copiar al keeper los campos que le falten. El correo no se copia: es la dirección de acceso de la otra cuenta.
+    const updates = {};
+    if (!keepData.phone && delData.phone) updates.phone = delData.phone;
+    if (Object.keys(updates).length) await updateDoc(doc(db, 'clients', keepId), updates);
 
     // Copiar ficha si el keeper no tiene pero el duplicado sí
     if (!keepFichaSnap.exists() && delFichaSnap.exists()) {
       await setDoc(doc(db, 'fichas_onboarding', keepId), delFichaSnap.data());
     }
 
-    // Redirigir phone_index del duplicado al keeper
-    const phoneToMigrate = delData.phone || updates.phone || '';
-    if (phoneToMigrate) {
-      let digits = phoneToMigrate.replace(/[^\d]/g, '');
-      if (digits.length === 10) digits = '52' + digits;
-      if (digits.length >= 11) {
+    // El índice telefónico solo puede guardar la dirección de la propia cuenta conservada. Una entrada del duplicado se
+    // reemplaza por el correo real del conservado, o se quita: sin entrada, el acceso usa la dirección del celular.
+    const digits = _phoneDigits(delData.phone);
+    if (digits) {
+      const entry = await _ownPhoneEntry(digits);
+      if (entry && entry.uid === deleteId) {
+        const own = String(keepData.email || '').trim().toLowerCase();
         try {
-          await setDoc(doc(db, 'phone_index', digits), {
-            email: (keepData.email || delData.email || '').toLowerCase(),
-            uid: keepId, updatedAt: new Date().toISOString(), migratedBy: currentCoach.uid
-          }, { merge: true });
-        } catch(_) {}
+          if (own && !_isPhoneAddress(own) && _phoneDigits(keepData.phone || updates.phone) === digits) {
+            await setDoc(doc(db, 'phone_index', digits), { email: own, uid: keepId, updatedAt: new Date().toISOString(), migratedBy: currentCoach.uid }, { merge: true });
+          } else {
+            await deleteDoc(doc(db, 'phone_index', digits));
+          }
+        } catch(e) { console.warn('mergeClients: phone index not updated:', e.message); }
       }
     }
 
-    // Eliminar duplicado (logs + ficha + doc)
-    try { await deleteDoc(doc(db, 'logs', deleteId)); } catch(e){ console.warn('mergeClients: logs delete failed:', e.message); }
+    // Eliminar duplicado (ficha + doc). Su bitácora está vacía: se comprobó arriba.
     try { await deleteDoc(doc(db, 'fichas_onboarding', deleteId)); } catch(e){ console.warn('mergeClients: ficha delete failed:', e.message); }
     await deleteDoc(doc(db, 'clients', deleteId));
   }
@@ -27266,13 +27292,15 @@ El esfuerzo no es negociable.
         let _oldDigits = String(c.phone || '').replace(/[^\d]/g, '');
         if (_oldDigits.length === 10) _oldDigits = '52' + _oldDigits;
         const _newDigits = _npDigits; // already normalized above
+        const _oldEntry = _oldDigits.length >= 11 ? await _ownPhoneEntry(_oldDigits) : null;
+        const _ownAddress = String((_oldEntry && _oldEntry.uid === clientId && _oldEntry.email) || c.email || '').toLowerCase();
         if (_oldDigits && _oldDigits !== _newDigits) {
           try { await deleteDoc(doc(db, 'phone_index', _oldDigits)); } catch(_de){}
         }
-        if (_newDigits && _newDigits.length >= 11 && (newEmail || c.email)) {
+        if (_newDigits && _newDigits.length >= 11 && _ownAddress && _oldDigits !== _newDigits) {
           try {
             await setDoc(doc(db, 'phone_index', _newDigits), {
-              email: String(newEmail || c.email).toLowerCase(),
+              email: _ownAddress,
               uid: clientId,
               updatedAt: new Date().toISOString(),
               migratedBy: currentCoach.uid
