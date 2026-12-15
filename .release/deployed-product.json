@@ -49,9 +49,6 @@
     "assets/client-export/firestore-io.js": "1afb635b86808ebf2e4e62b3acb88189b3a197bb4e94e9ec86da46036e3b0779",
     "assets/client-export/runner.js": "9538167b0b222b1970ca5dc19ab0203d3625723a8017892b5c9a5e5e0b78b1bd",
     "assets/client-export/ui.js": "4d438734ae8787e6d37e39f30f5aeb9adffe9da346aa75f48e5a52dc52e9869a",
-    "assets/client-export/expediente-txt.js": "b2e88df61ec89183556d0837829506553e360ec6290cc260fa1d8e3dc653a2c1",
-    "renovacion.html": "f726942c27f987e337c2771e7859ccf78ec846caf200a53ad19bc1f80c92eeb1",
-    "assets/renewals.js": "773c628ab4513040870b74704c35aafabd30dee3b452984fb5f5f65ccba9fb5a",
-    "assets/coach-renewals.js": "0d321fb8b01a88a219bd59d5a491862565f2feb55a795ad9ae46648aa39d8285"
+    "assets/client-export/expediente-txt.js": "b2e88df61ec89183556d0837829506553e360ec6290cc260fa1d8e3dc653a2c1"
   }
 }

@@ -99,7 +99,7 @@ const SERVED = [
 // In T698, all previously candidate-only paths (SRA, client-export, coach-image-upload) were
 // deployed and verified live in official release 41950979614.
 // T897: not in production until the renewal release regenerates the manifest.
-const CANDIDATE_ONLY = ['assets/engine-diagnostics.js'];
+const CANDIDATE_ONLY = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js', 'assets/engine-diagnostics.js'];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));
 

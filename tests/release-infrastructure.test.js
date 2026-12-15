@@ -518,19 +518,19 @@ test('candidate surface verification requires every registered path to exist in 
 test('product CI does not require a production deploy to carry a candidate-only served path', () => {
   // The point of the split: product work must not force production metadata to be falsified.
   const manifest = json(deployedProduct.MANIFEST);
-  assert.equal(Object.keys(manifest.files).length, 50, 'produccion sirve 50 rutas');
-  assert.equal(deployedProduct.DEPLOYED.length, 50);
+  assert.equal(Object.keys(manifest.files).length, 47, 'produccion sirve 47 rutas');
+  assert.equal(deployedProduct.DEPLOYED.length, 47);
   // A registry path must be listed once: a duplicate silently inflates SERVED.length and the candidate count.
   assert.equal(new Set(deployedProduct.SERVED).size, deployedProduct.SERVED.length, 'SERVED no admite rutas duplicadas');
   assert.equal(new Set(deployedProduct.CANDIDATE_ONLY).size, deployedProduct.CANDIDATE_ONLY.length, 'CANDIDATE_ONLY no admite rutas duplicadas');
   // All 21 previously candidate routes are now deployed in release 41950979614 (T698).
-  // T898 adds the engine diagnosis asset as the only undeployed path.
-  assert.deepEqual([...deployedProduct.CANDIDATE_ONLY].sort(), ['assets/engine-diagnostics.js']);
+  // T897 adds the advisory renewal surface as the only undeployed paths.
+  assert.deepEqual([...deployedProduct.CANDIDATE_ONLY].sort(), ['assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/renewals.js', 'renovacion.html']);
   for (const f of deployedProduct.CANDIDATE_ONLY) {
     // Explicit namespace allow-list. A candidate-only path may only come from a namespace that is
     // deliberately undeployed yet: the client export, SRA context and the Coach image upload.
     assert.ok(
-      ['assets/engine-diagnostics.js'].includes(f),
+      ['assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/renewals.js', 'renovacion.html'].includes(f),
       'namespace candidato no permitido: ' + f
     );
     assert.ok(deployedProduct.SERVED.includes(f), 'una ruta candidata tambien es parte de la superficie servida');
