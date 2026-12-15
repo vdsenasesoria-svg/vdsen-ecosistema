@@ -18,19 +18,40 @@ function attemptKey(secret, kind, value) {
 // has to expire or be deleted. Two keys that share a bucket share its allowance.
 function createCounter(opts) {
   var now = opts.now || Date.now;
-  return function count(kind, key) {
-    var limit = LIMITS[kind];
-    var ref = opts.db.collection(COLLECTION).doc(kind + '_' + key.slice(0, 4));
+  // T899: a burst on one counter made its own transactions collide and fail, and a failed count lets the sign-in
+  // through. Each counter is now taken in turn, an exhausted one is remembered for the rest of its window, and a
+  // collision that still happens (another instance) counts as "no".
+  var chains = new Map(), exhausted = new Map();
+  function take(id, limit) {
+    var ref = opts.db.collection(COLLECTION).doc(id);
+    if (exhausted.get(id) > now()) return Promise.resolve(false);
     return opts.db.runTransaction(async function(tx) {
       var snap = await tx.get(ref), at = now(), data = snap.exists ? snap.data() : null;
       if (!data || !(at - data.since < WINDOW_MS)) {
         tx.set(ref, { since: at, count: 1 });
         return true;
       }
-      if (data.count >= limit) return false;   // nothing is written once the limit is reached
+      if (data.count >= limit) {   // nothing is written once the limit is reached
+        exhausted.delete(id);
+        exhausted.set(id, data.since + WINDOW_MS);
+        if (exhausted.size > 5000) exhausted.delete(exhausted.keys().next().value);
+        return false;
+      }
       tx.update(ref, { count: data.count + 1 });
       return true;
+    }).catch(function(error) {
+      if (error && (error.code === 10 || error.code === 'aborted')) return false;
+      throw error;
     });
+  }
+  return function count(kind, key) {
+    var limit = LIMITS[kind], id = kind + '_' + key.slice(0, 4);
+    if (exhausted.get(id) > now()) return Promise.resolve(false);
+    var run = function() { return take(id, limit); };
+    var result = (chains.get(id) || Promise.resolve()).then(run, run);
+    var tail = result.then(function() {}, function() {}).then(function() { if (chains.get(id) === tail) chains.delete(id); });
+    chains.set(id, tail);
+    return result;
   };
 }
 
