@@ -127,3 +127,15 @@ test('T898: renewal photographs are private Storage files indexed without image 
   assert.match(client, /d\.data\(\)\.kind === 'renewal'\) return;/);
   assert.doesNotMatch(rules, /renewal_photos/);
 });
+
+test('T899 commercial classification is stated by the coach, pending by default, and grants nothing', () => {
+  const R = require('../assets/renewals.js');
+  assert.equal(R.commercialState(undefined).code, 'PENDIENTE');
+  assert.equal(R.commercialState('PREMIUM').code, 'PENDIENTE');
+  assert.equal(R.commercialState('ACTIVO').code, 'ACTIVO');
+  assert.equal(R.commercialState('INACTIVO').code, 'INACTIVO');
+  const coach = require('node:fs').readFileSync('assets/coach-renewals.js', 'utf8');
+  assert.match(coach, /notice: commercial\.code === 'INACTIVO' \? null : R\.notice\(validity, renewal\)/);
+  assert.match(coach, /No activa planes ni cambia quién usa el motor\./);
+  assert.doesNotMatch(coach, /private_config|commercialRoster|ref\('(clients|plans)'/);
+});

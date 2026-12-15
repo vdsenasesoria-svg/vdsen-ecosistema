@@ -74,6 +74,13 @@ test('RN01 the owner coach keeps validity and renewal history; nobody else reads
   await denied(setDoc(doc(w.db.U, 'advisory', w.C), { coachId: w.U, validUntil: '2030-01-31' }), 'other coach writes validity');
   await denied(getDoc(doc(w.db.C, 'advisory', w.C)), 'athlete reads validity');
   await denied(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, validUntil: 'mañana' }), 'not a date');
+  await allowed(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, status: 'ACTIVO', updatedAt: 2 }), 'T899 a classification without a date');
+  await allowed(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, status: 'INACTIVO', validUntil: '2030-01-31', updatedAt: 3 }), 'T899 both');
+  await denied(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, status: 'PREMIUM' }), 'T899 unknown classification');
+  await denied(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, updatedAt: 4 }), 'T899 neither date nor classification');
+  await denied(setDoc(doc(w.db.U, 'advisory', w.C), { coachId: w.U, status: 'ACTIVO' }), 'T899 another coach classifies');
+  await denied(setDoc(doc(w.db.C, 'advisory', w.C), { coachId: w.C, status: 'ACTIVO' }), 'T899 the athlete classifies itself');
+  await denied(setDoc(doc(w.db.O, 'advisory', w.C), { coachId: w.O, status: 'ACTIVO', numericApply: true }), 'T899 no extra field');
   await allowed(setDoc(doc(w.db.O, 'renewals', 'r-' + w.id), { coachId: w.O, clientId: w.C, createdAt: 1 }), 'owner creates renewal');
   await denied(setDoc(doc(w.db.O, 'renewals', 'x-' + w.id), { coachId: w.O, clientId: w.C2, createdAt: 1 }), 'renewal of a foreign client');
   await denied(getDoc(doc(w.db.U, 'renewals', 'r-' + w.id)), 'other coach reads history');

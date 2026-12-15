@@ -40,6 +40,12 @@
     var p = day.split('-');
     return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000);
   }
+  // T899: the owner's commercial classification. No answer is stored as "pending": nobody is classified by default.
+  var COMMERCIAL = { ACTIVO: 'Activo confirmado', INACTIVO: 'Inactivo confirmado' };
+  function commercialState(status) {
+    return COMMERCIAL[status] ? { code: status, label: COMMERCIAL[status] } : { code: 'PENDIENTE', label: 'Pendiente de clasificación' };
+  }
+
   function isDay(v) { return typeof v === 'string' && DAY_RE.test(v) && dayOfUtc(dayNumber(v)) === v; }
   function dayOfUtc(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
   function noticeDaysOf(v) {
@@ -132,7 +138,7 @@
   return {
     DEFAULT_NOTICE_DAYS: DEFAULT_NOTICE_DAYS, LINK_DAYS: LINK_DAYS, MAX_ANSWER: MAX_ANSWER, ANSWER_FIELDS: ANSWER_FIELDS,
     dayOf: dayOf, isDay: isDay, noticeDaysOf: noticeDaysOf, validityState: validityState, nextValidUntil: nextValidUntil,
-    isOpen: isOpen, currentRenewal: currentRenewal, processState: processState, notice: notice, firstName: firstName,
+    isOpen: isOpen, commercialState: commercialState, currentRenewal: currentRenewal, processState: processState, notice: notice, firstName: firstName,
     newToken: newToken, linkUrl: linkUrl, message: message, cleanAnswers: cleanAnswers
   };
 });

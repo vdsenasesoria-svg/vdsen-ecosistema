@@ -6,7 +6,7 @@
   var deps = null;
   var state = empty();
 
-  function empty() { return { uid: null, advisory: {}, renewals: [], responses: [], noticeDays: R.DEFAULT_NOTICE_DAYS, coachName: '', unsubs: [], error: '', ready: 0 }; }
+  function empty() { return { uid: null, advisory: {}, status: {}, renewals: [], responses: [], noticeDays: R.DEFAULT_NOTICE_DAYS, coachName: '', unsubs: [], error: '', ready: 0 }; }
   function today() { return R.dayOf(Date.now()); }
   function esc(v) { return deps.escH(String(v == null ? '' : v)); }
   function f() { return deps.fs; }
@@ -19,7 +19,10 @@
   function summary(clientId) {
     var validity = R.validityState(state.advisory[clientId], today(), state.noticeDays);
     var renewal = R.currentRenewal(renewalsOf(clientId));
-    return { validity: validity, renewal: renewal, process: R.processState(renewal), notice: R.notice(validity, renewal) };
+    var commercial = R.commercialState(state.status[clientId]);
+    // Somebody confirmed as inactive is not chased for a renewal.
+    return { validity: validity, renewal: renewal, process: R.processState(renewal), commercial: commercial,
+      notice: commercial.code === 'INACTIVO' ? null : R.notice(validity, renewal) };
   }
 
   // ── Data ──────────────────────────────────────────────────────────────────
@@ -44,7 +47,7 @@
         changed();
       }));
     };
-    listen('advisory', function (docs) { state.advisory = {}; docs.forEach(function (d) { state.advisory[d.id] = d.validUntil; }); });
+    listen('advisory', function (docs) { state.advisory = {}; state.status = {}; docs.forEach(function (d) { state.advisory[d.id] = d.validUntil; state.status[d.id] = d.status; }); });
     listen('renewals', function (docs) { state.renewals = docs; });
     listen('renewal_responses', function (docs) { state.responses = docs; });
     f().getDoc(ref('coaches', uid)).then(function (snap) {
@@ -122,17 +125,34 @@
     await f().updateDoc(ref('renewals', r.id), { linkRevoked: true });
   }
 
+  // The commercial record holds only what the coach stated: a validity date, a classification, or both.
+  function advisoryRecord(day, status) {
+    var record = { coachId: state.uid, updatedAt: Date.now() };
+    if (day) record.validUntil = day;
+    if (status) record.status = status;
+    return record;
+  }
+  async function writeAdvisory(clientId, day, status) {
+    if (!day && !status) await f().deleteDoc(ref('advisory', clientId));
+    else await f().setDoc(ref('advisory', clientId), advisoryRecord(day, status));
+    state.advisory[clientId] = day || undefined;
+    state.status[clientId] = status || undefined;
+    changed();
+  }
   async function setValidUntil(clientId, day) {
-    if (!day) { await f().deleteDoc(ref('advisory', clientId)); return; }
-    if (!R.isDay(day)) throw new Error('Fecha no válida');
-    await f().setDoc(ref('advisory', clientId), { coachId: state.uid, validUntil: day, updatedAt: Date.now() });
+    if (day && !R.isDay(day)) throw new Error('Fecha no válida');
+    await writeAdvisory(clientId, day, state.status[clientId]);
+  }
+  async function setStatus(clientId, status) {
+    var next = R.commercialState(status).code;
+    await writeAdvisory(clientId, state.advisory[clientId], next === 'PENDIENTE' ? '' : next);
   }
 
   async function complete(c, r, day) {
     if (!R.isDay(day)) throw new Error('Indica la nueva fecha de vigencia');
     if (r.token && !r.linkRevoked) await revoke(r);
     var batch = f().writeBatch(deps.db);
-    batch.set(ref('advisory', c.id), { coachId: state.uid, validUntil: day, updatedAt: Date.now() });
+    batch.set(ref('advisory', c.id), advisoryRecord(day, state.status[c.id]));
     batch.update(ref('renewals', r.id), { completedAt: Date.now(), newValidUntil: day,
       newPlanId: c.activePlanId && c.activePlanId !== r.previousPlanId ? c.activePlanId : null });
     await batch.commit();
@@ -276,6 +296,12 @@
   function validityColor(code) { return code === 'VENCIDO' ? '#E05A5A' : code === 'PROXIMO' ? '#C6FF00' : code === 'VIGENTE' ? '#44BB88' : '#A8A8A0'; }
   function btn(act, label, primary) { return '<button type="button" data-act="' + act + '" class="' + (primary ? 'btn-primary' : 'btn-secondary') + '" style="min-height:44px;font-size:12px">' + esc(label) + '</button>'; }
   function row(html) { return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">' + html + '</div>'; }
+  function statusSelect(clientId, attr, label) {
+    var current = R.commercialState(state.status[clientId]).code;
+    var option = function (value, text) { return '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + text + '</option>'; };
+    return '<select ' + attr + ' class="input-field" style="width:auto" aria-label="' + esc(label) + '">' +
+      option('PENDIENTE', 'Pendiente de clasificación') + option('ACTIVO', 'Activo confirmado') + option('INACTIVO', 'Inactivo confirmado') + '</select>';
+  }
   function answersHtml(answers) {
     return R.ANSWER_FIELDS.filter(function (q) { return answers && answers[q.key]; }).map(function (q) {
       return '<div style="margin-top:8px"><div style="font-size:11px;color:var(--text-muted)">' + esc(q.label) + '</div><div style="font-size:13px;white-space:pre-wrap">' + esc(answers[q.key]) + '</div></div>';
@@ -287,6 +313,8 @@
     var html = '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong style="margin-right:auto">Renovación de asesoría</strong>' +
       chip(s.validity.label, validityColor(s.validity.code)) + (r ? chip(s.process.label, '#F4F4F0') : '') + '</div>';
     if (state.error) html += '<div style="color:#E05A5A;font-size:12px;margin-top:8px">' + esc(state.error) + '</div>';
+    html += row('<label style="font-size:12px;color:var(--text-muted)">Clasificación comercial</label>' + statusSelect(clientId, 'data-status-own', 'Clasificación comercial') +
+      '<span style="font-size:11px;color:var(--text-muted)">No activa planes ni cambia quién usa el motor.</span>');
     html += row('<label style="font-size:12px;color:var(--text-muted)">Asesoría vigente hasta <input type="date" data-valid class="input-field" style="width:auto;margin-left:6px" value="' + esc(state.advisory[clientId] || '') + '"></label>' + btn('valid', 'Guardar fecha'));
     html += row(btn('send', open && r.sentAt ? 'Reenviar ficha por WhatsApp' : 'Enviar ficha por WhatsApp', true) + btn('copy', 'Copiar enlace') +
       (root.navigator.share ? btn('share', 'Compartir enlace') : '') + (open && linkAlive(r) && !r.receivedAt ? btn('revoke', 'Revocar enlace') : ''));
@@ -351,6 +379,11 @@
       target.disabled = false;
     };
     el.onchange = async function (e) {
+      if (e.target.hasAttribute('data-status-own')) {
+        var chosen = e.target;
+        try { await setStatus(clientId, chosen.value); deps.showToast('Clasificación guardada'); chosen.blur(); } catch (error) { fail(error); }
+        return;
+      }
       if (!e.target.hasAttribute('data-photos') || !e.target.files.length) return;
       var c = client(clientId), r = R.currentRenewal(renewalsOf(clientId));
       if (!c || !r) return;
@@ -382,7 +415,18 @@
         '<div style="font-size:12px;color:var(--text-muted)">' + esc(until) + '</div></div>' +
         '<button type="button" data-open="' + esc(x.c.id) + '" class="btn-secondary" style="min-height:40px;font-size:12px;flex-shrink:0">Abrir</button></div>';
     };
-    return '<div class="card p-4 mb-3">' +
+    var count = function (code) { return rows.filter(function (x) { return x.s.commercial.code === code; }).length; };
+    var pending = rows.filter(function (x) { return x.s.commercial.code === 'PENDIENTE'; });
+    var review = '<div class="card p-4 mb-3"><strong>Clasificación comercial</strong>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + chip('Activos confirmados ' + count('ACTIVO'), '#44BB88') +
+      chip('Inactivos ' + count('INACTIVO'), '#A8A8A0') + chip('Por clasificar ' + pending.length, '#C6FF00') + '</div>' +
+      (pending.length ? '<details style="margin-top:8px"' + (state.reviewOpen ? ' open' : '') + '><summary data-review style="cursor:pointer;font-size:12px;color:var(--text-muted);min-height:32px">Revisar pendientes (' + pending.length + ')</summary>' +
+        pending.map(function (x) {
+          return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-size:13px;margin-right:auto">' + esc(x.c.displayName || 'Cliente') + '</span>' +
+            chip(x.c.activePlanId ? 'Con plan' : 'Sin plan', '#A8A8A0') + statusSelect(x.c.id, 'data-status="' + esc(x.c.id) + '"', 'Clasificación de ' + (x.c.displayName || 'cliente')) + '</div>';
+        }).join('') + '</details>' : '') +
+      '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">Es tu registro comercial. No activa planes ni cambia quién usa el motor.</div></div>';
+    return review + '<div class="card p-4 mb-3">' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><strong style="margin-right:auto">Vigencia de asesorías</strong>' +
       '<label style="font-size:12px;color:var(--text-muted)">Avisar <input type="number" min="1" max="60" data-notice class="input-field" style="width:70px;margin:0 6px" value="' + state.noticeDays + '"> días antes</label></div>' +
       (state.error ? '<div style="color:#E05A5A;font-size:12px;margin-top:8px">' + esc(state.error) + '</div>' : '') +
@@ -397,11 +441,14 @@
   function renderPanel(el) {
     var paint = function () { el.innerHTML = panelHtml(); };
     el.onclick = function (e) {
+      // The list being reviewed stays open while each choice repaints the panel.
+      if (e.target.closest('[data-review]')) state.reviewOpen = !e.target.closest('details').open;
       var target = e.target.closest('[data-open]');
       if (target) deps.openClient(target.getAttribute('data-open'));
     };
     el.onchange = async function (e) {
       try {
+        if (e.target.hasAttribute('data-status')) { await setStatus(e.target.getAttribute('data-status'), e.target.value); deps.showToast('Clasificación guardada'); e.target.blur(); }
         if (e.target.hasAttribute('data-date') && e.target.value) { await setValidUntil(e.target.getAttribute('data-date'), e.target.value); deps.showToast('Vigencia guardada'); e.target.blur(); }
         if (e.target.hasAttribute('data-notice')) {
           var days = R.noticeDaysOf(e.target.value);
@@ -437,7 +484,7 @@
     for (var i = 0; i < photos.length; i++) await removePhoto(clientId, photos[i]);
     var own = renewalsOf(clientId);
     for (var j = 0; j < own.length; j++) if (own[j].token && !own[j].linkRevoked && !own[j].receivedAt) await revoke(own[j]);
-    if (state.advisory[clientId]) await setValidUntil(clientId, '');
+    if (state.advisory[clientId] || state.status[clientId]) await writeAdvisory(clientId, '', '');
   }
 
   root.VDSENCoachRenewals = { forget: forget, init: init, start: start, stop: stop, summary: summary, renderClientBlock: renderClientBlock,
