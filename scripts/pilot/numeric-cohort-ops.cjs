@@ -12,6 +12,7 @@ const { execFileSync } = require('node:child_process');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
 const { RosterSet } = require('../../api/_rosterIds.js');
+const rosterSource = require('../../api/_commercialRosterSource.js');
 const { exerciseTypeOf } = require('../../api/_vdsen-plan-normalizer.js');
 const A = require('../release/app-live.cjs');
 const G = require('../release/numeric-guard.cjs');
@@ -94,9 +95,24 @@ function extractPlanPids(plan) {
   return { pids: [...pidSet].sort(), totalExercises, missingPidExercises, duplicatePidExercises };
 }
 
-const COMMERCIAL_ROSTER_PATH = path.resolve(__dirname, '../../.release/commercial-roster-t876.json');
+const COMMERCIAL_ROSTER_PIN_PATH = path.resolve(__dirname, '../../.release/commercial-roster.pin.json');
 
-function loadCommercialRoster(filePath = COMMERCIAL_ROSTER_PATH) {
+// The operational roster is the private copy, accepted only when it matches the reviewed pin. A file or an object is
+// read only when a caller names it (tests and local reproductions); no command of this tool does.
+async function resolveCommercialRoster({ read, commercialRosterPath, commercialRegistry, pin } = {}) {
+  if (commercialRegistry !== undefined) return commercialRegistry;
+  if (commercialRosterPath !== undefined) return loadCommercialRoster(commercialRosterPath);
+  assert.equal(typeof read, 'function', 'COMMERCIAL_ROSTER_UNAVAILABLE');
+  let stored;
+  try { stored = await read(rosterSource.DOCUMENT_PATH); }
+  catch (_) { throw new Error('COMMERCIAL_ROSTER_UNAVAILABLE'); }
+  assert.ok(stored, 'COMMERCIAL_ROSTER_MISSING');
+  const registry = parseCommercialRoster(stored);
+  rosterSource.assertPinned(stored, pin || JSON.parse(fs.readFileSync(COMMERCIAL_ROSTER_PIN_PATH, 'utf8')));
+  return registry;
+}
+
+function loadCommercialRoster(filePath) {
   assert.ok(typeof filePath === 'string' && filePath.trim(), 'COMMERCIAL_ROSTER_PATH_INVALID');
   assert.ok(fs.existsSync(filePath), 'COMMERCIAL_ROSTER_MISSING: ' + filePath);
   let raw;
@@ -105,6 +121,11 @@ function loadCommercialRoster(filePath = COMMERCIAL_ROSTER_PATH) {
   } catch (err) {
     throw new Error('COMMERCIAL_ROSTER_INVALID_JSON: ' + (err && err.message ? err.message : String(err)));
   }
+  return parseCommercialRoster(raw);
+}
+
+// Errors name the position of a bad entry, never the entry: these messages reach public workflow logs.
+function parseCommercialRoster(raw) {
   assert.ok(raw && typeof raw === 'object' && !Array.isArray(raw), 'COMMERCIAL_ROSTER_INVALID_OBJECT');
   assert.equal(raw.schema, 'vdsen-commercial-roster-v1', 'COMMERCIAL_ROSTER_INVALID_SCHEMA');
   assert.equal(raw.firebaseProject, 'vdsen-ecosistema', 'COMMERCIAL_ROSTER_PROJECT_MISMATCH');
@@ -114,16 +135,16 @@ function loadCommercialRoster(filePath = COMMERCIAL_ROSTER_PATH) {
   assert.ok(Array.isArray(raw.inactiveUids), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UIDS');
 
   const activeSet = new RosterSet();
-  for (const uid of raw.activeUids) {
-    assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_ACTIVE_UID_' + String(uid));
-    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID_' + uid);
+  for (const [i, uid] of raw.activeUids.entries()) {
+    assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_ACTIVE_UID_' + i);
+    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_ACTIVE_UID_' + i);
     activeSet.add(uid);
   }
   const inactiveSet = new RosterSet();
-  for (const uid of raw.inactiveUids) {
-    assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UID_' + String(uid));
-    assert.ok(!inactiveSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID_' + uid);
-    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_OVERLAP_' + uid);
+  for (const [i, uid] of raw.inactiveUids.entries()) {
+    assert.ok(typeof uid === 'string' && uid.trim().length >= 8 && uid === uid.trim(), 'COMMERCIAL_ROSTER_INVALID_INACTIVE_UID_' + i);
+    assert.ok(!inactiveSet.hasEntry(uid), 'COMMERCIAL_ROSTER_DUPLICATE_INACTIVE_UID_' + i);
+    assert.ok(!activeSet.hasEntry(uid), 'COMMERCIAL_ROSTER_OVERLAP_' + i);
     inactiveSet.add(uid);
   }
   return {
@@ -373,9 +394,11 @@ function docName(projectId, docPath) {
 async function loadLiveRoster(projectId, token, opts = {}) {
   const fetcher = opts.fetcher || globalThis.fetch;
   // Fail-closed: real operational paths always enforce the owner-confirmed commercial roster.
-  const commercialRegistry = opts.commercialRegistry !== undefined
-    ? opts.commercialRegistry
-    : loadCommercialRoster(opts.commercialRosterPath);
+  const commercialRegistry = await resolveCommercialRoster({
+    read: (docPath) => fsGet(projectId, token, docPath, fetcher),
+    commercialRosterPath: opts.commercialRosterPath,
+    commercialRegistry: opts.commercialRegistry,
+  });
   assert.ok(
     commercialRegistry && commercialRegistry.activeSet instanceof Set && commercialRegistry.activeSet.size >= 1,
     'COMMERCIAL_ROSTER_REQUIRED'
@@ -1740,7 +1763,9 @@ function _verifyV2CohortAuthorizationExact(cohortId, f, eligibleByUid, reg, expe
 
 async function auditFleet(opts) {
   const { projectId, googleToken, coachId, outFile, expectedRuntimeSha, fetcher = globalThis.fetch, commercialRosterPath } = opts;
-  const reg = loadCommercialRoster(commercialRosterPath);
+  const reg = await resolveCommercialRoster({
+    read: (docPath) => fsGet(projectId, googleToken, docPath, fetcher), commercialRosterPath,
+  });
   const manifest = await loadLiveRoster(projectId, googleToken, { fetcher, commercialRegistry: reg });
   const discovery = await discoverOpenCohortIds(projectId, googleToken, coachId, fetcher);
 
@@ -2683,7 +2708,9 @@ async function main() {
 async function detectPlanChangeDrift(opts) {
   if (opts.diagnosticScope) return detectScopedPlanDrift(opts);
   const { projectId, googleToken, coachId, outFile, expectedRuntimeSha, fetcher = globalThis.fetch, commercialRosterPath } = opts;
-  const reg = loadCommercialRoster(commercialRosterPath);
+  const reg = await resolveCommercialRoster({
+    read: (docPath) => fsGet(projectId, googleToken, docPath, fetcher), commercialRosterPath,
+  });
   const manifest = await loadLiveRoster(projectId, googleToken, { fetcher, commercialRegistry: reg });
 
   const driftedClients = [];
@@ -3159,7 +3186,9 @@ async function renewDriftedCohort(opts) {
   });
 
   // Post-renewal exact verification for this cohort
-  const reg = loadCommercialRoster(commercialRosterPath);
+  const reg = await resolveCommercialRoster({
+    read: (docPath) => fsGet(projectId, googleToken, docPath, fetcher), commercialRosterPath,
+  });
   const manifest = await loadLiveRoster(projectId, googleToken, { fetcher, commercialRegistry: reg });
   const co = manifest.cohorts.find(c => c.cohortId === cohortId);
   assert.ok(co, 'RENEWED_COHORT_NOT_FOUND_IN_MANIFEST: ' + cohortId);
@@ -3936,6 +3965,7 @@ module.exports = {
   EXPECTED_ALIAS,
   buildCohortsFromRoster,
   loadCommercialRoster,
+  resolveCommercialRoster,
   loadLiveRoster,
   discoverOpenCohortIds,
   prepareFleetRuntime,

@@ -1,0 +1,26 @@
+# Evolución de la autoridad del motor (diseño; nada de esto está activo)
+
+## Hoy
+La autoridad para operar sobre un cliente exige, a la vez: pertenecer a una cohorte del padrón privado, vigencia
+de la cohorte, STOP liberado para esa ventana, aprobación de un solo uso del propietario y, para cambiar números,
+el interruptor global de Numeric Apply (apagado). Un plan importado o un guardado correcto no conceden nada.
+
+## Etapas propuestas
+Cada etapa se abre solo con autorización específica y después de acreditar la anterior. Ninguna se salta.
+
+| Etapa | Alcance | Se acredita cuando | Se deshace |
+|---|---|---|---|
+| 1. Sombra | Recomienda y registra; no aplica | Traza completa en una ventana real (W3) | STOP |
+| 2. Aplicar un cliente | Un canario, una sesión, ventana acotada | APPLIED consumido u omitido por el atleta, sin efecto fuera de la ventana | Revertir antes de empezar la sesión; STOP |
+| 3. Aplicar una cohorte | Una cohorte, semanas completas | Ningún rechazo de autoridad inesperado y reversiones coherentes | Revertir; cerrar la cohorte |
+| 4. Varias cohortes | Las tres, con renovación automática de vigencia | Renovación y expiración probadas en producción | STOP global |
+
+## Lo que no cambia en ninguna etapa
+- La clasificación comercial no concede autoridad, y la autoridad no clasifica.
+- La membresía solo cambia con autorización del propietario; el tope por cohorte se mantiene.
+- Toda aprobación caduca y se usa una vez; STOP no la necesita.
+- El motor nunca cambia la prescripción base: su efecto vive en el registro de la sesión y es reversible mientras no se haya entrenado.
+
+## Condiciones para pasar de 1 a 2
+Numeric Apply en emulador en verde (ya en CI), W3 con PASS de al menos un cliente y revisión del propietario de
+las recomendaciones registradas.

@@ -8,8 +8,8 @@ const { activationReply, observedResponse, errorCategoryOf, ERROR_CATEGORIES, V2
 // - Verifies Coach Firebase ID token server-side; zero admin privileges in browser.
 // - Never enables global NUMERIC_APPLY_ENABLED; respects all T876 commercial boundaries
 //   (strictly the 25 confirmed active clients; 4 inactive / 39 unconfirmed never authorized).
-// - Bundles .release/commercial-roster-t876.json via literal require() so Vercel NFT
-//   statically traces it; fails closed if absent or invalid.
+// - Reads the roster from its private copy and accepts it only when it matches the pin in
+//   .release/commercial-roster.pin.json; fails closed if absent, unreadable or different.
 // - Mandatory runtime shard sync: NEVER re-arms Firestore fences unless syncCohortRuntimeEnv
 //   is configured, executes, and verifies shard alignment (fail-closed BEFORE STOP if absent,
 //   and stays STOPPED if shard sync fails).
@@ -76,10 +76,9 @@ function validateCommercialRoster(raw) {
   };
 }
 
-// Literal require() guarantees Vercel NFT traces and bundles the reviewed T876 commercial roster.
-function loadBundledCommercialRoster() {
-  const bundled = require('../.release/commercial-roster-t876.json');
-  return validateCommercialRoster(bundled);
+// Literal require() guarantees Vercel NFT traces and bundles the reviewed pin. It holds no identity.
+function loadCommercialRosterPin() {
+  return require('../.release/commercial-roster.pin.json');
 }
 
 function loadCommercialRosterSafe(customRoster) {
@@ -92,7 +91,8 @@ function loadCommercialRosterSafe(customRoster) {
   if (customRoster !== undefined) {
     return validateCommercialRoster(customRoster);
   }
-  return loadBundledCommercialRoster();
+  // There is no file to fall back to: a caller without a source or a roster gets nothing.
+  throw new Error('COMMERCIAL_ROSTER_MISSING');
 }
 
 function shardKeysForCohort(cohortId, windowCount) {
@@ -2304,7 +2304,7 @@ function createDefaultRosterSource(db) {
   const reported = new Set();
   return createRosterSource({
     db,
-    bundled: loadBundledCommercialRoster,
+    pin: loadCommercialRosterPin(),
     validate: validateCommercialRoster,
     onResult: (source, reason) => {
       // Once per instance and per outcome, and only the outcome: never a member.
@@ -2347,7 +2347,7 @@ defaultHandler.validateNewPlanForEngine = validateNewPlanForEngine;
 defaultHandler.validateLogMirrors = validateLogMirrors;
 defaultHandler.buildRenewalOperationId = buildRenewalOperationId;
 defaultHandler.validateCommercialRoster = validateCommercialRoster;
-defaultHandler.loadBundledCommercialRoster = loadBundledCommercialRoster;
+defaultHandler.loadCommercialRosterPin = loadCommercialRosterPin;
 defaultHandler.loadCommercialRosterSafe = loadCommercialRosterSafe;
 defaultHandler.createDefaultRosterSource = createDefaultRosterSource;
 defaultHandler.createVercelCohortShardSyncer = createVercelCohortShardSyncer;
