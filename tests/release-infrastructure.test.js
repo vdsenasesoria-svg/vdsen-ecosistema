@@ -419,7 +419,7 @@ test('release apply path is rules_only: pinned immutable provenance, no deploy/p
   assert.ok(rec.indexOf('restoreRules(') < rec.indexOf('switchApp('));
   // The role pins the production deployment that preceded the served runtime: it must still exist, because the release
   // preflight verifies it live.
-  assert.equal(state.rollback_deployment, 'dpl_BW3GXNhJ57dNDMe8CU3e9p4ogoUS'); assert.equal(state.rollback_runtime_sha, 'ddf7d562f55e7ec88de9bfda78c41eb76e75d0f9');
+  assert.equal(state.rollback_deployment, 'dpl_BPaZfFbsiZMDf6XGZMb1wG9HqUz6'); assert.equal(state.rollback_runtime_sha, '1da17f28fbaf2f280920ff8ab8018e64664af026');
   assert.match(state.runtime_sha, /^[0-9a-f]{40}$/);
   assert.notEqual(state.runtime_sha, state.rollback_runtime_sha);
   assert.equal(state.rules_transition.rollback_order, 'rules_then_app');
@@ -518,19 +518,19 @@ test('candidate surface verification requires every registered path to exist in 
 test('product CI does not require a production deploy to carry a candidate-only served path', () => {
   // The point of the split: product work must not force production metadata to be falsified.
   const manifest = json(deployedProduct.MANIFEST);
-  assert.equal(Object.keys(manifest.files).length, 47, 'produccion sirve 47 rutas');
-  assert.equal(deployedProduct.DEPLOYED.length, 47);
+  assert.equal(Object.keys(manifest.files).length, 50, 'produccion sirve 50 rutas');
+  assert.equal(deployedProduct.DEPLOYED.length, 50);
   // A registry path must be listed once: a duplicate silently inflates SERVED.length and the candidate count.
   assert.equal(new Set(deployedProduct.SERVED).size, deployedProduct.SERVED.length, 'SERVED no admite rutas duplicadas');
   assert.equal(new Set(deployedProduct.CANDIDATE_ONLY).size, deployedProduct.CANDIDATE_ONLY.length, 'CANDIDATE_ONLY no admite rutas duplicadas');
   // All 21 previously candidate routes are now deployed in release 41950979614 (T698).
-  // T897 adds the advisory renewal surface as the only undeployed paths.
-  assert.deepEqual([...deployedProduct.CANDIDATE_ONLY].sort(), ['assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/renewals.js', 'renovacion.html']);
+  // T898 adds the engine diagnosis asset as the only undeployed path.
+  assert.deepEqual([...deployedProduct.CANDIDATE_ONLY].sort(), ['assets/engine-diagnostics.js']);
   for (const f of deployedProduct.CANDIDATE_ONLY) {
     // Explicit namespace allow-list. A candidate-only path may only come from a namespace that is
     // deliberately undeployed yet: the client export, SRA context and the Coach image upload.
     assert.ok(
-      ['assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/renewals.js', 'renovacion.html'].includes(f),
+      ['assets/engine-diagnostics.js'].includes(f),
       'namespace candidato no permitido: ' + f
     );
     assert.ok(deployedProduct.SERVED.includes(f), 'una ruta candidata tambien es parte de la superficie servida');
