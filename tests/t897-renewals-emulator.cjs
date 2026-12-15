@@ -132,15 +132,65 @@ test('RN04 revoked and expired links are refused', { timeout: 60000 }, async () 
   await allowed(getDoc(doc(w.db.O, 'renewal_links', old)), 'owner still sees it');
 });
 
-test('RN05 re-evaluation photos stay with the owner coach', { timeout: 60000 }, async () => {
+test('RN05 the photo index belongs to the owner coach; the earlier image collection is closed', { timeout: 60000 }, async () => {
   const w = await world();
-  const photo = { coachId: w.O, clientId: w.C, renewalId: 'r', image: 'data:image/jpeg;base64,AAAA', createdAt: 1 };
-  const path = 'clients/' + w.C + '/renewal_photos/p1';
-  await allowed(setDoc(doc(w.db.O, path), photo), 'owner stores');
-  await allowed(getDoc(doc(w.db.O, path)), 'owner reads');
+  const entry = { coachId: w.O, clientId: w.C, kind: 'renewal', renewalId: 'r', path: 'exercise-media/x', consentAt: 1, createdAt: 1 };
+  const path = 'clients/' + w.C + '/exercise_photos/p1';
+  await allowed(setDoc(doc(w.db.O, path), entry), 'owner indexes a photo');
+  await allowed(getDocs(query(collection(w.db.O, 'clients/' + w.C + '/exercise_photos'), where('kind', '==', 'renewal'), where('renewalId', '==', 'r'))), 'owner lists by renewal');
+  await allowed(getDoc(doc(w.db.C, path)), 'the athlete sees its own entry');
   await denied(getDoc(doc(w.db.U, path)), 'other coach reads');
   await denied(getDoc(doc(w.db.anon, path)), 'visitor reads');
-  await denied(getDoc(doc(w.db.C, path)), 'athlete session reads');
-  await denied(setDoc(doc(w.db.O, 'clients/' + w.C + '/renewal_photos/p2'), Object.assign({}, photo, { image: 'https://example.com/x.jpg' })), 'an external address');
-  await denied(setDoc(doc(w.db.U, 'clients/' + w.C + '/renewal_photos/p3'), Object.assign({}, photo, { coachId: w.U })), 'foreign upload');
+  await denied(setDoc(doc(w.db.C, 'clients/' + w.C + '/exercise_photos/p2'), entry), 'the athlete writes an entry');
+  await denied(setDoc(doc(w.db.U, 'clients/' + w.C + '/exercise_photos/p3'), Object.assign({}, entry, { coachId: w.U })), 'foreign upload');
+  await denied(setDoc(doc(w.db.O, 'clients/' + w.C + '/renewal_photos/p1'), { coachId: w.O, clientId: w.C, image: 'data:image/jpeg;base64,AAAA' }), 'image bytes in the database');
+});
+
+test('RN06 T898: an answer and the use of its link cannot happen separately', { timeout: 60000 }, async () => {
+  const w = await world();
+  const token = await openLink(w);
+  await denied(setDoc(doc(w.db.anon, 'renewal_responses', token), answer(w.O)), 'an answer that leaves the link open');
+  await allowed(submit(w.db.anon, token, answer(w.O)), 'answer and mark together');
+  const used = newToken();
+  await adminDb.doc('renewal_links/' + used).set({ coachId: w.O, greeting: 'Cliente', createdAt: AdminTimestamp.now(), expiresAt: AdminTimestamp.fromMillis(Date.now() + DAY), revoked: false, submittedAt: AdminTimestamp.now() });
+  await denied(setDoc(doc(w.db.anon, 'renewal_responses', used), answer(w.O)), 'a used link without its answer stays used');
+});
+
+test('RN07 T898: two devices answering at once leave one answer and one used link', { timeout: 60000 }, async () => {
+  const w = await world();
+  const token = await openLink(w);
+  const phone = await as(null), laptop = await as(null);
+  const results = await Promise.allSettled([submit(phone, token, answer(w.O)), submit(laptop, token, answer(w.O))]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  const stored = await adminDb.doc('renewal_responses/' + token).get(), link = await adminDb.doc('renewal_links/' + token).get();
+  assert.equal(stored.data().submittedAt.toMillis(), link.data().submittedAt.toMillis());
+});
+
+// T898: a confirmed recovery address. The account may copy it onto its own record, and nothing else.
+test('T898 RC01: only the verified owner copies its own new address onto its record; the index stays closed', async () => {
+  const id = randomUUID().slice(0, 8), athlete = 'athlete-' + id, other = 'other-' + id, coach = 'coach-' + id;
+  const phone = '52999' + Math.floor(Math.random() * 1e7).toString().padStart(7, '0'), mine = id + '@example.com';
+  await adminDb.doc('coaches/' + coach).set({ role: 'coach' });
+  await adminDb.doc('clients/' + athlete).set({ coachId: coach, email: phone + '@phone.vdsen.invalid', activePlanId: 'plan-' + id });
+  await adminDb.doc('phone_index/' + phone).set({ uid: athlete, email: phone + '@phone.vdsen.invalid' });
+  const session = async (uid, claims) => {
+    const app = initializeApp({ apiKey: 'demo-key', authDomain: projectId + '.firebaseapp.com', projectId }, 't898-' + apps.length);
+    apps.push(app);
+    const db = getFirestore(app);
+    const [host, port] = process.env.FIRESTORE_EMULATOR_HOST.split(':');
+    connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { sub: uid, ...claims } });
+    return db;
+  };
+  const verified = await session(athlete, { email: mine, email_verified: true });
+  const unverified = await session(athlete, { email: mine, email_verified: false });
+  const stranger = await session(other, { email: mine, email_verified: true });
+  const record = (db) => doc(db, 'clients', athlete);
+  await denied(updateDoc(record(unverified), { email: mine }), 'unverified address');
+  await denied(updateDoc(record(stranger), { email: mine }), 'another record');
+  await denied(updateDoc(record(verified), { email: 'someone-else@example.com' }), 'an address that is not its own');
+  await denied(updateDoc(record(verified), { email: mine, activePlanId: null }), 'nothing but the address');
+  await denied(updateDoc(doc(verified, 'phone_index', phone), { email: mine }), 'the athlete never writes the index');
+  await denied(getDoc(doc(verified, 'phone_index', phone)), 'nor reads it');
+  await allowed(updateDoc(record(verified), { email: mine }), 'own record');
+  assert.deepEqual((await adminDb.doc('clients/' + athlete).get()).data(), { coachId: coach, email: mine, activePlanId: 'plan-' + id });
 });

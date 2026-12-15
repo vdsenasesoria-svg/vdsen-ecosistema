@@ -57,6 +57,12 @@ export async function getDownloadURL(r) {
   return 'https://harness-storage.invalid/' + r.path.replace(/\//g, '%2F') + '?token=harness';
 }
 
+export async function getBlob(r) {
+  const o = OBJECTS.get(r.path);
+  if (!o) throw Object.assign(new Error('object-not-found'), { code: 'storage/object-not-found' });
+  return o.blob;
+}
+
 export async function deleteObject(r) {
   maybeFail('delete');
   await gate('deleteObject', 'before');

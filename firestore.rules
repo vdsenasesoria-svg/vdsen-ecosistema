@@ -70,6 +70,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/coaches/$(request.auth.uid))
         && resource.data.coachId == request.auth.uid
         && request.resource.data.coachId == resource.data.coachId;
+      // T898: the athlete may only copy onto its record the address it has just verified for its own account.
+      allow update: if request.auth != null && request.auth.uid == clientId
+        && request.auth.token.get('email_verified', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email'])
+        && request.resource.data.email == request.auth.token.email;
       // T539: the legacy "claim an unowned client" branch was REMOVED. coachId is assigned only at creation and is immutable afterwards; recovering an
       // unowned legacy client is an ADMIN (Admin SDK) operation until a signed invite / token flow exists.
       // Coach: eliminar solo clientes propios
@@ -363,20 +368,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['coachId', 'submittedAt', 'answers'])
         && request.resource.data.submittedAt == request.time
         && exists(/databases/$(database)/documents/renewal_links/$(token))
-        && link().revoked == false && request.time < link().expiresAt
+        && link().revoked == false && request.time < link().expiresAt && !('submittedAt' in link())
+        && getAfter(/databases/$(database)/documents/renewal_links/$(token)).data.get('submittedAt', null) == request.time
         && request.resource.data.coachId == link().coachId
         && validAnswers(request.resource.data.answers);
-    }
-    // Re-evaluation photographs: kept by the owner coach only. No public URL exists for them.
-    match /clients/{clientId}/renewal_photos/{photoId} {
-      allow read, delete: if ownsClient(clientId);
-      allow create: if ownsClient(clientId)
-        && request.resource.data.keys().hasOnly(['coachId', 'clientId', 'renewalId', 'image', 'createdAt'])
-        && request.resource.data.coachId == request.auth.uid
-        && request.resource.data.clientId == clientId
-        && request.resource.data.image is string
-        && request.resource.data.image.size() <= 900000
-        && request.resource.data.image[0:11] == 'data:image/';
     }
     // Particular exercise photographs isolated per-client (other clients of the same Coach cannot read them).
     match /clients/{clientId}/exercise_photos/{photoId} {

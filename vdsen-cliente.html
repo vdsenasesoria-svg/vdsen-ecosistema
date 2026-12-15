@@ -58,7 +58,7 @@ window.addEventListener('appinstalled', function() {
 <!-- Firebase -->
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail, setPersistence, browserLocalPersistence }
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail, setPersistence, browserLocalPersistence, verifyBeforeUpdateEmail, EmailAuthProvider, reauthenticateWithCredential }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs, addDoc, orderBy, limit, onSnapshot, runTransaction, waitForPendingWrites, deleteField, FieldPath, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -82,7 +82,7 @@ const db = initializeFirestore(app, { localCache: persistentLocalCache() });
 
 setPersistence(auth, browserLocalPersistence).catch(() => {});
 window._fb = { auth, db, signInWithEmailAndPassword, signOut, onAuthStateChanged,
-               sendPasswordResetEmail,
+               sendPasswordResetEmail, verifyBeforeUpdateEmail, EmailAuthProvider, reauthenticateWithCredential,
                doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs,
                addDoc, orderBy, limit, onSnapshot, runTransaction, waitForPendingWrites, deleteField, FieldPath, serverTimestamp };
 window._fbReady = true;
@@ -2823,7 +2823,7 @@ async function resetPassword() {
   if (norm.kind === 'phone') { await _recoverByPhone(norm.phone.slice(1), errEl); return; }
   var email = norm.email;
   // Phone-only accounts have no mailbox: there is nothing to send.
-  if (email.endsWith('@phone.vdsen.app')) { errEl.style.color = ''; errEl.textContent = 'Tu cuenta usa solo celular. Pide ayuda a tu coach para entrar.'; return; }
+  if (/@phone\.vdsen\.(app|invalid)$/.test(email)) { errEl.style.color = ''; errEl.textContent = 'Tu cuenta usa solo celular. Pide ayuda a tu coach para entrar.'; return; }
   try {
     await FB.sendPasswordResetEmail(FB.auth, email);
     errEl.style.color = 'var(--grn)';
@@ -2863,7 +2863,7 @@ window._togglePwd = _togglePwd;
 // ── Normalización de identificador de login (teléfono o correo) ─────────
 // Devuelve {kind:'email', email, phone:null} o {kind:'phone', email, phone}
 // donde `email` es el que efectivamente se manda a Firebase Auth (para
-// teléfonos se usa un correo sintético <digits>@phone.vdsen.app).
+// teléfonos se usa un correo sintético <digits>@phone.vdsen.invalid; las cuentas anteriores a T898 usan .app).
 // Los clientes viejos con correo real siguen funcionando sin cambios.
 function _normalizeLoginId(raw) {
   var s = String(raw || '').trim();
@@ -2875,7 +2875,7 @@ function _normalizeLoginId(raw) {
   if (digits.length < 10) return null;
   // Si son 10 dígitos, asume México (52). Si ya trae código de país (≥11), úsalo tal cual.
   if (digits.length === 10) digits = '52' + digits;
-  return { kind: 'phone', email: digits + '@phone.vdsen.app', phone: '+' + digits };
+  return { kind: 'phone', email: digits + '@phone.vdsen.invalid', phone: '+' + digits };
 }
 
 // T896: null = el servidor no está disponible y se intenta con el correo sintético. Una contraseña incorrecta o
@@ -2923,9 +2923,14 @@ async function doLogin() {
   try {
     // T896: con celular, el servidor resuelve el correo de la cuenta SOLO si la contraseña es correcta
     // (cuentas que conservaron su correo original). El índice ya no se lee desde la app.
-    let authEmail = email; // sintético por defecto
-    if (norm.kind === 'phone') authEmail = (await _resolvePhoneEmail(norm.phone, pass)) || email;
-    await FB.signInWithEmailAndPassword(FB.auth, authEmail, pass);
+    const resolved = norm.kind === 'phone' ? await _resolvePhoneEmail(norm.phone, pass) : null;
+    try {
+      await FB.signInWithEmailAndPassword(FB.auth, resolved || email, pass);
+    } catch (first) {
+      // Sin servidor, una cuenta creada antes de T898 todavía usa el dominio anterior.
+      if (norm.kind !== 'phone' || resolved || !/^auth\/(invalid-credential|invalid-login-credentials|user-not-found)$/.test(first.code)) throw first;
+      await FB.signInWithEmailAndPassword(FB.auth, norm.phone.slice(1) + '@phone.vdsen.app', pass);
+    }
     // onAuthStateChanged se dispara automáticamente → loadPlan → showScreen('scrApp')
   } catch(e) {
     const msgs = {
@@ -3288,6 +3293,7 @@ async function loadPlan(user) {
     }
 
     const clientData = clientSnap.data();
+    void _syncConfirmedEmail(user, clientData);
 
     // Si el usuario entró con celular, dejarlo guardado en su ficha (una sola vez).
     // window._pendingPhoneToSave es "+52..." si el login fue por teléfono; null si fue por correo.
@@ -3581,6 +3587,7 @@ async function loadPlan(user) {
       }
       if (_clientPhotosSnapPF) {
         _clientPhotosSnapPF.forEach(function(d) {
+          if (d.data() && d.data().kind === 'renewal') return; // private re-evaluation photographs, not exercise images
           var ov = d.data();
           if (!ov) return;
           if (ov.clientId && String(ov.clientId) !== String(user.uid)) return;
@@ -16182,6 +16189,7 @@ function renderPerfil() {
       </div>
       <div style="font-size:10px;color:var(--mt);margin-top:4px;letter-spacing:.5px">Calculado con calibración Ehrenstein</div>
     </div>` : ''}
+    ${_recoveryMailCardHtml()}
 
     <style>#inbody-guide summary::-webkit-details-marker{display:none}#inbody-guide summary::marker{display:none}#inbody-guide[open] .ib-chevron{transform:rotate(180deg)}</style>
     <details id="inbody-guide" style="margin:12px 0">
@@ -16287,6 +16295,56 @@ function renderPerfil() {
     <button class="logout-btn" onclick="doLogout()">CERRAR SESIÓN</button>
     <div style="text-align:center;font-size:10px;color:var(--mt);margin-top:16px;letter-spacing:1px">MOTOR VDSEN v3.2 · SOLO USO DEL CLIENTE</div>`;
   try { window._updatePwaInstallUI(); } catch(e) {}
+}
+
+// ── Correo de recuperación (cuentas que entran solo con celular) ──
+// Firebase envía el enlace al correo nuevo y la cuenta cambia solo si se confirma; el identificador, la contraseña y
+// los registros no cambian. Se pide la contraseña actual para que una sesión abierta no baste.
+function _isPhoneOnlyEmail(email) { return /@phone\.vdsen\.(app|invalid)$/.test(String(email || '')); }
+
+function _recoveryMailCardHtml() {
+  if (!_isPhoneOnlyEmail(USER && USER.email)) return '';
+  return '<div class="card" id="recMailCard" style="margin-top:14px">'
+    + '<div class="card-title">RECUPERAR MI CUENTA</div>'
+    + '<div style="font-size:12px;color:var(--mt);line-height:1.5;margin:8px 0 10px">Entras con tu celular. Agrega un correo tuyo para poder cambiar la contraseña si la olvidas.</div>'
+    + '<input id="recMailInput" type="email" autocomplete="email" placeholder="Tu correo" aria-label="Correo de recuperación" style="width:100%;box-sizing:border-box;min-height:46px;margin-bottom:8px;padding:0 12px;background:var(--dk);border:1px solid var(--bd);border-radius:8px;color:var(--tx)">'
+    + '<input id="recMailPass" type="password" autocomplete="current-password" placeholder="Tu contraseña actual" aria-label="Contraseña actual" style="width:100%;box-sizing:border-box;min-height:46px;margin-bottom:8px;padding:0 12px;background:var(--dk);border:1px solid var(--bd);border-radius:8px;color:var(--tx)">'
+    + '<button type="button" id="recMailBtn" class="btn btn-ghost" style="width:100%;min-height:48px" onclick="requestRecoveryMail()">ENVIARME EL ENLACE</button>'
+    + '<div id="recMailMsg" role="status" aria-live="polite" style="font-size:12px;margin-top:8px;line-height:1.5"></div></div>';
+}
+
+async function requestRecoveryMail() {
+  var msg = document.getElementById('recMailMsg'), btn = document.getElementById('recMailBtn');
+  var input = document.getElementById('recMailInput'), passInput = document.getElementById('recMailPass');
+  if (!msg || !input || !passInput) return;
+  var mail = input.value.trim().toLowerCase(), pass = passInput.value;
+  var say = function (text, ok) { msg.style.color = ok ? 'var(--grn)' : 'var(--tx)'; msg.textContent = text; };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail) || _isPhoneOnlyEmail(mail)) return say('Escribe un correo válido.');
+  if (!pass) return say('Escribe tu contraseña actual.');
+  var user = FB && FB.auth && FB.auth.currentUser;
+  if (!user) return say('Vuelve a iniciar sesión e inténtalo de nuevo.');
+  if (btn) btn.disabled = true;
+  try {
+    await FB.reauthenticateWithCredential(user, FB.EmailAuthProvider.credential(user.email, pass));
+    await FB.verifyBeforeUpdateEmail(user, mail);
+    passInput.value = '';
+    say('Te enviamos un enlace a ' + mail + ' (revisa también spam). Ábrelo y después entra una vez con ese correo y tu misma contraseña. Desde entonces tu celular seguirá funcionando.', true);
+  } catch (e) {
+    var code = String((e && e.code) || '');
+    if (/wrong-password|invalid-credential|invalid-login/.test(code)) say('La contraseña no es correcta.');
+    else if (/too-many-requests/.test(code)) say('Demasiados intentos. Espera unos minutos.');
+    else say('No se pudo enviar el enlace. Inténtalo más tarde.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.requestRecoveryMail = requestRecoveryMail;
+
+// A confirmed recovery address is copied onto the athlete's record; the server reads it there for phone sign-in.
+async function _syncConfirmedEmail(user, clientData) {
+  var email = String((user && user.email) || '').toLowerCase();
+  if (!user || !user.emailVerified || _isPhoneOnlyEmail(email) || String((clientData && clientData.email) || '').toLowerCase() === email) return;
+  try { await FB.updateDoc(FB.doc(FB.db, 'clients', user.uid), { email: email }); } catch (_) {}
 }
 
 async function _loadCoachContact() {

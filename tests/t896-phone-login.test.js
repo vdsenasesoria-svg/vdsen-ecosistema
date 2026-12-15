@@ -39,7 +39,8 @@ const post = (base, body, token = 'web-token', method = 'POST') =>
   fetch(base + '/v1/login-attempt', { method, headers: token ? { Authorization: 'Bearer ' + token } : {}, body: method === 'POST' ? body : undefined });
 
 const PHONE = '520000000001';
-const SYNTHETIC = PHONE + '@phone.vdsen.app';
+const SYNTHETIC = PHONE + '@phone.vdsen.invalid';
+const OLDER = PHONE + '@phone.vdsen.app';
 const REAL = 'synthetic-athlete@example.com';
 
 function call(handler, body, extra = {}) {
@@ -80,13 +81,24 @@ test('existing accounts keep working: synthetic account without an index entry, 
   assert.deepEqual((await call(stale.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: SYNTHETIC });
 });
 
+test('T898: accounts from before and after the move to the reserved domain both sign in', async () => {
+  const before = setup({ accounts: { [OLDER]: 'correct-pass' }, index: { [PHONE]: OLDER } });
+  assert.deepEqual((await call(before.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: OLDER });
+  const unindexed = setup({ accounts: { [OLDER]: 'correct-pass' } });
+  assert.deepEqual((await call(unindexed.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: OLDER });
+  // A moved account whose address carries an earlier number is found through the index.
+  const moved = '520000000009@phone.vdsen.invalid';
+  const after = setup({ accounts: { [moved]: 'correct-pass' }, index: { [PHONE]: moved } });
+  assert.deepEqual((await call(after.handler, { phone: PHONE, password: 'correct-pass' })).body, { email: moved });
+});
+
 test('one request never checks the same account twice', async () => {
   for (const index of [{}, { [PHONE]: SYNTHETIC }, { [PHONE]: REAL }]) {
     const s = setup({ index });
     assert.equal((await call(s.handler, { phone: PHONE, password: 'wrong-pass' })).statusCode, 401);
-    assert.equal(s.checked.length, 2);
-    assert.equal(new Set(s.checked).size, 2);
-    assert.equal(s.checked[1], SYNTHETIC);
+    assert.equal(s.checked.length, 3);
+    assert.equal(new Set(s.checked).size, 3);
+    assert.deepEqual(s.checked.slice(1), [SYNTHETIC, OLDER]);
   }
 });
 
@@ -122,7 +134,7 @@ test('the limit holds across web instances through the executor, under concurren
   const results = await Promise.all(Array.from({ length: 24 }, (_, i) => call(instances[i % 3], { phone: PHONE, password: 'wrong-pass' })));
   assert.equal(results.filter(r => r.statusCode === 401).length, 10);
   assert.equal(results.filter(r => r.statusCode === 429).length, 14);
-  assert.equal(checks, 20);
+  assert.equal(checks, 30);
   assert.equal(db.docs.size, 2);
   for (const [id, data] of db.docs) {
     assert.match(id, /^(address|phone)_[0-9a-f]{4}$/);

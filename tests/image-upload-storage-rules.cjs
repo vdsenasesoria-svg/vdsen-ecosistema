@@ -115,6 +115,7 @@ async function tryDelete(ctx, p) {
     ['clients/' + athA2, { coachId: coachA }],
     ['clients/' + athB, { coachId: coachB }],
     ['clients/' + athA + '/exercise_photos/ovA1', { coachId: coachA, clientId: athA, visualScope: 'prescription' }],
+    ['clients/' + athA + '/exercise_photos/rnA1', { coachId: coachA, clientId: athA, kind: 'renewal', renewalId: 'r1' }],
   ]);
   await new Promise((r) => setTimeout(r, 1500));
 
@@ -195,6 +196,18 @@ async function tryDelete(ctx, p) {
   await T('S34', 'Coach B / Atleta B NO pueden leer ni subir en foto particular de A1', () => tryRead(AB, pOvA1), 'DENY');
   await T('S35', 'Coach A NO puede subir foto particular bajo cliente de Coach B', () => tryUpload(CA, privPath(coachA, athB, 'ovA1', '1234567890abcdef'), 'image/jpeg', 1024), 'DENY');
   await T('S36', 'Cliente A2 (mismo Coach A) SI puede leer foto compartida de catalogo de Coach A', () => tryRead(AA2, pA(h1)), 'ALLOW');
+
+  // T898: private re-evaluation photographs use the same per-client library (index kind 'renewal').
+  const pRn = privPath(coachA, athA, 'rnA1', '0123456789abcdef');
+  await T('S37', 'sin indice no se puede subir una foto de reevaluacion', () => tryUpload(CA, privPath(coachA, athA, 'rnX', '0123456789abcdef'), 'image/jpeg', 1024), 'DENY');
+  await T('S38', 'Coach A guarda la foto de reevaluacion de A1', () => tryUpload(CA, pRn, 'image/jpeg', 500 * 1024), 'ALLOW');
+  await T('S39', 'Coach A la lee', () => tryRead(CA, pRn), 'ALLOW');
+  await T('S40', 'anonimo con la ruta exacta NO la lee', () => tryRead(ANON, pRn), 'DENY');
+  await T('S41', 'Cliente A2 NO la lee', () => tryRead(AA2, pRn), 'DENY');
+  await T('S42', 'Coach B NO la lee', () => tryRead(CB, pRn), 'DENY');
+  await T('S43', 'Coach B NO la borra', () => tryDelete(CB, pRn), 'DENY');
+  await T('S44', 'mas de 512 KiB se rechaza', () => tryUpload(CA, privPath(coachA, athA, 'rnA1', 'fedcba9876543210'), 'image/jpeg', 513 * 1024), 'DENY');
+  await T('S45', 'Coach A la elimina', () => tryDelete(CA, pRn), 'ALLOW');
 
   console.log('');
   const bad = results.filter((r) => !r.ok);

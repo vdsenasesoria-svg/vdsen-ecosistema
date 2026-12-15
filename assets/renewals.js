@@ -111,8 +111,8 @@
   function linkUrl(origin, token) { return origin + '/renovacion#' + token; }
 
   function message(name, link, coachName) {
-    return 'Hola' + (name ? ', ' + name : '') + '. Ya nos toca renovar tu plan de asesoría VDSEN.\n\n' +
-      'Te comparto tu ficha de renovación para actualizar tu información, revisar cómo te ha ido durante este periodo y preparar los ajustes de tu siguiente plan.\n\n' +
+    return 'Hola' + (name ? ', ' + name : '') + '. Ya nos toca renovar tu asesoría VDSEN.\n\n' +
+      'Te comparto tu ficha de renovación para actualizar tu información, revisar cómo te ha ido y preparar los ajustes de tu siguiente plan.\n\n' +
       link + '\n\n' +
       'Recuerda enviarme también tus fotografías actualizadas para la reevaluación visual, si estás de acuerdo, con ropa deportiva habitual y por nuestro canal privado.\n\n' +
       'Avísame cuando hayas completado la ficha.\n\n' +

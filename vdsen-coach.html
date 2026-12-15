@@ -2443,11 +2443,12 @@
   <script src="assets/progression-auto-apply-shadow.js"></script>
   <script src="assets/renewals.js"></script>
   <script src="assets/coach-renewals.js"></script>
+  <script src="assets/engine-diagnostics.js"></script>
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-  import { getStorage, ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
+  import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
   const firebaseConfig = {
@@ -2479,6 +2480,8 @@
   
   // Helper: toast no bloqueante
   // ── Modal de confirmación propio (confirm() nativo es bloqueado en Safari iOS) ──
+  // Phone accounts have no mailbox (.invalid since T898; .app for older ones).
+  function _isPhoneAddress(email) { return /@phone\.vdsen\.(app|invalid)$/i.test(String(email || '')); }
   function _askConfirm(msg) {
     return new Promise(resolve => {
       const ov = document.createElement('div');
@@ -3724,7 +3727,7 @@ El esfuerzo no es negociable — y la consistencia se construye ciclo a ciclo.
     const email = client.email || '';
     const pass = password || '[CONTRASEÑA]';
     // Si el email es sintético (phone.vdsen.app), mostrar sólo el celular como usuario.
-    const isSynth = /@phone\.vdsen\.app$/i.test(email);
+    const isSynth = _isPhoneAddress(email);
     const userLine = phone
       ? `📱 Usuario (celular): ${phone}${isSynth ? '' : `\n📧 (o correo): ${email}`}`
       : `📧 Usuario (correo): ${email}`;
@@ -4164,7 +4167,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const errEl = document.getElementById("loginErr");
           if (!email) { errEl.textContent = 'Escribe tu correo primero'; return; }
           try {
-            if (email.toLowerCase().endsWith('@phone.vdsen.app')) { errEl.textContent = 'Esta cuenta usa solo celular: no tiene correo donde recibir el enlace.'; return; }
+            if (_isPhoneAddress(email)) { errEl.textContent = 'Esta cuenta usa solo celular: no tiene correo donde recibir el enlace.'; return; }
             await sendPasswordResetEmail(auth, email);
             errEl.style.color = '#3a9460';
             errEl.textContent = '✓ Enlace enviado a ' + email + '. Revisa tu correo.';
@@ -4472,7 +4475,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const c = d.data();
         if (!c.phone || !c.email) { skipped++; continue; }
         // Skip clients whose Auth account already uses the synthetic email (no phone_index needed)
-        if (String(c.email).endsWith('@phone.vdsen.app')) { skipped++; continue; }
+        if (_isPhoneAddress(c.email)) { skipped++; continue; }
         let digits = String(c.phone).replace(/[^\d]/g, '');
         if (digits.length === 10) digits = '52' + digits;
         if (digits.length < 11) { skipped++; continue; }
@@ -4763,6 +4766,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       }
       // Delete logs
       try { await deleteDoc(doc(db, 'logs', uid)); } catch(e){ console.warn('deleteClient: logs delete failed:', e.message); }
+      // Renewal photographs, open renewal links and validity go first (they need the client doc to still exist).
+      try { if (window.VDSENCoachRenewals) await window.VDSENCoachRenewals.forget(uid); } catch(e){ console.warn('deleteClient: renewal cleanup failed:', e.message); }
       // Delete per-client particular exercise photos subcollection before removing client doc
       try {
         const epSnap = await getDocs(collection(db, 'clients', uid, 'exercise_photos'));
@@ -4836,7 +4841,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
 
       // Si no dio email pero sí celular, generar email sintético (mismo formato que usa la app cliente)
       if (!email && phoneNormalized) {
-        email = phoneNormalized.replace(/^\+/, "") + "@phone.vdsen.app";
+        email = phoneNormalized.replace(/^\+/, "") + "@phone.vdsen.invalid";
       }
       const btn = document.getElementById("nc-submit");
       btn.disabled = true; btn.textContent = "Creando...";
@@ -4889,7 +4894,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const ncEmail = document.getElementById('nc-email')?.value?.trim() || email;
           const useReset = await _askConfirm(`El email ya existe con otra contraseña.<br><span style="color:#888;font-size:12px">¿Enviar un enlace de reseteo de contraseña al correo ${_escH(ncEmail)}?</span>`);
           if (useReset) {
-            try { if (ncEmail.toLowerCase().endsWith('@phone.vdsen.app')) throw new Error('la cuenta usa solo celular y no tiene correo'); await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
+            try { if (_isPhoneAddress(ncEmail)) throw new Error('la cuenta usa solo celular y no tiene correo'); await sendPasswordResetEmail(auth, ncEmail); showToast('Enlace de reseteo enviado a ' + ncEmail); }
             catch(re) { showToast('Error al enviar: ' + re.message, true); }
           }
         } else {
@@ -4908,7 +4913,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     try {
       const snap = await getDocs(collection(db, "clients", clientId, "exercise_photos"));
       if (_detailClientId !== clientId) return [];
-      _prescriptionPhotoOverrides = snap.docs.map(d => ({
+      // The same library holds the private renewal photographs; they are not exercise images.
+      _prescriptionPhotoOverrides = snap.docs.filter(d => d.data().kind !== 'renewal').map(d => ({
         id: d.id,
         ...d.data(),
         visualScope: 'prescription',
@@ -9533,6 +9539,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         return list;
       },
       openClient: id => showClientDetail(id, { tab: 'plan' }),
+      // Renewal photographs: files in Storage, read as bytes (no download link is ever created for them).
+      storage: {
+        upload: (path, blob, meta) => uploadBytes(storageRef(getStorage(app), path), blob, meta),
+        blob: path => getBlob(storageRef(getStorage(app), path)),
+        remove: path => deleteObject(storageRef(getStorage(app), path))
+      },
+      // Opens the plan generator with review; nothing is generated or activated by itself.
+      nextPlan: async id => {
+        await _switchClientTab('ficha');
+        const button = document.getElementById('_fichaGenBtn_' + id);
+        if (!button) return showToast('Genera o importa el plan desde el Expediente');
+        for (let node = button; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
+        button.scrollIntoView({ block: 'center' });
+      },
       changed: () => { _renderPendientesInbox(); _applyClientListFilters(); }
     });
     renewals.start(uid);
@@ -15870,6 +15890,37 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
   }
 
+  // Read-only diagnosis (assets/engine-diagnostics.js): technical state, integration, eligibility and authority, with
+  // the reason for each. It dispatches nothing and offers no way to grant authority.
+  async function _showEngineDiagnosis(clientId, planId, coachId) {
+    const box = document.getElementById('clientEngineDiagBody');
+    const engine = window.VDSENEngineDiagnostics;
+    if (!box || !engine) return;
+    const isCurrent = () => currentCoach && currentCoach.uid === coachId && _detailClientId === clientId &&
+      document.getElementById('clientEngineDiagBody') === box;
+    box.textContent = 'Revisando…';
+    let plan = null, meso, status = null;
+    try { const s = await getDocFromServer(doc(db, 'plans', planId)); plan = s.exists() ? s.data() : null; } catch (_) { plan = null; }
+    try { const s = await getDocFromServer(doc(db, 'logs', clientId, 'mesos', planId)); meso = s.exists() ? s.data() : null; } catch (_) { meso = undefined; }
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const response = await fetch('/api/autonomous-progression-trigger?check=plan-activation-status&clientId=' + encodeURIComponent(clientId),
+        { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data && data.clientId === clientId && data.planId === planId) status = data;
+      else if (response.status === 409 && data && typeof data.error === 'string') status = { errorCode: data.error, engineState: 'BLOCKED_INCOMPATIBLE' };
+    } catch (_) { status = null; }
+    const last = window._lastPlanEngineSync;
+    if (!status && last && last.clientId === clientId && last.planId === planId) status = last;
+    if (!isCurrent()) return;
+    const color = { ok: '#44BB88', pending: '#e8a040', blocked: '#ff6060', unknown: '#888' };
+    const word = { ok: 'Correcto', pending: 'Pendiente', blocked: 'Bloqueado', unknown: 'Sin dato' };
+    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status }).map((row) =>
+      '<div data-diag="' + _escH(row.key) + '" data-state="' + _escH(row.state) + '" class="py-1" style="border-bottom:1px solid #222">' +
+      '<span style="color:#ddd">' + _escH(row.label) + '</span> <span style="color:' + color[row.state] + ';font-weight:700">· ' + word[row.state] + '</span>' +
+      '<div style="color:#888;font-size:11px">' + _escH(row.detail) + '</div></div>').join('');
+  }
+
   async function _recoverActivePlanIntegration(clientId, planId, coachId) {
     if (!clientId || !planId || !coachId || !currentCoach || currentCoach.uid !== coachId) {
       return { ok: false, stage: 'AUTH_INVALID', dispatched: false };
@@ -16163,6 +16214,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           <button type="button" onclick="notifyPlanReady('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Avisar plan</button>
         </div>
       </div>
+      ${c.activePlanId ? '<details id="clientEngineDiag" class="mb-3"><summary class="text-sm text-[#888] cursor-pointer" style="min-height:32px">Diagnóstico del motor</summary><div id="clientEngineDiagBody" role="status" aria-live="polite" class="text-sm mt-2"></div></details>' : ''}
       <div class="vdsen-tab-bar" role="tablist" aria-label="Pestañas del expediente" onkeydown="(function(e){if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;var tabs=Array.from(e.currentTarget.querySelectorAll('[role=tab]'));var idx=tabs.indexOf(document.activeElement);if(idx<0)return;var next=tabs[(idx+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length];if(next){e.preventDefault();next.focus();next.click();}})(event)">
         <button id="ctab_ficha" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('ficha')">Expediente</button>
         <button id="ctab_plan" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('plan')">Plan activo<span id="dirtyPlanDot" hidden style="color:#E05A5A;margin-left:4px;font-size:10px">●</span></button>
@@ -16181,6 +16233,11 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         });
       }
       void _showActivePlanIntegrationState(clientId, c.activePlanId, currentCoach.uid);
+      const _diag = document.getElementById('clientEngineDiag');
+      if (_diag) {
+        const _diagPlan = c.activePlanId, _diagCoach = currentCoach.uid;
+        _diag.addEventListener('toggle', () => { if (_diag.open) void _showEngineDiagnosis(clientId, _diagPlan, _diagCoach); });
+      }
     }
     window._detailPendingPlanOpts = (opts && (opts.openRenewal || opts.openImport)) ? { openRenewal: !!opts.openRenewal, openImport: opts.openImport || null } : null;
     await _switchClientTab(_initialTab);
@@ -27137,7 +27194,7 @@ El esfuerzo no es negociable.
       const targetEmail = overlay.querySelector('#eci-email').value.trim();
       if (!targetEmail) { st.style.color='#c94a3a'; st.textContent='Sin email'; return; }
       // Phone-only accounts have no mailbox: there is nothing to send.
-      if (targetEmail.toLowerCase().endsWith('@phone.vdsen.app')) { st.style.color='#c94a3a'; st.textContent='Cuenta solo con celular: no tiene correo donde recibir el enlace.'; return; }
+      if (_isPhoneAddress(targetEmail)) { st.style.color='#c94a3a'; st.textContent='Cuenta solo con celular: no tiene correo donde recibir el enlace.'; return; }
       try {
         await sendPasswordResetEmail(auth, targetEmail);
         st.style.color = '#44BB88';
@@ -27265,12 +27322,12 @@ El esfuerzo no es negociable.
               const ok = idxEmail.toLowerCase() === (c.email||'').toLowerCase();
               lines.push(`<b>phone_index:</b> <span style="color:${ok?'#44BB88':'#FF8844'}">✓ existe → email: ${idxEmail}${ok?' (coincide)':' ⚠ no coincide con Firestore email'}</span>`);
             } else {
-              const isSynth = (c.email||'').endsWith('@phone.vdsen.app');
+              const isSynth = _isPhoneAddress(c.email);
               lines.push(`<b>phone_index:</b> ${isSynth ? '<span style="color:#aaa">no necesario (email sintético)</span>' : '<span style="color:#FF8844">⚠ falta — si su Auth usa email real, no puede entrar con celular</span>'}`);
             }
           } catch(_ie) {
             // T896: las reglas niegan igual una entrada ajena que una inexistente.
-            if (_ie && _ie.code === 'permission-denied') lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin entrada propia${(c.email||'').endsWith('@phone.vdsen.app') ? ' (email sintético)' : ' — si su Auth usa email real, vuelve a guardar el cliente'}</span>`);
+            if (_ie && _ie.code === 'permission-denied') lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin entrada propia${_isPhoneAddress(c.email) ? ' (email sintético)' : ' — si su Auth usa email real, vuelve a guardar el cliente'}</span>`);
             else lines.push(`<b>phone_index:</b> <span style="color:#FF6B6B">error: ${_escH(_ie.message||'')}</span>`);
           }
         }
@@ -27278,7 +27335,7 @@ El esfuerzo no es negociable.
         lines.push(`<b>phone_index:</b> <span style="color:#aaa">sin celular registrado</span>`);
       }
       // 4. Email sintético vs real
-      const isSynthEmail = (c.email||'').endsWith('@phone.vdsen.app');
+      const isSynthEmail = _isPhoneAddress(c.email);
       lines.push(`<b>Tipo de cuenta Auth:</b> ${isSynthEmail ? '<span style="color:#aaa">celular (email sintético)</span>' : '<span style="color:#4488cc">email real</span>'}`);
       // 5. Credenciales de acceso
       if (isSynthEmail) {
