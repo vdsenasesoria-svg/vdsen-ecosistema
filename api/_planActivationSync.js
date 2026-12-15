@@ -19,6 +19,7 @@ const crypto = require('node:crypto');
 const C = require('./_numericPilotContract');
 const eligibility = require('./_clientEligibility');
 const { RosterSet, rosterIndexOf } = require('./_rosterIds');
+const { createRosterSource } = require('./_commercialRosterSource');
 const { exerciseTypeOf } = require('./_vdsen-plan-normalizer');
 
 const RELEASE_SCHEMA = 'vdsen-autonomous-release-v1';
@@ -818,7 +819,9 @@ function makeHandler(deps) {
 
     let roster;
     try {
-      roster = loadCommercialRosterSafe(deps.commercialRoster);
+      roster = deps.commercialRosterSource
+        ? (await deps.commercialRosterSource.current()).roster
+        : loadCommercialRosterSafe(deps.commercialRoster);
     } catch (err) {
       const code = err?.message;
       return send(500, {
@@ -2296,6 +2299,21 @@ function makeStatusHandler(deps) {
   };
 }
 
+// T899: the deployed handlers read the private copy of the roster through this; tests keep injecting their own.
+function createDefaultRosterSource(db) {
+  const reported = new Set();
+  return createRosterSource({
+    db,
+    bundled: loadBundledCommercialRoster,
+    validate: validateCommercialRoster,
+    onResult: (source, reason) => {
+      // Once per instance and per outcome, and only the outcome: never a member.
+      const line = source + ':' + (reason || 'OK');
+      if (!reported.has(line)) { reported.add(line); console.log('VDSEN_ROSTER_SOURCE', line); }
+    },
+  });
+}
+
 let _defaultHandler = null;
 function defaultHandler(req, res) {
   if (!_defaultHandler) {
@@ -2304,7 +2322,7 @@ function defaultHandler(req, res) {
     _defaultHandler = makeHandler({
       db: fbAdmin.getDb(),
       verifyIdToken: (tok) => fbAdmin.getAuth().verifyIdToken(tok),
-      commercialRoster: () => loadBundledCommercialRoster(),
+      commercialRosterSource: createDefaultRosterSource(fbAdmin.getDb()),
       autoRenewalEnabled: process.env.VDSEN_AUTO_COHORT_RENEWAL_ENABLED === 'true',
       autoRenewalMode: process.env.VDSEN_AUTO_COHORT_RENEWAL_MODE,
       pilotScope: process.env.VDSEN_AUTO_COHORT_RENEWAL_PILOT_SCOPE,
@@ -2331,6 +2349,7 @@ defaultHandler.buildRenewalOperationId = buildRenewalOperationId;
 defaultHandler.validateCommercialRoster = validateCommercialRoster;
 defaultHandler.loadBundledCommercialRoster = loadBundledCommercialRoster;
 defaultHandler.loadCommercialRosterSafe = loadCommercialRosterSafe;
+defaultHandler.createDefaultRosterSource = createDefaultRosterSource;
 defaultHandler.createVercelCohortShardSyncer = createVercelCohortShardSyncer;
 defaultHandler.shardKeysForCohort = shardKeysForCohort;
 defaultHandler.computeServedCohortDigest = computeServedCohortDigest;
