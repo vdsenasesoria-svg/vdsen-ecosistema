@@ -244,6 +244,7 @@ async function run() {
     const rosterJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 't876-commercial-roster-synthetic.json'), 'utf8'));
     const cliUids = rosterJson.activeUids.slice(0, 10);
     assert.equal(cliUids.length, 10);
+    await adminDb.doc('private_config/commercialRoster').set(rosterJson);
 
     await adminDb.doc('releaseControl/numericPilotGlobalLock').set({
       schema: 'vdsen-numeric-global-lock-v1', status: 'IDLE', activeOperationId: null, version: 10, pendingQueue: [],

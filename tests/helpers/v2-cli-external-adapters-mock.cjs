@@ -13,12 +13,16 @@ assert.ok(
 
 const repoRoot = process.cwd();
 
-// The CLI reads the committed roster, which holds no usable ids: the reproduction gets the synthetic one.
-const COMMITTED_ROSTER = path.join(repoRoot, '.release', 'commercial-roster-t876.json');
-const SYNTHETIC_ROSTER = path.join(repoRoot, 'tests', 'fixtures', 't876-commercial-roster-synthetic.json');
+// The CLI accepts only a roster that matches the committed pin: the reproduction pins the synthetic one, which the
+// test seeds as the private copy.
+const COMMITTED_PIN = path.join(repoRoot, '.release', 'commercial-roster.pin.json');
+const { membershipDigest, PIN_SCHEMA } = require(path.join(repoRoot, 'api/_commercialRosterSource.js'));
+const synthetic = require(path.join(repoRoot, 'tests', 'fixtures', 't876-commercial-roster-synthetic.json'));
+const syntheticPin = JSON.stringify({ schema: PIN_SCHEMA, firebaseProject: synthetic.firebaseProject,
+  activeCount: synthetic.activeUids.length, inactiveCount: synthetic.inactiveUids.length, membershipDigest: membershipDigest(synthetic) });
 const readFileSync = fs.readFileSync;
-fs.readFileSync = (file, ...rest) => readFileSync.call(fs,
-  typeof file === 'string' && path.resolve(file) === COMMITTED_ROSTER ? SYNTHETIC_ROSTER : file, ...rest);
+fs.readFileSync = (file, ...rest) => (typeof file === 'string' && path.resolve(file) === COMMITTED_PIN
+  ? syntheticPin : readFileSync.call(fs, file, ...rest));
 const A = require(path.join(repoRoot, 'scripts/release/app-live.cjs'));
 const RB = require(path.join(repoRoot, 'scripts/release/rollback-readiness.cjs'));
 const probeId = require(path.join(repoRoot, 'scripts/pilot/recovery-probe-identity.cjs'));

@@ -36,7 +36,7 @@ const {
   EXPECTED_ALIAS,
   toFsFields,
   extractPlanPids,
-  loadCommercialRoster,
+  resolveCommercialRoster,
   readVercelAutomationBypass,
   compareLogbookBaseline,
 } = require('./numeric-cohort-ops.cjs');
@@ -320,7 +320,10 @@ async function initializeEmptyLogbooksTransaction(db, input) {
   assert.ok(clientIds.every(uid => FULL_UID_RE.test(uid || '')), 'LOGBOOK_INIT_FULL_UID_REQUIRED');
   assert.equal(new Set(clientIds).size, clientIds.length, 'LOGBOOK_INIT_DUPLICATE_UID');
 
-  const roster = commercialRegistry || loadCommercialRoster(commercialRosterPath);
+  const roster = await resolveCommercialRoster({
+    read: async (docPath) => { const snap = await db.doc(docPath).get(); return snap.exists ? snap.data() : null; },
+    commercialRosterPath, commercialRegistry: commercialRegistry || undefined,
+  });
   for (const uid of clientIds) {
     assert.ok(!roster.inactiveSet.has(uid) && roster.activeSet.has(uid), 'LOGBOOK_INIT_CLIENT_NOT_ELIGIBLE');
   }
@@ -836,7 +839,10 @@ async function executeProtectedV1ToV2Transition(opts = {}) {
     assert.equal(rb.status, 'PASS', `REVIEWED_ROLLBACK_NOT_READY:${rb.code || 'FAIL'}`);
   }
 
-  const roster = commercialRegistry || loadCommercialRoster(commercialRosterPath);
+  const roster = await resolveCommercialRoster({
+    read: async (docPath) => { const snap = await db.doc(docPath).get(); return snap.exists ? snap.data() : null; },
+    commercialRosterPath, commercialRegistry: commercialRegistry || undefined,
+  });
   const [preNumSnap, preRelSnap, preCoachSnap] = await Promise.all([
     db.doc(`releaseControl/numericPilot_cohort_${cohortId}`).get(),
     db.doc(`releaseControl/autonomousProgression_cohort_${cohortId}`).get(),
