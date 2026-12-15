@@ -420,7 +420,7 @@
     var review = '<div class="card p-4 mb-3"><strong>Clasificación comercial</strong>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + chip('Activos confirmados ' + count('ACTIVO'), '#44BB88') +
       chip('Inactivos ' + count('INACTIVO'), '#A8A8A0') + chip('Por clasificar ' + pending.length, '#C6FF00') + '</div>' +
-      (pending.length ? '<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--text-muted);min-height:32px">Revisar pendientes (' + pending.length + ')</summary>' +
+      (pending.length ? '<details style="margin-top:8px"' + (state.reviewOpen ? ' open' : '') + '><summary data-review style="cursor:pointer;font-size:12px;color:var(--text-muted);min-height:32px">Revisar pendientes (' + pending.length + ')</summary>' +
         pending.map(function (x) {
           return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><span style="font-size:13px;margin-right:auto">' + esc(x.c.displayName || 'Cliente') + '</span>' +
             chip(x.c.activePlanId ? 'Con plan' : 'Sin plan', '#A8A8A0') + statusSelect(x.c.id, 'data-status="' + esc(x.c.id) + '"', 'Clasificación de ' + (x.c.displayName || 'cliente')) + '</div>';
@@ -441,6 +441,8 @@
   function renderPanel(el) {
     var paint = function () { el.innerHTML = panelHtml(); };
     el.onclick = function (e) {
+      // The list being reviewed stays open while each choice repaints the panel.
+      if (e.target.closest('[data-review]')) state.reviewOpen = !e.target.closest('details').open;
       var target = e.target.closest('[data-open]');
       if (target) deps.openClient(target.getAttribute('data-open'));
     };
