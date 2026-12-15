@@ -276,7 +276,7 @@ function makeHandler(deps) {
           payload: {
             clientId: uid,
             planId: planId,
-            ...(requestedAction === 'materialize-progression' ? { enforceActiveEligibility: true } : {}),
+            ...(requestedAction === 'materialize-progression' ? { enforceActiveEligibility: true, causeRef: trace.requestId } : {}),
           },
         });
         if (!singleRes.confirmed) {
@@ -305,7 +305,7 @@ function makeHandler(deps) {
       var matHttp = await deps.operationalExecutorClient.execute({
         verb: 'materialize-progression',
         firebaseIdToken: token[1],
-        payload: { clientId: uid, planId: planId, enforceActiveEligibility: true },
+        payload: { clientId: uid, planId: planId, enforceActiveEligibility: true, causeRef: trace.requestId },
       });
       if (!matHttp.confirmed) {
         trace.errorCategory = matHttp.code || 'EXECUTOR_UNAVAILABLE';
@@ -351,6 +351,7 @@ function makeHandler(deps) {
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
         operationalShadow: deps.operationalShadow, operationalRehearsal: deps.operationalRehearsal,
         operationalAuthority: deps.operationalAuthority,
+        causeRef: trace.requestId,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
       trace.created = (out.created || []).length;
