@@ -132,6 +132,7 @@ async function main() {
 
   const suites = [
     { name: 'T761: Full Autonomous Cycle E2E', file: 'tests/t761-autonomous-e2e-cycle-emulator.cjs' },
+    { name: 'T906: Authority ledger on real transactions and isolated staging route', file: 'tests/t906-authority-emulator.cjs' },
     { name: 'T764: Concurrent Multi-Client Cohort', file: 'tests/t764-concurrent-multiclient-emulator.cjs' },
     // T896: tenant boundaries and public access of the repository rules. Known baseline failures there are a local
     // locale artifact; here they run strictly.
