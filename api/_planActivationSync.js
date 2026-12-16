@@ -1098,9 +1098,16 @@ function makeHandler(deps) {
     const stopControlSnap = await stopControlRef.get();
     const stopControlDoc = _data(stopControlSnap);
     // T907: a release bound to a window that does not cover this moment and cohort is a STOP.
-    if (stopControlDoc && (stopControlDoc.stopped === true || stopControlDoc.enabled === false ||
-        !require('./_stopControl.js').scopeAllows(stopControlDoc, Date.now(), cohortId))) {
-      return res.status(200).json({
+    const stopControl = require('./_stopControl.js');
+    const stoppedBy = (doc) => Boolean(doc && (doc.stopped === true || doc.enabled === false ||
+      !stopControl.scopeAllows(doc, Date.now(), cohortId)));
+    // T915: read again inside whatever is about to reserve or arm, and hold its writes to the end of a bound release.
+    // null means STOP is in force now, however it stood when the request began.
+    const openUnderStop = async (tx) => {
+      const doc = _data(await tx.get(stopControlRef));
+      return stoppedBy(doc) ? null : stopControl.guardTransaction(tx, [stopControl.releaseDeadline(doc)], () => Date.now());
+    };
+    const stoppedResponse = (doc) => res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'RENEWAL_STOPPED',
         engineState: 'AUTHORIZATION_PENDING',
@@ -1108,7 +1115,7 @@ function makeHandler(deps) {
         numericApplyAuthorized: false,
         renewed: false,
         stoppedEffective: true,
-        stopReason: stopControlDoc.reason || 'AUTO_RENEWAL_STOPPED',
+        stopReason: (doc && doc.reason) || 'AUTO_RENEWAL_STOPPED',
         renewalMode,
         cohortId,
         clientId,
@@ -1118,8 +1125,8 @@ function makeHandler(deps) {
         pidCount: planCheck.pidCount,
         planUpdatedAt: planDoc.updatedAt,
         expiresAt: expiresAt || null,
-      });
-    }
+    });
+    if (stoppedBy(stopControlDoc)) return stoppedResponse(stopControlDoc);
 
     if (renewalMode === 'DISABLED' || !unexpired || !runtimeSha || !/^[0-9a-f]{40}$/.test(runtimeSha)) {
       return res.status(200).json({
@@ -1375,6 +1382,8 @@ function makeHandler(deps) {
       let enqueueOutcome;
       try {
         enqueueOutcome = await db.runTransaction(async (tx) => {
+        const open = await openUnderStop(tx);
+        if (!open) return { action: 'STOPPED' };
         const [opSnap, lockSnap, pAuthSnap] = await Promise.all([
           tx.get(opRef),
           tx.get(globalLockRef),
@@ -1441,12 +1450,12 @@ function makeHandler(deps) {
           if (!queue.some((q) => q && q.operationId === renewalOpId)) {
             queue.push({ operationId: renewalOpId, cohortId, clientId, planId, coachUid, requestedAt: nowIso });
           }
-          tx.set(opRef, Object.assign({}, baseOpRecord, {
+          open.set(opRef, Object.assign({}, baseOpRecord, {
             status: RENEWAL_STATES.QUEUED,
             queuedBehindOperationId: activeOpId,
             history: prevHistory.concat([{ state: RENEWAL_STATES.QUEUED, at: nowIso, queuedBehind: activeOpId }]),
           }));
-          tx.set(globalLockRef, Object.assign({}, lockDoc, {
+          open.set(globalLockRef, Object.assign({}, lockDoc, {
             pendingQueue: queue,
             updatedAt: nowIso,
           }));
@@ -1456,14 +1465,14 @@ function makeHandler(deps) {
         const nextQueue = (Array.isArray(lockDoc.pendingQueue) ? lockDoc.pendingQueue : [])
           .filter((q) => q && q.operationId !== renewalOpId);
         const nextLockVersion = (Number(lockDoc.version) || 0) + 1;
-        tx.set(opRef, Object.assign({}, baseOpRecord, {
+        open.set(opRef, Object.assign({}, baseOpRecord, {
           status: RENEWAL_STATES.REQUESTED,
           queuedBehindOperationId: null,
           recoveredExpiredLock,
           lockVersion: nextLockVersion,
           history: prevHistory.concat([{ state: RENEWAL_STATES.REQUESTED, at: nowIso, attempt: attemptCount, lockVersion: nextLockVersion }]),
         }));
-        tx.set(globalLockRef, {
+        open.set(globalLockRef, {
           schema: 'vdsen-numeric-global-lock-v1',
           activeOperationId: renewalOpId,
           cohortId,
@@ -1477,7 +1486,7 @@ function makeHandler(deps) {
           version: nextLockVersion,
         });
         if (pilotAuthRef) {
-          tx.set(pilotAuthRef, {
+          open.set(pilotAuthRef, {
             schema: PILOT_SCOPE_SCHEMA,
             operationId: pilotCheck.scope.operationId,
             uid: clientId,
@@ -1522,6 +1531,7 @@ function makeHandler(deps) {
         }
       }
 
+      if (enqueueOutcome.action === 'STOPPED') return stoppedResponse(_data(await stopControlRef.get()));
       if (enqueueOutcome.action === 'OPERATIONAL_RESERVATION') {
         return send(202, { schema: 'vdsen-plan-activation-sync-v1', status: RENEWAL_STATES.AUTHORIZATION_PENDING,
           engineState: 'AUTHORIZATION_PENDING', commercialAuthorized: true, numericApplyAuthorized: false,
@@ -1742,6 +1752,8 @@ function makeHandler(deps) {
       // Step 6A: Concurrency guard — reserve renewal lock atomically
       // (IN_PROGRESS blocks overlapping concurrent callers; FAILED allows safe retry)
       const lockOutcome = await db.runTransaction(async (tx) => {
+        const open = await openUnderStop(tx);
+        if (!open) return { locked: false, reason: 'RENEWAL_STOPPED' };
         const opSnap = await tx.get(opRef);
         const existingOp = _data(opSnap);
         if (existingOp && existingOp.status === 'IN_PROGRESS') {
@@ -1750,7 +1762,7 @@ function makeHandler(deps) {
         if (existingOp && existingOp.status === 'RESERVED') {
           return { locked: false, reason: 'OPERATION_ALREADY_EXISTS' };
         }
-        tx.set(opRef, {
+        open.set(opRef, {
           schema: LEDGER_SCHEMA,
           status: 'IN_PROGRESS',
           cohortId,
@@ -1764,6 +1776,7 @@ function makeHandler(deps) {
         return { locked: true };
       });
 
+      if (lockOutcome.reason === 'RENEWAL_STOPPED') return stoppedResponse(_data(await stopControlRef.get()));
       if (!lockOutcome.locked) {
         return send(409, {
           schema: 'vdsen-plan-activation-sync-v1',
@@ -1926,11 +1939,13 @@ function makeHandler(deps) {
         },
       });
       await db.runTransaction(async (tx) => {
+        const open = await openUnderStop(tx);
+        if (!open) throw Object.assign(new Error('RENEWAL_STOPPED'), { code: 'RENEWAL_STOPPED' });
         const curNum = _data(await tx.get(numRef));
         if (curNum && (curNum.windowInventory || curNum.bindingVersion === 2)) {
           throw new Error('LEGACY_WRITER_BLOCKED_ON_INVENTORIED_COHORT:' + cohortId);
         }
-        tx.set(relRef, {
+        open.set(relRef, {
           schema: RELEASE_SCHEMA,
           enabled: true,
           cohortId,
@@ -1939,7 +1954,7 @@ function makeHandler(deps) {
           expiresAt,
           clientIds: cohortClientIds,
         });
-        tx.set(numRef, {
+        open.set(numRef, {
           schema: C.COHORT_SCHEMA,
           mode: 'NUMERIC_APPLY',
           enabled: true,
@@ -1950,13 +1965,13 @@ function makeHandler(deps) {
           expiresAt,
           windows: nextWindows,
         });
-        tx.set(coachRef, {
+        open.set(coachRef, {
           autoApplyCanary: Object.assign({}, coachDoc.autoApplyCanary || {}, {
             enabled: true,
             cohorts: updatedCoachCohortsArmed,
           }),
         }, { merge: true });
-        tx.set(opRef, {
+        open.set(opRef, {
           schema: LEDGER_SCHEMA,
           status: 'RESERVED',
           cohortId,
@@ -2027,8 +2042,11 @@ function makeHandler(deps) {
         operationId: renewalOpId,
         expiresAt,
       });
-    } catch (_) {
-      await opRef.set({ status: 'FAILED', errorCode: 'RENEWAL_EXECUTION_ERROR', failedAt: nowIso }, { merge: true }).catch(() => {});
+    } catch (error) {
+      // STOP or the end of the window arrived while the renewal was running: nothing was armed, the cohort stays stopped.
+      const halted = Boolean(error && (error.code === 'RENEWAL_STOPPED' || error.code === stopControl.WINDOW_CLOSED));
+      const errorCode = halted ? 'RENEWAL_STOPPED' : 'RENEWAL_EXECUTION_ERROR';
+      await opRef.set({ status: 'FAILED', errorCode, failedAt: nowIso }, { merge: true }).catch(() => {});
       return send(500, {
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'RENEWAL_FAILED',
@@ -2039,7 +2057,7 @@ function makeHandler(deps) {
         cohortId,
         clientId,
         planId,
-        errorCode: 'RENEWAL_EXECUTION_ERROR',
+        errorCode,
       });
     }
   }
