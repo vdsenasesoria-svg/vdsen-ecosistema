@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const A = require('./authority-grant.cjs');
 const { configuration } = require('../../services/authority-staging/server.cjs');
 const F = require('../../tests/helpers/t906-authority-fixture');
+const J = require('./authority-staging-journey.cjs');
+const { createLoggingWitness } = require('./authority-witness-logging.cjs');
 
 const WORKERS = 4;
 
@@ -120,6 +122,44 @@ async function main(project) {
       for (const d of (await col().get()).docs) await d.ref.delete();
       for (const [id, data] of old) await col().doc(id).set(data);
       await assert.rejects(ledger(now, anchor).evaluate(ev({ requestId: 'request-0003' }), F.who), /LEDGER_COMPROMISED/);
+    });
+
+    // T915/T917 on the real database, with the real clock.
+    const live = () => A.createLedger({ store: A.firestoreStore(db, run.collection), clock: Date.now, macKey: run.key });
+    const window = (ms) => F.grant({ window: { from: Date.now() - 60000, to: Date.now() + ms }, permissions: ['EVALUATE', 'MATERIALIZE', 'APPLY_NUMERIC'] });
+    await check('a transaction authorised before the end and committed after it is void', async () => {
+      await seed();
+      await put('grant:grant-1', window(6000));
+      assert.equal((await live().reserve(F.request(), F.who)).allow, true);
+      const slow = { read: async (tx, r, p) => { const data = await F.effect.read(tx, r, p); await new Promise((done) => setTimeout(done, 7000)); return data; }, write: F.effect.write };
+      assert.equal((await live().execute(F.request(), F.who, slow)).allow, true);
+      const judged = await live().confirm('request-0001', F.who);
+      assert.deepEqual([judged.usable, judged.reasons], [false, ['COMMITTED_OUTSIDE_WINDOW']]);
+    });
+    await check('event to confirmed recommendation and synthetic application on the real database', async () => {
+      await seed(J.syntheticWorld('synthetic-a', 'plan-1', Date.now()));
+      await put('grant:grant-1', window(10 * 60000));
+      const path = await J.runJourney({ ledger: live(), principal: F.who, grantId: 'grant-1', planRef: { planId: 'plan-1', revision: 3 }, now: Date.now });
+      assert.equal(path.ok, true, JSON.stringify(path.steps));
+      const key = Object.keys((await read('meso:synthetic-a')).progressionApplications)[0];
+      assert.ok(await path.apply(key), JSON.stringify(path.steps));
+      assert.equal((await read('meso:synthetic-a')).progressionApplications[key].state, 'APPLIED');
+    });
+    await check('an outside witness in Cloud Logging refuses a restored older history', async () => {
+      await seed();
+      const witness = createLoggingWitness({ project, token: process.env.VDSEN_STAGING_ACCESS_TOKEN, chainId: run.collection });
+      await ledger().evaluate(ev({ requestId: 'request-0001' }), F.who);
+      const old = (await col().get()).docs.map((d) => [d.id, d.data()]);
+      await ledger().evaluate(ev({ requestId: 'request-0002' }), F.who);
+      const anchor = await ledger().anchor();
+      await witness.publish(anchor);
+      let seen = null;
+      for (let i = 0; i < 30 && !(seen && seen.seq === anchor.seq); i++) { await new Promise((done) => setTimeout(done, 4000)); seen = await witness.latest(); }
+      assert.equal(seen && seen.seq, anchor.seq, 'the witness is readable');
+      for (const d of (await col().get()).docs) await d.ref.delete();
+      for (const [id, data] of old) await col().doc(id).set(data);
+      const guarded = A.createLedger({ store: A.firestoreStore(db, run.collection), clock: () => now, macKey: run.key, trustedAnchor: witness.latest });
+      await assert.rejects(guarded.evaluate(ev({ requestId: 'request-0003' }), F.who), /LEDGER_COMPROMISED/);
     });
   } finally {
     const rest = (await col().get()).docs;

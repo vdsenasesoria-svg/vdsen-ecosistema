@@ -137,6 +137,8 @@ async function main() {
     // T896: tenant boundaries and public access of the repository rules. Known baseline failures there are a local
     // locale artifact; here they run strictly.
     { name: 'T538: Tenant isolation and public access (rules)', file: 'tests/t538-tenant-isolation.cjs', rules: 'firestore.rules' },
+    { name: 'T915: a late commit is void on the store clock', file: 'tests/t915-commit-seal-emulator.cjs' },
+    { name: 'T916: a lapsed window is persisted as STOP', file: 'tests/t916-close-window-emulator.cjs' },
     { name: 'T912: no password ever written to a client record (rules)', file: 'tests/t912-rules-emulator.cjs', rules: 'firestore.rules' }
   ];
 

@@ -21,8 +21,11 @@
     var renewal = R.currentRenewal(renewalsOf(clientId));
     var commercial = R.commercialState(state.status[clientId]);
     // Somebody confirmed as inactive is not chased for a renewal.
-    return { validity: validity, renewal: renewal, process: R.processState(renewal), commercial: commercial,
+    var out = { validity: validity, renewal: renewal, process: R.processState(renewal), commercial: commercial,
       notice: commercial.code === 'INACTIVO' ? null : R.notice(validity, renewal) };
+    // An archived record keeps its history but is nobody to remind.
+    if ((client(clientId) || {}).archived === true) out.notice = null;
+    return out;
   }
 
   // ── Data ──────────────────────────────────────────────────────────────────
@@ -403,7 +406,7 @@
 
   // ── Renewals section ──────────────────────────────────────────────────────
   function panelHtml() {
-    var rows = (deps.clients() || []).map(function (c) { return { c: c, s: summary(c.id) }; });
+    var rows = (deps.clients() || []).filter(function (c) { return c.archived !== true; }).map(function (c) { return { c: c, s: summary(c.id) }; });
     var dated = rows.filter(function (x) { return x.s.validity.code !== 'SIN_FECHA' || x.s.renewal; });
     var undated = rows.filter(function (x) { return x.s.validity.code === 'SIN_FECHA' && !x.s.renewal; });
     var rank = function (x) { return x.s.notice ? x.s.notice.severity : 3; };

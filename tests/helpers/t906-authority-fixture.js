@@ -19,21 +19,25 @@ const effect = {
   write: (tx, data, r, p) => { tx.set('target:' + p.identityKey, { applications: data.applications + 1, changes: r.operation.changes }); return { applications: data.applications + 1 }; },
 };
 // In memory store with the two properties the ledger relies on: one transaction at a time and all or nothing commits.
-function memoryStore(initial) {
+function memoryStore(initial, commitClock = Date.now) {
   const docs = new Map(Object.entries(JSON.parse(JSON.stringify(initial || {}))));
+  const created = new Map();
   let line = Promise.resolve();
   const faults = { beforeCommit: 0, afterCommit: 0 };
   return {
-    docs, faults,
+    docs, faults, created,
     transact: (fn) => {
       const run = line.then(async () => {
         const writes = [];
         const out = await fn({
           get: async (k) => { if (writes.length) throw new Error('READ_AFTER_WRITE'); return docs.has(k) ? JSON.parse(JSON.stringify(docs.get(k))) : undefined; },
+          committedAt: async (k) => { if (writes.length) throw new Error('READ_AFTER_WRITE'); return created.get(k); },
           set: (k, v) => writes.push([k, JSON.parse(JSON.stringify(v))]),
         });
         if (faults.beforeCommit > 0) { faults.beforeCommit--; throw new Error('CRASH_BEFORE_COMMIT'); }
-        writes.forEach(([k, v]) => docs.set(k, v));
+        // A slow commit: the clock moves between the last check of the body and the instant the store assigns.
+        const instant = commitClock() + (faults.commitDelay || 0);
+        writes.forEach(([k, v]) => { docs.set(k, v); if (!created.has(k)) created.set(k, instant); });
         if (faults.afterCommit > 0) { faults.afterCommit--; throw new Error('LOST_ANSWER'); }
         return out;
       });

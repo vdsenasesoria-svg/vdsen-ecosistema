@@ -5,16 +5,24 @@
 //  - An idempotency key is bound to the authenticated identity and to the content of the operation.
 //  - Applying numbers is reserve -> execute. The effect, the consumption and the audit entry commit together, so a
 //    failure or a lost answer can neither leave a half application nor cause a second one.
+//  - T915: materialised is not usable. The store's own commit instant of a seal written with the effect decides: a
+//    commit that landed outside the window is VOID however the clock read before it. Nothing may consume an effect
+//    that confirm() has not declared usable.
 //  - The audit chain is hash linked, its head is authenticated with a key that is not in the store, and it can be
 //    checked against anchors kept outside the store.
 var crypto = require('crypto');
 
 var STAGE = Object.freeze({ SHADOW: 1, APPLY_ONE: 2, APPLY_COHORT: 3, MULTI: 4 });
-var KINDS = Object.freeze({ EVALUATE: 'EVALUATE', APPLY_NUMERIC: 'APPLY_NUMERIC' });
+var KINDS = Object.freeze({ EVALUATE: 'EVALUATE', MATERIALIZE: 'MATERIALIZE', APPLY_NUMERIC: 'APPLY_NUMERIC' });
+// Operations that write go through reserve and execute. Writing a recommendation is not applying a number.
+var WRITES = Object.freeze(['MATERIALIZE', 'APPLY_NUMERIC']);
 var HOUR = 3600000;
 var MAX_WINDOW_MS = Object.freeze({ 1: 24 * HOUR, 2: 24 * HOUR, 3: 8 * 24 * HOUR, 4: 8 * 24 * HOUR });
 var LEASE_MS = 60000;
 var ZERO = '0'.repeat(64);
+var DONE = Object.freeze(['APPLIED', 'CONFIRMED', 'VOID']);
+var LAPSE = 'RELEASE_WINDOW_LAPSED';
+var sealKey = function(opKey) { return 'seal:' + opKey.slice(3); };
 
 function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -98,9 +106,10 @@ function decide(grant, request, ctx) {
   }
   return verdict(reasons, request);
 }
+var MODES = Object.freeze({ EVALUATE: 'EVALUATE', MATERIALIZE: 'MATERIALIZE', APPLY_NUMERIC: 'APPLY' });
 function verdict(reasons, request) {
   var allow = !reasons.length;
-  return { allow: allow, mode: allow ? (request.kind === KINDS.APPLY_NUMERIC ? 'APPLY' : 'EVALUATE') : 'NONE', reasons: reasons };
+  return { allow: allow, mode: allow ? (MODES[request.kind] || 'NONE') : 'NONE', reasons: reasons };
 }
 
 function fingerprint(identityKey, request) {
@@ -163,7 +172,7 @@ function createLedger(options) {
     var bad = requestProblems(request);
     if (!isObj(principal) || !isId(principal.identityKey)) bad.push('PRINCIPAL_INVALID');
     if (bad.length) return { stop: refuse(bad) };
-    if (request.kind !== kind) return { stop: refuse(['WRONG_OPERATION']) };
+    if ([].concat(kind).indexOf(request.kind) < 0) return { stop: refuse(['WRONG_OPERATION']) };
     var key = opKey(principal.identityKey, request.requestId), print = fingerprint(principal.identityKey, request);
     var prior = await tx.get(key);
     if (prior && prior.fingerprint !== print) return { stop: refuse(['IDEMPOTENCY_CONFLICT']) };
@@ -179,7 +188,7 @@ function createLedger(options) {
     tx.set(c.key, { identity: principal.identityKey, fingerprint: c.print, state: state,
       first: c.prior ? c.prior.first : entry, confirmation: confirmation || null });
   }
-  var applied = function(c) { return refuse(['ALREADY_APPLIED'], { state: 'APPLIED', confirmation: c.prior.confirmation }); };
+  var applied = function(c) { return refuse(['ALREADY_APPLIED'], { state: c.prior.state, confirmation: c.prior.confirmation }); };
   async function holds(tx, c) {
     return { holder: c.grant && isId(c.grant.id) ? await tx.get('reservation:' + c.grant.id) : undefined,
       consumed: c.grant && isId(c.grant.id) ? await tx.get('consumed:' + c.grant.id) : undefined };
@@ -205,18 +214,19 @@ function createLedger(options) {
     // Phase 1 of an application: holds the grant for this request. Authorised is not applied: nothing is consumed yet.
     reserve: function(request, principal) {
       return store.transact(async function(tx) {
-        var c = await open(tx, request, principal, KINDS.APPLY_NUMERIC);
+        var c = await open(tx, request, principal, WRITES);
         if (c.stop) return c.stop;
-        if (c.prior && c.prior.state === 'APPLIED') return applied(c);
+        if (c.prior && DONE.indexOf(c.prior.state) >= 0) return applied(c);
         var h = await holds(tx, c), reasons = c.now.reasons.slice();
-        if (c.grant && c.grant.stage === STAGE.APPLY_ONE && h.consumed) reasons.push('GRANT_CONSUMED');
+        var numeric = request.kind === KINDS.APPLY_NUMERIC;
+        if (numeric && c.grant && c.grant.stage === STAGE.APPLY_ONE && h.consumed) reasons.push('GRANT_CONSUMED');
         if (h.holder && h.holder.opKey && h.holder.opKey !== c.key && h.holder.leaseUntil > c.ctx.now) reasons.push('GRANT_RESERVED');
         var state = reasons.length ? 'REFUSED' : 'RESERVED';
         var entry = record(c, request, principal, state, reasons);
         append(tx, c.head, entry);
         remember(tx, c, principal, state, entry);
         if (!reasons.length) tx.set('reservation:' + c.grant.id, { opKey: c.key, leaseUntil: c.ctx.now + LEASE_MS });
-        return { allow: !reasons.length, mode: reasons.length ? 'NONE' : 'APPLY', state: state, reasons: reasons };
+        return { allow: !reasons.length, mode: reasons.length ? 'NONE' : MODES[request.kind], state: state, reasons: reasons };
       });
     },
 
@@ -224,14 +234,21 @@ function createLedger(options) {
     // effect = { read: async(tx, request, principal) => data, write: (tx, data, request, principal) => summary }
     execute: function(request, principal, effect) {
       return store.transact(async function(tx) {
-        var c = await open(tx, request, principal, KINDS.APPLY_NUMERIC);
+        var c = await open(tx, request, principal, WRITES);
         if (c.stop) return c.stop;
-        if (c.prior && c.prior.state === 'APPLIED') return applied(c);
+        if (c.prior && DONE.indexOf(c.prior.state) >= 0) return applied(c);
         if (!c.prior || c.prior.state !== 'RESERVED') return refuse(['NOT_RESERVED']);
         var h = await holds(tx, c), reasons = c.now.reasons.slice();
         if (!h.holder || h.holder.opKey !== c.key) reasons.push('RESERVATION_LOST');
         else if (h.holder.leaseUntil <= c.ctx.now) reasons.push('RESERVATION_EXPIRED');
-        if (c.grant && c.grant.stage === STAGE.APPLY_ONE && h.consumed) reasons.push('GRANT_CONSUMED');
+        var numeric = request.kind === KINDS.APPLY_NUMERIC;
+        if (numeric && c.grant && c.grant.stage === STAGE.APPLY_ONE && h.consumed) reasons.push('GRANT_CONSUMED');
+        var data = null;
+        if (!reasons.length) {
+          data = await effect.read(tx, request, principal);
+          // The effect's own guards may decline: nothing of it has been written and nothing is consumed.
+          if (data && Array.isArray(data.refuse) && data.refuse.length) reasons = data.refuse.slice();
+        }
         if (reasons.length) {
           var aborted = record(c, request, principal, 'ABORTED', reasons);
           append(tx, c.head, aborted);
@@ -239,15 +256,59 @@ function createLedger(options) {
           if (h.holder && h.holder.opKey === c.key) tx.set('reservation:' + c.grant.id, { opKey: null, leaseUntil: 0 });
           return refuse(reasons, { state: 'ABORTED' });
         }
-        var data = await effect.read(tx, request, principal);
         var summary = effect.write(tx, data, request, principal);
         var entry = record(c, request, principal, 'APPLIED', []);
         var confirmation = { at: c.ctx.now, seq: c.head.seq + 1, summary: summary === undefined ? null : summary };
         append(tx, c.head, entry);
         remember(tx, c, principal, 'APPLIED', entry, confirmation);
-        tx.set('consumed:' + c.grant.id, { opKey: c.key, at: c.ctx.now });
+        if (numeric) tx.set('consumed:' + c.grant.id, { opKey: c.key, at: c.ctx.now });
+        // Its creation instant, set by the store, is the only proof of when this application really committed.
+        tx.set(sealKey(c.key), { opKey: c.key, grantId: c.grant.id });
         tx.set('reservation:' + c.grant.id, { opKey: null, leaseUntil: 0 });
-        return { allow: true, mode: 'APPLY', state: 'APPLIED', reasons: [], confirmation: confirmation };
+        return { allow: true, mode: MODES[request.kind], state: 'APPLIED', reasons: [], confirmation: confirmation };
+      });
+    },
+
+    // Phase 3: judges a materialised application on immutable facts. Idempotent; a restarted or different instance
+    // reaches the same answer. HELD is retriable (an emergency STOP is in force); VOID is final.
+    confirm: function(requestId, principal) {
+      return store.transact(async function(tx) {
+        var key = opKey(principal.identityKey, requestId), prior = await tx.get(key);
+        if (!prior) return { usable: false, state: 'UNKNOWN', reasons: ['NOT_FOUND'] };
+        if (prior.state === 'CONFIRMED') return { usable: true, state: 'CONFIRMED', reasons: [] };
+        if (prior.state === 'VOID') return { usable: false, state: 'VOID', reasons: prior.voided || [] };
+        if (prior.state !== 'APPLIED') return { usable: false, state: prior.state, reasons: ['NOT_MATERIALISED'] };
+        var grant = await tx.get('grant:' + prior.first.grantId), stop = await tx.get('authority:stop');
+        var committed = await tx.committedAt(sealKey(key));
+        var head = await readHead(tx);
+        var at = clock(), reasons = [];
+        if (!grant || grantProblems(grant).length) reasons.push('GRANT_MISSING');
+        else {
+          if (grant.revokedAt !== null && grant.revokedAt <= at) reasons.push('GRANT_REVOKED');
+          if (!isInt(committed)) reasons.push('COMMIT_UNPROVEN');
+          else if (committed < grant.window.from || committed >= grant.window.to) reasons.push('COMMITTED_OUTSIDE_WINDOW');
+        }
+        // A STOP written because the window ended does not undo what committed inside it; any other STOP holds it.
+        if (!reasons.length && (!stop || (stop.stopped && stop.reason !== LAPSE))) return { usable: false, state: 'APPLIED', reasons: ['STOP_ACTIVE'], held: true };
+        var state = reasons.length ? 'VOID' : 'CONFIRMED';
+        append(tx, head, { identity: principal.identityKey, requestId: requestId, fingerprint: prior.fingerprint, grantId: prior.first.grantId,
+          state: state, allow: state === 'CONFIRMED', reasons: reasons, at: at, committedAt: isInt(committed) ? committed : null });
+        tx.set(key, Object.assign({}, prior, { state: state, voided: reasons.length ? reasons : null }));
+        return { usable: state === 'CONFIRMED', state: state, reasons: reasons };
+      });
+    },
+
+    // Reconciliation: what was materialised and nobody has judged yet (lost answer, crash, restart).
+    pending: function() {
+      return store.transact(async function(tx) {
+        var head = await readHead(tx), found = [];
+        for (var seq = 1; seq <= head.seq; seq++) {
+          var entry = await tx.get('audit:' + seq);
+          if (!entry || entry.record.state !== 'APPLIED') continue;
+          var op = await tx.get(opKey(entry.record.identity, entry.record.requestId));
+          if (op && op.state === 'APPLIED') found.push({ identityKey: entry.record.identity, requestId: entry.record.requestId });
+        }
+        return found;
       });
     },
 
@@ -293,6 +354,8 @@ function firestoreStore(db, collection) {
       return db.runTransaction(function(t) {
         return fn({
           get: async function(key) { var snap = await t.get(ref(key)); return snap.exists ? snap.data().v : undefined; },
+          // Server assigned creation instant of a stored document, never a value a writer supplied.
+          committedAt: async function(key) { var snap = await t.get(ref(key)); return snap.exists ? snap.createTime.toMillis() : undefined; },
           set: function(key, value) { t.set(ref(key), { v: value }); }
         });
       }, { maxAttempts: 40 });
