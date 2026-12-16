@@ -34,6 +34,7 @@ async function world(now, endsAt) {
   await db.doc('logs/' + uid).set({ planId, entries: logs });
   await db.doc('logs/' + uid + '/mesos/' + planId).set({ planId, entries: logs });
   const c = { uid, planId, coachId, ...await createHistoricalFixture(db, uid, planId, PID) };
+  delete c.db.serverTimestamp;   // the helper's simulated stamp: here the database's own commit instant is what is under test
   await db.doc('coaches/' + coachId).set({ role: 'coach', autoApplyCanary: { enabled: true, clientIds: [uid], prescriptionExerciseIds: [PID] } });
   await db.doc('releaseControl/autonomousProgression').set({ schema: 'vdsen-autonomous-release-v1', enabled: true, clientIds: [uid], expiresAt: new Date(endsAt).toISOString() });
   return c;
