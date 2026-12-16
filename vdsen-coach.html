@@ -15955,7 +15955,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (!isCurrent()) return;
     const color = { ok: '#44BB88', pending: '#e8a040', blocked: '#ff6060', unknown: '#888' };
     const word = { ok: 'Correcto', pending: 'Pendiente', blocked: 'Bloqueado', unknown: 'Sin dato' };
-    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status }).map((row) =>
+    const record = window.VDSENCoachRenewals ? window.VDSENCoachRenewals.summary(clientId) : null;
+    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status, record }).map((row) =>
       '<div data-diag="' + _escH(row.key) + '" data-state="' + _escH(row.state) + '" class="py-1" style="border-bottom:1px solid #222">' +
       '<span style="color:#ddd">' + _escH(row.label) + '</span> <span style="color:' + color[row.state] + ';font-weight:700">· ' + word[row.state] + '</span>' +
       '<div style="color:#888;font-size:11px">' + _escH(row.detail) + '</div></div>').join('');
