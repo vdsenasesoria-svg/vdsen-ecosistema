@@ -640,7 +640,11 @@ async function readOperationalSource(db, tx, input, effective) {
   var approval = snapData(runtimeSnap), stop = snapData(stopSnap);
   // Require explicit open, both to distinguish a missing control and to make
   // STOP a dependency of the same snapshot a future writer must validate.
-  if (!stopControl.stopOpen(stop, now, id)) return finish('STOP_OR_CONTROL_MISSING');
+  if (!stopControl.stopOpen(stop, now, id, runtime)) return finish('STOP_OR_CONTROL_MISSING');
+  if (effective) {
+    var windowState = snapData(await tx.get(sources.doc('numericPilot').collection('cohortWindows').doc(id)));
+    if (!stopControl.temporaryWindowBound(stop, windowState, id)) return finish('STOP_OR_CONTROL_MISSING');
+  }
   if (approval?.schema !== OPERATIONAL_RUNTIME || approval.readerVersion !== 1 || approval.enabled !== true ||
       !/^[a-f0-9]{40}$/.test(runtime?.sha || '') || !/^dpl_[A-Za-z0-9]+$/.test(runtime?.deploymentId || '') ||
       approval.runtimeSha !== runtime.sha || approval.deploymentId !== runtime.deploymentId) {
@@ -661,7 +665,7 @@ async function readOperationalSource(db, tx, input, effective) {
         member?.planId !== planId || member.planRevision !== verified.planVersion || member.planContentHash !== window.planContentHash ||
         member.pidsHash !== window.pidsHash || !isDeepStrictEqual(grant.receipt, op.operationalReceipt))
       return finish('FENCE_CLOSED_OR_REVOKED');
-    return { dynamic: 'ELIGIBLE', window, operation: op };
+    return { dynamic: 'ELIGIBLE', window, operation: op, releaseDeadline: stopControl.releaseDeadline(stop) };
   }
   return finish(decision, window);
 }

@@ -64,12 +64,19 @@ service cloud.firestore {
       // Coach: crear cliente con su propio coachId (no puede crear bajo otro coach)
       allow create: if request.auth != null
         && exists(/databases/$(database)/documents/coaches/$(request.auth.uid))
-        && request.resource.data.coachId == request.auth.uid;
+        && request.resource.data.coachId == request.auth.uid
+        && noStoredPassword();
       // Coach: actualizar solo clientes propios; coachId es inmutable (no se puede reasignar)
       allow update: if request.auth != null
         && exists(/databases/$(database)/documents/coaches/$(request.auth.uid))
         && resource.data.coachId == request.auth.uid
-        && request.resource.data.coachId == resource.data.coachId;
+        && request.resource.data.coachId == resource.data.coachId
+        && noStoredPassword();
+      // T912: a record never receives a password. A legacy copy may stay as it is or be removed, never written again.
+      function noStoredPassword() {
+        return !request.resource.data.keys().hasAny(['tempPassword', 'password', 'contrasena'])
+          || (resource != null && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tempPassword', 'password', 'contrasena']));
+      }
       // T898: the athlete may only copy onto its record the address it has just verified for its own account.
       allow update: if request.auth != null && request.auth.uid == clientId
         && request.auth.token.get('email_verified', false) == true

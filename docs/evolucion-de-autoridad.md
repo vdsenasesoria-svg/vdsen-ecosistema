@@ -39,3 +39,9 @@ Siguiente paso (con autorización específica): leerlo desde el ejecutor aislado
 - El registro lleva cabeza autenticada con una clave que no vive en el almacén y se contrasta con anclas guardadas fuera.
 - `services/authority-staging/server.cjs`: entrada aislada (no forma parte de la imagen del ejecutor), apagada por defecto, rechaza el proyecto productivo y solo evalúa.
 - Límite conocido: el efecto tiene que escribirse en la misma base transaccional que el registro; un efecto externo no está soportado.
+
+## T910 (staging real y ancla externa)
+- `scripts/pilot/authority-staging-acceptance.cjs` corre contra la base transaccional del proyecto de staging (rechaza cualquier otro), con identidades
+  sintéticas, colección propia que borra al terminar y cuatro procesos a la vez: una sola reserva, una sola aplicación persistida, reintento sin segundo efecto.
+- El registro admite un testigo externo (`trustedAnchor`): si la historia almacenada retrocede o se vacía respecto al testigo, se niega.
+- No acreditado: el testigo no está conectado a un depósito externo permanente y la entrada de staging no está desplegada como servicio.

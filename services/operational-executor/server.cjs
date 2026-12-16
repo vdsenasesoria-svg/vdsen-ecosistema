@@ -11,6 +11,7 @@ const {
 const { runSweep } = require('../../api/_autonomousProgressionSweep.js');
 const { readRuntimeConfig } = require('./config.cjs');
 const loginThrottle = require('../../api/_loginThrottle.js');
+const { resultClassOf, REQUEST_ID } = require('../../api/_progressionDiagnostics.js');
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const DPL_RE = /^dpl_[A-Za-z0-9]+$/;
@@ -95,6 +96,46 @@ function normalizeFirebaseClaims(claims, { expectedProjectId, nowMs }) {
   if (typeof claims.exp === 'number' && claims.exp <= nowSec) throw Object.assign(new Error('FIREBASE_TOKEN_EXPIRED'), { statusCode: 401 });
   if (!ID_RE.test(claims.uid || '')) throw Object.assign(new Error('FIREBASE_UID_INVALID'), { statusCode: 401 });
   return { uid: claims.uid, email: claims.email || null };
+}
+
+// T911: the web line and this one share the request reference, and the outcome is a fixed word plus counts.
+function executionTrace(body, result) {
+  const count = (list) => (Array.isArray(list) ? list.filter((x) => x && x.written !== false).length : 0);
+  const trace = { outcome: result && typeof result.status === 'string' ? result.status : Array.isArray(result) ? 'APPLIED' : '',
+    created: count(result && result.created), applied: body.verb === 'apply-pending' ? count(result) : 0,
+    consumed: body.verb === 'consume-pending' ? count(result) : 0 };
+  return { requestId: REQUEST_ID.test(String(body.causeRef || '')) ? body.causeRef : null, ...trace, resultClass: resultClassOf(trace) };
+}
+
+// T909: a bound release past its end is refused everywhere by time alone, but it is still WRITTEN as released. The
+// executor, which may write the control, engages STOP the next time an authenticated caller reaches it. It can only
+// close; if it fails, nothing that was refused becomes allowed.
+async function engageLapsedStop(db, now, log) {
+  const { releaseLapsed } = require('../../api/_stopControl.js');
+  try {
+    const ref = db.collection('releaseControl').doc('autoCohortRenewalControl');
+    const seen = await ref.get();
+    if (!releaseLapsed(seen && seen.exists ? seen.data() : null, now())) return false;
+    const closed = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const prev = snap && snap.exists ? snap.data() : null;
+      const at = now();
+      if (!releaseLapsed(prev, at)) return false;
+      const stamp = new Date(at).toISOString();
+      tx.set(ref, {
+        schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true,
+        stopEpoch: Number.isSafeInteger(prev.stopEpoch) && prev.stopEpoch >= 0 ? prev.stopEpoch + 1 : 1,
+        stopReason: 'RELEASE_WINDOW_LAPSED', stoppedAt: stamp, updatedAt: stamp,
+        endedRelease: { releasedAt: prev.releasedAt || null, releasedBy: prev.releasedBy || null, releaseReason: prev.releaseReason || null },
+      });
+      return true;
+    });
+    if (closed) log({ event: 'VDSEN_CLOUD_RUN_STOP_ENGAGED', reason: 'RELEASE_WINDOW_LAPSED' });
+    return closed;
+  } catch (_) {
+    log({ event: 'VDSEN_CLOUD_RUN_STOP_ENGAGE_FAILED' });
+    return false;
+  }
 }
 
 function createOperationalExecutorServer(deps = {}) {
@@ -251,6 +292,7 @@ function createOperationalExecutorServer(deps = {}) {
         const callerIdentity = await verifyOidc(oidcToken, cfg.allowedCallerServiceAccounts);
         const fbToken = String((req.headers && req.headers['x-vdsen-firebase-token']) || '').trim();
         const actorIdentity = await verifyFirebase(fbToken);
+        await engageLapsedStop(deps.db, nowMs, log);
 
         const contentType = String((req.headers && req.headers['content-type']) || '').toLowerCase();
         if (!contentType.includes('application/json')) {
@@ -310,6 +352,7 @@ function createOperationalExecutorServer(deps = {}) {
           caller: callerIdentity.email,
           runtimeSha: runtime.sha,
           status: 'OK',
+          ...executionTrace(body, execResult.result),
         });
         return jsonReply(res, 200, {
           ok: true,
@@ -353,6 +396,7 @@ function createOperationalExecutorServer(deps = {}) {
         if (req.headers && req.headers['x-vdsen-firebase-token']) {
           return jsonReply(res, 400, { error: 'SCHEDULER_HUMAN_TOKEN_FORBIDDEN' });
         }
+        await engageLapsedStop(deps.db, nowMs, log);
         const raw = await readRawBody(req, cfg.maxBodyBytes);
         let body = {};
         if (raw && raw.trim()) {
@@ -385,7 +429,7 @@ function createOperationalExecutorServer(deps = {}) {
           ]);
           const stopDoc = stopSnap && stopSnap.exists ? stopSnap.data() : null;
           const rtDoc = runtimeSnap && runtimeSnap.exists ? runtimeSnap.data() : null;
-          if (!require('../../api/_stopControl.js').stopOpen(stopDoc, nowMs())) {
+          if (!require('../../api/_stopControl.js').anyCohortReleased(stopDoc, nowMs())) {
             return jsonReply(res, 409, { ok: false, error: 'FLEET_STOPPED' });
           }
           if (!rtDoc || rtDoc.schema !== 'vdsen-operational-runtime-v1' || rtDoc.enabled !== true ||

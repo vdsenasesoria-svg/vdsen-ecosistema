@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
-const { stopOpen } = require('../../api/_stopControl.js');
+const { stopOpen, releaseDeadline, temporaryWindowBound, canCommit } = require('../../api/_stopControl.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const { proposeInventory } = require('./window-inventory-proposal.cjs');
 
@@ -196,7 +196,12 @@ async function commitOperationalRenewal(db, input) {
     const planRevisions = Object.fromEntries(validated.map(({ uid, revision }) => [uid, revision]));
     const beforeWrite = clock();
     assert.ok(Number.isFinite(beforeWrite) && Date.parse(lock.leaseExpiresAt) > beforeWrite &&
-      Object.values(windows).every(window => C.windowValid(window, beforeWrite)), 'OPERATIONAL_TIME_EXPIRED');
+      Object.values(windows).every(window => C.windowValid(window, beforeWrite)) &&
+      canCommit([releaseDeadline(stop), ...Object.values(windows).map(window => window.expiresAt)], beforeWrite),
+    'OPERATIONAL_TIME_EXPIRED');
+    assert.ok(stopOpen(stop, beforeWrite, cohortId) &&
+      temporaryWindowBound(stop, data(await tx.get(db.doc(ROOT + 'numericPilot/cohortWindows/' + cohortId))), cohortId),
+    'OPERATIONAL_STOP_ACTIVE');
     assertApproval(grant, context, beforeWrite);
     if (policy) assertOperationalPolicy(policy, { coachId, cohortId, approvedBy: grant.approvedBy,
       windows: Object.values(windows), now: beforeWrite, newcomer: op.operationalEnrollment });

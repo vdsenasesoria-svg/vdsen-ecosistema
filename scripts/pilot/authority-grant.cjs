@@ -127,9 +127,20 @@ function createLedger(options) {
       numericApplyGlobal: global && global.numericApply, membership: membership && membership.members, cohort: cohort, plan: plan } };
   }
 
+  // Optional head kept outside the store (options.trustedAnchor). The MAC proves a history was written by the holder of
+  // the key, not that it is the latest one: an older copy restored whole passes it. Only a newer outside witness does not.
+  var witness = options.trustedAnchor || null;
+
   // Reads the head and proves the chain was not cut before something is appended to it.
   async function readHead(tx) {
     var head = await tx.get('head');
+    if (witness) {
+      var seen = await witness();
+      if (seen && seen.seq) {
+        var known = head && head.seq >= seen.seq ? await tx.get('audit:' + seen.seq) : null;
+        if (seen.mac !== mac(seen.seq, seen.hash) || !known || known.hash !== seen.hash) throw new Error('LEDGER_COMPROMISED');
+      }
+    }
     if (!head) {
       if (await tx.get('audit:1')) throw new Error('LEDGER_COMPROMISED');
       return { seq: 0, hash: ZERO, mac: null };

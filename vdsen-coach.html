@@ -4271,7 +4271,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             });
           }
           const priority = _rankClientPriority(attn.state, weeklyDecision ? weeklyDecision.status : null, reducedEffectiveness ? reducedEffectiveness.overall : null);
-          const alert = getClientAlert(c, logData, planData);
+          const alert = c.archived === true ? null : getClientAlert(c, logData, planData);
           if (alert) alerts.push({ id: c.id, name: c.displayName, alert });
           const liveInfo = _getLiveInfo(entries, planData);
           const live = !!liveInfo;
@@ -4327,7 +4327,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             ? `<span id="lv_${c.id}" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;background:rgba(68,187,136,.16);border:1px solid #44BB88;color:#44BB88;animation:pulseLive 1.6s ease-in-out infinite;padding:2px 7px;border-radius:2px;margin-left:6px">EN VIVO${liveInfo.exerciseName ? ' · ' + _escH(liveInfo.exerciseName) : ''}</span>`
             : `<span id="lv_${c.id}" style="display:inline"></span>`;
 
-          const planStateTxt = brokenPlan
+          const planStateTxt = c.archived === true ? '<span style="color:var(--text-muted);font-weight:700">Archivado</span>' : brokenPlan
             ? '<span style="color:#E05A5A;font-weight:700">Referencia de plan rota</span>'
             : (noPlan
               ? '<span style="color:var(--text-muted)">Sin plan activo</span>'
@@ -4360,7 +4360,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             : '';
 
           const search = _escH(((c.displayName || '') + ' ' + (c.email || '') + ' ' + (c.phone || '')).toLowerCase());
-          return `<div class="vdsen-row _client-row" data-search="${search}" data-status="${isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-cid="${_escH(c.id)}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
+          return `<div class="vdsen-row _client-row" data-search="${search}" data-status="${c.archived === true || isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending && c.archived !== true ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-cid="${_escH(c.id)}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <strong style="font-size:15px;color:var(--text-primary)">${_escH(c.displayName || c.email || c.id)}</strong>${liveBadge}
@@ -4790,14 +4790,21 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   window.mergeClients = mergeClients;
 
   async function deleteClient(uid, name) {
-    if (!await _askConfirm(`¿Eliminar a "<strong>${_escH(name)}</strong>" de tu lista de clientes?\n\nEsto borra sus datos en Firestore (plan, logs, perfil). La cuenta de acceso en Firebase Auth no se elimina automáticamente.\n\nEsta acción no se puede deshacer.`)) return;
     try {
       // Get client doc first to clean up phone_index
       const cSnap = await getDoc(doc(db, 'clients', uid));
-      // T905: a client with history needs a second, explicit confirmation. A failed read counts as history.
+      // T905/T914: a record with training history is never erased from the app. A failed read counts as history.
       let holds = true;
       try { holds = await _clientHoldsTraining(uid, cSnap.exists() ? cSnap.data() : {}, await getDoc(doc(db, 'logs', uid))); } catch(_) {}
-      if (holds && !await _askConfirm(`"<strong>${_escH(name)}</strong>" tiene entrenamiento registrado o planes.\n\nBorrar su ficha deja ese historial sin dueño y no se puede recuperar desde la app. Para que deje de aparecer como activo, márcalo como inactivo.\n\n¿Borrar de todos modos?`)) return;
+      if (holds) {
+        if (!await _askConfirm(`"<strong>${_escH(name)}</strong>" tiene entrenamiento registrado o planes, así que no se puede eliminar: su historial quedaría sin dueño.\n\n¿Archivarlo? Deja de contar como activo y el motor no lo evalúa. Se conserva todo y puedes reactivarlo.`)) return;
+        await updateDoc(doc(db, 'clients', uid), { archived: true, archivedAt: new Date().toISOString() });
+        showToast(`Cliente "${name}" archivado`);
+        closeClientModal();
+        await loadClientList();
+        return;
+      }
+      if (!await _askConfirm(`¿Eliminar a "<strong>${_escH(name)}</strong>" de tu lista de clientes?\n\nNo tiene planes ni entrenamientos. Se borra su ficha; la cuenta de acceso en Firebase Auth no se elimina.\n\nEsta acción no se puede deshacer.`)) return;
       if (cSnap.exists()) {
         const cData = cSnap.data();
         const planId = cData.activePlanId;
@@ -4834,6 +4841,18 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     }
   }
   window.deleteClient = deleteClient;
+
+  async function reactivateClient(uid, name) {
+    if (!await _askConfirm(`¿Reactivar a "<strong>${_escH(name)}</strong>"? Vuelve a contar como cliente activo.`)) return;
+    try {
+      await updateDoc(doc(db, 'clients', uid), { archived: false });
+      showToast(`Cliente "${name}" reactivado`);
+      closeClientModal();
+      await loadClientList();
+    } catch(e) {
+      showToast('Error al reactivar: ' + (e.message || e.code), true);
+    }
+  }
 
   // Preview en vivo + auto-limpieza para inputs de celular.
   // Muestra cómo se guardará el número (E.164) mientras el usuario escribe.
@@ -16163,7 +16182,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const _delBtn = document.getElementById('modalDeleteClientBtn');
     if (_delBtn) {
       _delBtn.style.display = '';
-      _delBtn.onclick = () => { _toggleClientModalMoreMenu(true); deleteClient(clientId, c.displayName || c.email || clientId); };
+      _delBtn.textContent = c.archived === true ? 'Reactivar cliente' : 'Eliminar cliente';
+      _delBtn.title = _delBtn.textContent;
+      _delBtn.onclick = () => { _toggleClientModalMoreMenu(true); (c.archived === true ? reactivateClient : deleteClient)(clientId, c.displayName || c.email || clientId); };
     }
     _renderClientNavBar(clientId);
 

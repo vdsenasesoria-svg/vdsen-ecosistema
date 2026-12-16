@@ -2945,7 +2945,7 @@ async function doLogin() {
       'auth/user-disabled'     : '❌ Cuenta deshabilitada. Contacta a tu coach.'
     };
     errEl.textContent = phoneUnresolved && /^auth\/(invalid-credential|invalid-login-credentials|user-not-found|wrong-password)$/.test(e.code)
-      ? '⏳ No pudimos verificar tu celular. Revisa tu contraseña, entra con tu correo o intenta en un momento.'
+      ? '⏳ No pudimos verificar tu celular en este momento (no quiere decir que tu contraseña esté mal). Intenta en un momento o entra con tu correo.'
       : msgs[e.code] || ('❌ Error: ' + (e.message || e.code || 'desconocido'));
     console.error('doLogin error:', e.code, e.message);
   } finally {

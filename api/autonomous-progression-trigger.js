@@ -4,7 +4,7 @@ var executor = require('./_autonomousProgression');
 var sweepLib = require('./_autonomousProgressionSweep');
 var planSyncLib = require('./_planActivationSync');
 var operationalExecutorClientLib = require('./_operationalExecutorClient');
-var { errorCategoryOf } = require('./_progressionDiagnostics');
+var { errorCategoryOf, resultClassOf } = require('./_progressionDiagnostics');
 var randomUUID = require('node:crypto').randomUUID;
 var PILOT_UID_HASH = 'fb6c056b17d798c07d06878a857c359aa70828ea44debb1bcab5eb644701fe12';
 var GH_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
@@ -96,6 +96,7 @@ function reply(res, code, body, trace, deps) {
     outcome: trace.outcome || (code === 401 || code === 403 ? 'AUTH_REJECTED' : code === 503 ? 'RUNTIME_NOT_CONFIGURED' : code >= 500 ? 'PROCESSING_FAILED' : 'REQUEST_REJECTED'),
     created: trace.created || 0, applied: trace.applied || 0, consumed: trace.consumed || 0,
     errorCategory: trace.errorCategory || null };
+  out.resultClass = resultClassOf(out);
   if (trace.failureStage) out.failureStage = trace.failureStage;
   try { (deps.log || console.info)(JSON.stringify(out)); } catch (_) { /* A diagnostic sink failure must not affect the transaction or response. */ }
   return res.status(code).json(body);

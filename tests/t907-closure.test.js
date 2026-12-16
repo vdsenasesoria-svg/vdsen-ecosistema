@@ -7,12 +7,12 @@ const path = require('node:path');
 const { stopOpen, scopeAllows } = require('../api/_stopControl.js');
 
 const T0 = Date.parse('2030-01-01T18:00:00Z'), END = T0 + 120 * 60000;
-const bound = { enabled: true, stopped: false, releaseScope: { cohortId: 'cohort-03', startsAt: new Date(T0).toISOString(), expiresAt: new Date(END).toISOString() } };
+const bound = { enabled: true, stopped: false, stopEpoch: 12, releaseScope: { cohortId: 'cohort-03', startsAt: new Date(T0).toISOString(), expiresAt: new Date(END).toISOString() } };
 
 test('CL01 the release is open exactly from its start until its end', () => {
   for (const [at, open] of [[T0 - 1, false], [T0, true], [END - 1, true], [END, false], [END + 86400000, false]]) {
     assert.equal(stopOpen(bound, at, 'cohort-03'), open, String(at - T0));
-    assert.equal(stopOpen(bound, new Date(at).toISOString()), open, 'ISO clocks too');
+    assert.equal(stopOpen(bound, new Date(at).toISOString(), 'cohort-03'), open, 'ISO clocks too');
   }
 });
 

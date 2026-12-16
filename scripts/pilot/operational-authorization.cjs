@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { stopOpen } = require('../../api/_stopControl.js');
+const { stopOpen, releaseDeadline, canCommit } = require('../../api/_stopControl.js');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
@@ -129,6 +129,8 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
       }));
       const commitTime = clock();
       assert.ok(Number.isFinite(commitTime) && Date.parse(reservation.leaseExpiresAt) > commitTime, 'OPERATIONAL_GRANT_RESERVATION_EXPIRED');
+      assert.ok(stopOpen(control, commitTime, request.cohortId) && canCommit([releaseDeadline(control)], commitTime),
+        'OPERATIONAL_GRANT_RESERVATION_INVALID');
       assertOperationalPolicy(policy, { coachId, cohortId: request.cohortId, windows, now: commitTime, approvedBy, newcomer: request.operationalEnrollment });
       const startsAt = windows.reduce((min, w) => Date.parse(w.startsAt) < Date.parse(min) ? w.startsAt : min, windows[0].startsAt);
       const expiresAt = windows.reduce((max, w) => Date.parse(w.expiresAt) > Date.parse(max) ? w.expiresAt : max, windows[0].expiresAt);
@@ -213,6 +215,8 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
       const beforeWrite = clock();
       assert.ok(Number.isFinite(beforeWrite) && Date.parse(reservation.leaseExpiresAt) > beforeWrite,
         'OPERATIONAL_COVERAGE_RESERVATION_EXPIRED');
+      assert.ok(stopOpen(control, beforeWrite, cohortId) && canCommit([releaseDeadline(control)], beforeWrite),
+        'OPERATIONAL_COVERAGE_RESERVATION_INVALID');
       assertOperationalPolicy(policy, { coachId, cohortId, approvedBy: authorization.approvedBy,
         windows: Object.values(request.windows), now: beforeWrite, newcomer: request.operationalEnrollment });
       const proof = { schema: 'vdsen-operational-coverage-v1', source: 'FIRESTORE_TRANSACTION_MAP_KEYS',

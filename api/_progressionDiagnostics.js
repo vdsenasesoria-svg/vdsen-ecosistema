@@ -36,6 +36,24 @@ function isDiagnosticCategory(code) {
 }
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+const NO_AUTHORITY = new Set(['DISARMED', 'OUT_OF_ALLOWLIST', 'OUT_OF_CANARY', 'OUT_OF_NUMERIC_PILOT']);
+const NOT_EVALUABLE = new Set(['PLAN_MISMATCH', 'SOURCE_INVALID', 'UNSTARTED_MESOCYCLE', 'READ_FAILED']);
+// T911: what a request ended in, as one fixed word, so received, refused, expired, lacking authority, new, unchanged
+// and persisted can be told apart without reading any record.
+function resultClassOf(trace) {
+  const t = trace || {}, outcome = t.outcome || '', status = Number(t.httpStatus) || 200;
+  if (outcome === 'WINDOW_CLOSED_BEFORE_COMMIT') return 'EXPIRED';
+  if (NO_AUTHORITY.has(outcome)) return 'NO_AUTHORITY';
+  if (status === 401 || status === 403) return 'REJECTED';
+  if (status >= 500) return 'FAILED_RETRYABLE';
+  if (status >= 400) return 'REJECTED';
+  if (NOT_EVALUABLE.has(outcome)) return 'NOT_EVALUABLE';
+  if (t.applied > 0 || t.consumed > 0) return 'PERSISTED';
+  if (t.created > 0) return 'NEW_RECOMMENDATION_PENDING';
+  if (outcome === 'MATERIALIZED') return 'PERSISTED';
+  return 'NOTHING_NEW';
+}
+
 // One line per decision, without identities: what was answered and whether anything was granted. `planRef` is a prefix
 // of the digest of the exercise identifiers, enough to follow a plan revision across requests.
 function observedResponse(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
@@ -74,4 +92,4 @@ function activationReply(res, log, event = 'VDSEN_PLAN_ACTIVATION_SYNC') {
 }
 
 module.exports = { errorCategoryOf, ERROR_CATEGORIES, V2_REQUEST_DIAGNOSTIC_CATEGORIES, PROGRESSION_STAGES,
-  isDiagnosticCategory, REQUEST_ID, activationReply, observedResponse };
+  isDiagnosticCategory, REQUEST_ID, resultClassOf, activationReply, observedResponse };
