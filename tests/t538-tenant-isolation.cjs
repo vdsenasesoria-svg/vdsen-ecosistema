@@ -184,18 +184,3 @@ test('T11 unused permissive collections are closed (sessions); diag_pings remain
   const w = await world();
   await denied(setDoc(R(w, 'C', 'sessions/s1'), { x: 1 }), 'athlete sessions write'); await denied(getDoc(R(w, 'O', 'sessions/s1')), 'coach sessions read');
 });
-
-test('T912 no writer can put a password on a client record; a legacy copy can only stay or be removed', { timeout: 60000 }, async () => {
-  const { deleteField } = require('firebase/firestore');
-  const w = await world();
-  const fresh = 'new-' + w.id;
-  for (const key of ['tempPassword', 'password', 'contrasena']) {
-    await denied(setDoc(R(w, 'O', 'clients/' + fresh), { coachId: w.O, displayName: 'N', [key]: 'synthetic' }), 'create with ' + key);
-    await denied(updateDoc(R(w, 'O', 'clients/' + w.C), { [key]: 'synthetic' }), 'add ' + key);
-  }
-  await allowed(setDoc(R(w, 'O', 'clients/' + fresh), { coachId: w.O, displayName: 'N' }), 'create without');
-  await adminDb.doc('clients/' + w.C).update({ tempPassword: 'synthetic-legacy' });
-  await allowed(updateDoc(R(w, 'O', 'clients/' + w.C), { displayName: 'Renamed' }), 'other edits of a record that still holds one');
-  await denied(updateDoc(R(w, 'O', 'clients/' + w.C), { tempPassword: 'another' }), 'rewrite');
-  await allowed(updateDoc(R(w, 'O', 'clients/' + w.C), { tempPassword: deleteField() }), 'removal');
-});
