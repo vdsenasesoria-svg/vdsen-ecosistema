@@ -54,6 +54,23 @@ async function _releaseGate(db, tx, clientId, clock, cohortId, bounds) {
   return listed;
 }
 
+// T926: what a recommendation was written under, plus the instant the database assigns to the commit that wrote it.
+// The window end is the earliest of every authority that covered the write; the commit guard margin is not part of it.
+function _confirmationOf(input) {
+  var earliest = null, latestStart = null;
+  input.ends.forEach(function(v) { var t = Date.parse(v); if (isFinite(t) && (earliest === null || t < earliest)) earliest = t; });
+  input.starts.forEach(function(v) { var t = Date.parse(v); if (isFinite(t) && (latestStart === null || t > latestStart)) latestStart = t; });
+  var w = input.window || {}, release = input.release || {};
+  return { schema: shadow.CONFIRMATION_SCHEMA, committedAt: input.stamp,
+    windowStartsAt: latestStart === null ? null : new Date(latestStart).toISOString(),
+    windowEndsAt: earliest === null ? null : new Date(earliest).toISOString(),
+    cohortId: w.cohortId || null, generation: Number.isSafeInteger(w.fenceGeneration) ? w.fenceGeneration : null,
+    stopEpoch: Number.isSafeInteger(release.stopEpoch) ? release.stopEpoch : null,
+    windowOperationId: release.windowOperationId || null, operationId: w.operationId || null,
+    runtimeSha: input.runtimeSha || null };
+}
+function _serverStamp() { return require('firebase-admin/firestore').FieldValue.serverTimestamp(); }
+
 function _data(snap) { return snap && snap.exists === true ? snap.data() : null; }
 function _now(clock) { return (clock || function() { return new Date().toISOString(); })(); }
 
@@ -200,6 +217,8 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // the browser is only an equality assertion against the canonical client.
     if (!client || !client.activePlanId || client.activePlanId !== requestedPlanId || !eligibility.isClientStatusValid(client)) return { status: 'PLAN_MISMATCH' };
     var evalDyn = lane ? await evaluateOperationalWriteAuthority(db, tx, clientId, requestedPlanId, clock, lane) : null;
+    // T931: why authority was or was not found, as one fixed word, for the caller's diagnostic line only.
+    if (typeof opts.onAuthority === 'function') opts.onAuthority(evalDyn && typeof evalDyn.dynamic === 'string' ? evalDyn.dynamic : null);
     if (isRehearsal && (!evalDyn || evalDyn.dynamic !== 'ELIGIBLE')) return { status: 'OUT_OF_NUMERIC_PILOT' };
     if (isAuthority && evalDyn && evalDyn.dynamic !== 'ELIGIBLE' && evalDyn.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { status: 'OUT_OF_NUMERIC_PILOT' };
     var dynamic = evalDyn && evalDyn.dynamic === 'ELIGIBLE' ? evalDyn : null;
@@ -342,9 +361,17 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // T899: the request that created a recommendation is kept beside it, so the diagnostic log line and the stored
     // record are joined by cause and not by timestamps. A random request id: no person, plan or session data.
     var cause = typeof opts.causeRef === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(opts.causeRef) ? { causeRef: opts.causeRef } : null;
+    var confirmation = out.created.length ? _confirmationOf({
+      // An in-memory database used by tests supplies its own commit instant; Firestore uses its server timestamp.
+      stamp: typeof db.serverTimestamp === 'function' ? db.serverTimestamp(_now(clock)) : _serverStamp(), window: numericWindow, release: dynamic && dynamic.release,
+      runtimeSha: lane && lane.runtime && lane.runtime.sha,
+      // bounds[1] is the pre-commit cut-off, earlier than the real end of the release; the rest are real ends.
+      ends: bounds.filter(function(_, i) { return i !== 1; }).concat(dynamic && dynamic.release ? [dynamic.release.expiresAt] : []),
+      starts: [numericWindow && numericWindow.startsAt, dynamic && dynamic.release && dynamic.release.startsAt],
+    }) : null;
     out.created.forEach(function(key) {
       var record = out.records[key];
-      out.records[key] = Object.assign({}, record, cause, { sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
+      out.records[key] = Object.assign({}, record, cause, { confirmation: confirmation, sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
         planDoc: plan, entries: cleanEntries, recommendation: record.action || 'MONITOR', sessionMonitoring: sessionMonitoring }) });
     });
     var summary = shadow.summarize(out.records, requestedPlanId);
@@ -402,6 +429,11 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       var useDynamic = Boolean(evalApp && evalApp.dynamic === 'ELIGIBLE');
       if (useDynamic) bounds.push(evalApp.window.expiresAt, evalApp.releaseDeadline);
       if (isRehearsal && !useDynamic) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      // T926: late or undatable decisions are refused in every lane; under a release bound to a temporary window only
+      // a decision the database confirmed inside its own window may be applied.
+      var standing = precord ? shadow.decisionStanding(precord) : 'UNBOUND';
+      if (standing === 'LATE' || standing === 'UNPROVEN' || (useDynamic && evalApp.releaseDeadline !== undefined && standing !== 'CONFIRMED'))
+        return { written: false, reason: 'DECISION_NOT_CONFIRMED' };
       if (isAuthority && !useDynamic && evalApp && evalApp.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       var opRef, opDoc;
       if (useDynamic) {

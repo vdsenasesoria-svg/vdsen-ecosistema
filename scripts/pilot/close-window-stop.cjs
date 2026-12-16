@@ -37,13 +37,24 @@ async function engageLapsedStop(db, now) {
   });
 }
 
+// T927: what the closure was scheduled for. It can be scheduled before STOP is released, so it names the window it
+// means; a different window that is still running is reported, never waited for or touched.
+const describes = (scope, expect) => !expect || (
+  (!expect.expiresAt || Date.parse(scope.expiresAt) === Date.parse(expect.expiresAt)) &&
+  (!expect.cohortId || scope.cohortId === expect.cohortId) &&
+  (!expect.windowOperationId || scope.windowOperationId === expect.windowOperationId));
+const windowOf = (stop) => ({ stopEpoch: stop?.stopEpoch ?? null, cohortId: stop?.releaseScope?.cohortId || null,
+  expiresAt: stop?.releaseScope?.expiresAt || null });
+
 // Waits until the end of the window found at start and closes it. It reports CLOSED_VERIFIED only after reading back a
 // stopped document. A release that was closed or replaced meanwhile is left to whoever owns it.
-async function closeWindowStop({ db, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaitMs = MAX_WAIT_MS }) {
+async function closeWindowStop({ db, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaitMs = MAX_WAIT_MS, expect = null }) {
   const ref = controlRef(db);
   const first = await read(ref);
   if (!released(first)) return { outcome: closedDoc(first) ? 'ALREADY_STOPPED' : 'NOT_RELEASED', stopEpoch: first?.stopEpoch ?? null };
   if (!first.releaseScope) return { outcome: 'RELEASE_NOT_BOUND', stopEpoch: first.stopEpoch ?? null };
+  // A release already past its end is closed whoever it was scheduled for: closing it can only reduce authority.
+  if (!releaseLapsed(first, now()) && !describes(first.releaseScope, expect)) return { outcome: 'RELEASE_CHANGED', ...windowOf(first) };
   const end = Date.parse(first.releaseScope.expiresAt);
   if (Number.isFinite(end) && end - now() > maxWaitMs) return { outcome: 'WINDOW_TOO_FAR', stopEpoch: first.stopEpoch ?? null };
   let current = first;

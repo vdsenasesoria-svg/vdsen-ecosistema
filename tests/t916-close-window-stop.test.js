@@ -65,3 +65,26 @@ test('the protected lane offers it as a close-only action with its own queue and
   const ops = require('../scripts/pilot/numeric-pilot-ops.cjs');
   assert.equal(typeof ops.invocation, 'function');
 });
+
+// T927: the closure names the window it was scheduled for, so it can be scheduled before STOP is released.
+test('a different running window is reported at once, and an already lapsed one is closed whatever was expected', async () => {
+  const other = world(release());
+  const out = await closeWindowStop(Object.assign({ expect: { expiresAt: '2026-12-17T01:00:00.000Z' } }, other));
+  assert.equal(out.outcome, 'RELEASE_CHANGED');
+  assert.equal(out.cohortId, 'cohort-03');
+  assert.equal(other.state.at, T0, 'it does not wait for a window it was not asked about');
+  assert.equal(other.state.writes, 0);
+  const same = world(release());
+  assert.equal((await closeWindowStop(Object.assign({ expect: { expiresAt: END, cohortId: 'cohort-03' } }, same))).outcome, 'CLOSED_VERIFIED');
+  const lapsed = world(release());
+  lapsed.state.at = Date.parse(END) + 1;
+  assert.equal((await closeWindowStop(Object.assign({ expect: { expiresAt: '2026-12-18T00:00:00.000Z' } }, lapsed))).outcome, 'CLOSED_VERIFIED');
+});
+
+test('a release made after the closure was scheduled, for a later window, is left running', async () => {
+  const w = world({ enabled: false, stopped: true, stopEpoch: 19 });
+  assert.equal((await closeWindowStop(Object.assign({ expect: { expiresAt: END } }, w))).outcome, 'ALREADY_STOPPED');
+  w.state.doc = release({ stopEpoch: 24, releaseScope: { cohortId: 'cohort-03', windowOperationId: 'later', startsAt: '2026-12-16T23:30:00.000Z', expiresAt: '2026-12-17T03:00:00.000Z' } });
+  assert.equal((await closeWindowStop(Object.assign({ expect: { expiresAt: END } }, w))).outcome, 'RELEASE_CHANGED');
+  assert.equal(w.state.writes, 0);
+});

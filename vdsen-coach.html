@@ -15986,7 +15986,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const color = { ok: '#44BB88', pending: '#e8a040', blocked: '#ff6060', unknown: '#888' };
     const word = { ok: 'Correcto', pending: 'Pendiente', blocked: 'Bloqueado', unknown: 'Sin dato' };
     const record = window.VDSENCoachRenewals ? window.VDSENCoachRenewals.summary(clientId) : null;
-    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status, record }).map((row) =>
+    const shadowApi = window.VDSEN_AUTO_APPLY_SHADOW;
+    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status, record, standing: shadowApi && shadowApi.decisionStanding }).map((row) =>
       '<div data-diag="' + _escH(row.key) + '" data-state="' + _escH(row.state) + '" class="py-1" style="border-bottom:1px solid #222">' +
       '<span style="color:#ddd">' + _escH(row.label) + '</span> <span style="color:' + color[row.state] + ';font-weight:700">· ' + word[row.state] + '</span>' +
       '<div style="color:#888;font-size:11px">' + _escH(row.detail) + '</div></div>').join('');
@@ -23370,6 +23371,12 @@ El esfuerzo no es negociable.
     // Full canonical shadow records (Modulo D consumer); the compact summary is the fallback.
     const _canonicalRecords = activeMesoData && activeMesoData.progressionApplications || null;
     const _existingOverlays = activeMesoData && activeMesoData.nextExposureOverlays || null;
+    // T926: the compact summary does not carry the confirmation; the canonical record decides whether it came too late.
+    const _standingLib = window.VDSEN_AUTO_APPLY_SHADOW;
+    if (_canonicalRecords && _standingLib && _standingLib.decisionStanding && autoSummary && Array.isArray(autoSummary.items)) {
+      autoSummary = Object.assign({}, autoSummary, { items: autoSummary.items.map(it => it && it.state === 'PENDING' && _standingLib.decisionStanding(_canonicalRecords[it.key]) === 'LATE'
+        ? Object.assign({}, it, { state: 'STALE', reasonCode: 'LATE_CONFIRMATION' }) : it) });
+    }
 
     const _monSourceLabel = activeMesoData ? 'Espejo activo' : (_rawLogsData ? 'Raíz activa' : 'Sin registros aún');
     const _monLastSesLabel = lastDoneW > 0 ? `Semana ${lastDoneW} · Día ${lastDoneD + 1}` : 'Sin sesiones completadas';
@@ -24487,6 +24494,11 @@ El esfuerzo no es negociable.
           String(b.source.calculatedAt).localeCompare(String(a.source.calculatedAt));
       });
       var rec = mine[0];
+      var standingLib = typeof window !== 'undefined' && window.VDSEN_AUTO_APPLY_SHADOW;
+      if (rec.state === 'PENDING' && standingLib && standingLib.decisionStanding && standingLib.decisionStanding(rec) === 'LATE') {
+        row.record = rec; row.reasonCode = 'LATE_CONFIRMATION'; row.status = 'STALE';
+        return row;
+      }
       if (rec.state !== 'PENDING') {
         row.record = rec; row.reasonCode = rec.reasonCode || null;
         row.status = rec.state === 'STALE' ? 'STALE' : 'REJECTED';
@@ -24694,6 +24706,7 @@ El esfuerzo no es negociable.
       TARGET_EXPOSURE_CHANGED: 'la exposición destino cambió', TARGET_ALREADY_STARTED: 'la exposición destino ya empezó',
       COACH_OVERRIDE: 'decisión del Coach posterior', OUT_OF_CANARY_SCOPE: 'fuera del alcance del canario', COACH_KEEP_ORIGINAL: 'Coach mantuvo la original', SAFETY_CONFLICT: 'conflicto de seguridad',
       NOT_ELIGIBLE: 'evidencia no elegible', MAGNITUDE_BRANCH_UNRESOLVED: 'rama de política sin resolver',
+      DECISION_NOT_CONFIRMED: 'la decisión no quedó confirmada dentro de su ventana', LATE_CONFIRMATION: 'confirmada después de cerrar su ventana',
       UNRESOLVED_EQUIPMENT_INCREMENT: 'incremento del equipo sin definir', EQUIPMENT_RESOLUTION_MISMATCH: 'resolución de equipo inconsistente',
       NO_ACTIONABLE_CANDIDATE: 'sin candidato accionable', STRUCTURAL_DIMENSION_NOT_AUTHORIZED: 'dimensión estructural no autorizada',
       ALREADY_RECORDED: 'ya registrado', DIRECTION_NOT_REALIZABLE: 'el equipo no permite ese movimiento de carga', UNIT_MISMATCH: 'unidad distinta a la del incremento configurado',

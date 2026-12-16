@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const progression = require('../../api/_autonomousProgression.js');
+const shadow = require('../../assets/progression-auto-apply-shadow.js');
+const { REQUEST_ID } = require('../../api/_progressionDiagnostics.js');
 const { createOperationalActivationCoordinator } = require('./operational-renewal-v2.cjs');
 
 const ALLOWED_VERBS = Object.freeze([
@@ -36,6 +38,23 @@ const EXECUTOR_IAM_BOUNDARY = Object.freeze({
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const SHA_RE = /^[a-f0-9]{40}$/;
 const DPL_RE = /^dpl_[A-Za-z0-9]+$/;
+
+// T926/T931: read back what was just written and judge it on the database's own commit instant. Counts and record
+// keys (digests) only. A failed read is reported as such and never changes the answer.
+async function confirmationEvidence(db, clientId, planId, created) {
+  const keys = Array.isArray(created) ? created : [];
+  if (!keys.length) return null;
+  try {
+    const ref = db.collection('logs').doc(clientId).collection('mesos').doc(planId);
+    const snap = typeof ref.get === 'function' ? await ref.get() : await db.runTransaction(tx => tx.get(ref), { readOnly: true });
+    const records = (snap && snap.exists ? snap.data() : {}).progressionApplications || {};
+    const count = { CONFIRMED: 0, LATE: 0, UNPROVEN: 0, UNBOUND: 0 };
+    for (const key of keys) count[shadow.decisionStanding(records[key])] += 1;
+    return { confirmed: count.CONFIRMED, late: count.LATE, unproven: count.UNPROVEN + count.UNBOUND, recordRefs: keys.slice(0, 10) };
+  } catch (_) {
+    return { confirmed: null, late: null, unproven: null, recordRefs: keys.slice(0, 10) };
+  }
+}
 
 function createIsolatedOperationalExecutor({
   db,
@@ -83,6 +102,8 @@ function createIsolatedOperationalExecutor({
     assert.ok(ID_RE.test(actorUid), 'EXECUTOR_UNAUTHENTICATED');
 
     let result;
+    let evidence = null;
+    let authority = null;
     if (verb === 'activate-plan') {
       assert.ok(ID_RE.test(request.coachId || ''), 'EXECUTOR_COACH_INVALID');
       assert.equal(actorUid, request.coachId, 'EXECUTOR_COACH_IDENTITY_MISMATCH');
@@ -137,7 +158,9 @@ function createIsolatedOperationalExecutor({
           enforceActiveEligibility: request.enforceActiveEligibility === true,
           operationalAuthority: authorityOpts,
           causeRef: request.causeRef,
+          onAuthority: reason => { authority = reason; },
         });
+        evidence = await confirmationEvidence(db, clientId, planId, result && result.created);
       } else if (verb === 'apply-pending') {
         result = await progression.applyPending(db, clientId, planId, isoClock, {
           operationalAuthority: authorityOpts,
@@ -153,13 +176,14 @@ function createIsolatedOperationalExecutor({
       log({
         event: 'VDSEN_ISOLATED_EXECUTOR',
         verb,
+        requestId: REQUEST_ID.test(String(request.causeRef || '')) ? request.causeRef : null,
         // T918: a stable reference instead of the account identifier, enough to follow one actor across lines.
         actorRef: require('node:crypto').createHash('sha256').update(String(actorUid)).digest('hex').slice(0, 16),
         runtimeSha: runtime.sha,
         deploymentId: runtime.deploymentId,
       });
     }
-    return { verb, result };
+    return { verb, result, evidence, authority };
   };
 }
 

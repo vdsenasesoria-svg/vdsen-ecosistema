@@ -665,7 +665,10 @@ async function readOperationalSource(db, tx, input, effective) {
         member?.planId !== planId || member.planRevision !== verified.planVersion || member.planContentHash !== window.planContentHash ||
         member.pidsHash !== window.pidsHash || !isDeepStrictEqual(grant.receipt, op.operationalReceipt))
       return finish('FENCE_CLOSED_OR_REVOKED');
-    return { dynamic: 'ELIGIBLE', window, operation: op, releaseDeadline: stopControl.releaseDeadline(stop) };
+    var scope = stop.releaseScope;
+    return { dynamic: 'ELIGIBLE', window, operation: op, releaseDeadline: stopControl.releaseDeadline(stop),
+      release: { stopEpoch: stop.stopEpoch, startsAt: scope ? scope.startsAt : null, expiresAt: scope ? scope.expiresAt : null,
+        windowOperationId: scope ? scope.windowOperationId || null : null } };
   }
   return finish(decision, window);
 }

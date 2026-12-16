@@ -27,7 +27,7 @@
     NO_NEXT_EXPOSURE: 'NO_NEXT_EXPOSURE', EXPOSURE_PASSED: 'EXPOSURE_PASSED',
     UNSUPPORTED_ACTION: 'UNSUPPORTED_ACTION', NO_NUMERIC_DELTA: 'NO_NUMERIC_DELTA',
     NON_COMPARABLE_VALUE: 'NON_COMPARABLE_VALUE',
-    COACH_KEEP_ORIGINAL: 'COACH_KEEP_ORIGINAL', REVISION_CONFLICT: 'REVISION_CONFLICT',
+    COACH_KEEP_ORIGINAL: 'COACH_KEEP_ORIGINAL', REVISION_CONFLICT: 'REVISION_CONFLICT', LATE_CONFIRMATION: 'LATE_CONFIRMATION',
     INVALID_TRANSITION: 'INVALID_TRANSITION', NOT_APPLIED: 'NOT_APPLIED', NUMERIC_APPLY_DISABLED: 'NUMERIC_APPLY_DISABLED',
     APPLIED_BY_POLICY: 'APPLIED_BY_POLICY', TARGET_STARTED: 'TARGET_STARTED', REVERTED_BY_COACH: 'REVERTED_BY_COACH', TARGET_INVALIDATED: 'TARGET_INVALIDATED'
   });
@@ -236,6 +236,25 @@
       events: (record.events || []).concat([{ state: to, reasonCode: reason, at: p.at, operationKey: p.operationKey, actorId: p.actorId || null }])
     }) };
   }
+  // T926: a decision stands on the instant the DATABASE assigned to the commit that wrote it (a server timestamp stored
+  // beside it), judged against the end of the authority it was written under. A clock read before the commit proves
+  // nothing, and a value typed by a writer (a string, a number) is not a database instant.
+  var CONFIRMATION_SCHEMA = 'vdsen-decision-confirmation-v1';
+  function _serverMillis(v) {
+    if (!v || typeof v !== 'object') return NaN;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    var s = typeof v.seconds === 'number' ? v.seconds : v._seconds, n = typeof v.nanoseconds === 'number' ? v.nanoseconds : v._nanoseconds;
+    return typeof s === 'number' ? s * 1000 + (n || 0) / 1e6 : NaN;
+  }
+  // 'UNBOUND' (written before this contract, or by the Coach browser) | 'CONFIRMED' | 'LATE' | 'UNPROVEN'.
+  function decisionStanding(record) {
+    var c = record && record.confirmation;
+    if (c === undefined || c === null) return 'UNBOUND';
+    var at = _serverMillis(c.committedAt), from = Date.parse(c.windowStartsAt), to = Date.parse(c.windowEndsAt);
+    if (c.schema !== CONFIRMATION_SCHEMA || !Number.isFinite(at) || !Number.isFinite(to)) return 'UNPROVEN';
+    if (Number.isFinite(from) && at < from) return 'UNPROVEN';
+    return at < to ? 'CONFIRMED' : 'LATE';
+  }
   function markStale(record, reasonCode, at) {
     if (!record || (record.state !== STATES.PENDING && record.state !== STATES.APPLIED && record.state !== STATES.REJECTED)) return record;
     return Object.assign({}, record, { state: STATES.STALE, reasonCode: reasonCode,
@@ -246,7 +265,8 @@
   function summarize(records, planId) {
     var all = Object.keys(records || {}).map(function(k) { return records[k]; }).filter(function(r) { return r && r.planId === planId; });
     var counts = {}; Object.keys(STATES).forEach(function(k) { counts[k] = 0; });
-    all.forEach(function(r) { if (counts[r.state] !== undefined) counts[r.state]++; });
+    // A recommendation known to have committed after its authority ended is never counted as pending.
+    all.forEach(function(r) { if (counts[r.state] !== undefined && !(r.state === STATES.PENDING && decisionStanding(r) === 'LATE')) counts[r.state]++; });
     all.sort(function(a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     return { planId: planId, autoCount: counts.PENDING, counts: counts, items: all.slice(0, 8).map(function(r) {
       return { key: r.key, revision: r.revision, state: r.state, reasonCode: r.reasonCode,
@@ -295,6 +315,11 @@
     if (!input.clientId || !input.planId || input.activePlanId !== input.planId) return { records: records, changed: false, created: created, staled: staled };
     var at = input.at;
     function stale(key, reason) { var before = records[key]; records[key] = markStale(records[key], reason, at); if (records[key] !== before) staled.push(key); }
+    // T926: retire what committed too late before anything else looks at it; the record stays as evidence.
+    Object.keys(records).forEach(function(key) {
+      var r = records[key];
+      if (r && r.planId === input.planId && r.state === STATES.PENDING && decisionStanding(r) === 'LATE') stale(key, REASONS.LATE_CONFIRMATION);
+    });
     Object.keys(entries).sort().forEach(function(entryKey) {
       var m = /^progrec_(\d+)_(\d+)$/.exec(entryKey), parent = entries[entryKey];
       if (!m || !parent || !_validTime(parent.calculatedAt) || !Array.isArray(parent.recommendations) || !parent.recommendations.length) return;
@@ -335,5 +360,6 @@
   return { NUMERIC_APPLY_ENABLED: NUMERIC_APPLY_ENABLED, STATES: STATES, REASONS: REASONS, ALLOWED_TRANSITIONS: ALLOWED_TRANSITIONS, lifecycleTransition: lifecycleTransition,
     resolveNextExposure: resolveNextExposure, idempotencyKey: idempotencyKey, assess: assess,
     buildRecord: buildRecord, transition: transition, markStale: markStale,
+    CONFIRMATION_SCHEMA: CONFIRMATION_SCHEMA, decisionStanding: decisionStanding,
     summarize: summarize, selectLogAuthority: selectLogAuthority, isLegacyUnboundLog: isLegacyUnboundLog, materializeRecords: materializeRecords, attemptNumericApply: attemptNumericApply };
 });

@@ -110,3 +110,18 @@ test('the diagnosis shows the commercial record, the last cloud save, the engine
   assert.equal(row(stopped, 'authority').state, 'pending');
   assert.equal(D.diagnose({ clientId: 'x', record }).length, 4, 'the record is shown even without a plan');
 });
+
+test('the last session and the last engine decision are reported, and a late decision is never shown as usable', () => {
+  const shadow = require('../assets/progression-auto-apply-shadow.js');
+  const stamp = (iso) => ({ seconds: Date.parse(iso) / 1000, nanoseconds: 0 });
+  const record = (committed) => ({ planId: 'plan-1', state: 'PENDING', exerciseNameSnapshot: 'Synthetic press', updatedAt: '2026-12-16T18:00:00.000Z',
+    confirmation: { schema: shadow.CONFIRMATION_SCHEMA, committedAt: stamp(committed), windowStartsAt: '2026-12-16T17:00:00.000Z', windowEndsAt: '2026-12-16T19:00:00.000Z' } });
+  const view = (committed) => D.diagnose({ clientId: 'client-synthetic-1', activePlanId: 'plan-1', plan: plan([ex('p1')]), status: null, standing: shadow.decisionStanding,
+    meso: { planId: 'plan-1', currentWeek: 2, entries: { done_1_0: true, done_1_1: true, done_2_0: false }, progressionApplications: { k: record(committed) } } });
+  const row = (rows, key) => rows.find((r) => r.key === key);
+  assert.match(row(view('2026-12-16T18:00:00.000Z'), 'session').detail, /Semana 1 · día 2/);
+  assert.equal(row(view('2026-12-16T18:00:00.000Z'), 'decision').state, 'pending');
+  assert.equal(row(view('2026-12-16T19:00:01.000Z'), 'decision').state, 'blocked');
+  assert.match(row(view('2026-12-16T19:00:01.000Z'), 'decision').detail, /fuera de su ventana/);
+  assert.equal(row(view('2026-12-16T19:00:01.000Z'), 'authority').state, 'pending');
+});

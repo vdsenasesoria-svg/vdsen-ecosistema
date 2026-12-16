@@ -107,6 +107,14 @@ function executionTrace(body, result) {
   return { requestId: REQUEST_ID.test(String(body.causeRef || '')) ? body.causeRef : null, ...trace, resultClass: resultClassOf(trace) };
 }
 
+// T931: why authority was found or not, and how the database dated what was written. A write dated after its authority
+// is named as such, never as a successful one.
+function evidenceTrace(executed) {
+  const evidence = executed && executed.evidence || null;
+  return { ...(evidence && evidence.late > 0 ? { resultClass: 'LATE_CONFIRMATION' } : {}),
+    authority: executed && typeof executed.authority === 'string' ? executed.authority : null, confirmation: evidence };
+}
+
 // T909: a bound release past its end is refused everywhere by time alone, but it is still WRITTEN as released. The
 // executor, which may write the control, engages STOP the next time an authenticated caller reaches it. It can only
 // close; if it fails, nothing that was refused becomes allowed.
@@ -253,7 +261,13 @@ function createOperationalExecutorServer(deps = {}) {
         if (names !== 'address,phone' || ![body.address, body.phone].every(k => typeof k === 'string' && loginThrottle.KEY_RE.test(k))) {
           return jsonReply(res, 400, { error: 'REQUEST_INVALID' });
         }
-        const allowed = await withTimeout(() => loginThrottle.countAttempt(countLoginAttempt, body), cfg.requestTimeoutMs);
+        // T927: sign-ins are the most frequent authenticated traffic, so they are one more chance to persist the STOP of
+        // a window that already ended. It runs beside the counter and can only close.
+        const [allowed] = await Promise.all([
+          withTimeout(() => loginThrottle.countAttempt(countLoginAttempt, body), cfg.requestTimeoutMs),
+          // A slow closure never delays a sign-in by more than this, and never fails it.
+          withTimeout(() => engageLapsedStop(deps.db, nowMs, log), 1500).catch(() => false),
+        ]);
         return jsonReply(res, 200, { ok: true, allowed });
       } catch (err) {
         const statusCode = mapDomainErrorStatus(err);
@@ -270,6 +284,7 @@ function createOperationalExecutorServer(deps = {}) {
       if (!runtimeValid || !deps.db) {
         return jsonReply(res, 503, { error: 'EXECUTOR_RUNTIME_INVALID' });
       }
+      let requestRef = null, verbRef = null;
       try {
         const oidcToken = extractBearer(req.headers && req.headers.authorization);
         const callerIdentity = await verifyOidc(oidcToken, cfg.allowedCallerServiceAccounts);
@@ -301,6 +316,8 @@ function createOperationalExecutorServer(deps = {}) {
         if (!ALLOWED_VERBS.includes(body.verb)) {
           return jsonReply(res, 403, { error: 'FORBIDDEN_OPERATION' });
         }
+        verbRef = body.verb;
+        requestRef = REQUEST_ID.test(String(body.causeRef || '')) ? body.causeRef : null;
         for (const key of FORBIDDEN_OVERRIDE_KEYS) {
           if (Object.hasOwn(body, key)) {
             return jsonReply(res, 400, { error: 'FORBIDDEN_OVERRIDE_KEY', key });
@@ -336,6 +353,7 @@ function createOperationalExecutorServer(deps = {}) {
           runtimeSha: runtime.sha,
           status: 'OK',
           ...executionTrace(body, execResult.result),
+          ...evidenceTrace(execResult),
         });
         return jsonReply(res, 200, {
           ok: true,
@@ -358,6 +376,8 @@ function createOperationalExecutorServer(deps = {}) {
         }
         log({
           event: 'VDSEN_CLOUD_RUN_EXECUTE_REJECTED',
+          requestId: requestRef,
+          verb: verbRef,
           statusCode,
           code,
         });

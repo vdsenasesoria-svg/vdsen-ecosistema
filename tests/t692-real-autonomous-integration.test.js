@@ -108,6 +108,8 @@ function makeMockDb(initialState) {
 
   return {
     _store: store,
+    // T926: like the real database, the fake assigns the commit instant of a server-stamped field.
+    serverTimestamp: () => ({ _seconds: Math.floor(Date.parse(NOW_ISO) / 1000), _nanoseconds: 0 }),
     collection: (first, ...rest) => {
       let p = first;
       if (rest.length) p = [first, ...rest].join('/');

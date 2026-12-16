@@ -288,6 +288,8 @@ function makeFakeDb(seedDocs, failingClients, failingStartsClients) {
   return {
     docs: docs,
     stats: stats,
+    // T926: like the real database, the fake assigns the commit instant of a server-stamped field.
+    serverTimestamp: function() { return { _seconds: Math.floor(NOW_MS / 1000), _nanoseconds: 0 }; },
     collection: function(name) { return makeCollection(name); },
     runTransaction: async function(fn) {
       stats.txRuns++;
