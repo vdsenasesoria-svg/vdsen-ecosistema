@@ -285,6 +285,8 @@ function createLedger(options) {
 
 // Firestore adapter: one document per key in one collection, inside real transactions.
 function firestoreStore(db, collection) {
+  // T894: under contention Firestore can close a transaction without committing it; the whole body runs again.
+  require('../../api/_retryClosedTransactions.js').retryClosedTransactions(db);
   var ref = function(key) { return db.collection(collection).doc(key.replace(/\//g, '_')); };
   return {
     transact: function(fn) {
