@@ -1,10 +1,10 @@
 {
   "schema": "vdsen-deployed-product-v1",
-  "runtime_sha": "eb8fb38839f3568828c3b012891ff1fecfa612ee",
+  "runtime_sha": "5fe1b81a4a9ea65df1e48ecda0e2c2fb307782f9",
   "note": "Frozen per-file sha256 of the served surface at the DEPLOYED runtime commit. Regenerate only as part of an authorized deploy.",
   "files": {
-    "vdsen-cliente.html": "08f7ae829456ed810b645d7649701fbdd925ad7b6cc2dab7e032c053e8d4e1c3",
-    "vdsen-coach.html": "7ec9ebb3300941666959b180534f56d328f6ffa1cb803fab06631fd911e3364d",
+    "vdsen-cliente.html": "ab8dbc3d4423b586dc167f098b8d1d0fa36f4167fa40f594aaad512a5240ff74",
+    "vdsen-coach.html": "c04c24a79260b6019cb3d3bf76297f620376d8bc776968e6d1cc053e18a6714a",
     "ficha-publica.html": "d8f43e838fa494d19c9698d30e61bdab0e36e01339ee2b5fbaf71391df6d3826",
     "sw.js": "6c72553067dda59abd58db9af037e9b9aa412ed2de2c4d57f2e0e83ec385cd1a",
     "vdsen-push.js": "644801509b7c7bbcd570139b43190dfa15366b4b7c23b920cbddc7c098849fbb",
@@ -12,7 +12,7 @@
     "vercel.json": "7209b4f93ada58ccd06153a0043c2eb8d57e1e1fd2a4bf0f4261a0ee4a332af5",
     "firebase.json": "f94d667b6cbf65baf75668ae8b664c4491df11e3cfe876d04986fa1b4a3173e0",
     ".firebaserc": "0363fde6da0a19148dcc957bb751255ecba26b761c1170c5ac8bb4ff6a09c37b",
-    "firestore.rules": "f9051728b787fb77147a757f2d18fd7ade17e4d9b6b6e623d598f5cbd011b6f5",
+    "firestore.rules": "5027b455ea9d4a7e735cd4eb2204fa0f3c8728ddd63faf746c2895e2aecaab65",
     "firestore.indexes.json": "accafd1ca2c708549d44e1861d1c7c5435bd68f2b4468726e610f367b44e7cf3",
     "assets/coach-image-upload/controller.js": "87b25e73240ff3d63593b1777073ac3f3180e572a86316d31be1ae444499e783",
     "assets/coach-image-upload/firebase-adapter.js": "842f5103c50cfa5b0b2ada3766a8f6bddf1338082866c720c4218db0df7d354f",
