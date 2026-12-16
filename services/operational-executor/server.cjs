@@ -111,25 +111,8 @@ function executionTrace(body, result) {
 // executor, which may write the control, engages STOP the next time an authenticated caller reaches it. It can only
 // close; if it fails, nothing that was refused becomes allowed.
 async function engageLapsedStop(db, now, log) {
-  const { releaseLapsed } = require('../../api/_stopControl.js');
   try {
-    const ref = db.collection('releaseControl').doc('autoCohortRenewalControl');
-    const seen = await ref.get();
-    if (!releaseLapsed(seen && seen.exists ? seen.data() : null, now())) return false;
-    const closed = await db.runTransaction(async tx => {
-      const snap = await tx.get(ref);
-      const prev = snap && snap.exists ? snap.data() : null;
-      const at = now();
-      if (!releaseLapsed(prev, at)) return false;
-      const stamp = new Date(at).toISOString();
-      tx.set(ref, {
-        schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true,
-        stopEpoch: Number.isSafeInteger(prev.stopEpoch) && prev.stopEpoch >= 0 ? prev.stopEpoch + 1 : 1,
-        stopReason: 'RELEASE_WINDOW_LAPSED', stoppedAt: stamp, updatedAt: stamp,
-        endedRelease: { releasedAt: prev.releasedAt || null, releasedBy: prev.releasedBy || null, releaseReason: prev.releaseReason || null },
-      });
-      return true;
-    });
+    const closed = await require('../../scripts/pilot/close-window-stop.cjs').engageLapsedStop(db, now);
     if (closed) log({ event: 'VDSEN_CLOUD_RUN_STOP_ENGAGED', reason: 'RELEASE_WINDOW_LAPSED' });
     return closed;
   } catch (_) {

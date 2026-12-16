@@ -2510,6 +2510,15 @@ async function main() {
     console.log(JSON.stringify(rep, null, 2));
     return;
   }
+  if (cmd === 'close-window-stop') {
+    // T916: independent persisted closure of a temporary release; it can only close.
+    const { closeWindowStop, SAFE } = require('./close-window-stop.cjs');
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const report = await closeWindowStop({ db: createFirestoreRestTxDb({ projectId, googleToken }) });
+    console.log(JSON.stringify({ event: 'close-window-stop', ...report }));
+    if (!SAFE.has(report.outcome)) process.exitCode = 1;
+    return;
+  }
   if (cmd === 'stop-cohort') {
     const target = uidInput === 'FLEET:ALL' ? 'ALL' : cohortId;
     assert.ok(target, 'STOP_COHORT_TARGET_REQUIRED');
