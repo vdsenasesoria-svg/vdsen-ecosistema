@@ -4,6 +4,7 @@
 var crypto = require('node:crypto');
 var isDeepStrictEqual = require('node:util').isDeepStrictEqual;
 var planNormalizer = require('./_vdsen-plan-normalizer.js');
+var stopControl = require('./_stopControl.js');
 var exerciseTypeOf = planNormalizer.exerciseTypeOf;
 var UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 var PLAN = 'yoQVsI7drVJbcHOg4sZQ';
@@ -639,7 +640,7 @@ async function readOperationalSource(db, tx, input, effective) {
   var approval = snapData(runtimeSnap), stop = snapData(stopSnap);
   // Require explicit open, both to distinguish a missing control and to make
   // STOP a dependency of the same snapshot a future writer must validate.
-  if (stop?.enabled !== true || stop.stopped !== false) return finish('STOP_OR_CONTROL_MISSING');
+  if (!stopControl.stopOpen(stop, now, id)) return finish('STOP_OR_CONTROL_MISSING');
   if (approval?.schema !== OPERATIONAL_RUNTIME || approval.readerVersion !== 1 || approval.enabled !== true ||
       !/^[a-f0-9]{40}$/.test(runtime?.sha || '') || !/^dpl_[A-Za-z0-9]+$/.test(runtime?.deploymentId || '') ||
       approval.runtimeSha !== runtime.sha || approval.deploymentId !== runtime.deploymentId) {

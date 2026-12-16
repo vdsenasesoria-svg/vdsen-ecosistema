@@ -1097,7 +1097,9 @@ function makeHandler(deps) {
     const stopControlRef = db.collection('releaseControl').doc('autoCohortRenewalControl');
     const stopControlSnap = await stopControlRef.get();
     const stopControlDoc = _data(stopControlSnap);
-    if (stopControlDoc && (stopControlDoc.stopped === true || stopControlDoc.enabled === false)) {
+    // T907: a release bound to a window that does not cover this moment and cohort is a STOP.
+    if (stopControlDoc && (stopControlDoc.stopped === true || stopControlDoc.enabled === false ||
+        !require('./_stopControl.js').scopeAllows(stopControlDoc, Date.now(), cohortId))) {
       return res.status(200).json({
         schema: 'vdsen-plan-activation-sync-v1',
         status: 'RENEWAL_STOPPED',

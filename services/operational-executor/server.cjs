@@ -385,7 +385,7 @@ function createOperationalExecutorServer(deps = {}) {
           ]);
           const stopDoc = stopSnap && stopSnap.exists ? stopSnap.data() : null;
           const rtDoc = runtimeSnap && runtimeSnap.exists ? runtimeSnap.data() : null;
-          if (!stopDoc || stopDoc.stopped === true || stopDoc.enabled !== true) {
+          if (!require('../../api/_stopControl.js').stopOpen(stopDoc, nowMs())) {
             return jsonReply(res, 409, { ok: false, error: 'FLEET_STOPPED' });
           }
           if (!rtDoc || rtDoc.schema !== 'vdsen-operational-runtime-v1' || rtDoc.enabled !== true ||
