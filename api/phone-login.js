@@ -59,6 +59,10 @@ function createHandler(deps) {
       }
       return reply(res, 401, { error: 'INVALID_CREDENTIALS' });
     } catch (error) {
+      if (error && error.code === 'COUNTER_UNAVAILABLE') {
+        res.setHeader('Retry-After', '10');
+        return reply(res, 503, { error: 'UNAVAILABLE' });
+      }
       // Only a numeric provider status is logged, never a message.
       console.error('PHONE_LOGIN_UNAVAILABLE', error && typeof error.code === 'number' ? error.code : '');
       return reply(res, 503, { error: 'UNAVAILABLE' });
@@ -75,6 +79,8 @@ function adminDb() {
 var throttle = require('./_loginThrottle');
 var unavailableLogged = {};
 var allow = throttle.createLayeredThrottle({
+  // T908: in production a sign-in is only verified under the shared count. VDSEN_LOGIN_COUNTER_POLICY=degrade reverts.
+  whenUnavailable: process.env.VERCEL_ENV === 'production' && process.env.VDSEN_LOGIN_COUNTER_POLICY !== 'degrade' ? 'refuse' : 'degrade',
   local: throttle.createMemoryThrottle(),
   shared: throttle.createRemoteCounter({
     secret: function() { return process.env.FIREBASE_PRIVATE_KEY; },
