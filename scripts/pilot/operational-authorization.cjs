@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { stopOpen } = require('../../api/_stopControl.js');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
@@ -94,7 +95,7 @@ function createOperationalGrantIssuer({ db, verifyIdToken, enabled = false, cloc
         request.renewalSource === C.OPERATIONAL_RENEWAL && request.coachUid === coachId && request.operationId === operationId &&
         Number.isSafeInteger(request.fenceGeneration) && request.fenceGeneration > 0 &&
         /^cohort-(0[1-9]|10)$/.test(request.cohortId || '') &&
-        control?.enabled === true && control.stopped === false && C.operationalReservationHeld(reservation) &&
+        stopOpen(control, now, request.cohortId) && C.operationalReservationHeld(reservation) &&
         reservation.status === 'REQUESTED' && reservation.activeOperationId === operationId &&
         reservation.version === request.fenceGeneration && reservation.cohortId === request.cohortId &&
         reservation.coachUid === coachId && Date.parse(reservation.leaseExpiresAt) > now,
@@ -173,7 +174,7 @@ function createOperationalCoverageVerifier({ db, verifyIdToken, enabled = false,
         /^cohort-(0[1-9]|10)$/.test(cohortId || '') && C.operationalReservationHeld(reservation) &&
         reservation.activeOperationId === operationId && reservation.version === request.fenceGeneration &&
         reservation.coachUid === coachId && reservation.cohortId === cohortId && reservation.status === 'REQUESTED' &&
-        Date.parse(reservation.leaseExpiresAt) > now && control?.enabled === true && control.stopped === false,
+        Date.parse(reservation.leaseExpiresAt) > now && stopOpen(control, now, cohortId),
       'OPERATIONAL_COVERAGE_RESERVATION_INVALID');
       assert.ok(authorization?.status === 'APPROVED' && authorization.revoked === false &&
         authorization.operationId === operationId && authorization.coachId === coachId && authorization.cohortId === cohortId &&

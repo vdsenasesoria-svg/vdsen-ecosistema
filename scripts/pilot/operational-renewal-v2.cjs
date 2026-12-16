@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { stopOpen } = require('../../api/_stopControl.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const { proposeInventory } = require('./window-inventory-proposal.cjs');
 
@@ -121,7 +122,7 @@ async function commitOperationalRenewal(db, input) {
     assert.ok(op.status === 'REQUESTED' && op.coverageStatus === 'EXACT' && op.exactCoverageVerified === true &&
       verifiedCoverage && op.coverageVerifiedFromVersion === C.snapshotVersion(numSnap),
     'OPERATIONAL_EXACT_CURRENT_COVERAGE_REQUIRED');
-    assert.ok(stop?.enabled === true && stop.stopped === false, 'OPERATIONAL_STOP_ACTIVE');
+    assert.ok(stopOpen(stop, now, cohortId), 'OPERATIONAL_STOP_ACTIVE');
     assert.ok(approval?.schema === 'vdsen-operational-runtime-v1' && approval.enabled === true &&
       approval.readerVersion === 1 && approval.runtimeSha === runtime.sha && approval.deploymentId === runtime.deploymentId,
     'OPERATIONAL_RUNTIME_INCOMPATIBLE');

@@ -10,6 +10,7 @@ var crypto = require('crypto');
 var shadow = require('../assets/progression-auto-apply-shadow.js');
 var executor = require('./_autonomousProgression');
 var eligibility = require('./_clientEligibility.js');
+var stopControl = require('./_stopControl.js');
 
 function _data(snap) { return snap && snap.exists === true ? snap.data() : null; }
 function _now(clock) { return (clock || function() { return new Date().toISOString(); })(); }
@@ -31,21 +32,22 @@ async function canaryTargets(db, clock) {
   return Array.from(new Set(targets)).filter(function(id) { return allowed.indexOf(id) >= 0; });
 }
 
-async function rehearsalTargets(db, rehearsal) {
+async function rehearsalTargets(db, rehearsal, clock) {
   if (!executor.operationalRehearsalAllowed(db, rehearsal)) return [];
   return db.runTransaction(async tx => {
     const control = db.collection('releaseControl');
     const stop = _data(await tx.get(control.doc('autoCohortRenewalControl')));
-    if (stop?.enabled !== true || stop.stopped !== false) return [];
+    const at = _now(clock);
+    if (!stopControl.stopOpen(stop, at)) return [];
     const refs = Array.from({ length: 10 }, (_, i) => control.doc('numericPilot_cohort_cohort-' + String(i + 1).padStart(2, '0')));
     const docs = await Promise.all(refs.map(ref => tx.get(ref)));
-    return [...new Set(docs.map(_data).filter(doc => doc?.enabled === true &&
+    return [...new Set(docs.map(_data).filter((doc, i) => stopControl.scopeAllows(stop, at, 'cohort-' + String(i + 1).padStart(2, '0')) && doc?.enabled === true &&
       doc.operationalSource?.schema === 'vdsen-operational-source-v1' && doc.operationalSource.readerVersion === 1)
       .flatMap(doc => Object.keys(doc.windows || {}).slice(0, 10)))];
   }, { readOnly: true });
 }
 
-async function operationalAuthorityTargets(db, authority) {
+async function operationalAuthorityTargets(db, authority, clock) {
   if (!executor.operationalAuthorityAllowed(db, authority)) return [];
   return db.runTransaction(async tx => {
     const control = db.collection('releaseControl');
@@ -54,13 +56,14 @@ async function operationalAuthorityTargets(db, authority) {
       tx.get(control.doc('numericOperationalRuntime')),
     ]);
     const stop = _data(stopSnap), runtime = _data(runtimeSnap);
-    if (stop?.enabled !== true || stop.stopped !== false) return [];
+    const at = _now(clock);
+    if (!stopControl.stopOpen(stop, at)) return [];
     if (runtime?.schema !== 'vdsen-operational-runtime-v1' || runtime.enabled !== true ||
         runtime.readerVersion !== 1 || runtime.runtimeSha !== authority.runtime.sha ||
         runtime.deploymentId !== authority.runtime.deploymentId) return [];
     const refs = Array.from({ length: 10 }, (_, i) => control.doc('numericPilot_cohort_cohort-' + String(i + 1).padStart(2, '0')));
     const docs = await Promise.all(refs.map(ref => tx.get(ref)));
-    return [...new Set(docs.map(_data).filter(doc => doc?.enabled === true &&
+    return [...new Set(docs.map(_data).filter((doc, i) => stopControl.scopeAllows(stop, at, 'cohort-' + String(i + 1).padStart(2, '0')) && doc?.enabled === true &&
       doc.operationalSource?.schema === 'vdsen-operational-source-v1' && doc.operationalSource.readerVersion === 1)
       .flatMap(doc => Object.keys(doc.windows || {}).slice(0, 10)))];
   }, { readOnly: true });
@@ -71,10 +74,10 @@ async function runSweep(input) {
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
   var targets;
   if (input.operationalRehearsal) {
-    targets = await rehearsalTargets(input.db, input.operationalRehearsal);
+    targets = await rehearsalTargets(input.db, input.operationalRehearsal, input.clock);
   } else if (input.operationalAuthority) {
     targets = Array.from(new Set([
-      ...(await operationalAuthorityTargets(input.db, input.operationalAuthority)),
+      ...(await operationalAuthorityTargets(input.db, input.operationalAuthority, input.clock)),
       ...(await canaryTargets(input.db, input.clock)),
     ]));
   } else {
