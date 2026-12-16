@@ -153,7 +153,8 @@ function createIsolatedOperationalExecutor({
       log({
         event: 'VDSEN_ISOLATED_EXECUTOR',
         verb,
-        actorUid,
+        // T918: a stable reference instead of the account identifier, enough to follow one actor across lines.
+        actorRef: require('node:crypto').createHash('sha256').update(String(actorUid)).digest('hex').slice(0, 16),
         runtimeSha: runtime.sha,
         deploymentId: runtime.deploymentId,
       });

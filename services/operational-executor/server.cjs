@@ -494,6 +494,8 @@ if (require.main === module) {
   });
 
   server.listen(cfg.port, '0.0.0.0', () => {
+    // T920: open the database channel while the instance starts, so the first sign-in does not pay for it.
+    db.collection('releaseControl').doc('autoCohortRenewalControl').get().catch(() => {});
     console.info(JSON.stringify({
       event: 'VDSEN_CLOUD_RUN_LISTEN',
       port: cfg.port,

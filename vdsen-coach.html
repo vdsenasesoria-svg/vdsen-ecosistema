@@ -2482,6 +2482,15 @@
   // ── Modal de confirmación propio (confirm() nativo es bloqueado en Safari iOS) ──
   // Phone accounts have no mailbox (.invalid since T898; .app for older ones).
   function _isPhoneAddress(email) { return /@phone\.vdsen\.(app|invalid)$/i.test(String(email || '')); }
+  // T920: what a sign-in failure says. Credentials, limit and connection are told apart; nothing internal is shown.
+  function _authFailureText(e) {
+    const code = String((e && e.code) || '');
+    if (/too-many-requests/.test(code)) return 'Demasiados intentos. Espera unos minutos.';
+    if (/network-request-failed/.test(code)) return 'Sin conexión. Verifica tu internet.';
+    if (/user-disabled/.test(code)) return 'Cuenta deshabilitada.';
+    if (/invalid-credential|invalid-login-credentials|wrong-password|user-not-found|invalid-email|missing-password/.test(code)) return 'Correo o contraseña incorrectos.';
+    return 'No pudimos completar el acceso ahora. Intenta de nuevo en un momento.';
+  }
   function _askConfirm(msg) {
     return new Promise(resolve => {
       const ov = document.createElement('div');
@@ -4157,7 +4166,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const email = document.getElementById("loginEmail").value;
           const pass = document.getElementById("loginPass").value;
           signInWithEmailAndPassword(auth, email, pass).catch(e => {
-            document.getElementById("loginErr").textContent = e.message;
+            document.getElementById("loginErr").textContent = _authFailureText(e);
           });
         });
         if (_coachAccessDenied) { _coachAccessDenied = false; document.getElementById("loginErr").textContent = 'Esta cuenta no tiene acceso de Coach. Pídelo al administrador.'; }
@@ -4173,7 +4182,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             errEl.textContent = '✓ Enlace enviado a ' + email + '. Revisa tu correo.';
           } catch(e) {
             errEl.style.color = '#c94a3a';
-            errEl.textContent = e.code === 'auth/user-not-found' ? 'No existe ese correo' : e.message;
+            // T920: asking for a link never says whether the account exists.
+            if (e.code === 'auth/user-not-found') { errEl.style.color = '#3a9460'; errEl.textContent = '✓ Si ese correo tiene cuenta, recibirás un enlace.'; }
+            else errEl.textContent = _authFailureText(e);
           }
         });
       }
@@ -27770,7 +27781,8 @@ El esfuerzo no es negociable.
     try {
       let clients = [], logsMap = {}, planMap = {}, rowDataMap = {};
       if (preloaded) {
-        clients = preloaded.clients || [];
+        // T923: archived records keep their history and are not part of the daily work.
+        clients = (preloaded.clients || []).filter(c => c.archived !== true);
         logsMap = preloaded.logsMap || {};
         planMap = preloaded.planMap || {};
         (preloaded.rowData || []).forEach(r => { if (r && r.c) rowDataMap[r.c.id] = r; });
@@ -27782,7 +27794,7 @@ El esfuerzo no es negociable.
           return;
         }
         clients = [];
-        clientSnap.forEach(d => clients.push({ id: d.id, ...d.data() }));
+        clientSnap.forEach(d => { if (d.data().archived !== true) clients.push({ id: d.id, ...d.data() }); });
         const logsPromises = clients.map(c => Promise.allSettled([
           getDoc(doc(db, 'logs', c.id)),
           c.activePlanId ? getDoc(doc(db, 'logs', c.id, 'mesos', c.activePlanId)) : Promise.resolve(null)
