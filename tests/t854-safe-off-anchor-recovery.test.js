@@ -227,8 +227,8 @@ test('T854.9 Historial, completed_at y deployment anterior preservados en .relea
   if (STATE.release_mode === 'rules_only') {
     assert.equal(STATE.app_release.runtime_sha, STATE.runtime_sha);
     assert.equal(STATE.app_release.deployment, STATE.production_deployment);
-    assert.equal(STATE.app_release.source_release_run, '49292634714');
-    assert.equal(STATE.app_release.completed_at, '2026-12-14T13:04:47Z');
+    assert.equal(STATE.app_release.source_release_run, '49723976728');
+    assert.equal(STATE.app_release.completed_at, '2026-12-16T05:10:25Z');
     assert.equal(STATE.app_release.safe_recovery_deployment, STATE.rollback_deployment);
     assert.equal(STATE.app_release.safe_recovery_runtime_sha, STATE.rollback_runtime_sha);
     assert.ok(STATE.observation_source.includes(NEW_DEPLOYMENT) && STATE.observation_source.includes(OFFICIAL_ZIP_DIGEST));
