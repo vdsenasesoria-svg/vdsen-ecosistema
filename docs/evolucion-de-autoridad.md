@@ -31,3 +31,11 @@ Es un modelo: no está conectado a producción ni concede nada. Cubre autoridad 
 revocación desde un instante (no retroactiva), vínculo a runtime y época de STOP, pertenencia y generación de cohorte, separación entre evaluar y aplicar números
 (aplicar exige etapa ≥ 2 y el interruptor global), un solo uso por concesión de etapa 2, idempotencia por identificador de petición y registro encadenado por hash.
 Siguiente paso (con autorización específica): leerlo desde el ejecutor aislado en staging, detrás de bandera apagada.
+
+## T906 (correcciones y staging)
+- Un reintento nunca convierte un «sí» antiguo en permiso: la autoridad se juzga en el momento, con el estado leído en la misma transacción y la hora del servidor.
+- La clave idempotente queda ligada a identidad autenticada, concesión, plan, revisión, operación y contenido.
+- Aplicar es reservar y ejecutar; efecto, consumo y registro se confirman juntos. Autorizado no significa aplicado.
+- El registro lleva cabeza autenticada con una clave que no vive en el almacén y se contrasta con anclas guardadas fuera.
+- `services/authority-staging/server.cjs`: entrada aislada (no forma parte de la imagen del ejecutor), apagada por defecto, rechaza el proyecto productivo y solo evalúa.
+- Límite conocido: el efecto tiene que escribirse en la misma base transaccional que el registro; un efecto externo no está soportado.
