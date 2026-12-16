@@ -1930,19 +1930,14 @@ var _coachSrc = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 
 
 // T-D163: setDoc call at client creation must not include tempPassword field
 test('T-D163: security: setDoc(clients/{uid}) no contiene tempPassword', function() {
-  // Find the setDoc block that writes client data at creation.
-  // The write includes role:"client" and activePlanId — verify tempPassword absent.
-  var setDocMatch = _coachSrc.match(/setDoc\(doc\(db,\s*["']clients["'][^)]*\),\s*\{[^}]*role:\s*["']client["'][^}]*\}/);
-  if (!setDocMatch) {
-    // If refactored across lines, scan broader window around "role: \"client\""
-    var idx = _coachSrc.indexOf('"role": "client"');
-    if (idx === -1) idx = _coachSrc.indexOf('role: "client"');
-    assert(idx !== -1, 'setDoc clients block with role:client must exist');
-    var window500 = _coachSrc.slice(Math.max(0, idx - 200), idx + 300);
-    assert(!window500.includes('tempPassword'), 'setDoc clients block must not contain tempPassword near role:client');
-  } else {
-    assert(!setDocMatch[0].includes('tempPassword'), 'setDoc clients:{role:client} must not include tempPassword: ' + setDocMatch[0].slice(0, 120));
-  }
+  // T905: client creation and linking write through _linkClientRecord; neither it nor its caller stores the password.
+  var start = _coachSrc.indexOf('async function _linkClientRecord(');
+  var end = _coachSrc.indexOf('async function _clientHoldsTraining(', start);
+  assert(start !== -1 && end > start, 'the client record writer must exist');
+  var block = _coachSrc.slice(start, end);
+  assert(block.includes("role: 'client'") && block.includes("setDoc(doc(db, 'clients', uid), data"), 'it writes the client record');
+  assert(!/tempPassword|\bpass\b|password/i.test(block), 'the client record writer must not handle any password');
+  assert(_coachSrc.includes('_linkClientRecord(uid, newAccount, { email, name, phone: phoneNormalized })'), 'the caller passes no password');
 });
 
 // T-D164: updateDoc calls on clients collection must not write tempPassword

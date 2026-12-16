@@ -2920,10 +2920,12 @@ async function doLogin() {
 
   // Feedback visual en botón
   if (btn) { btn.disabled = true; btn.textContent = 'VERIFICANDO...'; }
+  let phoneUnresolved = false; // T908: el servidor no pudo verificar el celular
   try {
     // T896: con celular, el servidor resuelve el correo de la cuenta SOLO si la contraseña es correcta
     // (cuentas que conservaron su correo original). El índice ya no se lee desde la app.
     const resolved = norm.kind === 'phone' ? await _resolvePhoneEmail(norm.phone, pass) : null;
+    phoneUnresolved = norm.kind === 'phone' && !resolved;
     try {
       await FB.signInWithEmailAndPassword(FB.auth, resolved || email, pass);
     } catch (first) {
@@ -2942,7 +2944,9 @@ async function doLogin() {
       'auth/network-request-failed': '❌ Sin conexión. Verifica tu internet.',
       'auth/user-disabled'     : '❌ Cuenta deshabilitada. Contacta a tu coach.'
     };
-    errEl.textContent = msgs[e.code] || ('❌ Error: ' + (e.message || e.code || 'desconocido'));
+    errEl.textContent = phoneUnresolved && /^auth\/(invalid-credential|invalid-login-credentials|user-not-found|wrong-password)$/.test(e.code)
+      ? '⏳ No pudimos verificar tu celular. Revisa tu contraseña, entra con tu correo o intenta en un momento.'
+      : msgs[e.code] || ('❌ Error: ' + (e.message || e.code || 'desconocido'));
     console.error('doLogin error:', e.code, e.message);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'ACCEDER'; }

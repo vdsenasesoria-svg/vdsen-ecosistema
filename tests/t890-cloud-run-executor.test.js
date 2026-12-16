@@ -273,6 +273,18 @@ test('HTTP transport rejects all 29 negative security, authority, integrity, and
   });
   assert.equal(stopSweep.status, 409);
   assert.equal((await stopSweep.json()).error, 'FLEET_STOPPED');
+
+  // T907: a release bound to a window is a STOP again once the window is over (or before it starts), with nobody
+  // re-engaging anything.
+  const hour = 3600000;
+  for (const [from, to] of [[-3 * hour, -1], [hour, 2 * hour]]) {
+    db._store.set('releaseControl/autoCohortRenewalControl', { enabled: true, stopped: false,
+      releaseScope: { cohortId: 'cohort-03', startsAt: new Date(Date.now() + from).toISOString(), expiresAt: new Date(Date.now() + to).toISOString() } });
+    const bound = await fetch(baseUrl + '/v1/sweep', { method: 'POST',
+      headers: { Authorization: 'Bearer synth-oidc-scheduler', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(bound.status, 409);
+    assert.equal((await bound.json()).error, 'FLEET_STOPPED');
+  }
   db._store.set('releaseControl/autoCohortRenewalControl', { enabled: true, stopped: false });
 
   // Wrong runtime doc blocks /v1/sweep with 503 EXECUTOR_RUNTIME_INVALID

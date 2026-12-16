@@ -4703,6 +4703,27 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     catch(_) { return null; }
   }
 
+  // T905: creating a client whose account already exists links it; it never resets a record that is already there.
+  async function _linkClientRecord(uid, newAccount, identity) {
+    const data = { coachId: currentCoach.uid, role: 'client', email: identity.email };
+    let existing = null;
+    if (!newAccount) { try { const s = await getDoc(doc(db, 'clients', uid)); existing = s.exists() ? s.data() : null; } catch(_) { existing = null; } }
+    if (!(existing && existing.displayName)) data.displayName = identity.name;
+    if (identity.phone) data.phone = identity.phone;
+    // Defaults belong to a brand new account only; a recovered one may hold a plan and nutrition.
+    if (newAccount) Object.assign(data, { activePlanId: null, nutritionPlan: {}, supplementPlan: {} });
+    await setDoc(doc(db, 'clients', uid), data, { merge: true });
+    if (!identity.phone) return { phoneIndexed: false };
+    const key = identity.phone.replace(/^\+/, '');
+    const entry = await _ownPhoneEntry(key);
+    if (entry && entry.uid && entry.uid !== uid) return { phoneIndexed: false, phoneTaken: true };
+    try {
+      await setDoc(doc(db, 'phone_index', key), { email: identity.email.toLowerCase(), uid, updatedAt: new Date().toISOString(),
+        migratedBy: currentCoach.uid }, { merge: true });
+      return { phoneIndexed: true };
+    } catch(e) { console.warn('No se pudo escribir phone_index:', e && e.message); return { phoneIndexed: false }; }
+  }
+
   // Anything a failed read cannot rule out counts as held.
   async function _clientHoldsTraining(clientId, data, rootLogSnap) {
     if (data.activePlanId) return true;
@@ -4773,6 +4794,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     try {
       // Get client doc first to clean up phone_index
       const cSnap = await getDoc(doc(db, 'clients', uid));
+      // T905: a client with history needs a second, explicit confirmation. A failed read counts as history.
+      let holds = true;
+      try { holds = await _clientHoldsTraining(uid, cSnap.exists() ? cSnap.data() : {}, await getDoc(doc(db, 'logs', uid))); } catch(_) {}
+      if (holds && !await _askConfirm(`"<strong>${_escH(name)}</strong>" tiene entrenamiento registrado o planes.\n\nBorrar su ficha deja ese historial sin dueño y no se puede recuperar desde la app. Para que deje de aparecer como activo, márcalo como inactivo.\n\n¿Borrar de todos modos?`)) return;
       if (cSnap.exists()) {
         const cData = cSnap.data();
         const planId = cData.activePlanId;
@@ -4781,7 +4806,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         if (phone) {
           let digits = phone.replace(/[^\d]/g, '');
           if (digits.length === 10) digits = '52' + digits;
-          if (digits.length >= 11) {
+          if (digits.length >= 11 && ((await _ownPhoneEntry(digits)) || {}).uid === uid) {
             try { await deleteDoc(doc(db, 'phone_index', digits)); } catch(e){ console.warn('deleteClient: phone_index delete failed:', e.message); }
           }
         }
@@ -4875,10 +4900,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       const secondaryApp = initSecondary(firebaseConfig, "secondary");
       const secAuth = (await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js")).getAuth(secondaryApp);
       try {
-        let uid;
+        let uid, newAccount = false;
         try {
           const userCred = await createUserWithEmailAndPassword(secAuth, email, pass);
           uid = userCred.user.uid;
+          newAccount = true;
         } catch (authErr) {
           if (authErr.code === "auth/email-already-in-use") {
             // El usuario de Auth ya existe — recuperar UID iniciando sesión
@@ -4890,21 +4916,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           }
         }
         try { await ensureCoachDoc(); } catch(_) {}
-        await setDoc(doc(db, "clients", uid), {
-          coachId: currentCoach.uid, email, displayName: name, phone: phoneNormalized,
-          role: "client", activePlanId: null, nutritionPlan: {}, supplementPlan: {}
-        }, { merge: true });
-        // Índice público celular → email de Auth para permitir login por
-        // teléfono aunque el email de Auth sea real (no sintético).
-        if (phoneNormalized) {
-          const _idxKey = phoneNormalized.replace(/^\+/, "");
-          try {
-            await setDoc(doc(db, "phone_index", _idxKey), {
-              email: email.toLowerCase(), uid, updatedAt: new Date().toISOString(),
-              migratedBy: currentCoach.uid
-            }, { merge: true });
-          } catch(_ie) { console.warn("No se pudo escribir phone_index:", _ie && _ie.message); }
-        }
+        // Índice celular → email de Auth para el acceso por teléfono, aunque el email de Auth sea real.
+        const linked = await _linkClientRecord(uid, newAccount, { email, name, phone: phoneNormalized });
+        if (linked.phoneTaken) showToast("Ese celular ya pertenece a otro cliente: no se cambió su acceso", true);
         if (prefill.fichaData) {
           try { await setDoc(doc(db, "fichas_onboarding", uid), { schemaVersion: prefill.schemaVersion || "1.1", status: "recibida", data: prefill.fichaData, updatedAt: Date.now(), updatedBy: "client" }, { merge: true }); } catch(_fe){}
           if (prefill.fichaId) { try { await updateDoc(doc(db, "fichas_publicas", prefill.fichaId), { status: "convertida", clientUid: uid }); } catch(_fu){} }
@@ -15941,7 +15955,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (!isCurrent()) return;
     const color = { ok: '#44BB88', pending: '#e8a040', blocked: '#ff6060', unknown: '#888' };
     const word = { ok: 'Correcto', pending: 'Pendiente', blocked: 'Bloqueado', unknown: 'Sin dato' };
-    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status }).map((row) =>
+    const record = window.VDSENCoachRenewals ? window.VDSENCoachRenewals.summary(clientId) : null;
+    box.innerHTML = engine.diagnose({ clientId, activePlanId: planId, plan, meso, status, record }).map((row) =>
       '<div data-diag="' + _escH(row.key) + '" data-state="' + _escH(row.state) + '" class="py-1" style="border-bottom:1px solid #222">' +
       '<span style="color:#ddd">' + _escH(row.label) + '</span> <span style="color:' + color[row.state] + ';font-weight:700">· ' + word[row.state] + '</span>' +
       '<div style="color:#888;font-size:11px">' + _escH(row.detail) + '</div></div>').join('');

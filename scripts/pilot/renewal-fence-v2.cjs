@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const C = require('../../api/_numericPilotContract.js');
 const eligibility = require('../../api/_clientEligibility.js');
+const { stopOpen } = require('../../api/_stopControl.js');
 const { exerciseTypeOf } = require('../../api/_vdsen-plan-normalizer.js');
 const { computeServedCohortDigestV2 } = require('../../api/_planActivationSync.js');
 const { proposeInventory, evaluateIndependentWindowInventory, validateCustodyReceipt } = require('./window-inventory-proposal.cjs');
@@ -306,7 +307,7 @@ async function createV2Request(db, input) {
         const currentPolicy = await readActivationPolicy(db, tx, activationScope, windows, now);
         assert.equal(existing.operationalPolicyRevision, currentPolicy, 'OPERATIONAL_GRANT_POLICY_CHANGED');
         if (!lockOwnedBySelf) {
-          assert.ok(stop?.enabled === true && stop.stopped === false && Array.isArray(lock.pendingQueue) &&
+          assert.ok(stopOpen(stop, now, cohortId) && Array.isArray(lock.pendingQueue) &&
             lock.pendingQueue.length === 0 && lock.version > curNum?.fenceGeneration &&
             existing.previousFenceGeneration === curNum?.fenceGeneration &&
             curNum?.operationalSource?.schema === 'vdsen-operational-source-v1' && curNum.operationalSource.readerVersion === 1 &&
@@ -330,7 +331,7 @@ async function createV2Request(db, input) {
       assert.ok(acquireLock && !allowQueue && curNum?.operationalSource?.schema === 'vdsen-operational-source-v1' &&
         curNum.operationalSource.readerVersion === 1 && previousFenceGeneration === curNum.fenceGeneration &&
         Number.isSafeInteger(previousFenceGeneration) && previousFenceGeneration > 0 &&
-        stop?.enabled === true && stop.stopped === false && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
+        stopOpen(stop, now, cohortId) && lock?.schema === 'vdsen-numeric-global-lock-v1' &&
         Array.isArray(lock.pendingQueue) && lock.pendingQueue.length === 0 &&
         (lockOwnedBySelf ? lock.renewalSource === OPERATIONAL_RENEWAL && lock.status === 'REQUESTED' :
           lock.status === 'IDLE' && lock.activeOperationId === null && lock.leaseExpiresAt === null),

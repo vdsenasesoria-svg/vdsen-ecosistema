@@ -92,3 +92,21 @@ test('the diagnosis panel is read-only', () => {
   assert.ok(body.length > 200);
   assert.doesNotMatch(body, /setDoc|updateDoc|addDoc|deleteDoc|runTransaction|method:\s*'POST'|<button/);
 });
+
+test('the diagnosis shows the commercial record, the last cloud save, the engine state and what is missing', () => {
+  const base = { clientId: 'client-synthetic-1', activePlanId: 'plan-1', plan: plan([ex('p1')]), status: null };
+  const row = (rows, key) => rows.find((r) => r.key === key);
+  const record = { commercial: { code: 'ACTIVO', label: 'Activo confirmado' }, validity: { code: 'VENCIDO', label: 'Vencido' }, process: { code: 'ENVIADA', label: 'Ficha enviada' } };
+  const rows = D.diagnose(Object.assign({ record, meso: { planId: 'plan-1', updatedAt: Date.parse(UPDATED), entries: {} } }, base));
+  assert.deepEqual(['commercial', 'validity', 'renewal'].map((k) => row(rows, k).state), ['ok', 'blocked', 'pending']);
+  assert.equal(row(rows, 'sync').detail, '2026-12-01 00:00 UTC');
+  assert.equal(row(rows, 'engine').state, 'unknown');
+  assert.equal(row(rows, 'next').state, 'ok');
+  const missing = D.diagnose(Object.assign({ meso: null }, base, { plan: plan([ex(undefined)]) }));
+  assert.match(row(missing, 'next').detail, /identificadores.*Recuperar integración/);
+  assert.equal(row(missing, 'commercial'), undefined, 'no record, no claim');
+  const stopped = D.diagnose(Object.assign({ meso: null }, base, { status: { status: 'NOT_COMMERCIALLY_AUTHORIZED', engineState: 'BLOCKED_COMMERCIAL', commercialAuthorized: false } }));
+  assert.match(row(stopped, 'engine').detail, /padrón/);
+  assert.equal(row(stopped, 'authority').state, 'pending');
+  assert.equal(D.diagnose({ clientId: 'x', record }).length, 4, 'the record is shown even without a plan');
+});

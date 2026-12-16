@@ -193,3 +193,17 @@ test('T593R-11 the save never writes the shadow / canonical fields and the sourc
   assert.ok(!/progressionApplications|nextExposureOverlays|consumptionReceipts/.test(extract(client, 'function _buildMergeWrite(')));
   assert.ok(/deleteField, FieldPath/.test(client), 'the SDK symbols are imported and exposed on FB');
 });
+
+test('T593R-12 late replay after a renewal made elsewhere: the queued set lands only in its own mesocycle and replaying it again changes nothing', async () => {
+  const { s, a } = await twoDevices();
+  a.online = false; a.log('log_2_0_0_s0', E(101, 10)); await a.save();
+  s.docs['logs/ath'] = { planId: 'planB', currentWeek: 1, entries: {} };
+  s.docs['logs/ath/mesos/planB'] = { planId: 'planB', currentWeek: 1, entries: {} };
+  await a.reconnect();
+  assert.deepEqual(s.docs['logs/ath'], { planId: 'planB', currentWeek: 1, entries: {} }, 'the renewed root is untouched');
+  assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planB'), []);
+  assert.deepEqual(serverKeys(s, 'logs/ath/mesos/planA'), ['log_1_0_0_s0', 'log_2_0_0_s0'], 'nothing is lost');
+  const entries = () => J(s.docs['logs/ath/mesos/planA'].entries), before = entries();
+  await a.save(); await a.reconnect();
+  assert.deepEqual(entries(), before, 'idempotent');
+});

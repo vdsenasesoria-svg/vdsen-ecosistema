@@ -16,7 +16,11 @@ var MAX_IN_FLIGHT = 3;
 // A refusal from the shared count is remembered this long for the same address and phone, which spares the counter.
 var DENY_MEMORY_MS = 15000;
 var KEY_RE = /^[0-9a-f]{64}$/;
-var SHARED_DEADLINE_MS = 3000;
+// T908: long enough for a cold start of the executor (3.6 s observed), so a sleeping counter is not read as absent.
+var SHARED_DEADLINE_MS = 6000;
+// T908: after this many failures in a row the counter is not asked for a while; then one request probes it.
+var BREAKER_FAILURES = 3;
+var BREAKER_OPEN_MS = 10000;
 // Shorter than the web's deadline: an answer that arrives after it is read as "no count", which lets the sign-in on.
 var QUEUE_BUDGET_MS = 2000;
 
@@ -144,10 +148,13 @@ function createRemoteCounter(opts) {
   };
 }
 
-// The floor always applies. When the shared count cannot be obtained, sign-in continues on the smaller degraded
-// allowance and on the per account limit that Firebase Auth enforces itself: an outage of the counter must not lock every
-// account out, and a slow counter must not hand every parallel request the whole floor.
+// Policy when the shared count cannot be obtained (docs/politica-limitador.md):
+//  'refuse'  (production): nothing is looked up or checked; the answer is "unavailable, try again". No distributed
+//            protection, no verification. The app then signs in directly with Firebase Auth, under Firebase's own limits.
+//  'degrade' (no executor: local and previews): a smaller allowance per instance.
+function unavailableError() { return Object.assign(new Error('COUNTER_UNAVAILABLE'), { code: 'COUNTER_UNAVAILABLE' }); }
 function createLayeredThrottle(opts) {
+  var refusing = opts.whenUnavailable === 'refuse', failures = 0, openUntil = 0, probing = false;
   var now = opts.now || Date.now;
   var degraded = opts.degraded || createMemoryThrottle({ now: now, limits: DEGRADED_LIMITS });
   var inFlight = new Map(), denied = new Map();
@@ -156,9 +163,15 @@ function createLayeredThrottle(opts) {
     if (denied.get(pair) > now()) return false;
     if ((inFlight.get(attempt.phone) || 0) >= MAX_IN_FLIGHT) return false;
     if (!opts.local('address', attempt.address) || !opts.local('phone', attempt.phone)) return false;
+    var probe = false;
+    if (refusing && failures >= BREAKER_FAILURES) {
+      if (openUntil > now() || probing) throw unavailableError();
+      probing = probe = true;
+    }
     inFlight.set(attempt.phone, (inFlight.get(attempt.phone) || 0) + 1);
     try {
       var allowed = await opts.shared(attempt);
+      failures = 0;
       if (!allowed) {
         denied.delete(pair);
         denied.set(pair, now() + DENY_MEMORY_MS);
@@ -167,8 +180,14 @@ function createLayeredThrottle(opts) {
       return allowed;
     } catch (e) {
       if (opts.onUnavailable) opts.onUnavailable((e && e.reason) || 'ERROR');
+      if (refusing) {
+        failures++;
+        openUntil = now() + BREAKER_OPEN_MS;
+        throw unavailableError();
+      }
       return degraded('address', attempt.address) && degraded('phone', attempt.phone);
     } finally {
+      if (probe) probing = false;
       var left = (inFlight.get(attempt.phone) || 1) - 1;
       if (left > 0) inFlight.set(attempt.phone, left); else inFlight.delete(attempt.phone);
     }
@@ -177,4 +196,4 @@ function createLayeredThrottle(opts) {
 
 module.exports = { attemptKey: attemptKey, createCounter: createCounter, countAttempt: countAttempt,
   createMemoryThrottle: createMemoryThrottle, createRemoteCounter: createRemoteCounter,
-  createLayeredThrottle: createLayeredThrottle, createRecoveryLimit: createRecoveryLimit, COLLECTION: COLLECTION, DEGRADED_LIMITS: DEGRADED_LIMITS, DEGRADED_VERSION: DEGRADED_VERSION, MAX_IN_FLIGHT: MAX_IN_FLIGHT, DENY_MEMORY_MS: DENY_MEMORY_MS, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };
+  createLayeredThrottle: createLayeredThrottle, createRecoveryLimit: createRecoveryLimit, COLLECTION: COLLECTION, BREAKER_FAILURES: BREAKER_FAILURES, BREAKER_OPEN_MS: BREAKER_OPEN_MS, SHARED_DEADLINE_MS: SHARED_DEADLINE_MS, DEGRADED_LIMITS: DEGRADED_LIMITS, DEGRADED_VERSION: DEGRADED_VERSION, MAX_IN_FLIGHT: MAX_IN_FLIGHT, DENY_MEMORY_MS: DENY_MEMORY_MS, WINDOW_MS: WINDOW_MS, LIMITS: LIMITS, KEY_RE: KEY_RE };

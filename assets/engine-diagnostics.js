@@ -63,11 +63,45 @@
     return Object.prototype.hasOwnProperty.call(REASONS, code) ? REASONS[code] : (code ? 'Motivo técnico: ' + String(code).slice(0, 60) : '');
   }
 
-  // input: { clientId, activePlanId, plan, meso (object, null = absent, undefined = not readable), status (server reply or null) }
+  var ENGINE = {
+    AUTHORIZATION_PENDING: 'En espera de autorización.', AUTHORIZATION_PREPARING: 'Preparando la autorización.',
+    BLOCKED_COMMERCIAL: 'Detenido: fuera del padrón comercial.', BLOCKED_INCOMPATIBLE: 'Detenido: el plan o la bitácora no cumplen el contrato.',
+  };
+
+  function when(value) {
+    var at = value && typeof value.toMillis === 'function' ? value.toMillis() : typeof value === 'number' ? value : Date.parse(value);
+    return isFinite(at) && at > 0 ? new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  }
+
+  // Commercial record kept by the coach (VDSENCoachRenewals.summary): shown, never used to decide anything here.
+  function commercialRows(add, record) {
+    if (!record) return;
+    var commercial = record.commercial || {}, validity = record.validity || {}, process = record.process || {};
+    add('commercial', 'Estado comercial', commercial.code === 'ACTIVO' ? 'ok' : 'pending', commercial.label || 'Pendiente de clasificación');
+    add('validity', 'Vigencia', { VIGENTE: 'ok', PROXIMO: 'pending', VENCIDO: 'blocked' }[validity.code] || 'unknown', validity.label || 'Sin fecha de vigencia');
+    add('renewal', 'Renovación', !process.code || process.code === 'SIN_PROCESO' || process.code === 'COMPLETADA' ? 'ok' : 'pending', process.label || 'Sin renovación en curso');
+  }
+
+  var NEXT = {
+    plan: 'Asignar el plan correcto a este expediente.',
+    contract: 'Corregir los identificadores del plan y guardarlo.',
+    log: 'Usar «Recuperar integración» para revisar la bitácora.',
+    eligibility: 'El propietario decide si entra al padrón comercial.',
+    integration: 'Revisar el motivo de integración; «Recuperar integración» lo reintenta sin conceder autoridad.',
+  };
+
+  function nextSteps(add, rows) {
+    var steps = rows.filter(function (r) { return NEXT[r.key] && (r.state === 'blocked' || (r.key === 'log' && r.state === 'pending')); })
+      .map(function (r) { return NEXT[r.key]; });
+    add('next', 'Qué falta', steps.length ? 'pending' : 'ok', steps.join(' ') || 'Nada que recuperar desde aquí.');
+  }
+
+  // input: { clientId, activePlanId, plan, meso (object, null = absent, undefined = not readable), status (server reply or null), record (commercial summary) }
   // Returns rows { key, label, state: 'ok' | 'pending' | 'blocked' | 'unknown', detail }.
   function diagnose(input) {
     var i = input || {}, rows = [];
     var add = function (key, label, state, detail) { rows.push({ key: key, label: label, state: state, detail: detail }); };
+    commercialRows(add, i.record);
     if (!i.activePlanId) {
       add('plan', 'Plan activo', 'pending', 'Sin plan activo.');
       return rows;
@@ -86,6 +120,11 @@
       var done = Object.keys(entries).filter(function (k) { return k.indexOf('done_') === 0 && entries[k]; }).length;
       add('log', 'Bitácora del mesociclo', 'ok', 'Inicializada · semana ' + (i.meso.currentWeek || 1) + ' · ' + done + ' sesiones completadas.');
     }
+    if (i.meso === undefined) add('sync', 'Último guardado en la nube', 'unknown', 'No se pudo leer.');
+    else {
+      var saved = i.meso && when(i.meso.updatedAt);
+      add('sync', 'Último guardado en la nube', saved ? 'ok' : 'unknown', saved || 'Sin fecha registrada.');
+    }
     var s = i.status && typeof i.status === 'object' ? i.status : null;
     var code = s ? (s.errorCode || s.status || '') : '';
     var verified = !!(s && s.numericApplyAuthorized === true && VERIFIED[s.status]);
@@ -95,7 +134,10 @@
     else add('integration', 'Integración', 'blocked', explain(code) || 'No disponible.');
     if (!s || typeof s.commercialAuthorized !== 'boolean') add('eligibility', 'Elegibilidad comercial', 'unknown', 'No informada.');
     else add('eligibility', 'Elegibilidad comercial', s.commercialAuthorized ? 'ok' : 'blocked', s.commercialAuthorized ? 'En el padrón.' : explain('NOT_COMMERCIALLY_AUTHORIZED'));
+    var engineText = s && Object.prototype.hasOwnProperty.call(ENGINE, s.engineState) ? ENGINE[s.engineState] : '';
+    add('engine', 'Estado del motor', verified ? 'ok' : s ? 'pending' : 'unknown', verified ? 'Integrado y verificado.' : engineText || (s && s.engineState ? explain(s.engineState) : 'No informado.'));
     add('authority', 'Autoridad numérica', verified ? 'ok' : 'pending', verified ? 'Concedida.' : 'No concedida: el motor no cambia cargas ni repeticiones.');
+    nextSteps(add, rows);
     return rows;
   }
 
