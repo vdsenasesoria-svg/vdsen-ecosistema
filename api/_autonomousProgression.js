@@ -14,6 +14,7 @@ var visualCatalog = require('../assets/exercise-visual-catalog.js');
 var effective = require('../assets/progression-effective-prescription.js');
 var eligibility = require('./_clientEligibility.js');
 var numericPilot = require('./_numericPilotContract.js');
+var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
 require('../assets/progression-structural-policy.js');
@@ -42,13 +43,15 @@ function _releaseFenceRef(db, cohortId) {
 function _numericFenceRef(db, cohortId) {
   return db.collection('releaseControl').doc(cohortId ? ('numericPilot_cohort_' + cohortId) : 'numericPilot');
 }
-async function _releaseGate(db, tx, clientId, clock, cohortId) {
+async function _releaseGate(db, tx, clientId, clock, cohortId, bounds) {
   var d = _data(await tx.get(_releaseFenceRef(db, cohortId)));
   if (!d || d.schema !== RELEASE_SCHEMA || d.enabled !== true || !Array.isArray(d.clientIds)) return false;
   if (!_releaseUnexpired(d.expiresAt, _now(clock))) return false;
   var ids = d.clientIds;
   if (!ids.length || ids.length > RELEASE_MAX_CLIENTS || ids.some(function(x) { return typeof x !== 'string' || !x || x === '*'; })) return false;
-  return typeof clientId === 'string' && clientId !== '' && ids.indexOf(clientId) >= 0;
+  var listed = typeof clientId === 'string' && clientId !== '' && ids.indexOf(clientId) >= 0;
+  if (listed && bounds) bounds.push(d.expiresAt);
+  return listed;
 }
 
 function _data(snap) { return snap && snap.exists === true ? snap.data() : null; }
@@ -163,6 +166,19 @@ async function readOperationalWriteAuthority(db, tx, clientId, planId, clock, la
   return result && result.dynamic === 'ELIGIBLE' ? result : null;
 }
 
+// One transaction whose writes are refused once any window bound collected during it has been reached.
+async function _runGuardedTx(db, clock, body) {
+  try {
+    return await _runTx(db, function(tx) {
+      var bounds = [];
+      return body(stopControl.guardTransaction(tx, bounds, function() { return _now(clock); }), bounds);
+    });
+  } catch (err) {
+    if (err && err.code === stopControl.WINDOW_CLOSED) return { written: false, reason: stopControl.WINDOW_CLOSED };
+    throw err;
+  }
+}
+
 async function materialize(db, clientId, requestedPlanId, clock, opts) {
   opts = opts || {};
   var lane = resolveDynamicLane(db, opts);
@@ -193,7 +209,8 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     var refs = _refs(db, clientId, requestedPlanId, client.coachId);
     // Release-controlled canary: re-read INSIDE this transaction, before any read of evidence or any write.
     // No canary document / disabled / athlete not listed => zero writes of any kind.
-    if (!(await _releaseGate(db, tx, clientId, clock, cohortId))) return { status: 'OUT_OF_ALLOWLIST' };
+    var bounds = [numericWindow?.expiresAt, dynamic?.releaseDeadline];
+    if (!(await _releaseGate(db, tx, clientId, clock, cohortId, bounds))) return { status: 'OUT_OF_ALLOWLIST' };
     var coachData = refs.coach ? _data(await tx.get(refs.coach)) : null;
     var scope = consumer.normalizeCanaryScope(coachData && coachData.autoApplyCanary);
     if (!scope.enabled || scope.clientIds.indexOf(clientId) < 0) return { status: 'OUT_OF_CANARY' };
@@ -335,6 +352,8 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       // Verify the source in the write transaction. A duplicate or empty event
       // with no planned writes does not need to discover cohort sources.
       if (!dynamic && await numericPilot.legacySourceBlocked(db, tx, clientId, cohortId, coachData?.autoApplyCanary)) return { status: 'OUT_OF_NUMERIC_PILOT' };
+      // T909: the deciding instant. Every read is behind; the window must still leave room for this commit.
+      if (!stopControl.canCommit(bounds, _now(clock))) return { status: stopControl.WINDOW_CLOSED, created: [], applied: [], consumed: [] };
       // Never write entries, plan, client, or any user-supplied value.
       tx.set(refs.meso, { planId: requestedPlanId, progressionApplications: out.records, progressionApplicationSummary: summary }, { merge: true });
       tx.set(refs.root, { progressionApplicationSummary: summary }, { merge: true });
@@ -366,7 +385,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
   var results = [];
   for (var i = 0; i < keys.length; i++) {
     var key = keys[i];
-    var r = await _runTx(db, async function(tx) {
+    var r = await _runGuardedTx(db, clock, async function(tx, bounds) {
       var clientSnap = await tx.get(db.collection('clients').doc(clientId)), client = _data(clientSnap);
       if (!client || client.activePlanId !== planId || !eligibility.isClientStatusValid(client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var refs = _refs(db, clientId, planId, client.coachId);
@@ -381,6 +400,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       var pre = _data(await tx.get(refs.meso)), precord = pre && pre.progressionApplications && pre.progressionApplications[key];
       var evalApp = lane ? await evaluateOperationalWriteAuthority(db, tx, clientId, planId, clock, lane, precord && precord.prescriptionExerciseId) : null;
       var useDynamic = Boolean(evalApp && evalApp.dynamic === 'ELIGIBLE');
+      if (useDynamic) bounds.push(evalApp.window.expiresAt, evalApp.releaseDeadline);
       if (isRehearsal && !useDynamic) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       if (isAuthority && !useDynamic && evalApp && evalApp.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       var opRef, opDoc;
@@ -395,7 +415,8 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         var nw = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
         var applyCohortId = nw?.cohortId || cohortId;
         if (!nw || clientId !== nw.uid || planId !== nw.planId) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
-        if (!(await _releaseGate(db, tx, clientId, clock, applyCohortId))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
+        bounds.push(nw.expiresAt);
+        if (!(await _releaseGate(db, tx, clientId, clock, applyCohortId, bounds))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
         if (await numericPilot.legacySourceBlocked(db, tx, clientId, applyCohortId, coachDoc?.autoApplyCanary)) {
           return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
         }
@@ -509,7 +530,7 @@ async function consumePending(db, clientId, planId, clock, rehearsalOrOpts) {
   var results = [];
   for (var i = 0; i < keys.length; i++) {
     var key = keys[i];
-    var r = await _runTx(db, async function(tx) {
+    var r = await _runGuardedTx(db, clock, async function(tx, bounds) {
       var clientSnap = await tx.get(db.collection('clients').doc(clientId)), client = _data(clientSnap);
       if (!client || !eligibility.isClientStatusValid(client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var refs = _refs(db, clientId, planId, client.coachId);
@@ -525,12 +546,14 @@ async function consumePending(db, clientId, planId, clock, rehearsalOrOpts) {
       if (!rec || !consumer.inCanaryScope(coachData && coachData.autoApplyCanary, clientId, rec.prescriptionExerciseId)) return { written: false, reason: 'OUT_OF_CANARY_SCOPE' };
       var evalCons = lane ? await evaluateOperationalWriteAuthority(db, tx, clientId, planId, clock, lane, rec.prescriptionExerciseId) : null;
       var useDynamicCons = Boolean(evalCons && evalCons.dynamic === 'ELIGIBLE');
+      if (useDynamicCons) bounds.push(evalCons.window.expiresAt, evalCons.releaseDeadline);
       if (isRehearsal && !useDynamicCons) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       if (isAuthority && !useDynamicCons && evalCons && evalCons.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       if (!useDynamicCons) {
         var nwConsume = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
         var consumeCohortId = nwConsume && nwConsume.cohortId || null;
-        if (!(await _releaseGate(db, tx, clientId, clock, consumeCohortId))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
+        bounds.push(nwConsume?.expiresAt);
+        if (!(await _releaseGate(db, tx, clientId, clock, consumeCohortId, bounds))) return { written: false, reason: 'OUT_OF_ALLOWLIST' };
         if (await numericPilot.legacySourceBlocked(db, tx, clientId, consumeCohortId, coachData?.autoApplyCanary)) {
           return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
         }
@@ -726,7 +749,7 @@ async function runProgression(input) {
       'INACTIVE_CLIENT', 'NO_VERIFIABLE_APP_USAGE', 'AWAITING_FIRST_ACTIVITY',
       'NEW_CLIENT_AWAITING_FIRST_ACTIVITY', 'NEEDS_VERIFIED_ACTIVITY',
       'NO_TEMPORAL_EVIDENCE', 'SAFETY_HOLD', 'NOT_ELIGIBLE',
-      'READ_FAILED', 'STARTS_READ_FAILED', 'OUT_OF_NUMERIC_PILOT'
+      'READ_FAILED', 'STARTS_READ_FAILED', 'OUT_OF_NUMERIC_PILOT', stopControl.WINDOW_CLOSED
     ];
     if (terminalStatuses.indexOf(m.status) >= 0 || !input.numericApplyEnabled) return Object.assign({}, m, { applied: [], consumed: [] });
     var hasPending = !(m.summary && m.summary.counts && m.summary.counts.PENDING === 0);

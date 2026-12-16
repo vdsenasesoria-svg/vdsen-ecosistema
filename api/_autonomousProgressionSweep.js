@@ -38,7 +38,7 @@ async function rehearsalTargets(db, rehearsal, clock) {
     const control = db.collection('releaseControl');
     const stop = _data(await tx.get(control.doc('autoCohortRenewalControl')));
     const at = _now(clock);
-    if (!stopControl.stopOpen(stop, at)) return [];
+    if (!stopControl.anyCohortReleased(stop, at)) return [];
     const refs = Array.from({ length: 10 }, (_, i) => control.doc('numericPilot_cohort_cohort-' + String(i + 1).padStart(2, '0')));
     const docs = await Promise.all(refs.map(ref => tx.get(ref)));
     return [...new Set(docs.map(_data).filter((doc, i) => stopControl.scopeAllows(stop, at, 'cohort-' + String(i + 1).padStart(2, '0')) && doc?.enabled === true &&
@@ -57,7 +57,7 @@ async function operationalAuthorityTargets(db, authority, clock) {
     ]);
     const stop = _data(stopSnap), runtime = _data(runtimeSnap);
     const at = _now(clock);
-    if (!stopControl.stopOpen(stop, at)) return [];
+    if (!stopControl.anyCohortReleased(stop, at)) return [];
     if (runtime?.schema !== 'vdsen-operational-runtime-v1' || runtime.enabled !== true ||
         runtime.readerVersion !== 1 || runtime.runtimeSha !== authority.runtime.sha ||
         runtime.deploymentId !== authority.runtime.deploymentId) return [];

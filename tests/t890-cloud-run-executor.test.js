@@ -278,12 +278,16 @@ test('HTTP transport rejects all 29 negative security, authority, integrity, and
   // re-engaging anything.
   const hour = 3600000;
   for (const [from, to] of [[-3 * hour, -1], [hour, 2 * hour]]) {
-    db._store.set('releaseControl/autoCohortRenewalControl', { enabled: true, stopped: false,
+    db._store.set('releaseControl/autoCohortRenewalControl', { enabled: true, stopped: false, stopEpoch: 12,
       releaseScope: { cohortId: 'cohort-03', startsAt: new Date(Date.now() + from).toISOString(), expiresAt: new Date(Date.now() + to).toISOString() } });
     const bound = await fetch(baseUrl + '/v1/sweep', { method: 'POST',
       headers: { Authorization: 'Bearer synth-oidc-scheduler', 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(bound.status, 409);
     assert.equal((await bound.json()).error, 'FLEET_STOPPED');
+    // T909: a lapsed release is also written down as STOP by the executor; one still to open is left as it is.
+    const written = (await db.collection('releaseControl').doc('autoCohortRenewalControl').get()).data();
+    assert.equal(written.stopped, to < 0, 'physically engaged only after its end');
+    if (to < 0) assert.deepEqual([written.stopEpoch, written.enabled, written.stopReason], [13, false, 'RELEASE_WINDOW_LAPSED']);
   }
   db._store.set('releaseControl/autoCohortRenewalControl', { enabled: true, stopped: false });
 

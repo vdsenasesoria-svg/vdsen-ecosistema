@@ -34,10 +34,11 @@ function world(docs, answers = []) {
     },
     setDoc: async (path, data, options) => { writes.push(['set', path]); store.set(path, options && options.merge ? { ...store.get(path), ...data } : data); },
     deleteDoc: async (path) => { writes.push(['delete', path]); store.delete(path); },
+    updateDoc: async (path, data) => { writes.push(['update', path]); store.set(path, { ...store.get(path), ...data }); },
   };
   const code = [source('async function _ownPhoneEntry('), source('async function _linkClientRecord('),
-    source('async function _clientHoldsTraining('), source('async function deleteClient('),
-    'return { _linkClientRecord, deleteClient };'].join('\n');
+    source('async function _clientHoldsTraining('), source('async function deleteClient('), source('async function reactivateClient('),
+    'return { _linkClientRecord, deleteClient, reactivateClient };'].join('\n');
   return { store, writes, asked, ...new Function(...Object.keys(deps), code)(...Object.values(deps)) };
 }
 
@@ -74,18 +75,24 @@ const seeded = () => ({
   ['phone_index/' + PHONE]: { uid: 'other', email: 'other@example.invalid' },
 });
 
-test('AD04 history needs a second yes; without it nothing is touched', async () => {
-  const w = world(seeded(), [true, false]);
+test('AD04 a record with history is never deleted: declining the archive touches nothing', async () => {
+  const w = world(seeded(), [false, true]);
   await w.deleteClient('u4', 'Synthetic');
-  assert.equal(w.asked.length, 2);
+  assert.equal(w.asked.length, 1);
   assert.deepEqual(w.writes, []);
 });
 
-test('AD05 a confirmed deletion leaves another client\'s phone entry alone', async () => {
-  const w = world(seeded(), [true, true]);
+test('AD05 accepting sets the record aside and keeps its plan, logbook and phone entries', async () => {
+  const w = world(seeded(), [true, true, true]);
+  const before = structuredClone([...w.store]);
   await w.deleteClient('u4', 'Synthetic');
-  assert.equal(w.store.has('clients/u4'), false);
-  assert.equal(w.store.get('phone_index/' + PHONE).uid, 'other');
+  assert.deepEqual(w.writes, [['update', 'clients/u4']]);
+  assert.equal(w.store.get('clients/u4').archived, true);
+  for (const [path, data] of before) if (path !== 'clients/u4') assert.deepEqual(w.store.get(path), data, path);
+  const eligibility = require('../api/_clientEligibility.js');
+  assert.equal(eligibility.isClientStatusValid(w.store.get('clients/u4')), false, 'the engine leaves it out');
+  await w.reactivateClient('u4', 'Synthetic');
+  assert.equal(eligibility.isClientStatusValid(w.store.get('clients/u4')), true, 'and back');
 });
 
 test('AD06 an empty record needs one confirmation', async () => {

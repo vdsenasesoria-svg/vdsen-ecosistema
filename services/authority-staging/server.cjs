@@ -15,9 +15,9 @@ function configuration(env) {
 }
 
 // verifyIdentity(authorizationHeader) resolves to { identityKey } from a verified token, or null.
-function createServer({ env, db, verifyIdentity, clock, log }) {
+function createServer({ env, db, verifyIdentity, clock, log, trustedAnchor }) {
   const config = configuration(env);
-  const ledger = config.enabled ? A.createLedger({ store: A.firestoreStore(db, COLLECTION), clock, macKey: config.macKey }) : null;
+  const ledger = config.enabled ? A.createLedger({ store: A.firestoreStore(db, COLLECTION), clock, macKey: config.macKey, trustedAnchor }) : null;
   const reply = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
   return http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/authority/evaluate') return reply(res, 404, { error: 'NOT_FOUND' });
