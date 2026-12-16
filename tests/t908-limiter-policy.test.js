@@ -27,7 +27,7 @@ test('LP01 with the counter down no instance admits anything, whatever the numbe
 
 test('LP02 the handler answers 503 before looking anything up or checking a credential', async () => {
   let touched = 0;
-  const handler = createHandler({ allow: instance(fail('TIMEOUT'), { at: 1 }), lookupEmail: async () => { touched++; return 'a@b.co'; },
+  const handler = createHandler({ allow: instance(fail('TIMEOUT'), { at: 1 }), lookupEmail: async () => { touched++; return 'synthetic@example.invalid'; },
     checkPassword: async () => { touched++; return { ok: true }; }, sendReset: async () => { touched++; } });
   for (const body of [{ phone: attempt.phone, password: 'synthetic-pass' }, { phone: attempt.phone, recover: true }]) {
     const res = await call(handler, body);
