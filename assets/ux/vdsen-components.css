@@ -770,3 +770,127 @@ body.ux-kb-open #tabEntr {
   gap: 8px;
 }
 .ux-guide-list strong { color: var(--ux-ink); }
+
+/* T1009-T1010 Session Continuity Banner & Floating Cross-Tab Rest Mini-Bar */
+.ux-resume-banner {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ux-resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--ux-muted);
+}
+.ux-resume-copy strong { color: var(--ux-ink); font-size: 13px; }
+.ux-resume-btns { display: flex; gap: 6px; align-items: center; }
+.ux-resume-go, .ux-resume-dismiss {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: var(--ux-radius-1);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ux-resume-go {
+  background: var(--ux-accent-fill);
+  color: var(--ux-on-accent);
+  border: none;
+}
+.ux-resume-dismiss {
+  background: var(--ux-plate);
+  color: var(--ux-muted);
+  border: 1px solid var(--ux-rule-strong);
+}
+
+.ux-timer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ux-timer-controls .ux-timer-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+}
+
+.ux-rest-minibar {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  left: 12px;
+  right: 12px;
+  max-width: 440px;
+  margin: 0 auto;
+  z-index: 960;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  padding: 6px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+.ux-rest-minibar[hidden] { display: none !important; }
+.ux-rest-mini-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+.ux-rest-mini-label {
+  font-family: var(--ux-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--ux-muted);
+}
+.ux-rest-mini-time {
+  font-family: var(--ux-font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ux-accent);
+  font-variant-numeric: tabular-nums;
+}
+.ux-rest-mini-ex {
+  font-size: 12px;
+  color: var(--ux-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-rest-mini-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.ux-rest-mini-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate);
+  color: var(--ux-ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-rest-mini-btn[aria-pressed="true"] {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+}
+.ux-rest-mini-cancel { color: var(--ux-danger); }
