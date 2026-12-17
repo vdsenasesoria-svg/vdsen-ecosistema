@@ -294,6 +294,7 @@
     function hideMiniBar() {
       var bar = document.getElementById('uxRestMiniBar');
       if (bar) bar.hidden = true;
+      if (document.body) document.body.classList.remove('ux-rest-mini-open');
     }
 
     function updateMiniBar(ctxOpt) {
@@ -302,17 +303,17 @@
       var ctx = ctxOpt !== undefined ? ctxOpt : loadContext();
       var scrApp = document.getElementById('scrApp');
       if (!ctx || (scrApp && !scrApp.classList.contains('on'))) {
-        bar.hidden = true;
+        hideMiniBar();
         return;
       }
       if (!isContextMatchingScope(ctx, getCurrentScope())) {
         clearScopedTimer();
-        bar.hidden = true;
+        hideMiniBar();
         return;
       }
       var rem = computeClampedRemainingSeconds(ctx, Date.now(), getPerfNow(), PAGE_SESSION_ID);
       if (!ctx.paused && rem <= 0) {
-        bar.hidden = true;
+        hideMiniBar();
         return;
       }
       var ov = document.getElementById('restTimerOverlay');
@@ -320,10 +321,11 @@
       var inEntreno = getActiveTabIndex() === 1;
       // Show floating mini-bar when outside Entreno tab OR when overlay is minimized while active
       if (ovOpen && inEntreno) {
-        bar.hidden = true;
+        hideMiniBar();
         return;
       }
       bar.hidden = false;
+      if (document.body) document.body.classList.add('ux-rest-mini-open');
       var tEl = bar.querySelector('[data-ux-mini-time]');
       var exEl = bar.querySelector('[data-ux-mini-ex]');
       var pBtn = bar.querySelector('[data-ux-mini-pause]');
@@ -463,7 +465,7 @@
         total: totalSec,
         paused: false,
         pausedRemainingMs: 0,
-        exerciseName: (exEl && exEl.textContent.trim()) || (activeCardTitle && activeCardTitle.textContent.trim()) || '',
+        exerciseName: ((exEl && exEl.querySelector && exEl.querySelector('.rt-cur-t') && exEl.querySelector('.rt-cur-t').textContent.trim()) || (activeCardTitle && activeCardTitle.textContent.trim()) || (exEl && exEl.textContent.trim()) || ''),
         lastSetText: (lastEl && lastEl.textContent.trim()) || '',
         nextActionText: (nextEl && nextEl.textContent.trim()) || '',
         updatedAt: now,

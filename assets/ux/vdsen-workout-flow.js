@@ -74,7 +74,7 @@
     var siNum = Number(si) || 0;
 
     for (var s = siNum - 1; s >= 0; s--) {
-      var prev = logs['log_' + week + '_' + di + '_' + ei + '_' + s];
+      var prev = logs['log_' + week + '_' + di + '_' + ei + '_s' + s];
       if (prev && prev.done && prev.reps) {
         return {
           source: 'today_set',
@@ -179,10 +179,27 @@
     };
   }
 
-  function formatSubstitutionBanner(originalText, customObj) {
+  function formatSubstitutionBanner(originalText, customObj, fallbackOptions) {
     if (!customObj || !originalText) return null;
-    var origClean = String(originalText).replace(/\[SUST:[^\]]*\]/gi, '').trim();
-    var chosen = String(customObj.nombre || '').trim() + (customObj.gramos ? (' (' + customObj.gramos + (customObj.u || 'g') + ')') : '');
+    var rawOrig = typeof originalText === 'object' ? (originalText.nombre || originalText.label || '') : originalText;
+    var origClean = String(rawOrig || '').replace(/\[SUST:[^\]]*\]/gi, '').trim();
+    var chosenName = String(customObj.nombre || '').trim();
+    if (!chosenName && Array.isArray(fallbackOptions) && customObj.gramos) {
+      var gNeedle = String(customObj.gramos);
+      for (var i = 0; i < fallbackOptions.length; i++) {
+        if (String(fallbackOptions[i] || '').indexOf(gNeedle) !== -1) {
+          chosenName = String(fallbackOptions[i]).trim();
+          break;
+        }
+      }
+    }
+    if (!chosenName && customObj.gramos) {
+      chosenName = customObj.gramos + (customObj.u || 'g');
+    }
+    if (!origClean || !chosenName) return null;
+    var hasQtyInName = customObj.gramos && chosenName.indexOf(String(customObj.gramos)) !== -1;
+    var chosen = (customObj.gramos && !hasQtyInName) ? (chosenName + ' (' + customObj.gramos + (customObj.u || 'g') + ')') : chosenName;
+    if (origClean.toLowerCase() === chosenName.toLowerCase() && !customObj.gramos) return null;
     return {
       original: origClean,
       chosen: chosen,
@@ -493,7 +510,7 @@
 
         bar.querySelector('[data-ux-kb-next]').onclick = function () {
           var active = document.activeElement;
-          var card = active && active.closest ? active.closest('.workout-set-current, #cardioPanel') : document.querySelector('#exPanel .workout-set-current');
+          var card = active && active.closest ? active.closest('.workout-set-current, section.pf[data-extype="cardio"], #cardioPanel') : document.querySelector('#exPanel .workout-set-current, #exPanel section.pf');
           if (!card) return;
           var focusables = Array.from(card.querySelectorAll('input:not([type="hidden"]), button.rirb, button.set-save-primary, button[onclick*="completeCardio"]'));
           var idx = focusables.indexOf(active);
@@ -517,6 +534,7 @@
     function getActiveSaveButton() {
       return document.querySelector('#exPanel .workout-set-current .set-save-primary') ||
         document.querySelector('#exPanel .workout-set-current button[onclick*="completeSet"]') ||
+        document.querySelector('#exPanel button[onclick*="completeCardio"]') ||
         document.querySelector('#cardioPanel button[onclick*="completeCardio"]') ||
         document.querySelector('#exPanel button[onclick*="saveEditSet"]');
     }
@@ -556,18 +574,36 @@
         var offsetTop = vv ? (vv.offsetTop || 0) : 0;
         var dockBottom = Math.max(0, window.innerHeight - (offsetTop + effectiveVh));
         bar.style.bottom = dockBottom + 'px';
-        var key = saveBtn.closest('.workout-set-current') ? saveBtn.closest('.workout-set-current').id.replace('setrow_', '') : '';
-        var cVal = key && document.getElementById('carga_' + key) ? document.getElementById('carga_' + key).value : '';
-        var rVal = key && document.getElementById('reps_' + key) ? document.getElementById('reps_' + key).value : '';
-        var riVal = key && document.getElementById('rir_' + key) ? document.getElementById('rir_' + key).value : '';
+        var isCardio = /completeCardio/i.test(saveBtn.getAttribute('onclick') || '');
         var sumEl = bar.querySelector('[data-ux-kb-summary]');
-        if (sumEl) {
-          sumEl.textContent = (cVal || rVal)
-            ? ((cVal || '0') + ' × ' + (rVal || '—') + (riVal !== '' ? (' · RIR ' + riVal) : ''))
-            : 'Completa y confirma';
+        if (isCardio) {
+          var durEl = document.querySelector('#exPanel input[id^="card_dur_"]');
+          var effEl = document.querySelector('#exPanel input[id^="card_eff_"]');
+          var dV = durEl && durEl.value ? (durEl.value + ' min') : '';
+          var eV = effEl && effEl.value ? ('Esf. ' + effEl.value) : '';
+          if (sumEl) sumEl.textContent = (dV || eV) ? [dV, eV].filter(Boolean).join(' · ') : 'Cardio listo para confirmar';
+        } else {
+          var key = saveBtn.closest('.workout-set-current') ? saveBtn.closest('.workout-set-current').id.replace('setrow_', '') : '';
+          var cVal = key && document.getElementById('carga_' + key) ? document.getElementById('carga_' + key).value : '';
+          var rVal = key && document.getElementById('reps_' + key) ? document.getElementById('reps_' + key).value : '';
+          var riVal = key && document.getElementById('rir_' + key) ? document.getElementById('rir_' + key).value : '';
+          if (sumEl) {
+            sumEl.textContent = (cVal || rVal)
+              ? ((cVal || '0') + ' × ' + (rVal || '—') + (riVal !== '' ? (' · RIR ' + riVal) : ''))
+              : 'Completa y confirma';
+          }
         }
         var sb = bar.querySelector('[data-ux-kb-save]');
         if (sb) sb.textContent = /cardio/i.test(saveBtn.textContent || '') ? 'Confirmar cardio' : 'Confirmar serie';
+        try {
+          var barRect = bar.getBoundingClientRect();
+          var fr = focused.getBoundingClientRect();
+          var er = tabEntr.getBoundingClientRect();
+          var ceiling = barRect.height ? barRect.top : (effectiveVh - 64);
+          if (fr.bottom > ceiling - 8 || fr.top < er.top + 8) {
+            tabEntr.scrollTop = Math.max(0, tabEntr.scrollTop + (fr.top - er.top - 16));
+          }
+        } catch (_) {}
       }
     }
 
@@ -594,7 +630,7 @@
       var filled = 0;
       for (var i = 0; i < inputs.length; i++) {
         var inp = inputs[i];
-        var fieldKey = String(inp.id || '').replace(/^ci_/, '');
+        var fieldKey = String(inp.id || '').replace(/^(ci_|seg_)/, '');
         var st = summarizeCheckinFieldState(inp.value, logSnap[fieldKey], online);
         if (st.code !== 'omitted') filled++;
         var badge = inp.parentElement && inp.parentElement.querySelector('[data-ux-ci-badge]');
@@ -610,6 +646,12 @@
         }
       }
       strip.innerHTML = '<span>Estado del formulario: <strong>' + (online ? (filled ? 'Listo / con datos (' + filled + ')' : 'Opcional · sin cambios pendientes') : 'Sin conexión · guardado local') + '</strong></span>';
+      if (!cont.dataset.uxCiWired) {
+        cont.dataset.uxCiWired = '1';
+        cont.addEventListener('input', function () {
+          setTimeout(enhanceCheckinClarity, 20);
+        });
+      }
     }
 
     function enhancePostSessionModal() {
@@ -635,7 +677,7 @@
         var info = sustData[key];
         var custom = customMap[key];
         if (!info || !custom) continue;
-        var bannerData = formatSubstitutionBanner(info.base, custom);
+        var bannerData = formatSubstitutionBanner(info.base, custom, info.list);
         if (!bannerData) continue;
 
         var box = row.querySelector('.ux-nutr-replace');
@@ -703,6 +745,140 @@
       try { dlg.querySelector('[data-ux-guide-close]').focus(); } catch (_) {}
     }
 
+    var _lastConfirmedKey = null;
+    var _continuityAppliedForUidPlan = null;
+    var _userActiveInWorkout = false;
+    var _userInteractedInApp = false;
+    var _planLoadSettled = false;
+
+    function getActiveTabNum() {
+      try {
+        var v = parseInt(localStorage.getItem('vdsen_last_tab') || '0', 10);
+        return Number.isFinite(v) ? v : 0;
+      } catch (_) { return 0; }
+    }
+
+    function readSessionContinuity(ctx) {
+      var c = ctx || getCtx();
+      var k = getSessionContinuityKey(c.USER_UID);
+      if (!k) return null;
+      try {
+        var raw = localStorage.getItem(k);
+        if (!raw) return null;
+        var parsed = JSON.parse(raw);
+        if (!validateSessionContinuityRecord(parsed, c)) {
+          if (_planLoadSettled || (parsed && c.USER_UID && String(parsed.uid) !== String(c.USER_UID))) {
+            localStorage.removeItem(k);
+          }
+          return null;
+        }
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function clearSessionContinuity(uidOpt) {
+      var c = getCtx();
+      var k = getSessionContinuityKey(uidOpt || c.USER_UID);
+      if (k) { try { localStorage.removeItem(k); } catch (_) {} }
+      var banner = document.getElementById('uxSessionResumeBanner');
+      if (banner) banner.remove();
+    }
+
+    function collectPendingDraftKeys() {
+      var list = [];
+      var cards = document.querySelectorAll('#exPanel .workout-set-current [data-ux-draft="reused"]');
+      for (var i = 0; i < cards.length; i++) {
+        var card = cards[i].closest ? cards[i].closest('.workout-set-current') : null;
+        if (card && card.id) list.push(card.id.replace(/^setrow_/, ''));
+      }
+      return list;
+    }
+
+    function persistSessionContinuity() {
+      if (!_userActiveInWorkout || !_userInteractedInApp) return;
+      var ctx = getCtx();
+      var k = getSessionContinuityKey(ctx.USER_UID);
+      if (!k || !ctx.ACTIVE_PLAN_ID || !ctx.PLAN) return;
+      var curWeek = Number(ctx.CURRENT_WEEK) || 1;
+      var di = Number(ctx.DIA_ACTIVO) || 0;
+      if (ctx.LOGS && ctx.LOGS['done_' + curWeek + '_' + di]) {
+        clearSessionContinuity(ctx.USER_UID);
+        return;
+      }
+      var rec = buildSessionContinuityRecord(ctx, getActiveTabNum(), _lastConfirmedKey, collectPendingDraftKeys());
+      if (!rec) return;
+      try { localStorage.setItem(k, JSON.stringify(rec)); } catch (_) {}
+    }
+
+    function renderSessionResumeBanner() {
+      var existing = document.getElementById('uxSessionResumeBanner');
+      var ctx = getCtx();
+      if (!ctx.PLAN || !ctx.USER_UID) {
+        if (existing) existing.remove();
+        return;
+      }
+      var rec = readSessionContinuity(ctx);
+      if (!rec) {
+        if (existing) existing.remove();
+        return;
+      }
+      var tabRes = document.getElementById('tabRes') || document.getElementById('tabResumen');
+      if (!tabRes) return;
+      if (!existing) {
+        existing = document.createElement('section');
+        existing.id = 'uxSessionResumeBanner';
+        existing.className = 'ux-resume-banner';
+        existing.setAttribute('aria-label', 'Continuidad de sesión local');
+        var homeStrip = document.getElementById('uxHomeClarityStrip');
+        if (homeStrip && homeStrip.parentElement === tabRes) {
+          tabRes.insertBefore(existing, homeStrip.nextSibling);
+        } else {
+          tabRes.insertBefore(existing, tabRes.firstChild);
+        }
+      }
+      var exLabel = rec.exerciseName ? (' · ' + rec.exerciseName) : '';
+      var draftTxt = rec.pendingDraftKeys && rec.pendingDraftKeys.length
+        ? ' · borrador sin guardar'
+        : (rec.lastConfirmedSetKey ? ' · serie registrada' : '');
+      existing.innerHTML =
+        '<div class="ux-resume-copy">' +
+          '<strong>Continúa tu sesión</strong>' +
+          '<span>Día ' + (rec.dayIndex + 1) + escapeHtml(exLabel + draftTxt) + '</span>' +
+        '</div>' +
+        '<div class="ux-resume-btns">' +
+          '<button type="button" class="ux-resume-go" data-ux-resume-go>Reanudar</button>' +
+          '<button type="button" class="ux-resume-dismiss" data-ux-resume-dismiss aria-label="Descartar aviso de sesión">×</button>' +
+        '</div>';
+      existing.querySelector('[data-ux-resume-go]').onclick = function () {
+        try { if (typeof window.goTab === 'function') window.goTab(1); } catch (_) {}
+        try { if (typeof window.selDia === 'function') window.selDia(rec.dayIndex); } catch (_) {}
+        try { if (typeof window.setEjActivo === 'function') window.setEjActivo(rec.exerciseIndex); } catch (_) {}
+      };
+      existing.querySelector('[data-ux-resume-dismiss]').onclick = function () {
+        clearSessionContinuity(ctx.USER_UID);
+      };
+    }
+
+    function applySessionContinuityOnBoot() {
+      var ctx = getCtx();
+      if (!ctx.USER_UID || !ctx.ACTIVE_PLAN_ID || !ctx.PLAN || !_planLoadSettled) return;
+      var sig = ctx.USER_UID + ':' + ctx.ACTIVE_PLAN_ID + ':' + (ctx.PLAN_REVISION || '');
+      if (_continuityAppliedForUidPlan === sig) return;
+      _continuityAppliedForUidPlan = sig;
+      var rec = readSessionContinuity(ctx);
+      if (!rec) return;
+      try {
+        if (typeof window.selDia === 'function' && Number(ctx.DIA_ACTIVO) !== rec.dayIndex) {
+          window.selDia(rec.dayIndex);
+        }
+        if (typeof window.setEjActivo === 'function' && Number(getCtx().EJ_ACTIVO) !== rec.exerciseIndex) {
+          window.setEjActivo(rec.exerciseIndex);
+        }
+      } catch (_) {}
+    }
+
     function wireVisualViewportAndHooks() {
       if (window.visualViewport && !window.visualViewport.__uxWired) {
         window.visualViewport.__uxWired = true;
@@ -732,132 +908,14 @@
         }
       };
 
-      var _lastConfirmedKey = null;
-      var _continuityAppliedForUidPlan = null;
-
-      function getActiveTabNum() {
-        try {
-          var v = parseInt(localStorage.getItem('vdsen_last_tab') || '0', 10);
-          return Number.isFinite(v) ? v : 0;
-        } catch (_) { return 0; }
-      }
-
-      function readSessionContinuity(ctx) {
-        var c = ctx || getCtx();
-        var k = getSessionContinuityKey(c.USER_UID);
-        if (!k) return null;
-        try {
-          var raw = localStorage.getItem(k);
-          if (!raw) return null;
-          var parsed = JSON.parse(raw);
-          if (!validateSessionContinuityRecord(parsed, c)) {
-            localStorage.removeItem(k);
-            return null;
-          }
-          return parsed;
-        } catch (_) {
-          return null;
-        }
-      }
-
-      function clearSessionContinuity(uidOpt) {
-        var c = getCtx();
-        var k = getSessionContinuityKey(uidOpt || c.USER_UID);
-        if (k) { try { localStorage.removeItem(k); } catch (_) {} }
-        var banner = document.getElementById('uxSessionResumeBanner');
-        if (banner) banner.remove();
-      }
-
-      function collectPendingDraftKeys() {
-        var list = [];
-        var cards = document.querySelectorAll('#exPanel .workout-set-current [data-ux-draft="reused"]');
-        for (var i = 0; i < cards.length; i++) {
-          var card = cards[i].closest ? cards[i].closest('.workout-set-current') : null;
-          if (card && card.id) list.push(card.id.replace(/^setrow_/, ''));
-        }
-        return list;
-      }
-
-      function persistSessionContinuity() {
-        var ctx = getCtx();
-        var k = getSessionContinuityKey(ctx.USER_UID);
-        if (!k || !ctx.ACTIVE_PLAN_ID || !ctx.PLAN) return;
-        var curWeek = Number(ctx.CURRENT_WEEK) || 1;
-        var di = Number(ctx.DIA_ACTIVO) || 0;
-        if (ctx.LOGS && ctx.LOGS['done_' + curWeek + '_' + di]) {
-          clearSessionContinuity(ctx.USER_UID);
-          return;
-        }
-        var rec = buildSessionContinuityRecord(ctx, getActiveTabNum(), _lastConfirmedKey, collectPendingDraftKeys());
-        if (!rec) return;
-        try { localStorage.setItem(k, JSON.stringify(rec)); } catch (_) {}
-      }
-
-      function renderSessionResumeBanner() {
-        var existing = document.getElementById('uxSessionResumeBanner');
-        var ctx = getCtx();
-        if (!ctx.PLAN || !ctx.USER_UID) {
-          if (existing) existing.remove();
-          return;
-        }
-        var rec = readSessionContinuity(ctx);
-        if (!rec) {
-          if (existing) existing.remove();
-          return;
-        }
-        var tabRes = document.getElementById('tabRes') || document.getElementById('tabResumen');
-        if (!tabRes) return;
-        if (!existing) {
-          existing = document.createElement('section');
-          existing.id = 'uxSessionResumeBanner';
-          existing.className = 'ux-resume-banner';
-          existing.setAttribute('aria-label', 'Continuidad de sesión local');
-          var homeStrip = document.getElementById('uxHomeClarityStrip');
-          if (homeStrip && homeStrip.parentElement === tabRes) {
-            tabRes.insertBefore(existing, homeStrip.nextSibling);
-          } else {
-            tabRes.insertBefore(existing, tabRes.firstChild);
-          }
-        }
-        var exLabel = rec.exerciseName ? (' · ' + rec.exerciseName) : '';
-        var draftTxt = rec.pendingDraftKeys && rec.pendingDraftKeys.length
-          ? ' · borrador sin guardar'
-          : (rec.lastConfirmedSetKey ? ' · serie registrada' : '');
-        existing.innerHTML =
-          '<div class="ux-resume-copy">' +
-            '<strong>Continúa tu sesión</strong>' +
-            '<span>Día ' + (rec.dayIndex + 1) + escapeHtml(exLabel + draftTxt) + '</span>' +
-          '</div>' +
-          '<div class="ux-resume-btns">' +
-            '<button type="button" class="ux-resume-go" data-ux-resume-go>Reanudar</button>' +
-            '<button type="button" class="ux-resume-dismiss" data-ux-resume-dismiss aria-label="Descartar aviso de sesión">×</button>' +
-          '</div>';
-        existing.querySelector('[data-ux-resume-go]').onclick = function () {
-          try { if (typeof window.goTab === 'function') window.goTab(1); } catch (_) {}
-          try { if (typeof window.selDia === 'function') window.selDia(rec.dayIndex); } catch (_) {}
-          try { if (typeof window.setEjActivo === 'function') window.setEjActivo(rec.exerciseIndex); } catch (_) {}
+      if (!window.__vdsenAppInteractWired) {
+        window.__vdsenAppInteractWired = true;
+        var markUserInApp = function (ev) {
+          var t = ev && ev.target;
+          if (t && t.closest && t.closest('#scrApp')) _userInteractedInApp = true;
         };
-        existing.querySelector('[data-ux-resume-dismiss]').onclick = function () {
-          clearSessionContinuity(ctx.USER_UID);
-        };
-      }
-
-      function applySessionContinuityOnBoot() {
-        var ctx = getCtx();
-        if (!ctx.USER_UID || !ctx.ACTIVE_PLAN_ID || !ctx.PLAN) return;
-        var sig = ctx.USER_UID + ':' + ctx.ACTIVE_PLAN_ID + ':' + (ctx.PLAN_REVISION || '');
-        if (_continuityAppliedForUidPlan === sig) return;
-        _continuityAppliedForUidPlan = sig;
-        var rec = readSessionContinuity(ctx);
-        if (!rec) return;
-        try {
-          if (typeof window.selDia === 'function' && Number(ctx.DIA_ACTIVO) !== rec.dayIndex) {
-            window.selDia(rec.dayIndex);
-          }
-          if (typeof window.setEjActivo === 'function' && Number(getCtx().EJ_ACTIVO) !== rec.exerciseIndex) {
-            window.setEjActivo(rec.exerciseIndex);
-          }
-        } catch (_) {}
+        document.addEventListener('pointerdown', markUserInApp, true);
+        document.addEventListener('keydown', markUserInApp, true);
       }
 
       wrap('renderEntrenamiento', function () {
@@ -867,10 +925,14 @@
         updateKeyboardBar();
       });
       wrap('selDia', function () {
+        var te = document.getElementById('tabEntr');
+        if (te && getComputedStyle(te).display !== 'none' && _userInteractedInApp) _userActiveInWorkout = true;
         persistSessionContinuity();
         renderSessionResumeBanner();
       });
       wrap('setEjActivo', function () {
+        var te = document.getElementById('tabEntr');
+        if (te && getComputedStyle(te).display !== 'none' && _userInteractedInApp) _userActiveInWorkout = true;
         renderWorkoutFocusBar();
         enhanceActiveSetFlow();
         renderCompactCompareCard();
@@ -890,6 +952,16 @@
       wrap('renderCheckin', function () {
         enhanceCheckinClarity();
       });
+      wrap('renderAll', function () {
+        _planLoadSettled = true;
+        applySessionContinuityOnBoot();
+        renderWorkoutFocusBar();
+        enhanceActiveSetFlow();
+        renderCompactCompareCard();
+        enhanceNutritionSubstitutions();
+        enhanceCheckinClarity();
+        renderSessionResumeBanner();
+      });
       wrap('renderResumen', function () {
         renderSessionResumeBanner();
       });
@@ -901,6 +973,7 @@
       });
       wrap('goTab', function (_, t0) {
         window._uxPerfMarks.tabSwitchMs = Math.round(performance.now() - t0);
+        if (_userInteractedInApp && getActiveTabNum() === 1) _userActiveInWorkout = true;
         persistSessionContinuity();
         setTimeout(function () {
           enhanceCheckinClarity();
@@ -914,6 +987,8 @@
         clearSessionContinuity(c.USER_UID);
       });
       wrap('completeCardio', function () {
+        _userInteractedInApp = true;
+        _userActiveInWorkout = true;
         persistSessionContinuity();
         renderSessionResumeBanner();
       });
@@ -925,6 +1000,10 @@
           clearSessionContinuity(c.USER_UID);
           _continuityAppliedForUidPlan = null;
           _lastConfirmedKey = null;
+          _userActiveInWorkout = false;
+          _userInteractedInApp = false;
+          _planLoadSettled = false;
+          try { localStorage.removeItem('vdsen_last_tab'); } catch (_) {}
           return origDoLogout.apply(this, arguments);
         };
         window.doLogout.__uxContinuityWrapped = true;
@@ -934,6 +1013,8 @@
         var origComplete = window.completeSet;
         window.completeSet = function (setKey) {
           var start = performance.now();
+          _userInteractedInApp = true;
+          _userActiveInWorkout = true;
           if (setKey) _lastConfirmedKey = setKey;
           if (_lastSavePressAt) {
             window._uxPerfMarks.setSaveFeedbackMs = Math.max(1, Math.round(performance.now() - _lastSavePressAt));
@@ -966,6 +1047,11 @@
 
     function boot() {
       wireVisualViewportAndHooks();
+      var ctx0 = getCtx();
+      var te0 = document.getElementById('tabEntr');
+      if (!_planLoadSettled && ctx0.PLAN && ctx0.ACTIVE_PLAN_ID && te0 && te0.children.length > 0) {
+        _planLoadSettled = true;
+      }
       applySessionContinuityOnBoot();
       renderWorkoutFocusBar();
       enhanceActiveSetFlow();

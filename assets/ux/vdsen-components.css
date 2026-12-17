@@ -568,8 +568,12 @@ button[onclick^="editSet"] {
 }
 .ux-focus-select {
   flex: 1 1 150px;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   font-family: var(--ux-font-body);
+  text-overflow: ellipsis;
 }
 .ux-focus-stats {
   font-size: 12px;
@@ -577,9 +581,19 @@ button[onclick^="editSet"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1 1 130px;
+  overflow: hidden;
 }
 .ux-focus-stats strong { color: var(--ux-ink); }
-.ux-focus-next { font-size: 11px; color: var(--ux-accent); font-weight: 600; }
+.ux-focus-next {
+  font-size: 11px;
+  color: var(--ux-accent);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 #tabEntr.ux-focus-mode details:not(.ux-disclosure) {
   opacity: 0.72;
@@ -702,8 +716,9 @@ button[onclick^="editSet"] {
   color: var(--ux-on-accent);
 }
 .ux-kb-bar[data-ux-sending="1"] .ux-kb-save { opacity: 0.78; }
-body.ux-kb-open #tabEntr {
-  padding-bottom: 148px !important;
+body.ux-kb-open #tabEntr,
+body.ux-kb-open #exPanel {
+  padding-bottom: 65vh !important;
 }
 
 .ux-checkin-strip {
@@ -894,6 +909,17 @@ body.ux-kb-open #tabEntr {
   color: var(--ux-accent);
 }
 .ux-rest-mini-cancel { color: var(--ux-danger); }
+body.ux-rest-mini-open #tabRes,
+body.ux-rest-mini-open #tabResumen,
+body.ux-rest-mini-open #tabNutr,
+body.ux-rest-mini-open #tabCheckin,
+body.ux-rest-mini-open #tabPerfil {
+  padding-top: 96px !important;
+}
+.sp-target,
+.sp-target strong {
+  color: var(--ux-muted) !important;
+}
 
 /* T1019 Experimental Coach Visual Photo Comparator */
 .ux-cmp-modal {
