@@ -84,10 +84,12 @@ const SERVED = [
   // T969-T985: Antigravity UX, performance, ergonomics and accessibility modules.
   'assets/ux/vdsen-tokens.css',
   'assets/ux/vdsen-components.css',
+  'assets/ux/vdsen-renewal.css',
   'assets/ux/vdsen-rest-timer.js',
   'assets/ux/vdsen-training-ergonomics.js',
   'assets/ux/vdsen-workout-flow.js',
   'assets/ux/vdsen-coach-ux.js',
+  'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-renewal-ux.js',
 ];
 
@@ -117,10 +119,12 @@ const CANDIDATE_ONLY = [
   'assets/coach-client-list.js',
   'assets/ux/vdsen-tokens.css',
   'assets/ux/vdsen-components.css',
+  'assets/ux/vdsen-renewal.css',
   'assets/ux/vdsen-rest-timer.js',
   'assets/ux/vdsen-training-ergonomics.js',
   'assets/ux/vdsen-workout-flow.js',
   'assets/ux/vdsen-coach-ux.js',
+  'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-renewal-ux.js',
 ];
 

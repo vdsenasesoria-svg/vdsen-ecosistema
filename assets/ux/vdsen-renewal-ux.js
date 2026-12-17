@@ -61,7 +61,13 @@
           '</p>' +
           '<ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.5;color:#F4F4F0">' +
             PHOTO_GUIDE_ITEMS.map(function (it) { return '<li style="margin-bottom:4px">' + it + '</li>'; }).join('') +
-          '</ul>';
+          '</ul>' +
+          '<div class="ux-renewal-delivery">' +
+            '<strong>Entrega privada paso a paso:</strong> ' +
+            '1) Toma tus fotos de frente, perfil y espalda con luz frontal uniforme. ' +
+            '2) Envíalas por el chat privado directo con tu coach (esta ficha anónima no sube imágenes por seguridad). ' +
+            '3) Completa al menos un campo abajo y pulsa <em>Enviar ficha a mi coach</em>.' +
+          '</div>';
 
         var form = formView.querySelector('form') || document.getElementById('renewalForm');
         if (form && form.parentElement) form.parentElement.insertBefore(box, form);
