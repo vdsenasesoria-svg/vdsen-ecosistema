@@ -197,8 +197,12 @@
     return f().query(f().collection(deps.db, 'clients', clientId, 'exercise_photos'), f().where('kind', '==', 'renewal'), f().where('renewalId', '==', renewalId));
   }
   function filePath(clientId, photoId) { return 'exercise-media/' + state.uid + '/clients/' + clientId + '/' + photoId + '/image-' + R.newToken(root.crypto).slice(0, 16); }
-  async function addPhotos(c, r, files) {
+  async function addPhotos(c, r, files, hostEl) {
+    var photoUx = root.VDSEN_COACH_PHOTO_UX;
     for (var i = 0; i < files.length; i++) {
+      if (photoUx && hostEl) {
+        photoUx.renderPreUploadPreview(hostEl, files, 'Optimizando y subiendo fotografía ' + (i + 1) + ' de ' + files.length + '…');
+      }
       var blob = await encodePhoto(files[i]);
       var id = R.newToken(root.crypto).slice(0, 24);
       var path = filePath(c.id, id);
@@ -210,6 +214,9 @@
         await f().deleteDoc(photoDoc(c.id, id)).catch(function () {});
         throw error;
       }
+    }
+    if (photoUx && hostEl) {
+      photoUx.renderPreUploadPreview(hostEl, files, 'Subida completada (' + files.length + '/' + files.length + ').');
     }
     await f().updateDoc(ref('renewals', r.id), { photosReceivedAt: Date.now() });
   }
@@ -395,7 +402,8 @@
       if (!(await deps.confirm('¿Confirmas que el cliente envió estas fotografías voluntariamente, con ropa deportiva habitual, y autoriza que las guardes para su reevaluación?'))) return;
       try {
         deps.showToast('Guardando fotografías…');
-        await addPhotos(c, r, files);
+        var photoHost = el.querySelector('[data-photo-box]');
+        await addPhotos(c, r, files, photoHost);
         deps.showToast('Fotografías guardadas');
         await paintPhotos(el.querySelector('[data-photo-box]'), clientId, r.id);
       } catch (error) { fail(error); }
