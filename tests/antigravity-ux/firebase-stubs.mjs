@@ -286,6 +286,7 @@ if (typeof window !== 'undefined') {
 export function initializeFirestore(app) { return { app, type: 'firestore' }; }
 export function getFirestore(app) { return { app, type: 'firestore' }; }
 export function persistentLocalCache() { return { kind: 'persistent' }; }
+export function memoryLocalCache() { return { kind: 'memory' }; }
 export function doc(parent, ...segments) {
   const parts = [];
   if (parent && parent.path) parts.push(parent.path);

@@ -45,7 +45,7 @@ test('Block 2: sw.js keeps legacy-v13 fallback, adds the 4 client /assets/ux/* e
 test('Block 3 (T979): head removes blocking jsPDF script and both PDF entry points fail cleanly offline', async () => {
   const head = clientHtml.slice(0, clientHtml.indexOf('</head>'));
   assert.equal(/jspdf\.umd\.min\.js/.test(head), false, 'Blocking jsPDF script tag removed from <head>');
-  assert.ok(clientHtml.includes('async function _ensureClientJsPDF()'));
+  assert.match(clientHtml, /async function _ensureClientJsPDF\s*\(/);
   assert.ok(clientHtml.includes('async function buildPlanPDF(data){\n    const jsPDF = await _ensureClientJsPDF();') || clientHtml.includes('const jsPDF = await _ensureClientJsPDF();'));
 
   const ensureSrc = extractBlock(clientHtml, 'var _clientJsPdfPromise = null;', 'window._uxClientCtx = function()');
@@ -62,6 +62,8 @@ test('Block 3 (T979): head removes blocking jsPDF script and both PDF entry poin
       RegExp,
       Object,
       Date,
+      setTimeout,
+      clearTimeout,
       navigator: { onLine: online },
       localStorage: { getItem: () => 'uid-test' },
       PLAN: { nombre: 'Plan Prueba' },

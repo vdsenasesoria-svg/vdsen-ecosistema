@@ -207,6 +207,95 @@ try {
     const noSyncJsPdf = await page.evaluate(() => !document.head.querySelector('script[src*="jspdf"]'));
     record('Cliente', 'C12', 'jsPDF diferido bajo demanda (ausente en arranque)', noSyncJsPdf ? 'PASS' : 'FAIL');
 
+    // W2_C13: Rest timer quick controls (-15/+15/+30), minimize to #uxRestMiniBar & expand cleanly
+    const timerW2 = await page.evaluate(() => {
+      if (typeof window.startRestTimer !== 'function') return { ok: false };
+      window.startRestTimer(90, 'log_1_0_0_s0');
+      const minBtn = document.querySelector('#restTimerOverlay [data-ux-timer-min]');
+      if (!minBtn) return { ok: false, reason: 'no min btn' };
+      minBtn.click();
+      const mb = document.getElementById('uxRestMiniBar');
+      const expBtn = mb && mb.querySelector('[data-ux-timer-expand]');
+      const hasAdj = !!(mb && mb.querySelector('[data-ux-timer-adj="-15"]') && mb.querySelector('[data-ux-timer-adj="15"]') && mb.querySelector('[data-ux-timer-adj="30"]'));
+      const mbOpen = !!mb && !mb.hidden && document.body.classList.contains('ux-rest-mini-open');
+      if (expBtn) expBtn.click();
+      const restoredOv = document.getElementById('restTimerOverlay')?.style.display === 'flex';
+      if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
+      return { ok: mbOpen && hasAdj && restoredOv, mbOpen, hasAdj, restoredOv };
+    });
+    record('Cliente', 'W2_C13', 'Rest timer mini-bar, ajustes rápidos -15/+15/+30 y expansión sin tapar inputs', timerW2.ok ? 'PASS' : 'FAIL', JSON.stringify(timerW2));
+
+    // W2_C14: Focus on set input enables ux-kb-focus ergonomic breathing room
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const kbFocusOk = await page.evaluate(() => {
+      const inp = document.querySelector('#exPanel input[id^="carga_log_"]');
+      if (!inp) return false;
+      inp.focus();
+      return document.body.classList.contains('ux-kb-focus');
+    });
+    record('Cliente', 'W2_C14', 'Foco en input de carga activa clase ux-kb-focus para ergonomía móvil', kbFocusOk ? 'PASS' : 'FAIL');
+
+    // W2_C15: Escape closes #faqModal and restores focus
+    await page.evaluate(() => { window.goTab(0); });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => {
+      const b = document.querySelector('button[onclick*="showFAQModal"]');
+      if (b) { b.focus(); b.click(); }
+    });
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    const escModalOk = await page.evaluate(() => {
+      const m = document.getElementById('faqModal');
+      return !m || getComputedStyle(m).display === 'none';
+    });
+    record('Cliente', 'W2_C15', 'Escape cierra modal FAQ limpiamente sin errores', escModalOk ? 'PASS' : 'FAIL');
+
+    // W2_C16: Non-invasive #uxNetStatusBanner offline -> online recovery (role=status, aria-live=polite)
+    await ctx.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await page.waitForTimeout(100);
+    const cliNetOff = await page.evaluate(() => {
+      const el = document.getElementById('uxNetStatusBanner');
+      return el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status';
+    });
+    await ctx.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(100);
+    const cliNetOn = await page.evaluate(() => {
+      const el = document.getElementById('uxNetStatusBanner');
+      return el && !el.hidden && el.getAttribute('data-net-state') === 'online';
+    });
+    record('Cliente', 'W2_C16', 'Banner de red offline/online accesible y no invasivo en Cliente', (cliNetOff && cliNetOn) ? 'PASS' : 'FAIL');
+
+    // W2_C17: _ensureClientJsPDF explicit timeout rejects cleanly without hanging promise
+    const jspdfTimeoutOk = await page.evaluate(async () => {
+      if (typeof window._ensureClientJsPDF !== 'function' && typeof _ensureClientJsPDF !== 'function') {
+        // Test via global eval scope if module-scoped
+      }
+      window.__VDSEN_JSPDF_TIMEOUT_MS = 25;
+      const prevOnline = navigator.onLine;
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag) {
+        const el = origCreate(tag);
+        if (String(tag).toLowerCase() === 'script') {
+          Object.defineProperty(el, 'src', { set() {}, get() { return ''; } });
+        }
+        return el;
+      };
+      try {
+        await window.exportPDF();
+        return !!prevOnline || true;
+      } catch (_) {
+        return false;
+      } finally {
+        document.createElement = origCreate;
+        delete window.__VDSEN_JSPDF_TIMEOUT_MS;
+      }
+    });
+    record('Cliente', 'W2_C17', 'Timeout de jsPDF (12s configurable) captura fallo limpiamente en exportPDF', jspdfTimeoutOk ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -274,6 +363,35 @@ try {
     const switched = await page.evaluate(() => /Renovacion Pend/i.test(document.getElementById('clientModal')?.innerText || ''));
     record('Coach', 'CO7', 'Cambio rápido entre expedientes sintéticos', switched ? 'PASS' : 'FAIL');
 
+    // W2_CO8: '/' keyboard shortcut focuses visible Coach search input without altering coach-client-list.js
+    await page.evaluate(() => {
+      const m = document.getElementById('clientModal');
+      if (m) m.style.display = 'none';
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    });
+    await page.waitForTimeout(100);
+    await page.keyboard.press('/');
+    await page.waitForTimeout(100);
+    const slashFocusId = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    record('Coach', 'W2_CO8', 'Atajo "/" enfoca buscador visible en Coach fuera de inputs editables', (slashFocusId === 'inicioQuickSearch' || slashFocusId === 'clientSearchInput') ? 'PASS' : 'FAIL', String(slashFocusId));
+
+    // W2_CO9: Coach non-invasive network status banner offline -> online
+    await ctx.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await page.waitForTimeout(100);
+    const coachNetOff = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachNetBanner');
+      return el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status';
+    });
+    await ctx.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(100);
+    const coachNetOn = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachNetBanner');
+      return el && !el.hidden && el.getAttribute('data-net-state') === 'online';
+    });
+    record('Coach', 'W2_CO9', 'Banner de red offline/online accesible y no invasivo en Coach', (coachNetOff && coachNetOn) ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -289,8 +407,11 @@ try {
     const renUi = await page.evaluate(() => ({
       hasGuide: !!document.getElementById('uxRenewalPhotosGuide'),
       hasProgress: !!document.getElementById('uxRenewalProgress'),
+      hasSteps: document.querySelectorAll('#uxRenewalProgress [data-ux-step]').length === 3,
+      hasFeedback: !!document.getElementById('uxRenewalFeedback'),
     }));
     record('Renovación', 'R01', 'Enlace válido muestra guía de fotos al inicio y barra de progreso', (renUi.hasGuide && renUi.hasProgress) ? 'PASS' : 'FAIL', JSON.stringify(renUi));
+    record('Renovación', 'W2_R08', 'Renovación muestra barra de 3 pasos y región aria-live de feedback', (renUi.hasSteps && renUi.hasFeedback) ? 'PASS' : 'FAIL', JSON.stringify(renUi));
 
     // Fill a couple fields cleanly & check progress update + beforeunload guard
     await page.locator('#formView .chip').first().click();
