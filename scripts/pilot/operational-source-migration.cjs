@@ -768,6 +768,10 @@ async function alignClosedCohortWindowsTransaction({
     SHA.test(runtimeSha || ''), 'ALIGN_CLOSED_IDENTITY_INVALID');
   // T894: realigning a marked (operational) closed cohort only rebinds it to the verified runtime and the current active plans.
   // It accepts no dates and no relaxed mirror, because neither is bound by the owner's approval.
+  // T954: a member who received a new plan and has not trained it is a state of its own, not a relaxed mirror: no mesocycle
+  // for the new plan, the root log still belongs to the previous plan and that plan's archive preserves it exactly. It is
+  // recognized without any input, so one member cannot keep a whole cohort from being realigned. The window stays closed
+  // and the executor writes nothing for such a member. Lost, incomplete or foreign logs are still refused.
   if (operationalRealignment) {
     assert.ok(startsAt === undefined && expiresAt === undefined && allowUnstartedMesocycle === false && ID.test(deploymentId || ''),
       'ALIGN_OPERATIONAL_INPUT_FORBIDDEN');
@@ -866,12 +870,13 @@ async function alignClosedCohortWindowsTransaction({
       const root = data(rootSnap);
       const meso = data(mesoSnap);
       let priorArchive = null;
-      if (allowUnstartedMesocycle && meso === null && root && typeof root === 'object' && !Array.isArray(root) &&
+      const recognizeUnstarted = allowUnstartedMesocycle || operationalRealignment;
+      if (recognizeUnstarted && meso === null && root && typeof root === 'object' && !Array.isArray(root) &&
           ID.test(root.planId || '') && root.planId !== client.activePlanId) {
         priorArchive = data(await tx.get(db.doc('logs/' + uid + '/mesos/' + root.planId)));
       }
       const planPidsForMirror = extractPlanExecutionPids(plan);
-      const logState = allowUnstartedMesocycle
+      const logState = recognizeUnstarted
         ? classifyClosedAlignmentLogState({ activePlanId: client.activePlanId, root, meso, priorArchive, planPids: planPidsForMirror })
         : (isValidLogMirrorPair(client.activePlanId, root, meso, planPidsForMirror)
           ? { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null }
