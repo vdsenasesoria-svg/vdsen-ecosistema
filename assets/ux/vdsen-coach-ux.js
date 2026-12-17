@@ -42,6 +42,7 @@
     if (typeof document === 'undefined' || !srcUrl) return null;
     var existing = document.getElementById('uxPhotoLightbox');
     if (existing) existing.remove();
+    var prevFocus = document.activeElement;
 
     var zoom = 1;
     var ov = document.createElement('div');
@@ -79,19 +80,36 @@
     });
 
     function close() {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
       ov.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) {
+        try { prevFocus.focus(); } catch (_) {}
+      }
     }
     function onKey(ev) {
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
         close();
+        return;
+      }
+      if (ev.key === 'Tab') {
+        var btns = ov.querySelectorAll('button:not([disabled])');
+        if (!btns.length) return;
+        var first = btns[0];
+        var last = btns[btns.length - 1];
+        if (ev.shiftKey && (document.activeElement === first || !ov.contains(document.activeElement))) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     }
     ov.querySelector('[data-ux-lb-close]').addEventListener('click', close);
     ov.addEventListener('click', function (ev) { if (ev.target === ov) close(); });
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     document.body.appendChild(ov);
     try { ov.querySelector('[data-ux-lb-close]').focus(); } catch (_) {}
     return ov;
@@ -139,6 +157,21 @@
       grid.appendChild(card);
     });
     hostEl.appendChild(wrap);
+  }
+
+  function isEditableTarget(el) {
+    if (!el || !el.tagName) return false;
+    var tag = String(el.tagName).toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+  }
+
+  function pickVisibleCoachSearch(candidates) {
+    var list = Array.isArray(candidates) ? candidates : [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (item && item.visible && typeof item.focus === 'function') return item;
+    }
+    return null;
   }
 
   function formatCoachNetworkState(isOnline, wasOffline) {
@@ -195,9 +228,41 @@
       }
     }
 
-    // Keyboard tab shortcuts Alt+1..4 when client detail modal is open
+    function ensureCoachIconLabels() {
+      var btns = document.querySelectorAll('button');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (b.getAttribute('aria-label')) continue;
+        var txt = (b.textContent || '').trim();
+        if (txt === '✕' || txt === '×') b.setAttribute('aria-label', 'Cerrar');
+        else if (txt === '◀') b.setAttribute('aria-label', 'Cliente anterior');
+        else if (txt === '▶') b.setAttribute('aria-label', 'Siguiente cliente');
+        else if (txt === '...' || txt === '⋯') b.setAttribute('aria-label', 'Más acciones');
+      }
+    }
+
+    // Keyboard shortcuts: '/' focuses visible existing search input; Alt+1..4 switches client modal tabs
     document.addEventListener('keydown', function (ev) {
-      if (!ev.altKey) return;
+      if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        if (isEditableTarget(ev.target)) return;
+        var clientInp = document.getElementById('clientSearchInput');
+        var inicioInp = document.getElementById('inicioQuickSearch');
+        var list = [clientInp, inicioInp].filter(Boolean).map(function (el) {
+          var cs = getComputedStyle(el);
+          return {
+            el: el,
+            visible: cs.display !== 'none' && cs.visibility !== 'hidden' && (el.offsetParent !== null || cs.position === 'fixed'),
+            focus: function () { el.focus(); try { el.select(); } catch (_) {} },
+          };
+        });
+        var chosen = pickVisibleCoachSearch(list);
+        if (chosen) {
+          ev.preventDefault();
+          chosen.focus();
+        }
+        return;
+      }
+      if (!ev.altKey || isEditableTarget(ev.target)) return;
       var modal = document.getElementById('clientModal');
       if (!modal || getComputedStyle(modal).display === 'none') return;
       var map = { '1': 'ficha', '2': 'plan', '3': 'seguimiento', '4': 'monitor' };
@@ -268,15 +333,17 @@
     if (document.readyState !== 'loading') {
       hookShowClientDetail();
       normalizeClientModalLayout();
+      ensureCoachIconLabels();
       updateCoachNetworkBanner();
     } else {
       document.addEventListener('DOMContentLoaded', function () {
         hookShowClientDetail();
         normalizeClientModalLayout();
+        ensureCoachIconLabels();
         updateCoachNetworkBanner();
       });
     }
-    setTimeout(hookShowClientDetail, 300);
+    setTimeout(function () { hookShowClientDetail(); ensureCoachIconLabels(); }, 300);
   }
 
   installCoachModalUx();
@@ -288,5 +355,7 @@
     openLightbox: openLightbox,
     renderPreUploadPreview: renderPreUploadPreview,
     formatCoachNetworkState: formatCoachNetworkState,
+    isEditableTarget: isEditableTarget,
+    pickVisibleCoachSearch: pickVisibleCoachSearch,
   };
 });

@@ -676,3 +676,57 @@ body.ux-rest-mini-open #tabPerfil {
     animation: none !important;
   }
 }
+
+/* ── Wave 2 (T986): Coach Responsive & Renewal Step/Feedback UI ── */
+#inicio,
+#clientes,
+#pendientes,
+#mas,
+#clientModal {
+  max-width: 100%;
+  overflow-x: clip;
+}
+.ux-renewal-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.ux-step-pill {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule);
+  color: var(--ux-muted);
+  background: var(--ux-surface);
+}
+.ux-step-pill[aria-current="step"] {
+  border-color: #C6FF00;
+  color: #C6FF00;
+}
+.ux-step-pill[data-ux-step-done="1"] {
+  border-color: rgba(198, 255, 0, 0.45);
+  color: #F4F4F0;
+}
+.ux-renewal-feedback {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: #0A0A0A;
+  color: #F4F4F0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ux-renewal-feedback[data-ux-fb-kind="error"],
+.ux-renewal-feedback[data-ux-fb-kind="offline"] {
+  border-color: var(--ux-danger);
+}
+.ux-renewal-feedback[data-ux-fb-kind="ok"] {
+  border-color: #C6FF00;
+}
+.ux-renewal-feedback[hidden] {
+  display: none !important;
+}

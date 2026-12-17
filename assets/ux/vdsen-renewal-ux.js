@@ -36,6 +36,16 @@
     return 'Abre el enlace completo exacto que te compartió tu coach (token inválido o incompleto).';
   }
 
+  function computeRenewalStep(answered, total, submitted) {
+    var labels = ['1. Guía fotos', '2. Cuestionario', '3. Envío'];
+    if (submitted) return { step: 3, labels: labels };
+    var a = Math.max(0, Number(answered) || 0);
+    var t = Math.max(1, Number(total) || 14);
+    if (a >= t) return { step: 3, labels: labels };
+    if (a > 0) return { step: 2, labels: labels };
+    return { step: 1, labels: labels };
+  }
+
   function installRuntime() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenRenewalUxInstalled) return;
@@ -75,6 +85,11 @@
         prog.setAttribute('role', 'status');
         prog.setAttribute('aria-live', 'polite');
         prog.innerHTML =
+          '<div class="ux-renewal-steps" data-ux-renewal-steps>' +
+            '<span class="ux-step-pill" data-ux-step="1" aria-current="step">1. Guía fotos</span>' +
+            '<span class="ux-step-pill" data-ux-step="2">2. Cuestionario</span>' +
+            '<span class="ux-step-pill" data-ux-step="3">3. Envío</span>' +
+          '</div>' +
           '<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:#F4F4F0">' +
             '<span>Progreso de ficha</span><span data-ux-prog-txt>0 / 14 respondidas</span>' +
           '</div>' +
@@ -82,6 +97,32 @@
         var guide = document.getElementById('uxRenewalPhotosGuide');
         if (guide && guide.parentElement) guide.parentElement.insertBefore(prog, guide.nextSibling);
       }
+
+      if (!document.getElementById('uxRenewalFeedback')) {
+        var fb = document.createElement('div');
+        fb.id = 'uxRenewalFeedback';
+        fb.className = 'ux-renewal-feedback';
+        fb.hidden = true;
+        fb.setAttribute('role', 'status');
+        fb.setAttribute('aria-live', 'polite');
+        fb.setAttribute('data-ux-renewal-feedback', '1');
+        var progEl = document.getElementById('uxRenewalProgress');
+        if (progEl && progEl.parentElement) progEl.parentElement.insertBefore(fb, progEl.nextSibling);
+      }
+    }
+
+    function updateFeedback(kind, msg) {
+      var fb = document.getElementById('uxRenewalFeedback');
+      if (!fb) return;
+      if (!msg) {
+        fb.hidden = true;
+        fb.textContent = '';
+        fb.removeAttribute('data-ux-fb-kind');
+        return;
+      }
+      fb.setAttribute('data-ux-fb-kind', kind || 'info');
+      fb.textContent = msg;
+      fb.hidden = false;
     }
 
     function updateProgress() {
@@ -107,10 +148,17 @@
       }
 
       var stats = countAnsweredFields(answers);
+      var stepInfo = computeRenewalStep(stats.answered, stats.total, _submitted);
       var txtEl = document.querySelector('[data-ux-prog-txt]');
       var fillEl = document.querySelector('[data-ux-prog-fill]');
       if (txtEl) txtEl.textContent = stats.answered + ' / ' + stats.total + ' respondidas (' + stats.percent + '%)';
       if (fillEl) fillEl.style.width = stats.percent + '%';
+      document.querySelectorAll('[data-ux-step]').forEach(function (sp) {
+        var idx = Number(sp.getAttribute('data-ux-step'));
+        if (idx === stepInfo.step) sp.setAttribute('aria-current', 'step');
+        else sp.removeAttribute('aria-current');
+        sp.setAttribute('data-ux-step-done', idx < stepInfo.step ? '1' : '0');
+      });
       if (stats.answered > 0) _dirty = true;
     }
 
@@ -121,11 +169,19 @@
       var markSubmitting = function () {
         if (_submitting) return;
         _submitting = true;
+        updateFeedback('loading', 'Enviando ficha de renovación…');
         setTimeout(function () {
           var doneEl = document.getElementById('done');
+          var errEl = document.getElementById('err');
           if (doneEl && !doneEl.hidden && getComputedStyle(doneEl).display !== 'none') {
             _submitted = true;
             _dirty = false;
+            updateFeedback('ok', 'Ficha enviada correctamente.');
+            updateProgress();
+          } else if (errEl && (errEl.textContent || '').trim()) {
+            updateFeedback('error', errEl.textContent.trim());
+          } else {
+            updateFeedback('', '');
           }
           _submitting = false;
         }, 1200);
@@ -135,6 +191,15 @@
       if (sendBtn) sendBtn.addEventListener('click', markSubmitting);
       host.addEventListener('input', updateProgress);
       host.addEventListener('click', function () { setTimeout(updateProgress, 10); });
+      var errEl = document.getElementById('err');
+      if (errEl && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(function () {
+          var txt = (errEl.textContent || '').trim();
+          if (txt) updateFeedback('error', txt);
+        }).observe(errEl, { childList: true, characterData: true, subtree: true });
+      }
+      window.addEventListener('offline', function () { updateFeedback('offline', 'Sin conexión · revisa tu internet antes de enviar.'); });
+      window.addEventListener('online', function () { updateFeedback('ok', 'Conexión restablecida · ya puedes enviar.'); });
     }
 
     window.addEventListener('beforeunload', function (ev) {
@@ -160,5 +225,6 @@
     PHOTO_GUIDE_ITEMS: PHOTO_GUIDE_ITEMS,
     countAnsweredFields: countAnsweredFields,
     formatRenewalStatusNotice: formatRenewalStatusNotice,
+    computeRenewalStep: computeRenewalStep,
   };
 });
