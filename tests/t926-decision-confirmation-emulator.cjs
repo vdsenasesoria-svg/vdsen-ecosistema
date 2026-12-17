@@ -15,7 +15,8 @@ assert.match(projectId, /^demo-/);
 const adminApp = initAdmin({ projectId }, 't926-admin');
 const db = getAdminFirestore(adminApp);
 const PID = 'pid-1';
-test.after(async () => { await deleteAdmin(adminApp); });
+// Later suites share this emulator: the release fence opened here must not outlive the suite.
+test.after(async () => { await db.doc('releaseControl/autonomousProgression').delete(); await deleteAdmin(adminApp); });
 
 const newId = p => p + randomUUID().replace(/-/g, '').slice(0, 28);
 function evidence(now) {
