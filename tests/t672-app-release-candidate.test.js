@@ -9,7 +9,7 @@ const packet = JSON.parse(fs.readFileSync('.release/t671-app-candidate.json', 'u
 const RUNTIME = 'a8cf462c78c4bd795cc9f485a82f64429c179f00';
 const BASELINE = '21dc0e2b211facfb0df9f3079c58488c2f86952c';
 // The packet is a snapshot: paths registered after T671 cannot exist at its commit.
-const ADDED_LATER = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/coach-client-list.js'];
+const ADDED_LATER = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/coach-client-list.js', 'assets/ux/vdsen-tokens.css', 'assets/ux/vdsen-components.css', 'assets/ux/vdsen-renewal.css', 'assets/ux/vdsen-rest-timer.js', 'assets/ux/vdsen-training-ergonomics.js', 'assets/ux/vdsen-workout-flow.js', 'assets/ux/vdsen-coach-tailwind.css', 'assets/ux/vdsen-coach-ux.js', 'assets/ux/vdsen-photo-comparator.js', 'assets/ux/vdsen-renewal-ux.js'];
 const SERVED_THEN = D.SERVED.filter(p => !ADDED_LATER.includes(p));
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 

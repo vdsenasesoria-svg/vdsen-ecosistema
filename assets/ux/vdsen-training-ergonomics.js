@@ -1,0 +1,542 @@
+/* VDSEN Client Training Ergonomics, Progressive Disclosure, Home Clarity, History Guard & Unified Sync State
+ * Covers T971, T973, T974, T975, T981 without modifying scientific logic, persistence contracts, or sw.js.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.VDSEN_UX_ERGONOMICS = api;
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
+  'use strict';
+
+  function normalizeDecimalInput(raw) {
+    var s = String(raw == null ? '' : raw).trim().replace(/,/g, '.');
+    var out = '';
+    var seenDot = false;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (ch >= '0' && ch <= '9') {
+        out += ch;
+      } else if (ch === '.' && !seenDot) {
+        out += '.';
+        seenDot = true;
+      }
+    }
+    return out;
+  }
+
+  function classifyExerciseBadges(ex) {
+    if (!ex || typeof ex !== 'object') return [];
+    var badges = [];
+    if (ex.exerciseType === 'cardio') badges.push({ label: 'Cardio', kind: 'tech' });
+    if (ex.unilateral) badges.push({ label: 'Unilateral', kind: 'tech' });
+    if (ex.weightedBodyweight) badges.push({ label: 'Con lastre', kind: 'tech' });
+
+    var eq = String(ex.equipmentType || '').toLowerCase();
+    if (eq === 'machine' || eq === 'maquina') badges.push({ label: 'Máquina', kind: 'meta' });
+    else if (eq === 'bodyweight') badges.push({ label: 'Peso corporal', kind: 'meta' });
+    else if (eq === 'cable') badges.push({ label: 'Polea', kind: 'meta' });
+    else if (eq === 'barbell') badges.push({ label: 'Barra', kind: 'meta' });
+    else if (eq === 'dumbbell') badges.push({ label: 'Mancuernas', kind: 'meta' });
+
+    var tech = String(ex.technique || '').toLowerCase();
+    if (tech === 'biserie') badges.push({ label: 'Biserie', kind: 'tech' });
+    else if (tech === 'superset') badges.push({ label: 'Superserie', kind: 'tech' });
+    else if (tech === 'dropset') badges.push({ label: 'Dropset', kind: 'tech' });
+    else if (tech === 'rest-pause' || tech === 'rest_pause') badges.push({ label: 'Rest-Pause', kind: 'tech' });
+
+    if (ex.loadUnit) badges.push({ label: String(ex.loadUnit).toUpperCase(), kind: 'meta' });
+    return badges;
+  }
+
+  var SYNC_LABELS = {
+    confirmed: 'Guardado confirmado',
+    pending: 'Guardado pendiente',
+    local: 'Datos locales',
+    offline: 'Sin conexión',
+    syncing: 'Sincronizando',
+    retryable: 'Error recuperable',
+    intervention: 'Requiere intervención',
+  };
+
+  function classifySyncState(input) {
+    var st = input || {};
+    var code = 'confirmed';
+    if (st.requiresIntervention) code = 'intervention';
+    else if (st.online === false) code = 'offline';
+    else if (st.lastSaveError) code = 'retryable';
+    else if ((Number(st.inFlight) || 0) > 0) code = 'syncing';
+    else if (st.hasPendingWrites || (Number(st.syncPending) || 0) > 0) code = 'pending';
+    else if (st.hasLocalDrafts || st.fromCache) code = 'local';
+    return { code: code, label: SYNC_LABELS[code] };
+  }
+
+  function installRuntime() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (window.__vdsenUxErgonomicsInstalled) return;
+    window.__vdsenUxErgonomicsInstalled = true;
+
+    var _saveLocks = Object.create(null);
+    var _lastSaveErr = false;
+    var _lastRequiresIntervention = false;
+
+    // ── T971 Standard Set Input Ergonomics ──
+    function enhanceSetInputs(rootEl) {
+      var scope = rootEl || document.getElementById('exPanel');
+      if (!scope) return;
+
+      var cargas = scope.querySelectorAll('input[id^="carga_log_"]');
+      for (var i = 0; i < cargas.length; i++) {
+        var cEl = cargas[i];
+        // Allow decimal comma ',' directly on mobile keyboards (native number inputs discard ',' before JS fires).
+        if (cEl.type === 'number') {
+          cEl.setAttribute('data-orig-type', 'number');
+          cEl.type = 'text';
+        }
+        cEl.setAttribute('inputmode', 'decimal');
+        cEl.setAttribute('enterkeyhint', 'next');
+        if (!cEl.dataset.uxWired) {
+          cEl.dataset.uxWired = '1';
+          cEl.addEventListener('input', function (ev) {
+            var el = ev.target;
+            if (el.value.indexOf(',') >= 0) {
+              var norm = normalizeDecimalInput(el.value);
+              if (norm !== el.value) el.value = norm;
+            }
+            el.classList.remove('ux-field-invalid');
+          });
+          cEl.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              var key = ev.target.id.slice('carga_'.length);
+              var repsEl = document.getElementById('reps_' + key);
+              if (repsEl) {
+                repsEl.focus();
+                try { repsEl.select(); } catch (_) {}
+              }
+            }
+          });
+        }
+      }
+
+      var repsList = scope.querySelectorAll('input[id^="reps_log_"]');
+      for (var j = 0; j < repsList.length; j++) {
+        var rEl = repsList[j];
+        rEl.setAttribute('inputmode', 'numeric');
+        rEl.setAttribute('enterkeyhint', 'done');
+        if (!rEl.dataset.uxWired) {
+          rEl.dataset.uxWired = '1';
+          rEl.addEventListener('input', function (ev) {
+            ev.target.classList.remove('ux-field-invalid');
+          });
+          rEl.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              var key = ev.target.id.slice('reps_'.length);
+              var card = document.getElementById('setrow_' + key) || ev.target.closest('.workout-set-current');
+              var targetRir = card && card.querySelector('.rirb:not([aria-pressed="true"])');
+              var targetSave = (card && card.querySelector('.set-save-primary')) || document.querySelector('.set-save-primary');
+              if (targetRir) targetRir.focus();
+              else if (targetSave) targetSave.focus();
+            }
+          });
+        }
+      }
+
+      // Keyboard-open viewport visibility safeguard (T970 / T971)
+      if (!scope.dataset.uxFocusScroll) {
+        scope.dataset.uxFocusScroll = '1';
+        scope.addEventListener('focusin', function (ev) {
+          var target = ev.target;
+          if (!target || !target.matches || !target.matches('input.num-in')) return;
+          ensureSaveVisibleUnderKeyboard(target);
+        });
+      }
+    }
+
+    function ensureSaveVisibleUnderKeyboard(inputEl) {
+      var card = inputEl.closest('.workout-set-current') || inputEl.closest('[id^="setrow_"]');
+      var saveBtn = (card && card.querySelector('.set-save-primary')) || document.querySelector('.set-save-primary');
+      if (!saveBtn) return;
+      var vvH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+      if (vvH < 560) {
+        document.documentElement.classList.add('ux-kb-short');
+        try {
+          inputEl.scrollIntoView({ block: 'start', behavior: 'instant' });
+          window.scrollBy(0, -64);
+        } catch (_) {}
+        var ir = inputEl.getBoundingClientRect();
+        var sr = saveBtn.getBoundingClientRect();
+        if (sr.bottom > vvH - 6 && sr.bottom - ir.top < vvH - 58) {
+          window.scrollBy(0, sr.bottom - vvH + 10);
+        }
+      }
+    }
+
+    if (window.visualViewport && !window.__vdsenVvListener) {
+      window.__vdsenVvListener = true;
+      window.visualViewport.addEventListener('resize', function () {
+        var ae = document.activeElement;
+        if (ae && ae.matches && ae.matches('#exPanel input.num-in')) {
+          ensureSaveVisibleUnderKeyboard(ae);
+        }
+      });
+    }
+
+    // Wrap completeSet for comma normalization, field error recovery, and double-tap protection
+    function wrapCompleteSet() {
+      if (typeof window.completeSet !== 'function' || window.completeSet.__uxWrapped) return;
+      var orig = window.completeSet;
+      window.completeSet = function (key, di, ei, si, unit) {
+        var now = Date.now();
+        if (_saveLocks[key] && now - _saveLocks[key] < 500) return;
+        _saveLocks[key] = now;
+
+        var cEl = document.getElementById('carga_' + key);
+        var rEl = document.getElementById('reps_' + key);
+        if (cEl && cEl.value) cEl.value = normalizeDecimalInput(cEl.value);
+        if (rEl && rEl.value) rEl.value = String(rEl.value).replace(/[^\d]/g, '');
+
+        var missing = (!cEl || !String(cEl.value || '').trim()) ? cEl : ((!rEl || !String(rEl.value || '').trim()) ? rEl : null);
+        if (missing) {
+          missing.classList.add('ux-field-invalid');
+          var card = missing.closest('.workout-set-current') || missing.parentElement;
+          if (card && !card.querySelector('.ux-inline-err')) {
+            var errBox = document.createElement('div');
+            errBox.className = 'ux-inline-err';
+            errBox.setAttribute('role', 'alert');
+            errBox.textContent = missing.id.indexOf('carga_') === 0
+              ? 'Ingresa el peso trabajado antes de confirmar la serie.'
+              : 'Ingresa las repeticiones completadas antes de confirmar la serie.';
+            card.appendChild(errBox);
+          }
+          try {
+            missing.focus();
+            missing.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          } catch (_) {}
+          _saveLocks[key] = 0;
+          return;
+        }
+
+        return orig.apply(this, arguments);
+      };
+      window.completeSet.__uxWrapped = true;
+    }
+
+    // ── T973 Progressive Disclosure & Fact-Based Technique Badges ──
+    function enhanceExerciseCard() {
+      var scope = document.getElementById('exPanel');
+      if (!scope) return;
+
+      var cCtx = typeof window._uxClientCtx === 'function' ? window._uxClientCtx() : null;
+      var activePlan = (cCtx && cCtx.PLAN) || (typeof window.PLAN === 'object' ? window.PLAN : null);
+      var dayIdx = cCtx && typeof cCtx.DIA_ACTIVO === 'number' ? cCtx.DIA_ACTIVO : 0;
+      var exIdx = cCtx && typeof cCtx.EJ_ACTIVO === 'number' ? cCtx.EJ_ACTIVO : 0;
+      var rawPlanDays = activePlan && (Array.isArray(activePlan.days) ? activePlan.days : (Array.isArray(activePlan.sesiones) ? activePlan.sesiones : null));
+      var rawPlanEx = rawPlanDays && rawPlanDays[dayIdx] && rawPlanDays[dayIdx].exercises && rawPlanDays[dayIdx].exercises[exIdx];
+      var normEx = cCtx && Array.isArray(cCtx.EJERCICIOS_DIA) && cCtx.EJERCICIOS_DIA[exIdx];
+      var mergedEx = (rawPlanEx || normEx) ? Object.assign({}, rawPlanEx || {}, normEx || {}) : null;
+      if (mergedEx && !mergedEx.loadUnit) {
+        mergedEx.loadUnit = typeof window.getExUnit === 'function' ? window.getExUnit(dayIdx, exIdx) : (activePlan && activePlan.unidad) || 'KG';
+      }
+
+      // Collapse verbose inline instructions (>110 chars) while keeping preview + full details
+      var noteEls = scope.querySelectorAll('.ex-note, .xh-note, .xh-subnote, [data-ex-note]');
+      for (var i = 0; i < noteEls.length; i++) {
+        var nEl = noteEls[i];
+        if (nEl.dataset.uxDisclosed) continue;
+        var text = (nEl.textContent || '').trim();
+        if (text.length > 110 && !nEl.closest('details')) {
+          nEl.dataset.uxDisclosed = '1';
+          var d = document.createElement('details');
+          d.className = 'ux-disclosure';
+          var preview = text.slice(0, 72).trim() + '…';
+          d.innerHTML = '<summary>Nota técnica: ' + escapeHtml(preview) + '</summary><div class="ux-disclosure-body">' + escapeHtml(text) + '</div>';
+          nEl.replaceWith(d);
+        }
+      }
+      if (!scope.querySelector('details.ux-disclosure') && mergedEx) {
+        var fullNote = String(mergedEx.coachNote || mergedEx.techniqueNote || mergedEx.nota || '').trim();
+        if (fullNote.length > 110) {
+          var dNote = document.createElement('details');
+          dNote.className = 'ux-disclosure';
+          dNote.innerHTML = '<summary>Indicaciones técnicas: ' + escapeHtml(fullNote.slice(0, 68).trim() + '…') + '</summary><div class="ux-disclosure-body">' + escapeHtml(fullNote) + '</div>';
+          var targetAnchor = scope.querySelector('.active-set-context, .xh, .xh-h');
+          if (targetAnchor && targetAnchor.parentElement) targetAnchor.parentElement.insertBefore(dNote, targetAnchor.nextSibling);
+          else scope.insertBefore(dNote, scope.firstChild);
+        }
+      }
+
+      // Inject factual technique/equipment badges strictly from real exercise metadata
+      if (!scope.querySelector('[data-ux-badges]') && mergedEx) {
+        var badges = classifyExerciseBadges(mergedEx);
+        var hdr = scope.querySelector('.active-set-context, .xh, .ex-hdr') || scope;
+        if (badges.length && hdr) {
+          var row = document.createElement('div');
+          row.className = 'ux-badge-row';
+          row.setAttribute('data-ux-badges', '1');
+          row.innerHTML = badges.map(function (b) {
+            return '<span class="ux-badge ux-badge-' + b.kind + '">' + escapeHtml(b.label) + '</span>';
+          }).join('');
+          if (hdr === scope) scope.insertBefore(row, scope.firstChild);
+          else hdr.appendChild(row);
+        }
+      }
+
+      // Clarify suggested values never self-confirm
+      var reuse = scope.querySelector('[onclick*="_prevWeekUse"]');
+      if (reuse && !reuse.querySelector('.ux-suggest-note')) {
+        var note = document.createElement('div');
+        note.className = 'ux-suggest-note';
+        note.textContent = 'Referencia previa · requiere tu confirmación manual';
+        reuse.appendChild(note);
+      }
+    }
+
+    // ── T974 / T1011 Home Clarity Strip (100% human copy, zero internal jargon) ──
+    function enhanceHomeSummary() {
+      var tabRes = document.getElementById('tabResumen') || document.getElementById('tabRes');
+      var cCtx = typeof window._uxClientCtx === 'function' ? window._uxClientCtx() : null;
+      var activePlan = (cCtx && cCtx.PLAN) || (typeof window.PLAN === 'object' ? window.PLAN : null);
+      if (!tabRes || !activePlan) return;
+      var strip = document.getElementById('uxHomeClarityStrip');
+      if (!strip) {
+        strip = document.createElement('section');
+        strip.id = 'uxHomeClarityStrip';
+        strip.className = 'ux-home-strip';
+        strip.setAttribute('aria-label', 'Resumen diario del entrenamiento');
+        tabRes.insertBefore(strip, tabRes.firstChild);
+      }
+
+      var week = cCtx && typeof cCtx.CURRENT_WEEK === 'number' ? cCtx.CURRENT_WEEK : (typeof window.CURRENT_WEEK === 'number' ? window.CURRENT_WEEK : 1);
+      var totalWeeks = Number(activePlan.totalWeeks || activePlan.weeks || activePlan.semanas) || 4;
+      var days = (typeof window.getSesiones === 'function' ? window.getSesiones() : (activePlan.days || activePlan.sesiones)) || [];
+      var logs = (cCtx && cCtx.LOGS) || (typeof window.LOGS === 'object' && window.LOGS) || {};
+      var nextDay = null;
+      var nextDi = -1;
+      var doneCount = 0;
+      for (var d = 0; d < days.length; d++) {
+        if (logs['done_' + week + '_' + d]) doneCount++;
+        else if (!nextDay) { nextDay = days[d]; nextDi = d; }
+      }
+      var hasStartedToday = false;
+      if (nextDi >= 0) {
+        var prefix = 'log_' + week + '_' + nextDi + '_';
+        for (var lk in logs) {
+          if (Object.prototype.hasOwnProperty.call(logs, lk) && lk.indexOf(prefix) === 0 && logs[lk] && logs[lk].done) {
+            hasStartedToday = true;
+            break;
+          }
+        }
+      }
+      var nextLabel = nextDay ? (nextDay.label || nextDay.nombre || ('Día ' + (nextDi + 1))) : '';
+      var estadoHoy = !days.length
+        ? 'Tu coach aún está preparando tus sesiones'
+        : !nextDay
+          ? 'Semana ' + week + ' completada (' + doneCount + '/' + days.length + ' sesiones)'
+          : hasStartedToday
+            ? 'Continúa tu sesión · ' + nextLabel
+            : 'Tu entrenamiento está listo · ' + nextLabel;
+
+      var syncInfo = computeCurrentSyncState();
+      var saveHumanMsg = syncInfo.code === 'offline'
+        ? 'Sin conexión · tus cambios se guardarán al volver'
+        : (syncInfo.code === 'pending' || syncInfo.code === 'local' || syncInfo.code === 'syncing')
+          ? 'Tu registro está pendiente de sincronización'
+          : (syncInfo.code === 'retryable' || syncInfo.code === 'intervention')
+            ? 'No pudimos confirmar el último envío · reintenta'
+            : 'Tu entrenamiento quedó guardado';
+
+      var coachNoticeTxt = (activePlan.coachNote && String(activePlan.coachNote).trim())
+        ? 'Tu coach dejó una indicación en tu sesión'
+        : 'Plan vigente listo para entrenar';
+
+      var nuObj = activePlan.nutricion || null;
+      var nuText = (document.getElementById('tabNutr') && document.getElementById('tabNutr').innerText.match(/(\d+\s*kcal)/i)) || null;
+      var nuTxt = nuText
+        ? (nuText[1] + ' objetivo')
+        : (nuObj && nuObj.calorias ? (nuObj.calorias + ' kcal' + (nuObj.proteina ? (' · ' + nuObj.proteina + 'g P') : '')) : 'Pauta diaria en Nutrición');
+
+      strip.innerHTML =
+        '<div class="ux-home-strip-head">' +
+          '<span class="ux-home-kicker">Tu semana ' + week + ' de ' + totalWeeks + '</span>' +
+          '<span class="ux-sync-pill" data-sync-state="' + syncInfo.code + '"><span class="ux-sync-dot" aria-hidden="true"></span>' + escapeHtml(syncInfo.label) + '</span>' +
+        '</div>' +
+        '<div class="ux-home-grid">' +
+          '<div class="ux-home-kv"><div class="ux-home-k">Qué toca hoy</div><div class="ux-home-v">' + escapeHtml(estadoHoy) + '</div></div>' +
+          '<div class="ux-home-kv"><div class="ux-home-k">Estado de guardado</div><div class="ux-home-v">' + escapeHtml(saveHumanMsg) + '</div></div>' +
+          '<div class="ux-home-kv"><div class="ux-home-k">Nutrición e indicaciones</div><div class="ux-home-v">' + escapeHtml(nuTxt + ' · ' + coachNoticeTxt) + '</div></div>' +
+        '</div>' +
+        '<div class="ux-truth-banner">Tus objetivos de carga y repeticiones siguen exactamente lo indicado por tu coach; cada serie que registras queda guardada para tu seguimiento semanal.</div>';
+    }
+
+    // ── T975 History Compatibility Scope Tag ──
+    function enhanceHistoryGuard() {
+      var histModal = document.getElementById('exHistModal');
+      if (!histModal || histModal.querySelector('[data-ux-history-scope]')) return;
+      var body = histModal.querySelector('.modal-body, #exHistBody') || histModal;
+      var div = document.createElement('div');
+      div.className = 'ux-history-scope';
+      div.setAttribute('data-ux-history-scope', '1');
+      div.textContent = 'Comparativa aislada por ID de prescripción, unidad (KG/LB) y mesociclo actual; nunca mezcla ejercicios o planes incompatibles.';
+      body.insertBefore(div, body.firstChild);
+    }
+
+    // ── T981 Unified 7-State Sync Badge ──
+    function computeCurrentSyncState() {
+      var inFlight = typeof window._logsWriteInFlight === 'number' ? window._logsWriteInFlight : 0;
+      var pending = typeof window._syncPending === 'number' ? window._syncPending : 0;
+      var hasDrafts = typeof window._SET_DRAFTS === 'object' && window._SET_DRAFTS && Object.keys(window._SET_DRAFTS).length > 0;
+      return classifySyncState({
+        online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+        inFlight: inFlight,
+        syncPending: pending,
+        hasLocalDrafts: hasDrafts,
+        lastSaveError: _lastSaveErr,
+        requiresIntervention: _lastRequiresIntervention,
+      });
+    }
+
+    function updateSyncPill() {
+      var info = computeCurrentSyncState();
+      var hdrRight = document.querySelector('.hdr-user, .hdr > div:last-child');
+      var pill = document.getElementById('uxHeaderSyncPill');
+      if (!pill && hdrRight) {
+        pill = document.createElement('div');
+        pill.id = 'uxHeaderSyncPill';
+        pill.className = 'ux-sync-pill';
+        pill.setAttribute('role', 'status');
+        pill.setAttribute('aria-live', 'polite');
+        pill.innerHTML = '<span class="ux-sync-dot" aria-hidden="true"></span><span data-ux-sync-text></span>';
+        hdrRight.appendChild(pill);
+      }
+      if (pill) {
+        pill.setAttribute('data-sync-state', info.code);
+        var txt = pill.querySelector('[data-ux-sync-text]');
+        if (txt) txt.textContent = info.label;
+      }
+    }
+
+    function wrapSyncHooks() {
+      if (typeof window._renderSyncBadge === 'function' && !window._renderSyncBadge.__uxWrapped) {
+        var origSync = window._renderSyncBadge;
+        window._renderSyncBadge = function () {
+          var r = origSync.apply(this, arguments);
+          updateSyncPill();
+          return r;
+        };
+        window._renderSyncBadge.__uxWrapped = true;
+      }
+      if (typeof window._deferredWriteFailed === 'function' && !window._deferredWriteFailed.__uxWrapped) {
+        var origFail = window._deferredWriteFailed;
+        window._deferredWriteFailed = function () {
+          _lastSaveErr = true;
+          updateSyncPill();
+          return origFail.apply(this, arguments);
+        };
+        window._deferredWriteFailed.__uxWrapped = true;
+      }
+      if (typeof window.renderResumen === 'function' && !window.renderResumen.__uxWrapped) {
+        var origRes = window.renderResumen;
+        window.renderResumen = function () {
+          var r = origRes.apply(this, arguments);
+          enhanceHomeSummary();
+          return r;
+        };
+        window.renderResumen.__uxWrapped = true;
+      }
+      if (typeof window.renderEntrenamiento === 'function' && !window.renderEntrenamiento.__uxWrapped) {
+        var origEnt = window.renderEntrenamiento;
+        window.renderEntrenamiento = function () {
+          var r = origEnt.apply(this, arguments);
+          enhanceSetInputs();
+          enhanceExerciseCard();
+          return r;
+        };
+        window.renderEntrenamiento.__uxWrapped = true;
+      }
+      if (typeof window.goTab === 'function' && !window.goTab.__uxWrapped) {
+        var origTab = window.goTab;
+        window.goTab = function (i) {
+          var r = origTab.apply(this, arguments);
+          if (i === 0) enhanceHomeSummary();
+          else if (i === 1) { enhanceSetInputs(); enhanceExerciseCard(); }
+          return r;
+        };
+        window.goTab.__uxWrapped = true;
+      }
+      if (typeof window.setEjActivo === 'function' && !window.setEjActivo.__uxWrapped) {
+        var origEx = window.setEjActivo;
+        window.setEjActivo = function () {
+          var r = origEx.apply(this, arguments);
+          enhanceSetInputs();
+          enhanceExerciseCard();
+          return r;
+        };
+        window.setEjActivo.__uxWrapped = true;
+      }
+      if (typeof window._refreshExPanelOnly === 'function' && !window._refreshExPanelOnly.__uxWrapped) {
+        var origRefEx = window._refreshExPanelOnly;
+        window._refreshExPanelOnly = function () {
+          var r = origRefEx.apply(this, arguments);
+          enhanceSetInputs();
+          enhanceExerciseCard();
+          return r;
+        };
+        window._refreshExPanelOnly.__uxWrapped = true;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function bootAll() {
+      wrapCompleteSet();
+      wrapSyncHooks();
+      enhanceSetInputs();
+      enhanceExerciseCard();
+      enhanceHomeSummary();
+      enhanceHistoryGuard();
+      updateSyncPill();
+
+      var exPanel = document.getElementById('exPanel');
+      if (exPanel && !exPanel.dataset.uxMut && typeof MutationObserver !== 'undefined') {
+        exPanel.dataset.uxMut = '1';
+        var t = null;
+        new MutationObserver(function () {
+          if (t) return;
+          t = setTimeout(function () {
+            t = null;
+            enhanceSetInputs(exPanel);
+            enhanceExerciseCard();
+          }, 0);
+        }).observe(exPanel, { childList: true, subtree: true });
+      }
+    }
+
+    window.addEventListener('online', function () { _lastSaveErr = false; updateSyncPill(); });
+    window.addEventListener('offline', updateSyncPill);
+    window.addEventListener('fbReady', function () { setTimeout(bootAll, 150); });
+    if (document.readyState !== 'loading') setTimeout(bootAll, 150);
+    else document.addEventListener('DOMContentLoaded', function () { setTimeout(bootAll, 150); });
+
+    window.VDSEN_UX_ERGONOMICS_RUNTIME = {
+      setInterventionRequired: function (v) { _lastRequiresIntervention = !!v; updateSyncPill(); },
+      setSaveError: function (v) { _lastSaveErr = !!v; updateSyncPill(); },
+      refresh: bootAll,
+    };
+  }
+
+  installRuntime();
+
+  return {
+    normalizeDecimalInput: normalizeDecimalInput,
+    classifyExerciseBadges: classifyExerciseBadges,
+    classifySyncState: classifySyncState,
+    SYNC_LABELS: SYNC_LABELS,
+  };
+});

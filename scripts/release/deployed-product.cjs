@@ -81,6 +81,17 @@ const SERVED = [
   'assets/engine-diagnostics.js',
   // T942: coach client list contract.
   'assets/coach-client-list.js',
+  // T969-T985: Antigravity UX, performance, ergonomics and accessibility modules.
+  'assets/ux/vdsen-tokens.css',
+  'assets/ux/vdsen-components.css',
+  'assets/ux/vdsen-renewal.css',
+  'assets/ux/vdsen-rest-timer.js',
+  'assets/ux/vdsen-training-ergonomics.js',
+  'assets/ux/vdsen-workout-flow.js',
+  'assets/ux/vdsen-coach-tailwind.css',
+  'assets/ux/vdsen-coach-ux.js',
+  'assets/ux/vdsen-photo-comparator.js',
+  'assets/ux/vdsen-renewal-ux.js',
 ];
 
 // Paths the CANDIDATE intends to serve but that are NOT yet in production.
@@ -101,7 +112,23 @@ const SERVED = [
 // In T698, all previously candidate-only paths (SRA, client-export, coach-image-upload) were
 // deployed and verified live in official release 41950979614.
 // T897: not in production until the renewal release regenerates the manifest.
-const CANDIDATE_ONLY = ['renovacion.html', 'assets/renewals.js', 'assets/coach-renewals.js', 'assets/engine-diagnostics.js', 'assets/coach-client-list.js'];
+const CANDIDATE_ONLY = [
+  'renovacion.html',
+  'assets/renewals.js',
+  'assets/coach-renewals.js',
+  'assets/engine-diagnostics.js',
+  'assets/coach-client-list.js',
+  'assets/ux/vdsen-tokens.css',
+  'assets/ux/vdsen-components.css',
+  'assets/ux/vdsen-renewal.css',
+  'assets/ux/vdsen-rest-timer.js',
+  'assets/ux/vdsen-training-ergonomics.js',
+  'assets/ux/vdsen-workout-flow.js',
+  'assets/ux/vdsen-coach-tailwind.css',
+  'assets/ux/vdsen-coach-ux.js',
+  'assets/ux/vdsen-photo-comparator.js',
+  'assets/ux/vdsen-renewal-ux.js',
+];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));
 
