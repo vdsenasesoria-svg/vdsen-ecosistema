@@ -79,6 +79,23 @@
     return m + ':' + (r < 10 ? '0' : '') + r;
   }
 
+  function shouldAnnounceRemaining(sec, lastAnnouncedSec) {
+    var s = Math.round(Number(sec));
+    if (!Number.isFinite(s)) return false;
+    if (s === lastAnnouncedSec) return false;
+    return s === 10 || s === 0;
+  }
+
+  function triggerSafeVibrate(pattern, navObj) {
+    try {
+      var nav = navObj || (typeof navigator !== 'undefined' ? navigator : null);
+      if (nav && typeof nav.vibrate === 'function') {
+        return !!nav.vibrate(pattern);
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function installRuntime() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenRestTimerUxInstalled) return;
@@ -99,7 +116,9 @@
         bar.setAttribute('data-ux-timer-controls', '1');
         bar.innerHTML =
           '<button type="button" class="ux-timer-btn" data-ux-timer-pause aria-pressed="false">PAUSAR</button>' +
-          '<button type="button" class="ux-timer-btn ux-timer-btn-cancel" data-ux-timer-cancel>CANCELAR</button>';
+          '<button type="button" class="ux-timer-btn" data-ux-timer-min>MINIMIZAR</button>' +
+          '<button type="button" class="ux-timer-btn ux-timer-btn-cancel" data-ux-timer-cancel>CANCELAR</button>' +
+          '<button type="button" class="ux-timer-btn" data-ux-timer-vibe aria-pressed="true" aria-label="Alternar vibración al terminar">VIBRAR ON</button>';
 
         var contBtn = ov.querySelector('button[onclick*="stopRestTimer"], .rt-go');
         if (contBtn && contBtn.parentElement) {
@@ -108,17 +127,160 @@
           sheet.appendChild(bar);
         }
 
+        if (!ov.querySelector('button[onclick*="adjustRestTimer"]') && !ov.querySelector('[data-ux-timer-quick]')) {
+          var qRow = document.createElement('div');
+          qRow.className = 'ux-timer-controls';
+          qRow.setAttribute('data-ux-timer-quick', '1');
+          qRow.innerHTML =
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="-15">−15s</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="15">+15s</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="30">+30s</button>';
+          bar.parentElement.insertBefore(qRow, bar);
+          qRow.querySelectorAll('[data-ux-timer-adj]').forEach(function (qb) {
+            qb.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              var delta = Number(qb.getAttribute('data-ux-timer-adj'));
+              if (typeof window.adjustRestTimer === 'function') window.adjustRestTimer(delta);
+            });
+          });
+        }
+
         bar.querySelector('[data-ux-timer-pause]').addEventListener('click', function (ev) {
           ev.stopPropagation();
           togglePause();
+        });
+        bar.querySelector('[data-ux-timer-min]').addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          minimizeToBar();
         });
         bar.querySelector('[data-ux-timer-cancel]').addEventListener('click', function (ev) {
           ev.stopPropagation();
           cancelExplicitly();
         });
+        bar.querySelector('[data-ux-timer-vibe]').addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          _vibeEnabled = !_vibeEnabled;
+          var vb = ev.currentTarget;
+          vb.setAttribute('aria-pressed', _vibeEnabled ? 'true' : 'false');
+          vb.textContent = _vibeEnabled ? 'VIBRAR ON' : 'VIBRAR OFF';
+        });
       }
 
       return { ov: ov, bar: bar };
+    }
+
+    var _vibeEnabled = true;
+    var _minimized = false;
+    var _lastAnnouncedSec = null;
+    var _miniTickId = null;
+
+    function ensureLiveRegion() {
+      var lr = document.getElementById('uxRestLiveRegion');
+      if (!lr && document.body) {
+        lr = document.createElement('div');
+        lr.id = 'uxRestLiveRegion';
+        lr.className = 'sr-only';
+        lr.setAttribute('role', 'status');
+        lr.setAttribute('aria-live', 'polite');
+        document.body.appendChild(lr);
+      }
+      return lr;
+    }
+
+    function announce(msg) {
+      var lr = ensureLiveRegion();
+      if (lr && msg) lr.textContent = msg;
+    }
+
+    function ensureMiniBar() {
+      var mb = document.getElementById('uxRestMiniBar');
+      if (!mb && document.body) {
+        mb = document.createElement('div');
+        mb.id = 'uxRestMiniBar';
+        mb.className = 'ux-rest-minibar';
+        mb.hidden = true;
+        mb.setAttribute('role', 'region');
+        mb.setAttribute('aria-label', 'Temporizador de descanso minimizado');
+        mb.innerHTML =
+          '<div class="ux-rest-minibar-meta">' +
+            '<span class="ux-rest-minibar-time" data-ux-mini-time>0:00</span>' +
+            '<span class="ux-rest-minibar-ex" data-ux-mini-ex>Descanso</span>' +
+          '</div>' +
+          '<div class="ux-rest-minibar-actions">' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="-15">−15s</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="15">+15s</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="30">+30s</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-mini-pause>PAUSAR</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-timer-expand>EXPANDIR</button>' +
+            '<button type="button" class="ux-timer-quick-btn" data-ux-mini-cancel aria-label="Cancelar descanso">✕</button>' +
+          '</div>';
+        document.body.appendChild(mb);
+
+        mb.querySelectorAll('[data-ux-timer-adj]').forEach(function (qb) {
+          qb.addEventListener('click', function () {
+            var delta = Number(qb.getAttribute('data-ux-timer-adj'));
+            if (typeof window.adjustRestTimer === 'function') window.adjustRestTimer(delta);
+            updateMiniBar();
+          });
+        });
+        mb.querySelector('[data-ux-mini-pause]').addEventListener('click', function () {
+          togglePause();
+          updateMiniBar();
+        });
+        mb.querySelector('[data-ux-timer-expand]').addEventListener('click', expandFromBar);
+        mb.querySelector('[data-ux-mini-cancel]').addEventListener('click', cancelExplicitly);
+      }
+      return mb;
+    }
+
+    function hideMiniBar() {
+      _minimized = false;
+      if (_miniTickId) { clearInterval(_miniTickId); _miniTickId = null; }
+      var mb = document.getElementById('uxRestMiniBar');
+      if (mb) mb.hidden = true;
+      if (document.body) document.body.classList.remove('ux-rest-mini-open');
+    }
+
+    function updateMiniBar() {
+      var ctx = loadContext();
+      if (!ctx || (!_minimized)) return;
+      var mb = ensureMiniBar();
+      if (!mb) return;
+      var remSec = ctx.paused
+        ? Math.ceil((Number(ctx.pausedRemainingMs) || 0) / 1000)
+        : computeRemainingSeconds(ctx.endAt, Date.now());
+      var tEl = mb.querySelector('[data-ux-mini-time]');
+      var exEl = mb.querySelector('[data-ux-mini-ex]');
+      var pEl = mb.querySelector('[data-ux-mini-pause]');
+      if (tEl) tEl.textContent = formatCountdown(remSec);
+      if (exEl) exEl.textContent = ctx.exerciseName || 'Descanso activo';
+      if (pEl) pEl.textContent = ctx.paused ? 'REANUDAR' : 'PAUSAR';
+      if (!ctx.paused && shouldAnnounceRemaining(remSec, _lastAnnouncedSec)) {
+        _lastAnnouncedSec = remSec;
+        if (remSec === 10) announce('Diez segundos restantes de descanso');
+        else if (remSec === 0) {
+          mb.classList.add('ux-timer-done-flash');
+          if (_vibeEnabled) triggerSafeVibrate([120, 60, 120]);
+          announce('Descanso completado');
+        }
+      }
+      mb.hidden = false;
+      if (document.body) document.body.classList.add('ux-rest-mini-open');
+    }
+
+    function minimizeToBar() {
+      var ov = document.getElementById('restTimerOverlay');
+      if (ov) ov.style.display = 'none';
+      _minimized = true;
+      updateMiniBar();
+      if (!_miniTickId) _miniTickId = setInterval(updateMiniBar, 500);
+    }
+
+    function expandFromBar() {
+      hideMiniBar();
+      var ov = document.getElementById('restTimerOverlay');
+      if (ov) ov.style.display = 'flex';
+      paintContextAndControls(loadContext());
     }
 
     function paintContextAndControls(ctx) {
@@ -202,18 +364,24 @@
     }
 
     function cancelExplicitly() {
+      hideMiniBar();
+      _lastAnnouncedSec = null;
       saveContext(null);
       if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
+      announce('Temporizador cancelado');
     }
 
     function wrapGlobals() {
       if (typeof window.startRestTimer === 'function' && !window.startRestTimer.__uxWrapped) {
         var origStart = window.startRestTimer;
         window.startRestTimer = function (seconds, lastSetKey) {
+          hideMiniBar();
+          _lastAnnouncedSec = null;
           var res = origStart.apply(this, arguments);
           var ctx = captureUiContext({ total: Number(seconds) || Number(localStorage.getItem('vdsen_restTotal')) || 90 });
           saveContext(ctx);
           paintContextAndControls(ctx);
+          announce('Descanso iniciado: ' + formatCountdown(ctx.total || 90));
           return res;
         };
         window.startRestTimer.__uxWrapped = true;
@@ -222,6 +390,7 @@
       if (typeof window.stopRestTimer === 'function' && !window.stopRestTimer.__uxWrapped) {
         var origStop = window.stopRestTimer;
         window.stopRestTimer = function () {
+          hideMiniBar();
           saveContext(null);
           return origStop.apply(this, arguments);
         };
@@ -316,6 +485,8 @@
     window.VDSEN_REST_TIMER_UX_RUNTIME = {
       togglePause: togglePause,
       cancelExplicitly: cancelExplicitly,
+      minimizeToBar: minimizeToBar,
+      expandFromBar: expandFromBar,
       restoreContextIfActive: restoreContextIfActive,
     };
   }
@@ -329,5 +500,7 @@
     resumeState: resumeState,
     adjustState: adjustState,
     formatCountdown: formatCountdown,
+    shouldAnnounceRemaining: shouldAnnounceRemaining,
+    triggerSafeVibrate: triggerSafeVibrate,
   };
 });

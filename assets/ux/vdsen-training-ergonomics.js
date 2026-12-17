@@ -152,13 +152,27 @@
         }
       }
 
-      // Keyboard-open viewport visibility safeguard (T970 / T971)
+      // Keyboard-open viewport visibility safeguard (T970 / T971 / T986)
       if (!scope.dataset.uxFocusScroll) {
         scope.dataset.uxFocusScroll = '1';
+        var FOCUS_SEL = 'input[id^="carga_log_"], input[id^="reps_log_"], input[id^="ics_log_"], input[id^="card_"], input.num-in';
         scope.addEventListener('focusin', function (ev) {
           var target = ev.target;
-          if (!target || !target.matches || !target.matches('input.num-in')) return;
+          if (!target || !target.matches || !target.matches(FOCUS_SEL)) return;
+          if (document.body) document.body.classList.add('ux-kb-focus');
+          var reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          try {
+            target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center', inline: 'nearest' });
+          } catch (_) {}
           ensureSaveVisibleUnderKeyboard(target);
+        });
+        scope.addEventListener('focusout', function () {
+          setTimeout(function () {
+            var active = document.activeElement;
+            if (!active || !active.matches || !active.matches(FOCUS_SEL)) {
+              if (document.body) document.body.classList.remove('ux-kb-focus');
+            }
+          }, 80);
         });
       }
     }
@@ -480,6 +494,105 @@
         .replace(/"/g, '&quot;');
     }
 
+    function ensureIconAriaLabels() {
+      var btns = document.querySelectorAll('button');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (b.getAttribute('aria-label')) continue;
+        var txt = (b.textContent || '').trim();
+        if (txt === '✕' || txt === '×') b.setAttribute('aria-label', 'Cerrar');
+        else if (txt === '−' || txt === '-') b.setAttribute('aria-label', 'Disminuir');
+        else if (txt === '+') b.setAttribute('aria-label', 'Aumentar');
+      }
+    }
+
+    var _modalTriggerMap = new WeakMap();
+    var _lastFocusedTrigger = null;
+
+    function getVisibleActiveModal() {
+      var ids = ['faqModal', 'exHistModal', 'intakeModal', 'segModal', 'wnModal', 'biModal', 'restTimerOverlay'];
+      for (var i = ids.length - 1; i >= 0; i--) {
+        var el = document.getElementById(ids[i]);
+        if (el && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden') {
+          return el;
+        }
+      }
+      var dialogs = document.querySelectorAll('[role="dialog"]');
+      for (var j = dialogs.length - 1; j >= 0; j--) {
+        var d = dialogs[j];
+        if (!d.hidden && getComputedStyle(d).display !== 'none' && getComputedStyle(d).visibility !== 'hidden') {
+          return d;
+        }
+      }
+      return null;
+    }
+
+    function getModalFocusables(modal) {
+      var list = modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var el = list[i];
+        if (el.offsetParent !== null || getComputedStyle(el).position === 'fixed') out.push(el);
+      }
+      return out;
+    }
+
+    function closeActiveModal(modal) {
+      if (!modal) return;
+      var trig = _modalTriggerMap.get(modal) || _lastFocusedTrigger;
+      if (modal.id === 'restTimerOverlay' && typeof window.stopRestTimer === 'function') {
+        window.stopRestTimer();
+      } else {
+        var closeBtn = modal.querySelector('[data-ux-close], button[aria-label*="Cerrar" i], button[onclick*="close" i], button[onclick*="Close" i], .modal-close');
+        if (closeBtn) closeBtn.click();
+        else modal.style.display = 'none';
+      }
+      if (trig && typeof trig.focus === 'function' && document.contains(trig)) {
+        try { trig.focus(); } catch (_) {}
+      }
+    }
+
+    function enhanceAccessibleModals() {
+      if (window.__vdsenModalA11yInstalled) return;
+      window.__vdsenModalA11yInstalled = true;
+      document.addEventListener('pointerdown', function (ev) {
+        var active = getVisibleActiveModal();
+        if (!active && ev.target && ev.target.closest) {
+          var btn = ev.target.closest('button, a, [role="button"]');
+          if (btn) _lastFocusedTrigger = btn;
+        }
+      }, true);
+      document.addEventListener('keydown', function (ev) {
+        var modal = getVisibleActiveModal();
+        if (!modal) {
+          if (ev.key === 'Enter' || ev.key === ' ') _lastFocusedTrigger = document.activeElement;
+          return;
+        }
+        if (!_modalTriggerMap.has(modal) && _lastFocusedTrigger && !modal.contains(_lastFocusedTrigger)) {
+          _modalTriggerMap.set(modal, _lastFocusedTrigger);
+        }
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeActiveModal(modal);
+          return;
+        }
+        if (ev.key === 'Tab') {
+          var items = getModalFocusables(modal);
+          if (!items.length) return;
+          var first = items[0];
+          var last = items[items.length - 1];
+          if (ev.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+            ev.preventDefault();
+            last.focus();
+          } else if (!ev.shiftKey && document.activeElement === last) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+      }, true);
+    }
+
     function bootAll() {
       wrapCompleteSet();
       wrapSyncHooks();
@@ -487,6 +600,8 @@
       enhanceExerciseCard();
       enhanceHomeSummary();
       enhanceHistoryGuard();
+      ensureIconAriaLabels();
+      enhanceAccessibleModals();
       updateSyncPill();
 
       var exPanel = document.getElementById('exPanel');

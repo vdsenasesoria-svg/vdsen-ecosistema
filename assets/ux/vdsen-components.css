@@ -542,3 +542,137 @@ button[onclick^="editSet"] {
 .ux-net-banner[data-net-state="offline"] .ux-net-dot {
   background: var(--ux-danger);
 }
+
+/* ── Wave 2 (T986): Client In-Set Mobile Ergonomics, Safe-Area, Mini Rest Bar & Modal/Skeleton A11y ── */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+.bnav {
+  padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+  min-height: 56px;
+}
+.bnav .nb,
+.set-save-primary,
+.rirb,
+.pumpb,
+.sp-step button,
+.ux-edit-44,
+.ux-timer-btn,
+.ux-timer-quick-btn {
+  min-height: 44px !important;
+  min-width: 44px !important;
+}
+@media (max-width: 640px) {
+  body.ux-kb-focus #tabEntr,
+  body.ux-kb-focus #exPanel {
+    padding-bottom: max(42vh, 220px) !important;
+  }
+}
+.ux-rest-minibar {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9998;
+  width: min(560px, calc(100vw - 16px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: #0A0A0A;
+  color: #F4F4F0;
+  border: 1px solid #C6FF00;
+  border-radius: var(--ux-radius-1);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+.ux-rest-minibar[hidden] {
+  display: none !important;
+}
+.ux-rest-minibar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+.ux-rest-minibar-time {
+  font-family: var(--ux-font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  color: #C6FF00;
+  flex-shrink: 0;
+}
+.ux-rest-minibar-ex {
+  font-size: 12px;
+  color: #F4F4F0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ux-rest-minibar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ux-timer-quick-btn {
+  padding: 6px 10px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate);
+  color: #F4F4F0;
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-timer-quick-btn:hover {
+  border-color: #C6FF00;
+}
+body.ux-rest-mini-open #tabRes,
+body.ux-rest-mini-open #tabResumen,
+body.ux-rest-mini-open #tabEntr,
+body.ux-rest-mini-open #tabNutr,
+body.ux-rest-mini-open #tabCheckin,
+body.ux-rest-mini-open #tabPerfil {
+  padding-top: 84px !important;
+}
+.ux-timer-done-flash {
+  box-shadow: 0 0 0 2px #C6FF00, 0 0 24px rgba(198, 255, 0, 0.35) !important;
+}
+.ux-skeleton {
+  background: linear-gradient(90deg, rgba(244, 244, 240, 0.05) 25%, rgba(244, 244, 240, 0.11) 50%, rgba(244, 244, 240, 0.05) 75%);
+  background-size: 200% 100%;
+  animation: ux-shimmer 1.4s ease-in-out infinite;
+  border-radius: var(--ux-radius-1);
+  min-height: 18px;
+}
+@keyframes ux-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.ux-empty-state {
+  padding: 16px;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  color: var(--ux-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ux-skeleton {
+    animation: none !important;
+  }
+}
