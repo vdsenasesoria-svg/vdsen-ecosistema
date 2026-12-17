@@ -17,7 +17,11 @@ const PRECACHE = [
   '/assets/progression-magnitude-policy.js',
   '/assets/progression-effective-prescription.js',
   '/assets/progression-application-consumer.js',
-  '/assets/exercises/pending-license.svg'
+  '/assets/exercises/pending-license.svg',
+  '/assets/ux/vdsen-tokens.css',
+  '/assets/ux/vdsen-components.css',
+  '/assets/ux/vdsen-rest-timer.js',
+  '/assets/ux/vdsen-training-ergonomics.js'
 ];
 
 self.addEventListener('install', e => {
