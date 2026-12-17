@@ -627,7 +627,7 @@
       var info = formatNetworkBannerState(online, _wasOffline);
       if (!online) _wasOffline = true;
       var el = document.getElementById('uxNetStatusBanner');
-      if (!el && info.visible && document.body) {
+      if (!el && document.body) {
         el = document.createElement('div');
         el.id = 'uxNetStatusBanner';
         el.className = 'ux-net-banner';

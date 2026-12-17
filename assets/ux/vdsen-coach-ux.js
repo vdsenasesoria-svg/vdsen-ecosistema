@@ -305,7 +305,7 @@
       var info = formatCoachNetworkState(online, _coachWasOffline);
       if (!online) _coachWasOffline = true;
       var el = document.getElementById('uxCoachNetBanner');
-      if (!el && info.visible && document.body) {
+      if (!el && document.body) {
         el = document.createElement('div');
         el.id = 'uxCoachNetBanner';
         el.className = 'ux-net-banner';

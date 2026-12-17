@@ -141,6 +141,7 @@ async function main() {
         await page.waitForTimeout(250);
         const rCoach = await runChecksOnPage(page, 'coach', vp.id);
         assert.ok(rCoach.overflowPx <= 1, `coach overflow on ${vp.id}: ${rCoach.overflowPx}px`);
+        assert.ok(rCoach.liveRegions >= 1, `coach missing aria-live status on ${vp.id}`);
         assert.deepEqual(rCoach.iconMissing, [], `coach unlabeled icon buttons on ${vp.id}: ${rCoach.iconMissing}`);
         results.push(rCoach);
         await ctx.close();
