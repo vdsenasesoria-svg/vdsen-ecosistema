@@ -895,11 +895,12 @@
       </div>
       <div class="flex gap-2 flex-wrap">
         <button id="newClientBtn" type="button" class="btn-primary">+ Nuevo cliente</button>
+        <button type="button" onclick="window._reloadClientList&&window._reloadClientList()" class="btn-secondary">Actualizar</button>
         <button type="button" onclick="window._openClientQuickPlanImport&&window._openClientQuickPlanImport()" class="btn-secondary">Importar plan JSON</button>
       </div>
     </div>
     <div class="mb-3">
-      <input id="clientSearchInput" type="search" class="input-field" placeholder="Buscar cliente por nombre, correo o teléfono..." aria-label="Buscar cliente" oninput="window._applyClientListFilters&&window._applyClientListFilters()">
+      <input id="clientSearchInput" type="search" class="input-field" placeholder="Buscar cliente por nombre, correo o teléfono..." aria-label="Buscar cliente" autocomplete="off" oninput="window._applyClientListFilters&&window._applyClientListFilters()">
     </div>
     <div id="clientFilterBar" class="vdsen-filter-bar" role="group" aria-label="Filtros de clientes">
       <button type="button" data-client-filter="all" class="vdsen-chip active" onclick="window._setClientListFilter('all')">Todos</button>
@@ -908,8 +909,18 @@
       <button type="button" data-client-filter="inactive" class="vdsen-chip" onclick="window._setClientListFilter('inactive')">Inactivos</button>
       <button type="button" data-client-filter="noplan" class="vdsen-chip" onclick="window._setClientListFilter('noplan')">Sin plan</button>
       <button type="button" data-client-filter="renew" class="vdsen-chip" onclick="window._setClientListFilter('renew')">Por renovar</button>
+      <button type="button" data-client-filter="archived" class="vdsen-chip" onclick="window._setClientListFilter('archived')">Archivados</button>
       <button type="button" data-client-filter="logerr" id="filterLogErrChip" hidden class="vdsen-chip" style="border-color:rgba(201,59,59,.6);color:#E05A5A" onclick="window._setClientListFilter('logerr')">Error de bitácora</button>
     </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:8px">
+      <span><span id="clientListCount" role="status"></span> <span id="clientListFreshness"></span></span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" id="clientListClear" class="btn-secondary" style="min-height:34px;font-size:11px;display:none" onclick="window._clearClientListFilters()">Limpiar búsqueda y filtros</button>
+        <button type="button" class="btn-secondary" style="min-height:34px;font-size:11px" onclick="window._diagnoseClientList()">¿Falta un cliente?</button>
+      </span>
+    </div>
+    <div id="clientListWarning" class="card p-3 mb-3 text-sm" role="alert" style="display:none;border-left:3px solid #E0A020;color:var(--text-primary)"></div>
+    <div id="clientListDiag" class="card p-3 mb-3 text-sm" style="display:none"></div>
     <div id="clientList"></div>
   </div>
 
@@ -2444,10 +2455,11 @@
   <script src="assets/renewals.js"></script>
   <script src="assets/coach-renewals.js"></script>
   <script src="assets/engine-diagnostics.js"></script>
+  <script src="assets/coach-client-list.js"></script>
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, getDocsFromServer, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
@@ -4205,15 +4217,72 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     return entry.request;
   }
 
+  // T942: what the last load of the list can vouch for, and a sequence so a late load cannot overwrite a newer one.
+  let _clientListSeq = 0;
+  let _clientListState = { confirmed: false, at: 0 };
+  let _clientListRetries = 0, _clientListRetryTimer = null;
+  const _CLIENT_LIST_RETRY = '<button type="button" class="btn-secondary" style="margin-top:8px;min-height:40px" onclick="window._reloadClientList()">Reintentar</button>';
+  function _noteClientListState(confirmed) {
+    _clientListState = { confirmed, at: Date.now() };
+    // The first load after reconnecting can still be answered from the device: try again a few times, then wait.
+    if (_clientListRetryTimer) { clearTimeout(_clientListRetryTimer); _clientListRetryTimer = null; }
+    if (confirmed) _clientListRetries = 0;
+    else if (navigator.onLine !== false && _clientListRetries < 4) {
+      _clientListRetryTimer = setTimeout(() => { _clientListRetryTimer = null; if (currentCoach) loadClientList(); }, [3000, 8000, 20000, 45000][_clientListRetries++]);
+    }
+    const fresh = document.getElementById('clientListFreshness');
+    const warning = document.getElementById('clientListWarning');
+    const time = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+    if (fresh) fresh.textContent = confirmed ? '· actualizada ' + time : '· sin confirmar';
+    if (warning) {
+      warning.style.display = confirmed ? 'none' : '';
+      warning.innerHTML = confirmed ? '' : 'Lista sin confirmar con el servidor (sin conexión o conexión inestable): puede faltar algún cliente o dato. ' + _CLIENT_LIST_RETRY;
+    }
+  }
+
+  // A plan that could not be read is not a plan that does not exist.
+  function _readPlanForList(planId) {
+    return getDoc(doc(db, 'plans', planId)).catch(e => ({ unread: !e || e.code !== 'permission-denied', exists: () => false }));
+  }
+
+  // One record with unexpected data must not take the list down: it stays listed and can still be opened.
+  function _plainClientRowData(c) {
+    return { c, logData: { entries: {} }, planData: null, entries: {}, week: 1, attn: { state: 'INSUFFICIENT_DATA', reasons: [] },
+      priority: 'INSUFFICIENT_DATA', alert: null, live: false, liveInfo: null, logReadError: false, logSource: null, hasActivity: false,
+      actMeta: { label: 'No disponible', tone: 'muted', daysSince: null }, unreadable: true };
+  }
+
+  function _showUnverifiableClientList(container) {
+    _noteClientListState(false);
+    container.innerHTML = '<div class="card p-5 text-center text-sm" style="color:var(--text-muted)">No se pudo comprobar tu lista de clientes. ' + _CLIENT_LIST_RETRY + '</div>';
+  }
+
+  function _clientSearchText(c) {
+    const lib = window.VDSENCoachClientList;
+    return lib ? lib.haystack(c) : [c.displayName, c.email, c.phone].filter(Boolean).join(' ').toLowerCase();
+  }
+
+  function _plainClientRowHtml(c) {
+    return `<div class="vdsen-row _client-row" data-search="${_escH(_clientSearchText(c))}" data-status="inactive" data-pending="1" data-noplan="${c.activePlanId ? '0' : '1'}" data-renew="0" data-logerr="0" data-archived="${c.archived === true ? '1' : '0'}" data-cid="${c.id}">
+            <div style="min-width:0;flex:1"><strong style="font-size:15px;color:var(--text-primary)">${_escH(c.displayName || c.email || c.id)}</strong>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:4px">No se pudo calcular su estado; el expediente se puede abrir.</div></div>
+            <button type="button" class="btn-secondary" style="min-height:38px;padding:6px 12px;font-size:12px" onclick="showClientDetail('${c.id}')">Expediente →</button>
+          </div>`;
+  }
+
   async function loadClientList() {
     if (!currentCoach) return;
+    const seq = ++_clientListSeq;
     const container = document.getElementById("clientList");
     container.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando clientes...</div>`;
     try {
       const snap = await _readCoachClientsInFlight();
+      if (seq !== _clientListSeq) return;
+      const fromCache = !!snap.metadata?.fromCache;
       container.innerHTML = "";
-
-      if (snap.empty) {
+      if (snap.empty && fromCache) _showUnverifiableClientList(container);
+      else if (snap.empty) {
+        _noteClientListState(true);
         _lastCoachRowData = [];
         const cct = document.getElementById('clientesCountTag');
         if (cct) cct.textContent = '(0)';
@@ -4238,8 +4307,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           getDoc(doc(db, 'logs', c.id)),
           c.activePlanId ? getDoc(doc(db, 'logs', c.id, 'mesos', c.activePlanId)) : Promise.resolve(null)
         ]));
-        const _planPromises = _clientDocs.map(c => c.activePlanId ? getDoc(doc(db, 'plans', c.activePlanId)).catch(() => null) : Promise.resolve(null));
+        const _planPromises = _clientDocs.map(c => c.activePlanId ? _readPlanForList(c.activePlanId) : Promise.resolve(null));
         const [_logSnaps, _planSnaps] = await Promise.all([Promise.all(_logPromises), Promise.all(_planPromises)]);
+        if (seq !== _clientListSeq) return;
 
         // Guardar cliente+alerta para botones globales (WhatsApp)
         window._clientCache = window._clientCache || {};
@@ -4247,6 +4317,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
 
         // ── FASE 7: build per-client data objects, then sort by attention state ──
         const rowData = _clientDocs.map((c, i) => {
+          try {
           const _settledLogs = Array.isArray(_logSnaps[i]) ? _logSnaps[i] : [_logSnaps[i], null];
           const logAuth = _resolveCoachClientLogAuthority(_settledLogs[0], _settledLogs[1], c.activePlanId);
           const logData = logAuth.logData;
@@ -4289,8 +4360,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const actMeta = _resolveLastActivityMeta(logData, logReadError, hasActivity);
           return {
             c, logData, planData, entries, week, attn, priority, alert, live, liveInfo,
-            logReadError, logSource: logAuth.source, hasActivity, actMeta
+            logReadError, logSource: logAuth.source, hasActivity, actMeta, planUnread: !!(_planSnaps[i] && _planSnaps[i].unread)
           };
+          } catch (rowError) {
+            console.warn('loadClientList: fila sin calcular', rowError && rowError.name);
+            window._clientCache[c.id] = { client: c, logs: { entries: {} }, plan: null, logReadError: false, logSource: null, hasActivity: false };
+            return _plainClientRowData(c);
+          }
         });
 
         _lastCoachRowData = rowData;
@@ -4322,12 +4398,14 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         </div>`;
 
         // Build compact VDSEN 3.0 row HTML (máx. 1 indicador prioritario por fila, salvo incidencias críticas)
-        const rows = rowData.map(({ c, logData, planData, entries, week, attn, priority, alert, live, liveInfo, logReadError, hasActivity, actMeta }) => {
+        const rows = rowData.map(({ c, logData, planData, entries, week, attn, priority, alert, live, liveInfo, logReadError, hasActivity, actMeta, planUnread, unreadable }) => {
+          if (unreadable) return _plainClientRowHtml(c);
+          try {
           const totalWeeks = planData?.weeks || 6;
           const ci = entries['ci_sem_' + week] || {};
           let extraBadges = '';
           if (ci.who5 && parseInt(ci.who5) < 52) extraBadges += '<span class="text-xs ml-1" style="color:#FF4444">WHO5↓</span>';
-          const brokenPlan = !!(c.activePlanId && !planData);
+          const brokenPlan = !!(c.activePlanId && !planData && !planUnread);
           const noPlan = !c.activePlanId;
           const segPending = _getSegPendingCount(logData);
           const isMesoRenew = !!(alert && alert.type === 'mesoEnd') || !!(c.activePlanId && planData && totalWeeks > 0 && week >= totalWeeks);
@@ -4338,7 +4416,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             ? `<span id="lv_${c.id}" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;background:rgba(68,187,136,.16);border:1px solid #44BB88;color:#44BB88;animation:pulseLive 1.6s ease-in-out infinite;padding:2px 7px;border-radius:2px;margin-left:6px">EN VIVO${liveInfo.exerciseName ? ' · ' + _escH(liveInfo.exerciseName) : ''}</span>`
             : `<span id="lv_${c.id}" style="display:inline"></span>`;
 
-          const planStateTxt = c.archived === true ? '<span style="color:var(--text-muted);font-weight:700">Archivado</span>' : brokenPlan
+          const planStateTxt = c.archived === true ? '<span style="color:var(--text-muted);font-weight:700">Archivado</span>' : planUnread ? '<span style="color:var(--text-muted)">Plan activo · sin confirmar</span>' : brokenPlan
             ? '<span style="color:#E05A5A;font-weight:700">Referencia de plan rota</span>'
             : (noPlan
               ? '<span style="color:var(--text-muted)">Sin plan activo</span>'
@@ -4370,8 +4448,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             ? `<button type="button" onclick="(function(){var d=window._clientCache['${c.id}'];if(d)openWhatsAppFor(d.client,getClientAlert(d.client,d.logs,d.plan));})()" class="btn-secondary" style="min-height:36px;padding:6px 10px;font-size:11px;border-color:rgba(68,187,136,.5);color:#44BB88">WhatsApp</button>`
             : '';
 
-          const search = _escH(((c.displayName || '') + ' ' + (c.email || '') + ' ' + (c.phone || '')).toLowerCase());
-          return `<div class="vdsen-row _client-row" data-search="${search}" data-status="${c.archived === true || isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending && c.archived !== true ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-cid="${_escH(c.id)}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
+          const search = _escH(_clientSearchText(c));
+          return `<div class="vdsen-row _client-row" data-search="${search}" data-archived="${c.archived === true ? '1' : '0'}" data-status="${c.archived === true || isInactive || noPlan || brokenPlan ? 'inactive' : 'active'}" data-pending="${isPending && c.archived !== true ? '1' : '0'}" data-noplan="${noPlan ? '1' : '0'}" data-cid="${_escH(c.id)}" data-renew="${isMesoRenew ? '1' : '0'}" data-logerr="${logReadError ? '1' : '0'}" style="border-left:3px solid ${badgeColor}">
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <strong style="font-size:15px;color:var(--text-primary)">${_escH(c.displayName || c.email || c.id)}</strong>${liveBadge}
@@ -4389,6 +4467,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
               <button type="button" class="btn-secondary" style="min-height:38px;padding:6px 12px;font-size:12px" onclick="showClientDetail('${c.id}')">Expediente →</button>
             </div>
           </div>`;
+          } catch (rowError) {
+            console.warn('loadClientList: fila sin dibujar', rowError && rowError.name);
+            return _plainClientRowHtml(c);
+          }
         }).join('');
 
         let banner = '';
@@ -4401,12 +4483,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             </div>`;
           }
         }
-        container.innerHTML += `<style>@keyframes pulseLive{0%,100%{opacity:1}50%{opacity:.55}}</style>
+        container.innerHTML = `<style>@keyframes pulseLive{0%,100%{opacity:1}50%{opacity:.55}}</style>
           ${summaryHtml}
           ${banner}
           ${rows}
-          <div id="clientListEmptyFilter" class="card p-4 text-center text-sm" style="display:none;color:var(--text-muted)">Ningún cliente coincide con el filtro actual.</div>`;
+          <div id="clientListEmptyFilter" class="card p-4 text-center text-sm" style="display:none;color:var(--text-muted)"><span id="clientListEmptyText">Ningún cliente coincide con el filtro actual.</span><br><button type="button" class="btn-secondary" style="margin-top:8px;min-height:40px" onclick="window._clearClientListFilters()">Limpiar búsqueda y filtros</button></div>`;
 
+        _noteClientListState(!fromCache && !rowData.some(r => r.logReadError || r.planUnread));
         _applyClientListFilters();
 
         // Render Inicio & Pendientes with already-loaded data — avoids extra Firestore reads
@@ -4415,9 +4498,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const cached = window._clientCache[c.id];
           if (cached) { _dashLogsMap[c.id] = cached.logs; _dashPlanMap[c.id] = cached.plan; }
         });
-        loadDashboard({ clients: _clientDocs, logsMap: _dashLogsMap, planMap: _dashPlanMap, rowData });
-        if (typeof _renderPendientesInbox === 'function') _renderPendientesInbox();
-        if (typeof _updateActiveClientContextBar === 'function') _updateActiveClientContextBar();
+        // The home summary and the inbox are extras: their failure must not replace the list with an error.
+        try {
+          loadDashboard({ clients: _clientDocs, logsMap: _dashLogsMap, planMap: _dashPlanMap, rowData });
+          if (typeof _renderPendientesInbox === 'function') _renderPendientesInbox();
+          if (typeof _updateActiveClientContextBar === 'function') _updateActiveClientContextBar();
+        } catch (extraError) { console.warn('loadClientList: resumen no disponible', extraError && extraError.name); }
 
         // Auto-refresh badge EN VIVO cada 60s sin re-renderizar la lista
         if (window._liveTimer) clearInterval(window._liveTimer);
@@ -4440,7 +4526,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         }, 60000);
       }
     } catch (e) {
-      container.innerHTML = '<p class="text-red-400 text-sm">Error al cargar clientes: ' + _escH(e.message) + '</p>';
+      if (seq !== _clientListSeq) return;
+      _noteClientListState(false);
+      container.innerHTML = '<p class="text-red-400 text-sm">Error al cargar clientes: ' + _escH(e.message) + '</p>' + _CLIENT_LIST_RETRY;
       console.error("loadClientList error:", e);
     }
     document.getElementById("newClientBtn").onclick = () => createClientModal();
@@ -9568,15 +9656,17 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   function _renderInicioQuickSearch(queryText) {
     const box = document.getElementById('inicioQuickResults');
     if (!box) return;
-    const q = String(queryText || '').toLowerCase().trim();
+    const lib = window.VDSENCoachClientList;
+    const q = lib ? lib.normalize(queryText) : String(queryText || '').toLowerCase().trim();
     if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
     const rows = Array.isArray(_lastCoachRowData) ? _lastCoachRowData : [];
-    const matches = rows.filter(r => {
+    const found = rows.filter(r => {
       const c = r && r.c;
       if (!c) return false;
-      const hay = ((c.displayName || '') + ' ' + (c.email || '') + ' ' + (c.phone || '')).toLowerCase();
-      return hay.includes(q);
-    }).slice(0, 6);
+      if (lib) return lib.matches(lib.haystack(c), q);
+      return ((c.displayName || '') + ' ' + (c.email || '') + ' ' + (c.phone || '')).toLowerCase().includes(q);
+    });
+    const matches = found.slice(0, 6);
     if (!matches.length) {
       box.innerHTML = '<div style="padding:10px 12px;font-size:12px;color:var(--text-muted)">Sin coincidencias</div>';
       box.style.display = 'block';
@@ -9587,13 +9677,22 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const totalWeeks = (r.planData && r.planData.weeks) || 6;
       const planTxt = c.activePlanId ? (r.planData ? `S${r.week}/${totalWeeks}` : 'Plan roto') : 'Sin plan';
       return `<button type="button" onclick="document.getElementById('inicioQuickResults').style.display='none';showClientDetail('${_escH(c.id)}')" style="display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:transparent;border:none;border-bottom:1px solid var(--border-soft);color:var(--text-primary);text-align:left;cursor:pointer;min-height:44px">
-        <span><strong style="font-size:13px">${_escH(c.displayName || c.email || c.id)}</strong><span style="display:block;font-size:11px;color:var(--text-muted)">${_escH(c.email || c.phone || '')}</span></span>
+        <span><strong style="font-size:13px">${_escH(c.displayName || c.email || c.id)}${c.archived === true ? ' · archivado' : ''}</strong><span style="display:block;font-size:11px;color:var(--text-muted)">${_escH(c.email || c.phone || '')}</span></span>
         <span style="font-size:11px;color:var(--platinum);white-space:nowrap">${_escH(planTxt)} →</span>
       </button>`;
-    }).join('');
+    }).join('') + (found.length > matches.length
+      ? `<button type="button" onclick="window._showClientSearch()" style="display:block;width:100%;padding:10px 12px;background:transparent;border:none;color:var(--accent);text-align:left;cursor:pointer;min-height:44px;font-size:12px">Mostrando ${matches.length} de ${found.length} · ver todos en Clientes →</button>`
+      : '');
     box.style.display = 'block';
   }
   window._renderInicioQuickSearch = _renderInicioQuickSearch;
+  window._showClientSearch = () => {
+    const from = document.getElementById('inicioQuickSearch'), to = document.getElementById('clientSearchInput');
+    if (to) to.value = from ? from.value : '';
+    document.getElementById('inicioQuickResults').style.display = 'none';
+    if (typeof showSection === 'function') showSection('clientes');
+    _setClientListFilter('all');
+  };
 
   // Advisory renewals (assets/coach-renewals.js): this module only provides Firestore and the screen hooks.
   function _startRenewals(uid) {
@@ -9853,26 +9952,31 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   window._setPendientesFilter = _setPendientesFilter;
 
+  function _clientRowModel(r) {
+    return { hay: r.dataset.search || '', flags: { archived: r.dataset.archived === '1', pending: r.dataset.pending === '1', status: r.dataset.status,
+      noplan: r.dataset.noplan === '1', logerr: r.dataset.logerr === '1',
+      renew: r.dataset.renew === '1' || !!(window.VDSENCoachRenewals && window.VDSENCoachRenewals.needsRenewal(r.dataset.cid)) } };
+  }
+
   function _applyClientListFilters() {
+    const lib = window.VDSENCoachClientList;
     const inp = document.getElementById('clientSearchInput');
-    const q = (inp ? inp.value : '').toLowerCase().trim();
-    const rows = document.querySelectorAll('._client-row');
-    let visibleCount = 0;
-    rows.forEach(r => {
-      const searchOk = !q || (r.dataset.search || '').includes(q);
-      let filterOk = true;
-      if (_clientListFilter === 'pending') filterOk = r.dataset.pending === '1';
-      else if (_clientListFilter === 'active') filterOk = r.dataset.status === 'active';
-      else if (_clientListFilter === 'inactive') filterOk = r.dataset.status === 'inactive';
-      else if (_clientListFilter === 'noplan') filterOk = r.dataset.noplan === '1';
-      else if (_clientListFilter === 'renew') filterOk = r.dataset.renew === '1' || !!(window.VDSENCoachRenewals && window.VDSENCoachRenewals.needsRenewal(r.dataset.cid));
-      else if (_clientListFilter === 'logerr') filterOk = r.dataset.logerr === '1';
-      const show = searchOk && filterOk;
-      r.style.display = show ? '' : 'none';
-      if (show) visibleCount++;
-    });
+    const q = inp ? inp.value : '';
+    const rows = Array.from(document.querySelectorAll('._client-row'));
+    if (!lib) return;   // without the module every row stays visible
+    const state = lib.view(rows.map(_clientRowModel), _clientListFilter, q);
+    const visible = new Set(state.visible);
+    rows.forEach((r, i) => { r.style.display = visible.has(i) ? '' : 'none'; });
+    const count = document.getElementById('clientListCount');
+    if (count) count.textContent = rows.length ? lib.countText(state) : '';
+    const clear = document.getElementById('clientListClear');
+    if (clear) clear.style.display = (lib.normalize(q) || _clientListFilter !== 'all') ? '' : 'none';
+    const emptyText = document.getElementById('clientListEmptyText');
+    if (emptyText) emptyText.textContent = state.archivedMatches
+      ? 'Sin coincidencias aquí; hay ' + state.archivedMatches + ' en Archivados.'
+      : 'Ningún cliente coincide con el filtro actual.';
     const emptyEl = document.getElementById('clientListEmptyFilter');
-    if (emptyEl) emptyEl.style.display = (rows.length > 0 && visibleCount === 0) ? 'block' : 'none';
+    if (emptyEl) emptyEl.style.display = (rows.length > 0 && state.shown === 0) ? 'block' : 'none';
   }
   window._applyClientListFilters = _applyClientListFilters;
 
@@ -9884,6 +9988,52 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     _applyClientListFilters();
   }
   window._setClientListFilter = _setClientListFilter;
+
+  function _clearClientListFilters() {
+    const inp = document.getElementById('clientSearchInput');
+    if (inp) inp.value = '';
+    _setClientListFilter('all');
+  }
+  window._clearClientListFilters = _clearClientListFilters;
+  window._reloadClientList = () => loadClientList();
+
+  // Reload when the connection comes back after an unconfirmed load, or on return to a list that is old.
+  window.addEventListener('online', () => { _clientListRetries = 0; if (currentCoach && _clientListState.at && !_clientListState.confirmed) loadClientList(); });
+  window.addEventListener('offline', () => { if (currentCoach && _clientListState.at) _noteClientListState(false); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && currentCoach && _clientListState.at && Date.now() - _clientListState.at > 10 * 60 * 1000) loadClientList();
+  });
+
+  // Coach-only, on screen: at which step a record stops showing (server → loaded list → filter and search).
+  async function _diagnoseClientList() {
+    const box = document.getElementById('clientListDiag');
+    const lib = window.VDSENCoachClientList;
+    if (!box || !lib || !currentCoach) return;
+    box.style.display = '';
+    box.textContent = 'Consultando el servidor…';
+    const q = (document.getElementById('clientSearchInput') || {}).value || '';
+    const close = '<button type="button" class="btn-secondary" style="margin-top:8px;min-height:36px;font-size:11px" onclick="document.getElementById(\'clientListDiag\').style.display=\'none\'">Cerrar</button>';
+    let server;
+    try { server = await getDocsFromServer(query(collection(db, 'clients'), where('coachId', '==', currentCoach.uid))); }
+    catch (e) { box.innerHTML = 'No se pudo consultar el servidor. Revisa la conexión. ' + close; return; }
+    const records = [];
+    server.forEach(d => records.push({ id: d.id, ...d.data() }));
+    const rows = Array.from(document.querySelectorAll('._client-row'));
+    const loaded = new Map(rows.map(r => [r.dataset.cid, _clientRowModel(r)]));
+    const archived = records.filter(c => c.archived === true).length;
+    const shown = rows.filter(r => r.style.display !== 'none').length;
+    let html = `<div>En el servidor: <strong>${records.length}</strong> (archivados ${archived}) · en la lista cargada: <strong>${loaded.size}</strong> · visibles ahora: <strong>${shown}</strong></div>`;
+    const missing = records.filter(c => !loaded.has(c.id));
+    const wanted = lib.normalize(q) ? records.filter(c => lib.matches(lib.haystack(c), q)) : missing;
+    if (lib.normalize(q) && !wanted.length) html += `<div style="margin-top:6px">Ninguna ficha del servidor coincide con «${_escH(q)}».</div>`;
+    if (!lib.normalize(q)) html += `<div style="margin-top:6px">${missing.length ? 'Faltan en la lista:' : 'No falta ninguna en la lista. Escribe un nombre en el buscador para revisar uno.'}</div>`;
+    wanted.slice(0, 10).forEach(c => {
+      const why = lib.explain(c, loaded.get(c.id), _clientListFilter, q);
+      html += `<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong>${_escH(c.displayName || c.email || c.id)}</strong><span style="color:var(--text-muted)">${_escH(why.text)}</span><button type="button" class="btn-secondary" style="min-height:34px;font-size:11px" onclick="showClientDetail('${_escH(c.id)}')">Abrir expediente</button></div>`;
+    });
+    box.innerHTML = html + close;
+  }
+  window._diagnoseClientList = _diagnoseClientList;
 
   function _computeResponsiveMenuLayout(viewport, triggerRect, menuSize, align) {
     const vw = (viewport && Number(viewport.width)) || 0;
