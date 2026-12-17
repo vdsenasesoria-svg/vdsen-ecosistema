@@ -1,0 +1,1085 @@
+/* VDSEN Modular UX Components & Responsive/A11y Hardening (T970-T984) */
+
+/* ── Global accessible tap targets & safe summary disclosures ── */
+details > summary {
+  min-height: var(--ux-tap-min);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style-position: inside;
+  padding: 6px 8px;
+}
+
+/* Completed set EDITAR button meets 44px touch target floor */
+.workout-set-saved button[onclick^="editSet"],
+button[onclick^="editSet"] {
+  min-height: var(--ux-tap-min) !important;
+  min-width: 64px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px !important;
+}
+
+/* ── T971 Ergonomics: Field validation, comma normalization hint & suggestion clarity ── */
+.num-in.ux-field-invalid {
+  border-color: var(--ux-danger) !important;
+  box-shadow: 0 0 0 2px rgba(209, 92, 80, 0.35) !important;
+}
+.ux-inline-err {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--ux-danger);
+  background: rgba(192, 86, 74, 0.14);
+  color: var(--ux-ink);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--ux-radius-1);
+}
+.ux-suggest-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px dashed var(--ux-rule-strong);
+  border-radius: var(--ux-radius-1);
+  color: var(--ux-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+/* ── T972 Rest Timer Enhanced Controls (Pause/Resume + Explicit Cancel + Context) ── */
+.ux-timer-ctx-line {
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--ux-accent);
+  background: rgba(244, 244, 240, 0.04);
+  font-size: 12px;
+  color: var(--ux-ink);
+  line-height: 1.35;
+}
+.ux-timer-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ux-timer-btn {
+  min-height: var(--ux-tap-min);
+  padding: 8px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate-hi);
+  color: var(--ux-ink);
+  font-family: var(--ux-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.ux-timer-btn[aria-pressed="true"] {
+  border-color: var(--ux-warn);
+  color: var(--ux-warn);
+}
+.ux-timer-btn-cancel {
+  border-color: rgba(209, 92, 80, 0.55);
+  color: #F2B5AE;
+}
+
+/* ── T973 Progressive Disclosure & Technique/Equipment Badges ── */
+.ux-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.ux-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--ux-rule-strong);
+  border-radius: var(--ux-radius-1);
+  background: var(--ux-plate);
+  color: var(--ux-ink);
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ux-badge-tech {
+  border-color: rgba(198, 255, 0, 0.45);
+  color: var(--accent, var(--ux-accent));
+}
+.ux-disclosure {
+  margin: 8px 0;
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-2);
+  background: var(--ux-surface);
+}
+.ux-disclosure > summary {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ux-ink);
+}
+.ux-disclosure-body {
+  padding: 0 12px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ux-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── T974 Home 7-Question Clarity Strip & Observation Notice ── */
+.ux-home-strip {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ux-rule);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  background: var(--ux-surface);
+}
+.ux-home-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ux-home-kicker {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--accent, var(--ux-accent));
+  text-transform: uppercase;
+}
+.ux-home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.ux-home-kv {
+  padding: 8px 10px;
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+}
+.ux-home-k {
+  font-family: var(--ux-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--ux-muted);
+  text-transform: uppercase;
+}
+.ux-home-v {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ux-ink);
+  margin-top: 2px;
+}
+.ux-truth-banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: rgba(106, 172, 238, 0.10);
+  border: 1px solid rgba(106, 172, 238, 0.35);
+  border-radius: var(--ux-radius-1);
+  color: var(--ux-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ── T975 History Boundary Guard ── */
+.ux-history-scope {
+  margin: 6px 0 10px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--ux-info);
+  background: var(--ux-plate);
+  color: var(--ux-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ── T976 Accessible Collapsible Nutrition Substitutions ── */
+.nu-sust {
+  margin-top: 8px;
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-2);
+  background: var(--ux-plate);
+}
+.nu-sust > summary {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ux-muted);
+  padding: 8px 10px;
+}
+.nu-sust[open] > summary {
+  border-bottom: 1px solid var(--ux-rule);
+  color: var(--accent, var(--ux-accent));
+}
+.nu-sust-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+.nu-sust-opt {
+  min-height: var(--ux-tap-min);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.nu-sust-opt:hover {
+  border-color: var(--accent, var(--ux-accent));
+}
+.nu-sust-opt-reset {
+  border-color: rgba(217, 167, 74, 0.55);
+  color: #F4DFA8;
+}
+
+/* ── T981 Unified 7-State Sync & Offline Indicator ── */
+.ux-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate);
+  color: var(--ux-ink);
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ux-sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--ux-ok);
+}
+.ux-sync-pill[data-sync-state="confirmed"] .ux-sync-dot { background: var(--ux-ok); }
+.ux-sync-pill[data-sync-state="pending"] .ux-sync-dot { background: var(--ux-warn); }
+.ux-sync-pill[data-sync-state="local"] .ux-sync-dot { background: var(--ux-info); }
+.ux-sync-pill[data-sync-state="offline"] .ux-sync-dot { background: var(--ux-danger); }
+.ux-sync-pill[data-sync-state="syncing"] .ux-sync-dot { background: var(--ux-accent); }
+.ux-sync-pill[data-sync-state="retryable"] { border-color: rgba(217, 167, 74, 0.65); }
+.ux-sync-pill[data-sync-state="retryable"] .ux-sync-dot { background: var(--ux-warn); }
+.ux-sync-pill[data-sync-state="intervention"] { border-color: rgba(209, 92, 80, 0.75); }
+.ux-sync-pill[data-sync-state="intervention"] .ux-sync-dot { background: var(--ux-danger); }
+
+.hdr .ux-sync-pill {
+  font-size: 9.5px;
+  padding: 2px 7px;
+  min-height: 20px;
+  margin-top: 2px;
+}
+
+/* Keyboard-open compact density on small viewports (<560px tall) so input + primary save stay visible simultaneously */
+@media (max-height: 560px) {
+  .workout-set-current {
+    padding: 6px 8px !important;
+  }
+  .workout-set-current .sp-fields {
+    gap: 4px !important;
+    margin-bottom: 4px !important;
+  }
+  .workout-set-current .sp-fl {
+    font-size: 10px !important;
+    margin-bottom: 2px !important;
+  }
+  .workout-set-current .num-in {
+    min-height: 44px !important;
+    height: 44px !important;
+    padding: 4px 6px !important;
+    font-size: 17px !important;
+  }
+  .workout-set-current .sp-step,
+  .workout-set-current .rir-row,
+  .workout-set-current .pump-row {
+    gap: 4px !important;
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+  }
+  .workout-set-current .rirb,
+  .workout-set-current .pumpb {
+    min-height: 44px !important;
+    padding: 2px 4px !important;
+    font-size: 11px !important;
+  }
+  .workout-set-current .ics-wrap,
+  .workout-set-current .pump-wrap {
+    margin: 2px 0 !important;
+    padding: 0 !important;
+  }
+  .workout-set-current .set-actions,
+  .workout-set-current .set-save-primary {
+    margin-top: 4px !important;
+    min-height: 44px !important;
+  }
+}
+
+/* ── T977 & T980 & T1017 Coach Responsive, Touch Targets & High Contrast Fixes ── */
+#mobileHeader button,
+#sidebar button,
+#inicio button,
+#pendientes button,
+#mas button,
+#clientModal button,
+#clientModal a[href],
+#clientModal select,
+#clientModal summary,
+#advisoryRenewalBlock button,
+#advisoryRenewalBlock summary,
+.vdsen-context-pill button {
+  min-height: 44px !important;
+  min-width: 44px !important;
+}
+#quickSearchInput {
+  font-size: 13px !important;
+  text-overflow: ellipsis;
+}
+@media (max-width: 767px) {
+  #inicio,
+  #pendientes,
+  #mas {
+    padding-bottom: 96px !important;
+  }
+  #clientModal .modal-box {
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+}
+/* Wrap Coach detail quick-switch pills (#clientNavBar) & tabs cleanly so ZERO controls clip at >=320px */
+#clientModal #clientNavBar,
+#clientModal .client-quick-pills,
+#clientModal [data-ux-quick-pills] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  overflow-x: visible !important;
+  max-width: 100% !important;
+}
+#clientModal #clientNavBar button,
+#clientModal .client-quick-pills button,
+#clientModal [data-ux-quick-pills] button {
+  flex: 0 1 auto !important;
+  max-width: 100% !important;
+  padding: 8px 12px !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+  font-size: 13px !important;
+}
+#clientModal #clientDetailTabs,
+#clientModal .client-tabs-bar,
+#clientModal [role="tablist"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  overflow-x: visible !important;
+  max-width: 100% !important;
+}
+#clientModal .client-tab-btn,
+#clientModal .vdsen-tab-btn,
+#clientModal button[id^="ctab_"] {
+  flex: 1 1 calc(50% - 6px) !important;
+  min-height: 44px !important;
+  white-space: normal !important;
+  text-align: center !important;
+  line-height: 1.2 !important;
+}
+/* Raise contrast on dark Coach cards where inline #666/#666666 fell below 4.5:1 */
+#clientDetailTabContent,
+#clientDetailTabContent * {
+  --ux-min-muted: #B2B2AA;
+}
+#clientDetailTabContent [style*="color:#666"],
+#clientDetailTabContent [style*="color: #666"],
+#clientDetailTabContent [style*="color:#666666"],
+#clientDetailTabContent [style*="color: #666666"],
+#clientDetailTabContent [style*="color:#555"],
+#clientDetailTabContent [style*="color: #555"] {
+  color: #B2B2AA !important;
+}
+
+/* ── T978 Renewals Upfront Photo Checklist, Preview & Lightbox ── */
+.ux-renewal-photos {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  background: var(--ux-surface);
+}
+.ux-renewal-photos h2 {
+  font-family: var(--ux-font-display);
+  font-size: 18px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ux-ink);
+  margin: 0 0 6px;
+}
+.ux-renewal-progress {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ux-progress-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(244, 244, 240, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.ux-progress-fill {
+  height: 100%;
+  background: var(--ux-accent);
+  transition: width 0.2s ease;
+}
+.ux-photo-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.ux-photo-preview-card {
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  padding: 6px;
+  font-size: 11px;
+  color: var(--ux-muted);
+}
+.ux-photo-preview-card img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 2px;
+  display: block;
+  margin-bottom: 4px;
+}
+.ux-photo-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100020;
+  background: rgba(5, 5, 5, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  gap: 12px;
+}
+.ux-photo-lightbox img {
+  max-width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  transition: transform 0.2s ease;
+}
+.ux-photo-lightbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ux-photo-lightbox-bar button {
+  min-height: var(--ux-tap-min);
+  min-width: var(--ux-tap-min);
+  padding: 8px 14px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate-hi);
+  color: var(--ux-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ── T1006-T1021 Workout Flow, Keyboard Save Bar, Focus Mode, Compare, Check-in & Nutrition ── */
+.ux-sr-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.ux-focus-bar {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-2);
+  display: grid;
+  gap: 8px;
+}
+.ux-focus-row, .ux-focus-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ux-focus-toggle, .ux-focus-link, .ux-focus-select {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate);
+  color: var(--ux-ink);
+  font-family: var(--ux-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-focus-toggle[aria-pressed="true"] {
+  background: var(--ux-accent-fill);
+  color: var(--ux-on-accent);
+  border-color: transparent;
+}
+.ux-focus-select {
+  flex: 1 1 150px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: var(--ux-font-body);
+  text-overflow: ellipsis;
+}
+.ux-focus-stats {
+  font-size: 12px;
+  color: var(--ux-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 130px;
+  overflow: hidden;
+}
+.ux-focus-stats strong { color: var(--ux-ink); }
+.ux-focus-next {
+  font-size: 11px;
+  color: var(--ux-accent);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tabEntr.ux-focus-mode details:not(.ux-disclosure) {
+  opacity: 0.72;
+}
+#tabEntr.ux-focus-mode .workout-set:not(.workout-set-current) {
+  opacity: 0.85;
+}
+
+.ux-compare-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-2);
+}
+@media (max-width: 350px) {
+  .ux-compare-card { grid-template-columns: 1fr; }
+}
+.ux-cmp-k {
+  font-family: var(--ux-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ux-accent);
+  margin-bottom: 3px;
+}
+.ux-cmp-val { font-size: 13px; font-weight: 700; color: var(--ux-ink); }
+.ux-cmp-sub, .ux-cmp-muted { font-size: 11px; color: var(--ux-muted); line-height: 1.35; margin-top: 2px; }
+
+.ux-set-flow-bar {
+  margin: 0 0 10px;
+  display: grid;
+  gap: 8px;
+}
+.ux-role-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ux-role-pill {
+  padding: 3px 8px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule);
+  background: var(--ux-plate);
+  font-size: 11px;
+  color: var(--ux-muted);
+}
+.ux-role-pill.ux-role-prev { border-color: rgba(198, 255, 0, 0.35); color: var(--ux-ink); }
+.ux-role-pill.ux-role-draft { color: var(--ux-warn); border-color: rgba(217, 167, 74, 0.45); }
+.ux-reuse-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid rgba(198, 255, 0, 0.55);
+  background: rgba(198, 255, 0, 0.10);
+  color: var(--ux-ink);
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  width: 100%;
+}
+.ux-reuse-hint { font-size: 11px; color: var(--ux-muted); }
+.rir-row[data-ux-highlight="1"] {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* T1007 Contextual Keyboard Action Dock (strictly outside static .set-actions) */
+.ux-kb-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 980;
+  background: var(--ux-surface);
+  border-top: 2px solid var(--ux-accent);
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.65);
+}
+.ux-kb-bar[hidden] { display: none !important; }
+.ux-kb-summary {
+  font-family: var(--ux-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ux-ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-kb-btns { display: flex; gap: 6px; flex-shrink: 0; }
+.ux-kb-next, .ux-kb-save {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: var(--ux-radius-1);
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ux-kb-next {
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule-strong);
+  color: var(--ux-ink);
+}
+.ux-kb-save {
+  background: var(--ux-accent-fill);
+  border: none;
+  color: var(--ux-on-accent);
+}
+.ux-kb-bar[data-ux-sending="1"] .ux-kb-save { opacity: 0.78; }
+body.ux-kb-open #tabEntr,
+body.ux-kb-open #exPanel {
+  padding-bottom: 65vh !important;
+}
+
+.ux-checkin-strip {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-1);
+  font-size: 12px;
+  color: var(--ux-ink);
+}
+.ux-ci-badge {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ux-muted);
+}
+.ux-ci-badge[data-ci-state="saved"] { color: var(--ux-ok); }
+.ux-ci-badge[data-ci-state="pending"] { color: var(--ux-warn); }
+.ux-ci-badge[data-ci-state="entered"] { color: var(--ux-info); }
+
+.ux-nutr-replace {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: var(--ux-plate);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-1);
+  font-size: 12px;
+  color: var(--ux-ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ux-nutr-restore {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid rgba(217, 167, 74, 0.55);
+  background: rgba(217, 167, 74, 0.12);
+  color: var(--ux-ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-guide-card {
+  width: 100%;
+  max-width: 480px;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-radius: var(--ux-radius-2);
+  padding: 16px;
+  color: var(--ux-ink);
+}
+.ux-guide-list {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ux-muted);
+  display: grid;
+  gap: 8px;
+}
+.ux-guide-list strong { color: var(--ux-ink); }
+
+/* T1009-T1010 Session Continuity Banner & Floating Cross-Tab Rest Mini-Bar */
+.ux-resume-banner {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ux-resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--ux-muted);
+}
+.ux-resume-copy strong { color: var(--ux-ink); font-size: 13px; }
+.ux-resume-btns { display: flex; gap: 6px; align-items: center; }
+.ux-resume-go, .ux-resume-dismiss {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: var(--ux-radius-1);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ux-resume-go {
+  background: var(--ux-accent-fill);
+  color: var(--ux-on-accent);
+  border: none;
+}
+.ux-resume-dismiss {
+  background: var(--ux-plate);
+  color: var(--ux-muted);
+  border: 1px solid var(--ux-rule-strong);
+}
+
+.ux-timer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ux-timer-controls .ux-timer-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+}
+
+.ux-rest-minibar {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top, 10px));
+  left: 12px;
+  right: 12px;
+  max-width: 440px;
+  margin: 0 auto;
+  z-index: 960;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-left: 3px solid var(--ux-accent);
+  border-radius: var(--ux-radius-2);
+  padding: 6px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+.ux-rest-minibar[hidden] { display: none !important; }
+.ux-rest-mini-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+.ux-rest-mini-label {
+  font-family: var(--ux-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--ux-muted);
+}
+.ux-rest-mini-time {
+  font-family: var(--ux-font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ux-accent);
+  font-variant-numeric: tabular-nums;
+}
+.ux-rest-mini-ex {
+  font-size: 12px;
+  color: var(--ux-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ux-rest-mini-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.ux-rest-mini-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-plate);
+  color: var(--ux-ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-rest-mini-btn[aria-pressed="true"] {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+}
+.ux-rest-mini-cancel { color: var(--ux-danger); }
+body.ux-rest-mini-open #tabRes,
+body.ux-rest-mini-open #tabResumen,
+body.ux-rest-mini-open #tabNutr,
+body.ux-rest-mini-open #tabCheckin,
+body.ux-rest-mini-open #tabPerfil {
+  padding-top: 96px !important;
+}
+.sp-target,
+.sp-target strong {
+  color: var(--ux-muted) !important;
+}
+
+/* T1019 Experimental Coach Visual Photo Comparator */
+.ux-cmp-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: rgba(6, 6, 8, 0.94);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+.ux-cmp-modal.ux-cmp-fullscreen { padding: 4px; }
+.ux-cmp-shell {
+  width: 100%;
+  max-width: 1080px;
+  max-height: 94vh;
+  overflow-y: auto;
+  background: var(--ux-surface);
+  border: 1px solid var(--ux-rule-strong);
+  border-radius: var(--ux-radius-2);
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  color: var(--ux-ink);
+}
+.ux-cmp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ux-cmp-title-wrap { display: grid; gap: 4px; }
+.ux-cmp-title-wrap h2 { margin: 0; font-size: 18px; }
+.ux-cmp-exp-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ux-accent);
+  color: var(--ux-accent);
+  font-family: var(--ux-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ux-cmp-bar {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+}
+.ux-cmp-angles, .ux-cmp-controls, .ux-cmp-sliders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ux-cmp-sliders label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ux-muted);
+}
+.ux-cmp-btn, .ux-cmp-select {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ux-cmp-btn[aria-pressed="true"] {
+  background: var(--ux-accent-fill);
+  color: var(--ux-on-accent);
+  border-color: transparent;
+}
+.ux-cmp-zoom-readout {
+  font-family: var(--ux-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 36px;
+  text-align: center;
+  color: var(--ux-accent);
+}
+.ux-cmp-stages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .ux-cmp-stages { grid-template-columns: 1fr; }
+}
+.ux-cmp-pane {
+  background: var(--ux-plate);
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+}
+.ux-cmp-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ux-cmp-viewport {
+  position: relative;
+  height: 300px;
+  background: #070709;
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: grab;
+}
+.ux-cmp-viewport:active { cursor: grabbing; }
+.ux-cmp-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  user-select: none;
+}
+.ux-cmp-grid-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(198, 255, 0, 0.32) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(198, 255, 0, 0.32) 1px, transparent 1px);
+  background-size: 33.333% 33.333%;
+}
+.ux-cmp-grid-lines[hidden] { display: none !important; }
+.ux-cmp-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ux-muted);
+}
+.ux-cmp-empty[hidden] { display: none !important; }
+.ux-cmp-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ux-muted);
+}

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>VDSEN Prototipo Alt C — Upload por Grant Temporal Acotado</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0A0A0A; --sf:#111113; --bd:rgba(244,244,240,.18); --ink:#F4F4F0; --mut:#A8A8A0; --ac:#C6FF00; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 16px 48px; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, sans-serif; }
+    main { max-width: 580px; margin: 0 auto; display: grid; gap: 14px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid #5BC0EB; color: #5BC0EB; width: fit-content; }
+    .card { background: var(--sf); border: 1px solid var(--bd); border-radius: 8px; padding: 14px; display: grid; gap: 10px; }
+    .meta { font-size: 12px; color: var(--mut); line-height: 1.5; }
+    code { color: var(--ac); font-size: 12px; }
+    ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--mut); }
+  </style>
+</head>
+<body>
+<main>
+  <span class="badge">PROTOTIPO AISLADO · ALTERNATIVA C · GRANT TEMPORAL ACOTADO</span>
+  <h1>Upload protegido mediante Grant efímero validado</h1>
+  <p class="meta">Validador puro implementado en <code>photo-grant-validator.cjs</code> para revisión técnica futura antes de tocar Storage/IAM/Cloud Functions.</p>
+  <section class="card" aria-label="Controles de seguridad exigidos">
+    <strong>Política de validación estricta</strong>
+    <ul>
+      <li><strong>Grant corto y de un solo uso:</strong> TTL acotado, scope exacto <code>renewal_photos_upload</code>, rechazo tras expiración, revocación o replay.</li>
+      <li><strong>Aislamiento entre clientes:</strong> <code>actorUid === grant.clientId</code> obligatorio.</li>
+      <li><strong>Inspección binaria real (magic bytes):</strong> solo JPEG, PNG o WebP; bloqueo de HTML, SVG, EXE, ELF, PDF, ZIP y políglotas.</li>
+      <li><strong>Higiene de archivo:</strong> máximo 3 imágenes, &le;500 KB c/u, deduplicación por SHA-256 y re-codificación para eliminar EXIF/GPS.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

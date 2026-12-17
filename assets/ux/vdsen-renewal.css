@@ -1,0 +1,52 @@
+/* VDSEN Advisory Renewal Stylesheet (T1016 / T1018)
+ * Lightweight stylesheet scoped strictly to /renovacion (avoids loading Coach/Client CSS bundle).
+ */
+.ux-renewal-photos {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--ux-rule-strong, rgba(244, 244, 240, 0.24));
+  border-left: 3px solid var(--ux-accent, #C6FF00);
+  border-radius: var(--ux-radius-2, 8px);
+  background: var(--ux-surface, #111113);
+}
+.ux-renewal-photos h2 {
+  font-family: var(--ux-font-display, 'Big Shoulders Display', sans-serif);
+  font-size: 18px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ux-ink, #F4F4F0);
+  margin: 0 0 6px;
+}
+.ux-renewal-delivery {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-1, 4px);
+  border: 1px solid var(--ux-rule, rgba(244, 244, 240, 0.14));
+  background: var(--ux-plate, #17171A);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ux-ink, #F4F4F0);
+}
+.ux-renewal-delivery strong { color: var(--ux-accent, #C6FF00); }
+.ux-renewal-progress {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  background: var(--ux-plate, #17171A);
+  border: 1px solid var(--ux-rule, rgba(244, 244, 240, 0.14));
+  border-radius: var(--ux-radius-1, 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ux-progress-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(244, 244, 240, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.ux-progress-fill {
+  height: 100%;
+  background: var(--ux-accent, #C6FF00);
+  transition: width 0.2s ease;
+}
