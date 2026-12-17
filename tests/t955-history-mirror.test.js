@@ -1,5 +1,5 @@
 'use strict';
-// T969: exercise history lost by one copy of the logbook is detected on load and only those exercises are sent again.
+// T955: exercise history lost by one copy of the logbook is detected on load and only those exercises are sent again.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -3663,7 +3663,7 @@ async function loadPlan(user) {
         _logsHeal = _logsMirrorDiverged(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null);   // T593-R: the state this device starts from (a plan switch then deletes the old entries explicitly)
         if (typeof _noteRootKeys === 'function') { var _rootAtLoad = rootSnap && rootSnap.exists() ? rootSnap.data() : null; _noteRootKeys(_rootAtLoad && _rootAtLoad.planId === activePlanId ? _rootAtLoad.entries : {}); }
         var _rootLagged = _rootLagsMeso(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null, activePlanId);
-        var _histBehind = _historyBehind(_mesoSnap, rootSnap, activePlanId);   // T969: keep the newest record and leave only those keys pending, for both copies
+        var _histBehind = _historyBehind(_mesoSnap, rootSnap, activePlanId);   // T955: keep the newest record and leave only those keys pending, for both copies
         Object.keys(_histBehind).forEach(function(k) { EXERCISE_HISTORY[k] = _cloneJ(_histBehind[k]); delete _histBaseline[k]; });
 
         if (planChanged) {
@@ -12569,7 +12569,7 @@ function _rootLagsMeso(mesoData, rootData, planId) {
   var root = (rootData && rootData.entries) || {};
   return Object.keys(mesoData.entries || {}).some(function(k) { return !_hasKey(root, k); });
 }
-// T969: a lost root write can leave the two copies with different exercise history while their entries match, which the checks above do not see (and a
+// T955: a lost root write can leave the two copies with different exercise history while their entries match, which the checks above do not see (and a
 // cohort cannot be realigned until they agree). Returns the newest record of each exercise that differs; {} when they agree or either copy is not confirmed by the server.
 function _historyBehind(mesoSnap, rootSnap, planId) {
   function data(s) { return s && s.exists() && !(s.metadata && (s.metadata.fromCache || s.metadata.hasPendingWrites)) ? s.data() : null; }
