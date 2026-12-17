@@ -189,6 +189,7 @@
   function _comparable(exposures, input) {
     var kept = [], excluded = [], pid = input.prescriptionExerciseId;
     var planEdit = _time(input.plan && input.plan.updatedAt);
+    var latestMixedUnit = false;
     (Array.isArray(exposures) ? exposures : []).forEach(function(x) {
       var tag = { week: x && x.week, dayIndex: x && x.dayIndex };
       function drop(reason) { excluded.push(Object.assign(tag, { reason: reason })); }
@@ -208,8 +209,11 @@
       if (!real.length) return drop(sawAuto ? REASONS.AUTOFILLED_EVIDENCE : sawExpress ? REASONS.EXPRESS_EVIDENCE : sawNonWorking ? REASONS.NO_WORKING_SET : REASONS.INVALID_EVIDENCE);
       var last = selectRepresentativeSet({ sets: real }, input.prescription).set, ts = _time(last.ts);
       if (planEdit !== null && (ts === null || ts < planEdit)) return drop(REASONS.PRESCRIPTION_CHANGED);
+      var unit = String(last.unit || 'KG').toUpperCase();
+      latestMixedUnit = real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; });
+      if (latestMixedUnit) return drop(REASONS.UNIT_MISMATCH);
       real = selectRepresentativeSet({ sets: real }, input.prescription).workingSets; // canonical setIndex order
-      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: real, unit: String(last.unit || 'KG').toUpperCase(), painFlag: x.painFlag === true });
+      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: real, unit: unit, painFlag: x.painFlag === true });
     });
     var latestUnit = kept.length ? kept[kept.length - 1].unit : null;
     var finalKept = kept.filter(function(x) {
@@ -217,7 +221,7 @@
       excluded.push({ week: x.week, dayIndex: x.dayIndex, reason: REASONS.UNIT_MISMATCH });
       return false;
     });
-    return { kept: finalKept, excluded: excluded };
+    return { kept: finalKept, excluded: excluded, latestMixedUnit: latestMixedUnit };
   }
 
   function _repRange(prescription) {
@@ -312,6 +316,8 @@
       comparableExposures: cmp.kept.map(function(x) { return { week: x.week, dayIndex: x.dayIndex }; }),
       excludedExposures: cmp.excluded
     });
+    // The previous load and effort cannot stand in for a newest working exposure with ambiguous units.
+    if (cmp.latestMixedUnit) { res.reasonCodes.push(REASONS.UNIT_MISMATCH); return res; }
     var latest = cmp.kept[cmp.kept.length - 1];
     if (!latest) { res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES); return res; }
 

@@ -153,6 +153,16 @@
     var plan = input.plan || {}, day = (Array.isArray(plan.days) ? plan.days : []).find(function(d) { return d.dayIndex === input.dayIndex; });
     var ex = ((day && day.exercises) || []).filter(function(e) { return e.prescriptionExerciseId === pid; })[0];
     var targetExec = rec.executionExerciseId || pid;
+    // A delayed recommendation still describes its original session. A newer
+    // logged session must not decide that session's magnitude or weekly volume.
+    var sourceEntries = {};
+    Object.keys(input.entries || {}).forEach(function(k) {
+      var coordinates = /^log_(\d+)_(\d+)_/.exec(k);
+      if (!coordinates || Number(coordinates[1]) < input.week ||
+          (Number(coordinates[1]) === input.week && Number(coordinates[2]) <= input.dayIndex)) {
+        sourceEntries[k] = input.entries[k];
+      }
+    });
     // T586: structural context (trusted callers only): the logbook (post-session / weekly check-in live in the same entries), the target week and the carried set counts of
     // every exercise (so the weekly muscle volume reflects what is really in force, not the original plan).
     var eff = _effective(), carriedSets = {};
@@ -166,9 +176,9 @@
     }
     return policy.evaluate({ clientId: input.clientId, planId: input.planId, prescriptionExerciseId: pid, plan: plan,
       prescription: ex ? { prescriptionExerciseId: pid, sets: ex.sets, repsRange: ex.repsRange, muscleGroup: ex.muscleGroup, fatigueCost: ex.fatigueCost } : null,
-      exposures: policy.extractExposures(input.entries, targetExec, { planId: input.planId, clientId: input.clientId }),
+      exposures: policy.extractExposures(sourceEntries, targetExec, { planId: input.planId, clientId: input.clientId }),
       context: { readinessVeto: input.readinessVeto === true,
-        structural: input.structural === true ? { entries: input.entries, targetWeek: decision.nextExposure ? decision.nextExposure.week : undefined, carriedSets: carriedSets } : undefined } });
+        structural: input.structural === true ? { entries: sourceEntries, targetWeek: decision.nextExposure ? decision.nextExposure.week : undefined, carriedSets: carriedSets } : undefined } });
   }
   function buildRecord(input, at) {
     var decision = assess(input), rec = input.recommendation || {};
