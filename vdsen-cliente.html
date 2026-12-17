@@ -3663,6 +3663,8 @@ async function loadPlan(user) {
         _logsHeal = _logsMirrorDiverged(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null);   // T593-R: the state this device starts from (a plan switch then deletes the old entries explicitly)
         if (typeof _noteRootKeys === 'function') { var _rootAtLoad = rootSnap && rootSnap.exists() ? rootSnap.data() : null; _noteRootKeys(_rootAtLoad && _rootAtLoad.planId === activePlanId ? _rootAtLoad.entries : {}); }
         var _rootLagged = _rootLagsMeso(_mesoSnap && _mesoSnap.exists() ? _mesoSnap.data() : null, rootSnap && rootSnap.exists() ? rootSnap.data() : null, activePlanId);
+        var _histBehind = _historyBehind(_mesoSnap, rootSnap, activePlanId);   // T969: keep the newest record and leave only those keys pending, for both copies
+        Object.keys(_histBehind).forEach(function(k) { EXERCISE_HISTORY[k] = _cloneJ(_histBehind[k]); delete _histBaseline[k]; });
 
         if (planChanged) {
           // ── Plan nuevo asignado por el coach ──
@@ -3724,6 +3726,7 @@ async function loadPlan(user) {
     if (_mySeq !== _loadPlanSeq || !USER || USER.uid !== user.uid) return;
     // T896: a root write lost before the app was closed is repaired now that LOGS is loaded, without waiting for another set.
     if (typeof _rootLagged !== 'undefined' && _rootLagged && !planChanged) { _rootWriteUnconfirmed = true; setTimeout(_retryDeferredRootWrite, 2000); }
+    if (typeof _histBehind !== 'undefined' && _histBehind && Object.keys(_histBehind).length && !planChanged) { _rootWriteUnconfirmed = true; setTimeout(_retryDeferredRootWrite, 2000); }
     document.getElementById('hdName').textContent = (PLAN.nombre||'').toUpperCase();
     document.getElementById('hdGoal').textContent = PLAN.objetivo || '—';
     _updateHdrWeek();
@@ -12565,6 +12568,20 @@ function _rootLagsMeso(mesoData, rootData, planId) {
   if (!mesoData || mesoData.planId !== planId || (rootData && rootData.planId !== planId)) return false;
   var root = (rootData && rootData.entries) || {};
   return Object.keys(mesoData.entries || {}).some(function(k) { return !_hasKey(root, k); });
+}
+// T969: a lost root write can leave the two copies with different exercise history while their entries match, which the checks above do not see (and a
+// cohort cannot be realigned until they agree). Returns the newest record of each exercise that differs; {} when they agree or either copy is not confirmed by the server.
+function _historyBehind(mesoSnap, rootSnap, planId) {
+  function data(s) { return s && s.exists() && !(s.metadata && (s.metadata.fromCache || s.metadata.hasPendingWrites)) ? s.data() : null; }
+  var meso = data(mesoSnap), root = data(rootSnap), out = {};
+  if (!meso || !root || meso.planId !== planId || root.planId !== planId) return out;
+  var m = meso.exerciseHistory || {}, r = root.exerciseHistory || {};
+  Object.keys(Object.assign({}, r, m)).forEach(function(k) {
+    if (k === '' || _deepEq(m[k], r[k])) return;
+    var rootNewer = !_hasKey(m, k) || (_hasKey(r, k) && (Number(r[k] && r[k].updatedAt) || 0) > (Number(m[k] && m[k].updatedAt) || 0));
+    out[k] = rootNewer ? r[k] : m[k];
+  });
+  return out;
 }
 function _resetLogsConcurrencyState() { if (typeof _rootSeenKeys !== 'undefined') _rootSeenKeys = null; _logsBaseline = null; _unitsBaseline = null; _histBaseline = null; _logsHeal = true; _remoteWeekSeen = 0; _rootWriteUnconfirmed = false; }
 function _applyDiffToBaseline(base, d) {
