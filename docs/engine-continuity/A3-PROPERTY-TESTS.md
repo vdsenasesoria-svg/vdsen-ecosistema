@@ -5,3 +5,5 @@
 `node --test tests/t986-t1005/observation-emulator.cjs` requiere un emulador local propio, el SDK del repositorio, `GCLOUD_PROJECT=demo-...` y `FIRESTORE_EMULATOR_HOST=127.0.0.1:<puerto propio>`. Confirma reintentos concurrentes, ausencia de permisos para otro miembro, protección ante STOP, revocación, reemplazo, expiración y generación. Los datos son sintéticos y usan colecciones nuevas en cada caso.
 
 T817 prueba el ciclo canónico y la falta de duplicados. T926 prueba recibo tardío y caída con acuse perdido. La reversión queda bajo la ruta canónica. Las propiedades de números, reglas y temporización aparecen en sus respectivos casos, con semilla para capturar un episodio fallido. El emulador se puede iniciar con Firebase CLI mediante una configuración propia de puertos y proyecto demo. [Emulador Firestore](https://firebase.google.com/docs/emulator-suite/connect_firestore)
+
+`node scripts/engine-continuity/acceptance.cjs --emulator` agrupa la evidencia en JSON cuando ya existe un emulador aislado. Sin esa evidencia el avance operativo y la aceptación local integral quedan pendientes con estados distintos.

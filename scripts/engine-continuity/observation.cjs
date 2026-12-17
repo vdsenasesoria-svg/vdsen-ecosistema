@@ -24,14 +24,17 @@ function createObservationLane(db, collectionName, clock = Date.now) {
   }
 
   // Only a trusted session-close producer supplies this transaction. No untrusted route calls it.
-  function closeSyntheticSession(key, evidence) {
+  function closeSyntheticSession(key) {
     const scope = scopeOf(key);
     return db.runTransaction(async tx => {
       const prior = await read(tx, 'closure-' + scope);
       if (prior) return { status: 'EXISTS' };
-      const active = await read(tx, 'plan-' + key.clientId);
+      const [active, logbook] = await Promise.all([read(tx, 'plan-' + key.clientId), read(tx, 'logbook-' + key.clientId)]);
       if (!active || active.planId !== key.planId || active.revision !== key.revision) return deny('PLAN_REPLACED');
-      const closedAt = clock(), entries = snapshotEntries(evidence, key.week, key.day, closedAt);
+      if (!logbook || logbook.planId !== key.planId || logbook.revision !== key.revision) {
+        return { status: 'INCOMPLETE_OR_UNSYNCED' };
+      }
+      const closedAt = clock(), entries = snapshotEntries(logbook.entries, key.week, key.day, closedAt);
       const session = { clientId: key.clientId, planId: key.planId, revision: key.revision, week: key.week, day: key.day,
         closedAt, version: VERSION, planHash: digest(active.plan), entriesHash: digest(entries) };
       if (!entries['done_' + key.week + '_' + key.day] || !entries['postsession_' + key.week + '_' + key.day]) {
@@ -46,9 +49,9 @@ function createObservationLane(db, collectionName, clock = Date.now) {
     const scope = scopeOf(key);
     return db.runTransaction(async tx => {
       if (trustedPrincipal?.identityKey !== key.clientId) return deny('IDENTITY_MISMATCH');
-      const [state, active, authorization, closed, legacy, prior] = await Promise.all([
+      const [state, active, authorization, closed, logbook, prior] = await Promise.all([
         read(tx, 'authority'), read(tx, 'plan-' + key.clientId), read(tx, 'grant-' + key.clientId),
-        tx.get(doc('closure-' + scope)), read(tx, 'original-' + scope), tx.get(doc('decision-' + scope)),
+        tx.get(doc('closure-' + scope)), read(tx, 'logbook-' + key.clientId), tx.get(doc('decision-' + scope)),
       ]);
       if (!active || active.planId !== key.planId || active.revision !== key.revision) return deny('PLAN_REPLACED');
       const { scope: bound, grant } = authorization || {};
@@ -65,6 +68,7 @@ function createObservationLane(db, collectionName, clock = Date.now) {
       const decision = decide(grant, request, { ...state, now, principal: trustedPrincipal, plan: planRef });
       if (!decision.allow) return deny(decision.reasons[0]);
       if (!closed.exists) return { status: 'INCOMPLETE_OR_UNSYNCED', numericAuthority: false };
+      if (!logbook || logbook.planId !== key.planId || logbook.revision !== key.revision) return deny('LOGBOOK_BINDING_CHANGED');
       const { session, entries } = closed.data();
       const originalCommit = closed.createTime?.toMillis();
       if (!session || !entries || sourceIdentity(session) !== sourceIdentity(key) || session.planHash !== bound.planHash ||
@@ -72,8 +76,10 @@ function createObservationLane(db, collectionName, clock = Date.now) {
       if (!Number.isFinite(originalCommit) || closed.updateTime?.isEqual(closed.createTime) !== true ||
         session.closedAt < grant.window.from || session.closedAt >= grant.window.to ||
         originalCommit < session.closedAt || originalCommit >= grant.window.to) return deny('CLOSURE_OUTSIDE_WINDOW');
-      if (legacy !== undefined) return reconstruct({ closure: session, plan: active.plan, entries, existing: legacy,
-        pids: bound.pids, now });
+      const keyOriginal = 'progrec_' + key.week + '_' + key.day;
+      if (Object.hasOwn(logbook.entries || {}, keyOriginal)) {
+        return reconstruct({ closure: session, plan: active.plan, entries, existing: logbook.entries[keyOriginal], pids: bound.pids, now });
+      }
       if (prior.exists) {
         const stored = prior.data(), at = prior.createTime?.toMillis();
         if (stored.grantId !== grant.id || stored.stopEpoch !== state.stop.epoch || stored.runtimeSha !== state.runtimeSha ||
