@@ -87,6 +87,35 @@ test('ventana ya vencida (estado tras una autorización temporal): se realinea c
   assert.equal(num.enabled, false); assert.equal(num.windows[uid].enabled, false);
 });
 
+// T954: plan nuevo asignado y aún sin entrenar (la bitácora raíz sigue siendo la del plan anterior, ya archivada)
+function newPlanNotStarted(docs) {
+  const plan = structuredClone(docs[paths.plan]);
+  plan.days[0].exercises[0].prescriptionExerciseId = 'next-pid-1';
+  docs['plans/next-plan'] = plan;
+  docs[paths.client].activePlanId = 'next-plan';
+}
+
+test('T954 · plan nuevo sin entrenar: se realinea cerrado, queda declarado y no se escribe ningún dato del cliente', async () => {
+  const r = rig(newPlanNotStarted); const before = r.docs[paths.num];
+  const out = await realign(r);
+  assert.equal(out.status, 'ALIGNED_CLOSED');
+  const num = r.db.raw(paths.num), w = num.windows[uid];
+  assert.equal(w.planId, 'next-plan'); assert.equal(w.enabled, false); assert.equal(num.enabled, false);
+  assert.deepEqual(r.db.raw('releaseControl/numericPilot/operations/realign-op-1').operationalAlignment.unstartedMesocycleClients, [uid]);
+  for (const k of [paths.client, paths.plan, paths.root, paths.meso, 'plans/next-plan']) assert.deepEqual(r.db.raw(k), r.docs[k], 'sin escrituras en ' + k);
+  assert.equal(r.db.raw('logs/' + uid + '/mesos/next-plan') ?? null, null, 'no inventa una bitácora');
+  assert.equal(before.windows[uid].planId === 'next-plan', false);
+});
+
+test('T954 · bitácoras perdidas, incompletas o incompatibles siguen rechazadas sin escrituras', async t => {
+  const rejected = (name, mutate) => t.test(name, () => rejectsClean(rig(d => { newPlanNotStarted(d); mutate(d); }), /ALIGN_CLOSED_LOG_MIRROR_REQUIRED/));
+  await rejected('sin archivo del plan anterior', d => { delete d[paths.meso]; });
+  await rejected('el archivo anterior no conserva la raíz', d => { d[paths.root].entries.log_9_0_0_s0 = { done: true }; });
+  await rejected('semana distinta entre raíz y archivo', d => { d[paths.meso].currentWeek = d[paths.root].currentWeek + 1; });
+  await rejected('sin bitácora raíz', d => { delete d[paths.root]; });
+  await rejected('mesociclo del plan nuevo ligado a otro plan', d => { d['logs/' + uid + '/mesos/next-plan'] = structuredClone(d[paths.meso]); });
+});
+
 test('reintento idempotente', async () => {
   const r = rig(); await realign(r); const before = r.db.dump();
   assert.equal((await realign(r)).status, 'ALREADY_ALIGNED'); assert.equal(r.db.dump(), before);
