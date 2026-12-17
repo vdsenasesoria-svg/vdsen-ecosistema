@@ -9,6 +9,8 @@
 
 Las dos reproducciones fallaron antes del cambio. [Pruebas RED/GREEN](../../tests/t956-t968/causal.test.js)
 
+El Release Check inicial detectó un cambio en la matriz de aplicación. El bloqueo de la política por unidades mezcladas ocurre antes de llegar al resolutor de equipo. El consumidor conserva ese motivo explícito y marca la compuerta UNIT como BLOCKED. T504.7 exige el mismo resultado con su fixture original. [Matriz T504](../../tests/t504-readiness-matrix.test.js)
+
 ## Matriz ejecutada
 
 | Tarea | Cobertura ejecutada | Cobertura pendiente |

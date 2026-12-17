@@ -6,7 +6,8 @@ const shadow = require('../../assets/progression-auto-apply-shadow.js');
 
 const root = resolve(__dirname, '../..');
 const TEST_GROUPS = {
-  sourceAndUnits: ['tests/t956-t968/causal.test.js', 'tests/t758-autonomous-substitution-progression.test.js'],
+  sourceAndUnits: ['tests/t956-t968/causal.test.js', 'tests/t504-readiness-matrix.test.js',
+    'tests/t758-autonomous-substitution-progression.test.js'],
   progressionAndTopology: ['tests/t956-t968/progression.test.js', 'tests/t584-double-progression.test.js'],
   authorityAndExplaining: ['tests/t956-t968/authority-explain.test.js', 'tests/t909-temporal-matrix.test.js'],
   ledgerAndPersistence: ['tests/t910-ledger-rollback.test.js', 'tests/t915-commit-confirmation.test.js',
