@@ -141,6 +141,16 @@
     hostEl.appendChild(wrap);
   }
 
+  function formatCoachNetworkState(isOnline, wasOffline) {
+    if (isOnline === false) {
+      return { visible: true, state: 'offline', text: 'Sin conexión · lectura en caché local' };
+    }
+    if (wasOffline) {
+      return { visible: true, state: 'online', text: 'Conexión restablecida' };
+    }
+    return { visible: false, state: 'online', text: '' };
+  }
+
   function installCoachModalUx() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenCoachUxInstalled) return;
@@ -222,13 +232,48 @@
       }
     }
 
+    var _coachWasOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+    var _coachNetTimer = null;
+
+    function updateCoachNetworkBanner() {
+      var online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+      var info = formatCoachNetworkState(online, _coachWasOffline);
+      if (!online) _coachWasOffline = true;
+      var el = document.getElementById('uxCoachNetBanner');
+      if (!el && info.visible && document.body) {
+        el = document.createElement('div');
+        el.id = 'uxCoachNetBanner';
+        el.className = 'ux-net-banner';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        el.setAttribute('data-ux-net-banner', '1');
+        el.innerHTML = '<span class="ux-net-dot" aria-hidden="true"></span><span data-ux-net-text></span>';
+        document.body.appendChild(el);
+      }
+      if (!el) return;
+      if (_coachNetTimer) { clearTimeout(_coachNetTimer); _coachNetTimer = null; }
+      el.setAttribute('data-net-state', info.state);
+      var txt = el.querySelector('[data-ux-net-text]');
+      if (txt) txt.textContent = info.text;
+      el.hidden = !info.visible;
+      if (online && info.visible) {
+        _coachWasOffline = false;
+        _coachNetTimer = setTimeout(function () { el.hidden = true; }, 3500);
+      }
+    }
+
+    window.addEventListener('online', updateCoachNetworkBanner);
+    window.addEventListener('offline', updateCoachNetworkBanner);
+
     if (document.readyState !== 'loading') {
       hookShowClientDetail();
       normalizeClientModalLayout();
+      updateCoachNetworkBanner();
     } else {
       document.addEventListener('DOMContentLoaded', function () {
         hookShowClientDetail();
         normalizeClientModalLayout();
+        updateCoachNetworkBanner();
       });
     }
     setTimeout(hookShowClientDetail, 300);
@@ -242,5 +287,6 @@
     computeLightboxZoom: computeLightboxZoom,
     openLightbox: openLightbox,
     renderPreUploadPreview: renderPreUploadPreview,
+    formatCoachNetworkState: formatCoachNetworkState,
   };
 });

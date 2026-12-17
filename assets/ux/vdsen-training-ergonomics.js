@@ -70,6 +70,16 @@
     return { code: code, label: SYNC_LABELS[code] };
   }
 
+  function formatNetworkBannerState(isOnline, wasOffline) {
+    if (isOnline === false) {
+      return { visible: true, state: 'offline', text: 'Sin conexión · modo solo lectura local' };
+    }
+    if (wasOffline) {
+      return { visible: true, state: 'online', text: 'Conexión restablecida' };
+    }
+    return { visible: false, state: 'online', text: '' };
+  }
+
   function installRuntime() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenUxErgonomicsInstalled) return;
@@ -494,15 +504,48 @@
       }
     }
 
-    window.addEventListener('online', function () { _lastSaveErr = false; updateSyncPill(); });
-    window.addEventListener('offline', updateSyncPill);
+    var _wasOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+    var _netRecoverTimer = null;
+
+    function updateNetworkBanner() {
+      var online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+      var info = formatNetworkBannerState(online, _wasOffline);
+      if (!online) _wasOffline = true;
+      var el = document.getElementById('uxNetStatusBanner');
+      if (!el && info.visible && document.body) {
+        el = document.createElement('div');
+        el.id = 'uxNetStatusBanner';
+        el.className = 'ux-net-banner';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        el.setAttribute('data-ux-net-banner', '1');
+        el.innerHTML = '<span class="ux-net-dot" aria-hidden="true"></span><span data-ux-net-text></span>';
+        document.body.appendChild(el);
+      }
+      if (!el) return;
+      if (_netRecoverTimer) { clearTimeout(_netRecoverTimer); _netRecoverTimer = null; }
+      el.setAttribute('data-net-state', info.state);
+      var txt = el.querySelector('[data-ux-net-text]');
+      if (txt) txt.textContent = info.text;
+      el.hidden = !info.visible;
+      if (online && info.visible) {
+        _wasOffline = false;
+        _netRecoverTimer = setTimeout(function () {
+          el.hidden = true;
+        }, 3500);
+      }
+    }
+
+    window.addEventListener('online', function () { _lastSaveErr = false; updateSyncPill(); updateNetworkBanner(); });
+    window.addEventListener('offline', function () { updateSyncPill(); updateNetworkBanner(); });
     window.addEventListener('fbReady', function () { setTimeout(bootAll, 150); });
-    if (document.readyState !== 'loading') setTimeout(bootAll, 150);
-    else document.addEventListener('DOMContentLoaded', function () { setTimeout(bootAll, 150); });
+    if (document.readyState !== 'loading') setTimeout(function () { bootAll(); updateNetworkBanner(); }, 150);
+    else document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { bootAll(); updateNetworkBanner(); }, 150); });
 
     window.VDSEN_UX_ERGONOMICS_RUNTIME = {
       setInterventionRequired: function (v) { _lastRequiresIntervention = !!v; updateSyncPill(); },
       setSaveError: function (v) { _lastSaveErr = !!v; updateSyncPill(); },
+      updateNetworkBanner: updateNetworkBanner,
       refresh: bootAll,
     };
   }
@@ -513,6 +556,7 @@
     normalizeDecimalInput: normalizeDecimalInput,
     classifyExerciseBadges: classifyExerciseBadges,
     classifySyncState: classifySyncState,
+    formatNetworkBannerState: formatNetworkBannerState,
     SYNC_LABELS: SYNC_LABELS,
   };
 });

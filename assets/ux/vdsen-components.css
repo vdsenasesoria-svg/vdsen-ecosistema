@@ -499,3 +499,46 @@ button[onclick^="editSet"] {
   font-weight: 700;
   cursor: pointer;
 }
+
+/* ── Wave 2 (T986): Non-invasive online/offline status banner ── */
+.ux-net-banner {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100010;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  border-radius: var(--ux-radius-1);
+  background: #0A0A0A;
+  color: #F4F4F0;
+  border: 1px solid rgba(244, 244, 240, 0.24);
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.ux-net-banner[hidden] {
+  display: none !important;
+}
+.ux-net-banner[data-net-state="offline"] {
+  border-color: var(--ux-danger);
+}
+.ux-net-banner[data-net-state="online"] {
+  border-color: #C6FF00;
+}
+.ux-net-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #C6FF00;
+}
+.ux-net-banner[data-net-state="offline"] .ux-net-dot {
+  background: var(--ux-danger);
+}
