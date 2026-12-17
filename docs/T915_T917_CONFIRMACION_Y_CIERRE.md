@@ -16,8 +16,8 @@ de creación lo asigna la base. `confirm()` juzga sobre ese dato:
 | STOP escrito porque la ventana terminó | no invalida lo confirmado dentro |
 | Respuesta perdida o reinicio | `pending()` + `confirm()`; no se aplica dos veces |
 
-Conectar esto a producción exige que los registros materializados bajo una ventana lleven el instante del servidor y
-que todo consumidor (ejecutor y App Cliente) lo compruebe. No está hecho ni autorizado.
+Las recomendaciones materializadas bajo una ventana ya llevan el instante del servidor (T926): ver
+`T926_T939_CONFIRMACION_CIERRE_Y_ETAPAS.md`. El sello de aplicación descrito arriba sigue solo en staging.
 
 ## Cierre
 1. **Efectivo**: por la hora, sin que nadie actúe.

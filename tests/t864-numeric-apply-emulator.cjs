@@ -158,6 +158,8 @@ function makeAdminDb() {
   return {
     doc: docRef,
     collection: colRef,
+    // T926: like a real database, it dates the commit of a decision.
+    serverTimestamp: () => ({ _seconds: Math.floor(Date.now() / 1000), _nanoseconds: 0 }),
     async runTransaction(fn) {
       const pending = [];
       const tx = {

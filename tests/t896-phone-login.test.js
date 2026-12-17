@@ -318,3 +318,20 @@ test('a release fails when phone sign-in does not refuse an impossible number', 
   for (const bad of [503, 500, 404, 200]) await assert.rejects(verifyPhoneLogin(s, answering([bad]).fetch, none), /Phone sign-in check failed/);
 });
 
+
+// T927: sign-in traffic also persists the STOP of a window that already ended; it never opens or rewrites anything else.
+test('a sign-in attempt persists the STOP of a lapsed window and leaves a running one alone', async t => {
+  const release = expiresAt => ({ enabled: true, stopped: false, stopEpoch: 7,
+    releaseScope: { cohortId: 'cohort-03', windowOperationId: 'synthetic-window', startsAt: '1970-01-01T00:00:00.000Z', expiresAt } });
+  const body = JSON.stringify({ address: attemptKey(SECRET, 'address', '203.0.113.9'), phone: attemptKey(SECRET, 'phone', PHONE) });
+  for (const [expiresAt, stopped] of [['1970-01-01T00:00:00.500Z', true], ['1970-01-01T01:00:00.000Z', false]]) {
+    const db = fakeDb();
+    // This fake also answers a direct document read, which the closure uses.
+    db.collection = () => ({ doc: id => ({ id, get: async () => ({ exists: db.docs.has(id), data: () => ({ ...db.docs.get(id) }) }) }) });
+    const ref = db.collection('releaseControl').doc('autoCohortRenewalControl');
+    await db.runTransaction(async tx => tx.set(ref, release(expiresAt)));
+    const { base } = await executor(t, db);
+    assert.equal((await post(base, body)).status, 200);
+    assert.equal((await ref.get()).data().stopped, stopped, expiresAt);
+  }
+});

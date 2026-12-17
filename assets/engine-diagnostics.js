@@ -82,6 +82,37 @@
     add('renewal', 'Renovación', !process.code || process.code === 'SIN_PROCESO' || process.code === 'COMPLETADA' ? 'ok' : 'pending', process.label || 'Sin renovación en curso');
   }
 
+  var STATE_TEXT = { PENDING: 'Recomendación pendiente, sin aplicar', APPLIED: 'Aplicada', REJECTED: 'Rechazada',
+    STALE: 'Descartada por desactualizada', CONSUMED: 'Ya usada en un entrenamiento', OVERRIDDEN: 'Sustituida por el Coach', REVERTED: 'Revertida' };
+  var STANDING_TEXT = { CONFIRMED: 'confirmada por el servidor dentro de su ventana', UNBOUND: 'sin confirmación temporal (anterior o sin ventana)',
+    LATE: 'confirmada fuera de su ventana: no se puede aplicar', UNPROVEN: 'sin prueba de confirmación: no se puede aplicar' };
+
+  function lastClosed(entries) {
+    var best = null;
+    Object.keys(entries || {}).forEach(function (k) {
+      var m = /^done_(\d+)_(\d+)$/.exec(k);
+      if (!m || !entries[k]) return;
+      var week = Number(m[1]), day = Number(m[2]);
+      if (!best || week > best.week || (week === best.week && day > best.day)) best = { week: week, day: day };
+    });
+    return best;
+  }
+
+  // The newest engine record of this plan, with whether the server's commit instant backs it. Read only.
+  function engineRows(add, meso, planId, standingOf) {
+    var closed = lastClosed(meso.entries);
+    add('session', 'Última sesión cerrada', closed ? 'ok' : 'unknown', closed ? 'Semana ' + closed.week + ' · día ' + (closed.day + 1) + '.' : 'Ninguna registrada en este plan.');
+    var records = Object.keys(meso.progressionApplications || {}).map(function (k) { return meso.progressionApplications[k]; })
+      .filter(function (r) { return r && r.planId === planId; });
+    if (!records.length) { add('decision', 'Última decisión del motor', 'unknown', 'Sin recomendaciones registradas para este plan.'); return; }
+    records.sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
+    var r = records[0], standing = typeof standingOf === 'function' ? standingOf(r) : (r.confirmation ? 'UNPROVEN' : 'UNBOUND');
+    var unusable = standing === 'LATE' || standing === 'UNPROVEN';
+    var text = [STATE_TEXT[r.state] || String(r.state || 'Sin estado').slice(0, 30),
+      String(r.exerciseNameSnapshot || '').slice(0, 60), when(r.updatedAt), STANDING_TEXT[standing] || ''].filter(Boolean).join(' · ');
+    add('decision', 'Última decisión del motor', unusable && (r.state === 'PENDING' || r.state === 'STALE') ? 'blocked' : r.state === 'PENDING' ? 'pending' : 'ok', text + '.');
+  }
+
   var NEXT = {
     plan: 'Asignar el plan correcto a este expediente.',
     contract: 'Corregir los identificadores del plan y guardarlo.',
@@ -125,6 +156,7 @@
       var saved = i.meso && when(i.meso.updatedAt);
       add('sync', 'Último guardado en la nube', saved ? 'ok' : 'unknown', saved || 'Sin fecha registrada.');
     }
+    if (i.meso && (!i.meso.planId || i.meso.planId === i.activePlanId)) engineRows(add, i.meso, i.activePlanId, i.standing);
     var s = i.status && typeof i.status === 'object' ? i.status : null;
     var code = s ? (s.errorCode || s.status || '') : '';
     var verified = !!(s && s.numericApplyAuthorized === true && VERIFIED[s.status]);

@@ -58,6 +58,7 @@ const SUITES = [
   { name: 'T848 window fences recovery', file: path.join('tests', 't848-window-fences-emulator.cjs') },
   { name: 'T864 controlled numeric apply E2E', file: path.join('tests', 't864-numeric-apply-emulator.cjs') },
   { name: 'T878 new plan engine integration', file: path.join('tests', 't878-new-plan-engine-emulator.cjs') },
+  { name: 'T926 decision confirmation', file: path.join('tests', 't926-decision-confirmation-emulator.cjs') },
   { name: 'T256 protected cohort recovery', file: path.join('tests', 't256-recovery-emulator.cjs') },
   { name: 'T890 scoped drift snapshot', file: path.join('tests', 't890-scoped-drift-emulator.cjs') },
   { name: 'T890 log initialization', file: path.join('tests', 't890-log-init-emulator.cjs') },

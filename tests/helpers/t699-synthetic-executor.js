@@ -95,6 +95,9 @@ async function createHistoricalFixture(db, uid, planId, pid) {
   const scopedDb = Object.create(db);
   scopedDb.collection = name => name === 'releaseControl' ? { doc: id => db.collection(name).doc(id === 'numericPilot' ? fenceId : id) } : db.collection(name);
   scopedDb.runTransaction = fn => db.runTransaction(fn);
+  // T926: these suites run on a simulated clock. The database they simulate dates a commit with that same clock; the real
+  // server timestamp is exercised by t926-decision-confirmation-emulator.cjs.
+  if (typeof db.serverTimestamp !== 'function') scopedDb.serverTimestamp = nowIso => require('firebase-admin/firestore').Timestamp.fromDate(new Date(nowIso));
   return { db: scopedDb, executor: createSyntheticExecutor(window, { validateTime: true, historicalScope: true, historicalPids: pids }) };
 }
 // Compose the unchanged request handler with an explicitly supplied test-only executor.
