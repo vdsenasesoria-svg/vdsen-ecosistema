@@ -87,6 +87,15 @@ test('a later logbook edit cannot change the sealed evidence and remains intact'
   assert.equal((await s.refs.doc('logbook-' + cfg.key.clientId).get()).data().entries.log_1_2_0_s2.reps, 6);
 });
 
+test('the seal uses the persisted logbook time even if the observation worker clock is ahead', async () => {
+  const { cfg, lane, principal, clock } = await setup();
+  clock.now = Date.now() + 5_000;
+  assert.equal((await lane.closeSyntheticSession(cfg.key)).status, 'SEALED');
+  const first = await lane.observe(cfg.key, principal);
+  assert.equal(first.status, 'RECORDED_UNCONFIRMED', JSON.stringify(first));
+  assert.equal((await lane.observe(cfg.key, principal, { confirmOnly: true })).status, 'CONFIRMED_OBSERVATION');
+});
+
 for (const [label, apply, reason] of [
   ['STOP after seal', s => s.store('authority', { ...s.state, stop: { epoch: 8, stopped: true } }), 'STOP_ACTIVE'],
   ['revocation', s => s.store('grant-' + s.cfg.key.clientId, { scope: s.scope, grant: { ...s.grant, revokedAt: Date.now() } }), 'GRANT_REVOKED'],

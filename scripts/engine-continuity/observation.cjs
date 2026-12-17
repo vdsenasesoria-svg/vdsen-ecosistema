@@ -29,12 +29,15 @@ function createObservationLane(db, collectionName, clock = Date.now) {
     return db.runTransaction(async tx => {
       const prior = await read(tx, 'closure-' + scope);
       if (prior) return { status: 'EXISTS' };
-      const [active, logbook] = await Promise.all([read(tx, 'plan-' + key.clientId), read(tx, 'logbook-' + key.clientId)]);
+      const [active, logSnapshot] = await Promise.all([
+        read(tx, 'plan-' + key.clientId), tx.get(doc('logbook-' + key.clientId)),
+      ]);
+      const logbook = logSnapshot.data(), closedAt = logSnapshot.updateTime?.toMillis();
       if (!active || active.planId !== key.planId || active.revision !== key.revision) return deny('PLAN_REPLACED');
-      if (!logbook || logbook.planId !== key.planId || logbook.revision !== key.revision) {
+      if (!logbook || !Number.isSafeInteger(closedAt) || logbook.planId !== key.planId || logbook.revision !== key.revision) {
         return { status: 'INCOMPLETE_OR_UNSYNCED' };
       }
-      const closedAt = clock(), entries = snapshotEntries(logbook.entries, key.week, key.day, closedAt);
+      const entries = snapshotEntries(logbook.entries, key.week, key.day, closedAt);
       const session = { clientId: key.clientId, planId: key.planId, revision: key.revision, week: key.week, day: key.day,
         closedAt, version: VERSION, planHash: digest(active.plan), entriesHash: digest(entries) };
       if (!entries['done_' + key.week + '_' + key.day] || !entries['postsession_' + key.week + '_' + key.day]) {

@@ -26,6 +26,8 @@ El prototipo puro `reconstruct.cjs` admite un cierre sellado `vdsen-recovery-obs
 
 El corte de navegador se ensaya desacoplando el productor y reconstruyendo en otro proceso lógico. El escenario de dispositivos y sincronización usa emulador. Ventanas y RIR se prueban también en navegador de la CI heredada. Un corte físico exacto entre acciones de DOM y commit requiere instrumentación adicional.
 
+El ensayo de desfase reprodujo que un reloj de trabajador adelantado podía bloquear un cierre válido cuando se usaba para fecharlo. El sello toma el tiempo de actualización de la bitácora asignado por Firestore. El orden entre esa versión y el commit del sello se verifica con horas de la misma base de datos. La vigencia, STOP y revocación se siguen releyendo antes de registrar o confirmar.
+
 **Modelo de integración propuesto.** Evento de cierre versionado más barrido idempotente y procesamiento diferido. El barrido puede recuperar un acuse perdido. Reconciliar al reabrir puede ayudar al cliente offline, con latencia dependiente del regreso. Una cola externa aumenta infraestructura y seguimiento sin resolver por sí sola la autenticidad del cierre. El prototipo usa sólo Firestore Emulator y mantiene aislado el futuro productor real.
 
 [Evaluador puro](../../scripts/engine-continuity/reconstruct.cjs) · [Adaptador de emulador](../../scripts/engine-continuity/observation.cjs)
