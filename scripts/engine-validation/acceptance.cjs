@@ -44,8 +44,10 @@ function accept(runIsolatedEmulator = false) {
   checks.numericLibraryDefault = { status: shadow.NUMERIC_APPLY_ENABLED === false ? 'NO_CHANGE' : 'FAIL',
     enabled: shadow.NUMERIC_APPLY_ENABLED };
   const simulation = batch(2, 956);
-  checks.syntheticSimulation = { status: simulation.totals.contradictory === 0 ? 'PASS' : 'FAIL',
-    scenarios: simulation.scenarios, contradictory: simulation.totals.contradictory };
+  const { contradictory, duplicateRecords, duplicateReplays } = simulation.totals;
+  checks.syntheticSimulation = { status: contradictory === 0 && duplicateRecords === 0 &&
+      duplicateReplays === simulation.scenarios ? 'PASS' : 'FAIL',
+    scenarios: simulation.scenarios, contradictory, duplicateReplays, duplicateRecords };
   // Test success establishes the exercised contracts. Advancing beyond simulation needs evidence from the new operating stage.
   checks.realEvidence = { status: 'NOT_TESTED', condition: 'Ciclo real W3 con evidencia de extremo a extremo' };
   const engineering = Object.entries(checks).filter(([name]) => name !== 'realEvidence');

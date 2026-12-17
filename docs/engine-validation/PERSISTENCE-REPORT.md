@@ -12,6 +12,7 @@ La bitácora de mesociclo conserva los registros del plan; la raíz sirve como p
 | Petición previa pendiente y revisión de autoridad | T909/T915/T917 unitarias | Revisión y STOP se verifican antes de reconocer autorización. |
 | Ocho reservas concurrentes, dos instancias del ledger, cuatro ejecutores y STOP concurrente | T906 en Firestore Emulator | Una reserva y una aplicación. Una operación que vuelve a leer tras STOP no aplica. |
 | Commit admitido que cruza el fin de ventana y cierre persistido | T915/T916 en Firestore Emulator | El recibo tardío queda inutilizable. El proceso de cierre protegido persiste STOP y eleva la época. |
+| Grant individual, doble ejecución y cambio de revisión tras reservar | T965 en Firestore Emulator | Un efecto sintético, confirmación del servidor y denegación al releer STOP. Ante cambio de revisión se conserva el aborto histórico y no se escribe el efecto. |
 | Cierre antes de persistir la recomendación | T956 synthetic con el motor real | Sin progrec persistido el trigger/sweep no puede materializar desde las series disponibles. |
 
 La fixture conectada al emulador simula respuestas perdidas y dispositivos. Un doble clic físico, terminación del navegador entre acknowledgements, corte de energía y orden arbitrario de todos los eventos quedan pendientes de una prueba de navegador con fallos inyectados. Verificar convergencia entre raíz y mesociclo tras esos cortes sin sustituir deliberadamente ningún registro anterior.

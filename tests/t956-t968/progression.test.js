@@ -135,5 +135,7 @@ test('longitudinal simulator deterministically produces synthetic-only bounded s
   assert.equal(result.scenarios, 100);
   assert.ok(result.totals.loadUp > 0 && result.totals.deload > 0);
   assert.equal(result.totals.contradictory, 0);
+  assert.equal(result.totals.duplicateReplays, result.scenarios);
+  assert.equal(result.totals.duplicateRecords, 0);
   assert.ok(result.highestLoad <= 160);
 });

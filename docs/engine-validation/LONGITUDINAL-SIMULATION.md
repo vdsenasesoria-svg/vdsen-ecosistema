@@ -19,6 +19,7 @@ Ejecuta **1.000 escenarios** con 10 perfiles, 5 duraciones (4, 6, 8, 12 y 16 sem
 | Cambios de signo entre ajustes direccionales | 4024 |
 | Máxima racha de aumentos | 7 |
 | Resultados con más de una candidatura | 0 |
+| Reintentos de materialización / registros nuevos por reintento | 1000 / 0 |
 | Máximos finales en el modelo | 150 kg / 5 series |
 
-Las oscilaciones cuentan un cambio entre ajustes UP y DOWN, incluso con mantenimientos intermedios. Es una señal para comparar políticas ante recuperación irregular. Al aplicar retroalimentación sintética, los descansos, las series, las reps y las cargas resolubles se incorporan al siguiente paso. En una descarga compuesta sólo se simula el componente de series. La carga tiene rejilla y techo artificiales, por lo que el máximo observado no establece un límite general del motor. No se simulan personas reales, aprobación, red o Firestore. El conteo de decisiones duplicadas se verifica por repetición de eventos en las pruebas de materialización y persistencia.
+Las oscilaciones cuentan un cambio entre ajustes UP y DOWN, incluso con mantenimientos intermedios. Es una señal para comparar políticas ante recuperación irregular. Al aplicar retroalimentación sintética, los descansos, las series, las reps y las cargas resolubles se incorporan al siguiente paso. En una descarga compuesta sólo se simula el componente de series. La carga tiene rejilla y techo artificiales, por lo que el máximo observado no establece un límite general del motor. Una prueba independiente de cada escenario reenvía la primera recomendación en el materializador sin introducir retroalimentación adicional. El flujo no simula personas reales, aprobación, red o Firestore.

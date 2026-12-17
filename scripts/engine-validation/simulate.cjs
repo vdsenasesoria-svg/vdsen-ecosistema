@@ -1,7 +1,8 @@
 'use strict';
 const policy = require('../../assets/progression-magnitude-policy.js');
 const equipment = require('../../assets/progression-equipment-resolver.js');
-const { fixture, exposure } = require('./synthetic.cjs');
+const shadow = require('../../assets/progression-auto-apply-shadow.js');
+const { fixture, exposure, appendExposure } = require('./synthetic.cjs');
 
 const PROFILES = Object.freeze({
   beginner: { gain: 1.4 }, intermediate: { gain: 0.9 }, advanced: { gain: 0.4 },
@@ -25,17 +26,29 @@ function signedNudge(value, bound) {
   return Math.max(-bound, Math.min(bound, value));
 }
 
+function replayRecommendation(plan, pid, planId, clientId, week, dayIndex, load, reps, setCount) {
+  const at = '2026-12-17T12:00:00Z', entries = {};
+  appendExposure(entries, { pid, week, dayIndex, load, reps, setCount });
+  entries['progrec_' + week + '_' + dayIndex] = { calculatedAt: at, recommendations: [
+    { prescriptionExerciseId: pid, action: 'increase_load', newLoad: load + 2.5 },
+  ] };
+  const input = { plan, clientId, planId, activePlanId: planId, entries, at };
+  const first = shadow.materializeRecords(input);
+  const replay = shadow.materializeRecords({ ...input, records: first.records });
+  return { created: first.created.length, duplicateRecords: replay.created.length };
+}
+
 function simulate(profileName, weeks, seed) {
   const profile = PROFILES[profileName], random = randomFor(seed);
   if (!profile || !HORIZONS.includes(weeks) || !Number.isSafeInteger(seed)) throw new TypeError('SIMULATION_INPUT');
-  const { pid, plan, prescription } = fixture([0, 2], weeks);
+  const { pid, plan, prescription, planId, clientId } = fixture([0, 2], weeks);
   prescription.muscleGroup = 'dorsal_ancho';
   if (profile.priority) plan.musclePriorities = { [profile.priority]: [prescription.muscleGroup] };
   if (profile.range) prescription.repsRange = profile.range;
   const history = [], structuralEntries = {};
   const counts = { loadUp: 0, loadDown: 0, repsUp: 0, repsDown: 0, setsUp: 0, setsDown: 0,
     rest: 0, hold: 0, deload: 0, rejected: 0, missing: 0, unresolved: 0, oscillations: 0,
-    contradictory: 0, longestIncreaseStreak: 0, blockedByMissing: 0, noPrior: 0 };
+    contradictory: 0, longestIncreaseStreak: 0, blockedByMissing: 0, noPrior: 0, duplicateReplays: 0, duplicateRecords: 0 };
   const decisions = [];
   let load = 100, repTarget = profile.range ? profile.range.max - 2 : 10, sets = profile.initialSets || 3;
   let rest = 90, streak = 0, previousDirection, capacity = repTarget, fatigue = 0;
@@ -52,6 +65,11 @@ function simulate(profileName, weeks, seed) {
     }
     const setCount = sets;
     const reps = Math.max(1, Math.round(capacity - (load - 100) / 4 - fatigue + signedNudge((random() - 0.5) * 3, 1.5)));
+    if (!counts.duplicateReplays && i < 2 * weeks - 1) {
+      const replay = replayRecommendation(plan, pid, planId, clientId, week, dayIndex, load, reps, setCount);
+      counts.duplicateReplays = replay.created;
+      counts.duplicateRecords = replay.duplicateRecords;
+    }
     const executed = exposure({ pid, week, dayIndex, load, reps, rir: Math.max(0, Math.min(4, Math.round(1 + capacity - reps - fatigue))), setCount });
     const disruptedTechnique = random() < 0.05;
     for (const set of executed.sets) { set.rirPrescribed = 1; set.ics = disruptedTechnique ? 6 : tired ? 7 : 8; }
