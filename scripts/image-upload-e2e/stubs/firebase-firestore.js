@@ -48,6 +48,7 @@ function logWrite(op, path) {
 export function initializeFirestore() { return { __db: true }; }
 export function getFirestore() { return { __db: true }; }
 export function persistentLocalCache() { return {}; }
+export function memoryLocalCache() { return {}; }
 export function doc(...args) { return { __type: 'doc', __path: norm(args) }; }
 export function collection(...args) { return { __type: 'collection', __path: norm(args) }; }
 export function query(ref, ...clauses) { return { __type: 'query', __path: ref && ref.__path, __clauses: clauses }; }

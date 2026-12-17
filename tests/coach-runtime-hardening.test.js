@@ -61,7 +61,14 @@ test('CN1.3 the logout branch parks before replacing document.body', () => {
 });
 
 test('CN1.4 there is NO reload workaround', () => {
-  assert.ok(!/location\.reload|location\.href\s*=\s*['"]/.test(HTML), 'el login no puede depender de una recarga');
+  // T951: the single reload allowed is the one that changes how Firestore is started (stored copy vs direct server reads),
+  // which cannot be done on a running instance. Login and sign-out never call it.
+  const start = HTML.indexOf('function _setServerReads(on)');
+  assert.ok(start > -1);
+  const rest = HTML.slice(0, start) + HTML.slice(HTML.indexOf('\n  }', start));
+  assert.ok(!/location\.reload|location\.href\s*=\s*['"]/.test(rest), 'el login no puede depender de una recarga');
+  const auth = HTML.slice(HTML.indexOf('onAuthStateChanged(auth, async (user) => {'), HTML.indexOf('onAuthStateChanged(auth, async (user) => {') + 6000);
+  assert.ok(!/_setServerReads|_switchToServerReads/.test(auth), 'el login no cambia de modo ni recarga');
 });
 
 test('CN2.1 parking clears everything the previous coach left rendered', () => {
