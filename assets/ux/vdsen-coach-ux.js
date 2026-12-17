@@ -43,6 +43,7 @@
     var existing = document.getElementById('uxPhotoLightbox');
     if (existing) existing.remove();
 
+    var prevFocus = document.activeElement;
     var zoom = 1;
     var ov = document.createElement('div');
     ov.id = 'uxPhotoLightbox';
@@ -81,12 +82,22 @@
     function close() {
       document.removeEventListener('keydown', onKey);
       ov.remove();
+      try { if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) prevFocus.focus(); } catch (_) {}
     }
     function onKey(ev) {
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
         close();
+      } else if (ev.key === 'Tab') {
+        var focusables = Array.from(ov.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(function (el) { return !el.disabled; });
+        if (!focusables.length) return;
+        var idx = focusables.indexOf(document.activeElement);
+        if (ev.shiftKey) {
+          if (idx <= 0) { ev.preventDefault(); focusables[focusables.length - 1].focus(); }
+        } else {
+          if (idx === -1 || idx >= focusables.length - 1) { ev.preventDefault(); focusables[0].focus(); }
+        }
       }
     }
     ov.querySelector('[data-ux-lb-close]').addEventListener('click', close);
@@ -150,15 +161,17 @@
       var modal = document.getElementById('clientModal');
       if (!modal || getComputedStyle(modal).display === 'none') return;
 
-      // Ensure quick-switcher pill strip wraps cleanly on mobile instead of clipping siblings horizontally.
-      var pills = modal.querySelectorAll('button[onclick*="showClientDetail"]');
-      if (pills.length > 0 && pills[0].parentElement) {
-        var strip = pills[0].parentElement;
+      // Ensure quick-switcher pill strip (#clientNavBar) wraps cleanly on >=320px without clipping Libras/siblings.
+      var navBar = document.getElementById('clientNavBar');
+      var pills = navBar ? navBar.querySelectorAll('button') : modal.querySelectorAll('button[onclick*="showClientDetail"]');
+      if (navBar || (pills.length > 0 && pills[0].parentElement)) {
+        var strip = navBar || pills[0].parentElement;
         strip.classList.add('client-quick-pills');
         strip.setAttribute('data-ux-quick-pills', '1');
         strip.style.setProperty('display', 'flex', 'important');
         strip.style.setProperty('flex-wrap', 'wrap', 'important');
         strip.style.setProperty('overflow-x', 'visible', 'important');
+        strip.style.setProperty('max-width', '100%', 'important');
       }
 
       // Ensure tablist wraps comfortably on mobile (<640px) so all tabs fit inside viewport.
@@ -185,9 +198,16 @@
       }
     }
 
-    // Keyboard tab shortcuts Alt+1..4 when client detail modal is open
+    function isEditableTarget(el) {
+      if (!el) return false;
+      var tag = el.tagName ? el.tagName.toUpperCase() : '';
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+    }
+
+    // Keyboard tab shortcuts Alt+1..4 when client detail modal is open (never hijacks text inputs)
     document.addEventListener('keydown', function (ev) {
-      if (!ev.altKey) return;
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (isEditableTarget(document.activeElement) || isEditableTarget(ev.target)) return;
       var modal = document.getElementById('clientModal');
       if (!modal || getComputedStyle(modal).display === 'none') return;
       var map = { '1': 'ficha', '2': 'plan', '3': 'seguimiento', '4': 'monitor' };

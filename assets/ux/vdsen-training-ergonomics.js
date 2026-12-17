@@ -292,7 +292,7 @@
       }
     }
 
-    // ── T974 Home 7-Question Clarity Strip & Observation Notice ──
+    // ── T974 / T1011 Home Clarity Strip (100% human copy, zero internal jargon) ──
     function enhanceHomeSummary() {
       var tabRes = document.getElementById('tabResumen') || document.getElementById('tabRes');
       var cCtx = typeof window._uxClientCtx === 'function' ? window._uxClientCtx() : null;
@@ -312,37 +312,61 @@
       var days = (typeof window.getSesiones === 'function' ? window.getSesiones() : (activePlan.days || activePlan.sesiones)) || [];
       var logs = (cCtx && cCtx.LOGS) || (typeof window.LOGS === 'object' && window.LOGS) || {};
       var nextDay = null;
+      var nextDi = -1;
       var doneCount = 0;
       for (var d = 0; d < days.length; d++) {
         if (logs['done_' + week + '_' + d]) doneCount++;
-        else if (!nextDay) nextDay = days[d];
+        else if (!nextDay) { nextDay = days[d]; nextDi = d; }
       }
+      var hasStartedToday = false;
+      if (nextDi >= 0) {
+        var prefix = 'log_' + week + '_' + nextDi + '_';
+        for (var lk in logs) {
+          if (Object.prototype.hasOwnProperty.call(logs, lk) && lk.indexOf(prefix) === 0 && logs[lk] && logs[lk].done) {
+            hasStartedToday = true;
+            break;
+          }
+        }
+      }
+      var nextLabel = nextDay ? (nextDay.label || nextDay.nombre || ('Día ' + (nextDi + 1))) : '';
       var estadoHoy = !days.length
-        ? 'Sin sesiones cargadas'
+        ? 'Tu coach aún está preparando tus sesiones'
         : !nextDay
-          ? 'Semana ' + week + ' completada (' + doneCount + '/' + days.length + ')'
-          : 'Pendiente · ' + (nextDay.label || nextDay.nombre || 'Día ' + (d + 1));
+          ? 'Semana ' + week + ' completada (' + doneCount + '/' + days.length + ' sesiones)'
+          : hasStartedToday
+            ? 'Continúa tu sesión · ' + nextLabel
+            : 'Tu entrenamiento está listo · ' + nextLabel;
 
-      var life = (cCtx && cCtx.LIFECYCLE_STATE) || (typeof window.LIFECYCLE_STATE === 'object' ? window.LIFECYCLE_STATE : null);
-      var pendingOverlays = (life && life.overlays) ? Object.keys(life.overlays).length : 0;
+      var syncInfo = computeCurrentSyncState();
+      var saveHumanMsg = syncInfo.code === 'offline'
+        ? 'Sin conexión · tus cambios se guardarán al volver'
+        : (syncInfo.code === 'pending' || syncInfo.code === 'local' || syncInfo.code === 'syncing')
+          ? 'Tu registro está pendiente de sincronización'
+          : (syncInfo.code === 'retryable' || syncInfo.code === 'intervention')
+            ? 'No pudimos confirmar el último envío · reintenta'
+            : 'Tu entrenamiento quedó guardado';
+
+      var coachNoticeTxt = (activePlan.coachNote && String(activePlan.coachNote).trim())
+        ? 'Tu coach dejó una indicación en tu sesión'
+        : 'Plan vigente listo para entrenar';
+
       var nuObj = activePlan.nutricion || null;
       var nuText = (document.getElementById('tabNutr') && document.getElementById('tabNutr').innerText.match(/(\d+\s*kcal)/i)) || null;
       var nuTxt = nuText
         ? (nuText[1] + ' objetivo')
-        : (nuObj && nuObj.calorias ? (nuObj.calorias + ' kcal' + (nuObj.proteina ? (' · ' + nuObj.proteina + 'g P') : '')) : 'Ver pauta en Nutrición');
-      var syncInfo = computeCurrentSyncState();
+        : (nuObj && nuObj.calorias ? (nuObj.calorias + ' kcal' + (nuObj.proteina ? (' · ' + nuObj.proteina + 'g P') : '')) : 'Pauta diaria en Nutrición');
 
       strip.innerHTML =
         '<div class="ux-home-strip-head">' +
-          '<span class="ux-home-kicker">Resumen operativo · Semana ' + week + ' de ' + totalWeeks + '</span>' +
+          '<span class="ux-home-kicker">Tu semana ' + week + ' de ' + totalWeeks + '</span>' +
           '<span class="ux-sync-pill" data-sync-state="' + syncInfo.code + '"><span class="ux-sync-dot" aria-hidden="true"></span>' + escapeHtml(syncInfo.label) + '</span>' +
         '</div>' +
         '<div class="ux-home-grid">' +
           '<div class="ux-home-kv"><div class="ux-home-k">Qué toca hoy</div><div class="ux-home-v">' + escapeHtml(estadoHoy) + '</div></div>' +
-          '<div class="ux-home-kv"><div class="ux-home-k">Nutrición diaria</div><div class="ux-home-v">' + escapeHtml(nuTxt) + '</div></div>' +
-          '<div class="ux-home-kv"><div class="ux-home-k">Motor científico</div><div class="ux-home-v">' + (pendingOverlays > 0 ? 'En observación · ' + pendingOverlays + ' por revisar' : 'Solo observación (Apply OFF)') + '</div></div>' +
+          '<div class="ux-home-kv"><div class="ux-home-k">Estado de guardado</div><div class="ux-home-v">' + escapeHtml(saveHumanMsg) + '</div></div>' +
+          '<div class="ux-home-kv"><div class="ux-home-k">Nutrición e indicaciones</div><div class="ux-home-v">' + escapeHtml(nuTxt + ' · ' + coachNoticeTxt) + '</div></div>' +
         '</div>' +
-        '<div class="ux-truth-banner">Los ajustes automáticos permanecen desactivados (solo observación); tus marcas confirmadas conservan exactamente el objetivo vigente hasta revisión del coach.</div>';
+        '<div class="ux-truth-banner">Tus objetivos de carga y repeticiones siguen exactamente lo indicado por tu coach; cada serie que registras queda guardada para tu seguimiento semanal.</div>';
     }
 
     // ── T975 History Compatibility Scope Tag ──

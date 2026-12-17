@@ -340,7 +340,7 @@ button[onclick^="editSet"] {
   }
 }
 
-/* ── T977 & T980 Coach Responsive, Touch Targets & High Contrast Fixes ── */
+/* ── T977 & T980 & T1017 Coach Responsive, Touch Targets & High Contrast Fixes ── */
 #mobileHeader button,
 #sidebar button,
 #inicio button,
@@ -348,7 +348,11 @@ button[onclick^="editSet"] {
 #mas button,
 #clientModal button,
 #clientModal a[href],
-#advisoryRenewalBlock button {
+#clientModal select,
+#clientModal summary,
+#advisoryRenewalBlock button,
+#advisoryRenewalBlock summary,
+.vdsen-context-pill button {
   min-height: 44px !important;
   min-width: 44px !important;
 }
@@ -362,8 +366,14 @@ button[onclick^="editSet"] {
   #mas {
     padding-bottom: 96px !important;
   }
+  #clientModal .modal-box {
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
 }
-/* Wrap Coach detail quick-switch pills and tabs cleanly so ZERO controls clip off-screen */
+/* Wrap Coach detail quick-switch pills (#clientNavBar) & tabs cleanly so ZERO controls clip at >=320px */
+#clientModal #clientNavBar,
 #clientModal .client-quick-pills,
 #clientModal [data-ux-quick-pills] {
   display: flex !important;
@@ -371,6 +381,16 @@ button[onclick^="editSet"] {
   gap: 6px !important;
   overflow-x: visible !important;
   max-width: 100% !important;
+}
+#clientModal #clientNavBar button,
+#clientModal .client-quick-pills button,
+#clientModal [data-ux-quick-pills] button {
+  flex: 0 1 auto !important;
+  max-width: 100% !important;
+  padding: 8px 12px !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+  font-size: 13px !important;
 }
 #clientModal #clientDetailTabs,
 #clientModal .client-tabs-bar,
