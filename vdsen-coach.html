@@ -16166,15 +16166,25 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (_mergeReset) { _mergeReset.style.display = 'none'; _mergeReset.onclick = null; }
 
     let clientSnap;
-    try { clientSnap = await getDoc(doc(db, "clients", clientId)); }
+    const retry = `<button type="button" class="btn-secondary" style="margin-top:10px;min-height:44px" onclick="showClientDetail(_vdsenRetryClientId())">Reintentar</button>`;
+    try {
+      // T941: "not found" is only believed from the server. The on-device cache can answer that a client does not
+      // exist while the list on screen still shows them.
+      clientSnap = await getDoc(doc(db, "clients", clientId));
+      if (!clientSnap.exists()) clientSnap = await getDocFromServer(doc(db, "clients", clientId));
+    }
     catch (_clientErr) {
-      if (_detailClientId === clientId) body.innerHTML = `<p class="text-red-400">No se pudo abrir este cliente.</p>`;
+      if (_detailClientId === clientId) body.innerHTML = `<p class="text-red-400">No se pudo abrir este cliente. Revisa la conexión.</p>` + retry;
       return;
     }
     // T127-H: stale-context guard — abort if coach navigated to a different client
     // while this fetch was in flight, preventing wrong-client globals and DOM writes.
     if (_detailClientId !== clientId) return;
-    if (!clientSnap.exists()) { body.innerHTML = `<p class="text-red-400">Cliente no encontrado.</p>`; return; }
+    if (!clientSnap.exists()) {
+      // The short reference tells apart a missing record from a wrong id without showing the whole id.
+      body.innerHTML = `<p class="text-red-400">El servidor no encontró esta ficha (ref. ${_escH(String(clientId).slice(0, 4))}). Recarga la página.</p>` + retry;
+      return;
+    }
     _detailClientData = clientSnap.data();
     const c = _detailClientData;
     title.textContent = c.displayName || c.email || clientId;
@@ -28114,6 +28124,7 @@ El esfuerzo no es negociable.
     if (el) { el.value = pass; el.type = 'text'; el.focus(); el.select(); }
   };
   window.showClientDetail = showClientDetail;
+  window._vdsenRetryClientId = () => _detailClientId;
   window.closeClientModal = closeClientModal;
   window.deleteExercise = deleteExercise;
   window.toggleTrainingEditor = toggleTrainingEditor;
