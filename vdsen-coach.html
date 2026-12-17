@@ -4242,6 +4242,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
 
   // A plan that could not be read is not a plan that does not exist.
   function _readPlanForList(planId) {
+    if (!planId) return Promise.resolve(null);
     return getDoc(doc(db, 'plans', planId)).catch(e => ({ unread: !e || e.code !== 'permission-denied', exists: () => false }));
   }
 
@@ -4307,7 +4308,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           getDoc(doc(db, 'logs', c.id)),
           c.activePlanId ? getDoc(doc(db, 'logs', c.id, 'mesos', c.activePlanId)) : Promise.resolve(null)
         ]));
-        const _planPromises = _clientDocs.map(c => c.activePlanId ? _readPlanForList(c.activePlanId) : Promise.resolve(null));
+        const _planPromises = _clientDocs.map(c => _readPlanForList(c.activePlanId));
         const [_logSnaps, _planSnaps] = await Promise.all([Promise.all(_logPromises), Promise.all(_planPromises)]);
         if (seq !== _clientListSeq) return;
 
