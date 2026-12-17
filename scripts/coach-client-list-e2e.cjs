@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // T941: client list visibility, against the REAL Coach page, the Auth and Firestore emulators and the repository rules.
-// Synthetic data only; nothing outside 127.0.0.1. Fifteen client shapes (see CASES) must be listed, searchable and open.
+// Synthetic data only; nothing outside 127.0.0.1. A fleet of 64 client shapes (see CASES) must be listed, searchable and open,
+// and a change stored on the device but never sent must not be able to hide one (T951).
 //   NODE_PATH=<dir with playwright>/node_modules node scripts/coach-client-list-e2e.cjs [--out results.json]
 // COACH_HTML=<path> serves another version of the page; VDSEN_CHROMIUM=<exe> picks the browser binary.
 // COACH_PREVIOUS=<path> opens that earlier page first, so the current one starts on the cache it left on the device.
@@ -96,9 +97,9 @@ function patchHtml(html, ports, css) {
   rep('persistentLocalCache, getFirestore, doc,', 'persistentLocalCache, getFirestore, connectFirestoreEmulator, doc,');
   rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
   rep('authDomain: "vdsen-ecosistema.firebaseapp.com"', 'authDomain: "' + PROJECT + '.firebaseapp.com"');
-  const anchor = 'db = initializeFirestore(app, { localCache: persistentLocalCache() });';
-  rep(anchor, 'if (!/^demo-/.test(firebaseConfig.projectId)) throw new Error("E2E guard");\n    ' + anchor
-    + '\n    connectAuthEmulator(auth, "http://127.0.0.1:' + ports.auth + '", { disableWarnings: true });\n    connectFirestoreEmulator(db, "127.0.0.1", ' + ports.fs + ');');
+  const anchor = '// Persistencia robusta:';
+  rep(anchor, 'if (!/^demo-/.test(firebaseConfig.projectId)) throw new Error("E2E guard");\n  connectAuthEmulator(auth, "http://127.0.0.1:' + ports.auth
+    + '", { disableWarnings: true });\n  connectFirestoreEmulator(db, "127.0.0.1", ' + ports.fs + ');\n  ' + anchor);
   return h;
 }
 
@@ -127,6 +128,16 @@ function CASES(coach) {
       docs: { 'plans/P-c13': { coachId: coach, clientId: 'c13', weeks: 'seis', days: {}, daysPerWeek: null } } },
     { id: 'c14', label: 'plan que ya no existe', client: base('c14', 'Wendy Sinplan', { activePlanId: 'P-GONE' }), noPlan: true },
     { id: 'c15', label: 'archivado', client: base('c15', 'Ximena Archivada', { archived: true }) },
+    // A representative fleet: repeated names, partial names, aliases, old documents, no optional data.
+    { id: 'c16', label: 'nombre repetido', client: base('c16', 'Gemelo Ruiz') },
+    { id: 'c17', label: 'nombre repetido', client: base('c17', 'Gemelo Ruiz') },
+    ...Array.from({ length: 47 }, (_, i) => {
+      const id = 'f' + String(i + 1).padStart(2, '0'), first = ['Iker', 'Luz', 'Paz', 'Noe', 'Abril', 'Kai'][i % 6];
+      const extra = i % 9 === 4 ? { activePlanId: null } : i % 11 === 5 ? { email: undefined, nickname: first + 'o' } : {};
+      const client = base(id, first + ' Flota ' + (i + 1), extra);
+      for (const k of Object.keys(client)) if (client[k] === undefined) delete client[k];
+      return { id, label: 'flota', client, noPlan: i % 9 === 4, logDaysAgo: i % 7 === 0 ? i % 5 + 1 : 0 };
+    }),
   ];
 }
 
@@ -159,23 +170,38 @@ async function main() {
   const chromium = pw.chromium;
   const browser = await chromium.launch(process.env.VDSEN_CHROMIUM ? { executablePath: process.env.VDSEN_CHROMIUM } : {});
   const http = require('node:http'), MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
+  let servedCoach = COACH_FILE;
   const appServer = http.createServer((rq, rs) => {
     const u = decodeURIComponent(new URL(rq.url, 'http://x').pathname);
     if (u === '/previous.html' && process.env.COACH_PREVIOUS) { rs.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); return rs.end(patchHtml(fs.readFileSync(process.env.COACH_PREVIOUS, 'utf8'), ports, assets.css)); }
-    const f = (u === '/' || u === '/vdsen-coach.html') ? COACH_FILE : path.join(repo, u);
-    if ((f !== COACH_FILE && !f.startsWith(repo)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { rs.writeHead(404); return rs.end(); }
-    let body = fs.readFileSync(f); if (f === COACH_FILE) body = Buffer.from(patchHtml(body.toString('utf8'), ports, assets.css));
-    rs.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); rs.end(body);
+    const isCoach = u === '/' || u === '/vdsen-coach.html' || u === '/coach';
+    const f = isCoach ? servedCoach : u === '/cliente' ? path.join(repo, 'vdsen-cliente.html') : path.join(repo, u);
+    if ((!isCoach && !f.startsWith(repo)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { rs.writeHead(404); return rs.end(); }
+    let body = fs.readFileSync(f); if (isCoach) body = Buffer.from(patchHtml(body.toString('utf8'), ports, assets.css));
+    // In production the worker leaves Firestore and Auth alone by host name; here they are other ports of 127.0.0.1.
+    if (u === '/sw.js') body = Buffer.from(body.toString('utf8').replace("if (req.method !== 'GET') return;", "if (req.method !== 'GET') return;\n  if (['" + ports.fs + "', '" + ports.auth + "'].includes(url.port)) return;"));
+    rs.writeHead(200, { 'content-type': MIME[isCoach ? '.html' : path.extname(f) || '.html'] || 'application/octet-stream', 'cache-control': 'no-store' }); rs.end(body);
   });
   await new Promise(r => appServer.listen(0, '127.0.0.1', r)); const APP = 'http://127.0.0.1:' + appServer.address().port;
 
+  // Every request outside 127.0.0.1 is answered locally; the direct server read goes to the emulator with the same token.
+  const answerLocally = async route => {
+    const url = route.request().url(); if (/^data:|^blob:/.test(url)) return route.continue();
+    if (url.startsWith('https://firestore.googleapis.com/v1/')) {
+      const rq = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+      if (rq.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const r = await fetch('http://127.0.0.1:' + ports.fs + url.slice('https://firestore.googleapis.com'.length), { method: rq.method(), headers: { authorization: rq.headers().authorization || '', 'content-type': 'application/json' }, body: rq.postData() || undefined });
+      return route.fulfill({ status: r.status, headers: Object.assign({ 'content-type': 'application/json' }, cors), body: await r.text() });
+    }
+    const l = assets.local(url); if (l) return route.fulfill({ status: 200, contentType: l.contentType, headers: { 'access-control-allow-origin': '*' }, body: l.body });
+    return route.abort();
+  };
+
   for (const [screen, viewport] of [['escritorio', { width: 1280, height: 800 }], ['movil', { width: 390, height: 844 }]]) {
     const ctx = await browser.newContext({ viewport, serviceWorkers: 'block' });
-    await ctx.route(u => u.protocol !== 'http:' || u.hostname !== '127.0.0.1', async route => {
-      const url = route.request().url(); if (/^data:|^blob:/.test(url)) return route.continue();
-      const l = assets.local(url); if (l) return route.fulfill({ status: 200, contentType: l.contentType, headers: { 'access-control-allow-origin': '*' }, body: l.body });
-      return route.abort();
-    });
+    await ctx.route(u => u.protocol !== 'http:' || u.hostname !== '127.0.0.1', answerLocally);
+    let writesStuck = false;
+    await ctx.route(u => u.hostname === '127.0.0.1' && u.port === String(ports.fs) && /\/Write\/channel/.test(u.pathname), route => writesStuck ? route.abort() : route.continue());
     const p = await ctx.newPage(); p.setDefaultTimeout(30000); const errors = []; p.on('pageerror', e => errors.push(e.message));
     const previous = process.env.COACH_PREVIOUS ? '/previous.html' : '';
     await p.goto(APP + (previous || '/vdsen-coach.html')); await p.fill('#loginEmail', email); await p.fill('#loginPass', PASS); await p.click('#loginBtn');
@@ -235,14 +261,53 @@ async function main() {
     const p2 = await ctx.newPage(); p2.setDefaultTimeout(30000); await p2.goto(APP + '/vdsen-coach.html');
     const second = await p2.waitForFunction(n => document.querySelectorAll('#clientList ._client-row').length === n, cases.length, { timeout: 40000 }).then(() => true, () => false);
     check(screen + ':otra-pestana', second, '');
+    await p2.close();
     // The diagnosis says at which step a record stops showing.
     await p.evaluate(() => window.showSection('clientes'));
     const diagnosis = async q => { await p.fill('#clientSearchInput', q); await p.evaluate(() => { window._applyClientListFilters(); document.getElementById('clientListDiag').textContent = ''; return window._diagnoseClientList && window._diagnoseClientList(); }); return p.evaluate(() => (document.getElementById('clientListDiag') || {}).textContent || ''); };
-    const d1 = await diagnosis('ximena'); check(screen + ':diagnostico-archivado', /En el servidor: 15/.test(d1) && /Archivados/.test(d1), d1.slice(0, 160));
+    const d1 = await diagnosis('ximena'); check(screen + ':diagnostico-archivado', new RegExp('En el servidor: ' + cases.length).test(d1) && /Archivados/.test(d1), d1.slice(0, 160));
+    const report = await p.evaluate(async () => { let t = ''; navigator.clipboard.writeText = x => { t = x; return Promise.resolve(); }; await window._copyClientDiagnosis(); return t; });
+    check(screen + ':diagnostico-copiable-sin-datos', /servidor \(lectura directa\): \d+/.test(report) && !/@|Mateo|Ximena|Flota|c0\d/.test(report), report.split('\n').slice(0, 6).join(' / '));
     await adb.doc('clients/zz-' + screen).set({ coachId: uid, role: 'client', displayName: 'Zoe Nueva ' + screen });
     const d2 = await diagnosis('zoe'); check(screen + ':diagnostico-falta-en-lista', /no en la lista/.test(d2), d2.slice(0, 160));
     await adb.doc('clients/zz-' + screen).delete(); await p.fill('#clientSearchInput', '');
+    // T951: a change stored on the device and never sent hides a client; the page notices and reads from the server.
+    await p.goto(APP + '/vdsen-coach.html');
+    await p.waitForFunction(() => /coincide con el servidor/.test((document.getElementById('clientListFreshness') || {}).textContent || ''), null, { timeout: 40000 });
+    check(screen + ':verificada-contra-servidor', true, await p.evaluate(() => document.getElementById('clientListFreshness').textContent));
+    writesStuck = true;
+    await p.evaluate(async () => { const base = 'https://www.gstatic.com/firebasejs/10.12.0/'; const fsm = await import(base + 'firebase-firestore.js'), appm = await import(base + 'firebase-app.js'); fsm.deleteDoc(fsm.doc(fsm.getFirestore(appm.getApp()), 'clients', 'c01')); });
+    await sleep(1000); await p.reload();
+    const healed = await p.waitForFunction(n => document.querySelectorAll('#clientList ._client-row').length === n && /lectura directa/.test(document.getElementById('clientListFreshness').textContent), cases.length, { timeout: 60000 }).then(() => true, () => false);
+    check(screen + ':cambio-sin-enviar-no-oculta', healed && (await shown()).includes('c01'), await p.evaluate(() => document.querySelectorAll('#clientList ._client-row').length + ' filas · ' + document.getElementById('clientListFreshness').textContent));
+    check(screen + ':el-servidor-conserva-la-ficha', (await adb.doc('clients/c01').get()).exists, '');
+    const kept = await p.evaluate(() => window.VDSENCoachClientList.countPendingWrites(indexedDB, window.__E2E_PROJECT || 'demo-vdsen-list'));
+    check(screen + ':no-borra-lo-pendiente', kept >= 1, 'pendientes ' + kept);
+    const opened = await p.evaluate(async () => { await window.showClientDetail('c01'); const t = document.getElementById('modalClientBody').textContent; document.getElementById('clientModal').style.display = 'none'; return !/no encontr|No se pudo abrir/.test(t); });
+    check(screen + ':expediente-tras-reparar', opened, '');
+    // Back to the stored copy on purpose: the difference is still announced, with the name and a way to open it.
+    await p.evaluate(() => window._setServerReads(false));
+    const announced = await p.waitForFunction(() => /no coincide con el servidor/.test((document.getElementById('clientListWarning') || {}).textContent || '') && /Mateo Prueba/.test(document.getElementById('clientListWarning').textContent), null, { timeout: 60000 }).then(() => true, () => false);
+    check(screen + ':avisa-la-diferencia', announced, '');
+    writesStuck = false;
     check(screen + ':sin-errores-de-pagina', !errors.length, errors.slice(0, 3).join(' | '));
+    await ctx.close();
+  }
+  // The client app's service worker (scope "/") is installed on the same phone: an update must still reach the Coach.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await ctx.route(u => u.protocol !== 'http:' || u.hostname !== '127.0.0.1', answerLocally);
+    const p = await ctx.newPage(); p.setDefaultTimeout(40000);
+    servedCoach = process.env.COACH_PREVIOUS || COACH_FILE;
+    await p.goto(APP + '/vdsen-coach.html'); await p.fill('#loginEmail', email); await p.fill('#loginPass', PASS); await p.click('#loginBtn');
+    await p.waitForFunction(() => document.querySelector('#clientList ._client-row'));
+    const installed = await p.evaluate(async () => { await navigator.serviceWorker.register('/sw.js?build=e2e'); await navigator.serviceWorker.ready; return !!navigator.serviceWorker.controller; }).catch(e => String(e.message));
+    await p.reload(); await p.waitForFunction(() => document.querySelector('#clientList ._client-row'));
+    servedCoach = COACH_FILE; await p.reload();
+    const updated = await p.waitForFunction(n => document.querySelectorAll('#clientList ._client-row').length === n && /v\d+dic/.test(document.getElementById('clientListFreshness').textContent), 64, { timeout: 40000 }).then(() => true, () => false);
+    const controlled = await p.evaluate(() => !!navigator.serviceWorker.controller);
+    const state = updated ? '' : await p.evaluate(() => document.querySelectorAll('#clientList ._client-row').length + ' filas · ' + (document.getElementById('clientListFreshness') || {}).textContent + ' · ' + (document.getElementById('clientList') || {}).textContent.slice(0, 90));
+    check('service-worker:la-actualizacion-llega', updated && controlled, 'controlada ' + controlled + ' · control inmediato ' + installed + ' ' + state);
     await ctx.close();
   }
   await browser.close(); appServer.close();
