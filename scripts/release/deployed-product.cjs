@@ -86,6 +86,7 @@ const SERVED = [
   'assets/ux/vdsen-components.css',
   'assets/ux/vdsen-rest-timer.js',
   'assets/ux/vdsen-training-ergonomics.js',
+  'assets/ux/vdsen-workout-flow.js',
   'assets/ux/vdsen-coach-ux.js',
   'assets/ux/vdsen-renewal-ux.js',
 ];
@@ -118,6 +119,7 @@ const CANDIDATE_ONLY = [
   'assets/ux/vdsen-components.css',
   'assets/ux/vdsen-rest-timer.js',
   'assets/ux/vdsen-training-ergonomics.js',
+  'assets/ux/vdsen-workout-flow.js',
   'assets/ux/vdsen-coach-ux.js',
   'assets/ux/vdsen-renewal-ux.js',
 ];

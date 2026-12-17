@@ -1720,6 +1720,7 @@ html.rc-open{overflow:hidden}
 <script src="assets/progression-application-consumer.js"></script>
 <script src="assets/ux/vdsen-rest-timer.js"></script>
 <script src="assets/ux/vdsen-training-ergonomics.js"></script>
+<script src="assets/ux/vdsen-workout-flow.js"></script>
 <script>
 // ══════════════════════════════════════════════════
 // STATE
@@ -1746,15 +1747,24 @@ async function _ensureClientJsPDF() {
   return _clientJsPdfPromise;
 }
 window._uxClientCtx = function() {
+  var _p = PLAN;
+  var _rev = _p ? String(_p.planRevision || _p.revision || _p.updatedAt || (_p.semanas || '') + ':' + (typeof getSesiones === 'function' ? getSesiones().length : 0)) : '';
   return {
-    PLAN: PLAN,
+    PLAN: _p,
     LOGS: LOGS,
+    USER_UID: (typeof USER !== 'undefined' && USER && USER.uid) ? USER.uid : null,
     CURRENT_WEEK: typeof CURRENT_WEEK !== 'undefined' ? CURRENT_WEEK : 1,
+    REAL_WEEK: typeof REAL_WEEK !== 'undefined' ? REAL_WEEK : 1,
     ACTIVE_PLAN_ID: typeof ACTIVE_PLAN_ID !== 'undefined' ? ACTIVE_PLAN_ID : null,
+    PLAN_REVISION: _rev,
     DIA_ACTIVO: typeof DIA_ACTIVO !== 'undefined' ? DIA_ACTIVO : 0,
     EJ_ACTIVO: typeof EJ_ACTIVO !== 'undefined' ? EJ_ACTIVO : 0,
     EJERCICIOS_DIA: typeof _EJERCICIOS_DIA !== 'undefined' ? _EJERCICIOS_DIA : [],
-    LIFECYCLE_STATE: typeof LIFECYCLE_STATE !== 'undefined' ? LIFECYCLE_STATE : null
+    LIFECYCLE_STATE: typeof LIFECYCLE_STATE !== 'undefined' ? LIFECYCLE_STATE : null,
+    MENU_CUSTOM: typeof MENU_CUSTOM !== 'undefined' ? MENU_CUSTOM : {},
+    getExposuresFn: typeof _getExposures === 'function' ? _getExposures : null,
+    prevWeekReuseFn: typeof _prevWeekReuse === 'function' ? _prevWeekReuse : null,
+    exNoteCtxFn: typeof _exNoteCtx === 'function' ? _exNoteCtx : null
   };
 };
 var _sraPersisted = { clientId: null, planId: null, entries: {}, version: 0 };

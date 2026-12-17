@@ -21,7 +21,8 @@ const PRECACHE = [
   '/assets/ux/vdsen-tokens.css',
   '/assets/ux/vdsen-components.css',
   '/assets/ux/vdsen-rest-timer.js',
-  '/assets/ux/vdsen-training-ergonomics.js'
+  '/assets/ux/vdsen-training-ergonomics.js',
+  '/assets/ux/vdsen-workout-flow.js'
 ];
 
 self.addEventListener('install', e => {

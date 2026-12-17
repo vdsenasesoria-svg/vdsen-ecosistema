@@ -75,10 +75,11 @@ try {
       return {
         hasStrip: !!strip,
         hasToday: /Qué toca hoy/i.test(txt),
-        hasObsTruth: /Solo observación|Apply OFF/i.test(txt),
+        hasHumanCopy: /Tu entrenamiento está listo|Continúa tu sesión|sin plan activo/i.test(txt),
+        noInternalJargon: !/(NUMERIC_APPLY|STOP_ACTIVE|PENDING|APPLIED|OVERLAY|LEDGER|CANARY|RUNTIME|FENCE)/i.test(txt),
       };
     });
-    record('Cliente', 'C02', 'Home 7 preguntas + aviso verídico NUMERIC_APPLY OFF', (homeInfo.hasStrip && homeInfo.hasToday && homeInfo.hasObsTruth) ? 'PASS' : 'FAIL', JSON.stringify(homeInfo));
+    record('Cliente', 'C02', 'Home 7 preguntas + lenguaje humano sin términos internos (T1011)', (homeInfo.hasStrip && homeInfo.hasToday && homeInfo.hasHumanCopy && homeInfo.noInternalJargon) ? 'PASS' : 'FAIL', JSON.stringify(homeInfo));
 
     // C03: Empty client
     {
