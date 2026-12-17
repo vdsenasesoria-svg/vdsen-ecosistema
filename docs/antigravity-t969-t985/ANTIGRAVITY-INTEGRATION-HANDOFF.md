@@ -1,6 +1,6 @@
 # ANTIGRAVITY INTEGRATION HANDOFF (`T969–T985`)
 
-- **Rama independiente:** `antigravity/t969-t985-ux-performance` (worktree `C:\Users\bonaf\Documents\Antigravity\vdsen-t969-t985-ux`)
+- **Rama independiente:** `antigravity/t969-t985-ux-performance` (worktree `<isolated-worktree>`)
 - **Commit base en `codex/client-app-next`:** `da6971d90d5e4ce8ca01ef8b6da3fb9622d07f72`
 - **Commits de trabajo en esta rama:**
   1. `4bd3c4c13fa2ed576d7601e1a397edbe4236a0e5` — módulos UX/A11y/Perf/E2E/Diseño, hooks mínimos, registros y 9 reportes
@@ -14,25 +14,25 @@
 ### Archivos existentes con parche mínimo y delimitado
 | Archivo | Cambio exacto | Riesgo de conflicto con Claude / Codex |
 |---|---|---|
-| [vdsen-cliente.html](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/vdsen-cliente.html) | Eliminación de `<script src="...jspdf...">` síncrono + `_ensureClientJsPDF()` bajo demanda, `window._uxClientCtx`, acotamiento de `MutationObserver` de `_SET_DRAFTS` a `#tabEntr`/`#exPanel`, `<details class="nu-sust">` + `<button class="nu-sust-opt">`, botón `EDITAR` `44px`, enlaces `<link>`/`<script>` a `assets/ux/*` (sin tocar `progression-*`) | **Bajo**: sin cambios en `assets/progression-*.js`; revisar únicamente si Codex/Claude tocan `<head>` o `renderNutritionTab` |
-| [vdsen-coach.html](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/vdsen-coach.html) | Inclusión mínima de `vdsen-tokens.css`, `vdsen-components.css` y `vdsen-coach-ux.js` en cabecera/cierre (**sin tocar listado de clientes ni diagnósticos de Claude**) | **Muy bajo**: verificado contra PR `#397` (`3b14597`) — auto-merge limpio con **0 conflictos** en `f50e4b7` |
-| [sw.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/sw.js) | `PRECACHE` añade `/assets/ux/{vdsen-tokens.css,vdsen-components.css,vdsen-rest-timer.js,vdsen-training-ergonomics.js}`; `BUILD`, `install`, `activate` y `fetch` intactos | **Bajo**: necesario por regla crítica `T537.7`; revisar manualmente si otro agente edita `PRECACHE` |
-| [renovacion.html](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/renovacion.html) | Enlaces de lectura/UX (`vdsen-tokens.css`, `vdsen-components.css`, `vdsen-renewal-ux.js`) sin tocar reglas, `localStorage` ni Firebase Auth/Storage (`T897` PASS) | **Nulo** |
-| [assets/coach-renewals.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/coach-renewals.js) | Invocación opcional `window.VDSEN_COACH_PHOTO_UX.renderPreUploadPreview(...)` manteniendo Storage rules (`T898`) y permisos intactos | **Muy bajo** |
-| [manifest.json](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/manifest.json) | `theme_color` alineado a `#C6FF00` preservando `start_url`, `scope` y tamaño de icono `192x192 512x512` (`T155-H` / `T156-H` PASS) | **Muy bajo** |
-| [deployed-product.cjs](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/scripts/release/deployed-product.cjs), [release-infrastructure.test.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/tests/release-infrastructure.test.js), [t672-app-release-candidate.test.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/tests/t672-app-release-candidate.test.js) | Registro obligatorio de las `6` rutas `assets/ux/*` en `SERVED_PATHS` / `CANDIDATE_ONLY_SERVED_PATHS` / `ADDED_LATER` | **Bajo**: solo lista de rutas nuevas en `CANDIDATE_ONLY` |
+| [vdsen-cliente.html](vdsen-cliente.html) | Eliminación de `<script src="...jspdf...">` síncrono + `_ensureClientJsPDF()` bajo demanda, `window._uxClientCtx`, acotamiento de `MutationObserver` de `_SET_DRAFTS` a `#tabEntr`/`#exPanel`, `<details class="nu-sust">` + `<button class="nu-sust-opt">`, botón `EDITAR` `44px`, enlaces `<link>`/`<script>` a `assets/ux/*` (sin tocar `progression-*`) | **Bajo**: sin cambios en `assets/progression-*.js`; revisar únicamente si Codex/Claude tocan `<head>` o `renderNutritionTab` |
+| [vdsen-coach.html](vdsen-coach.html) | Inclusión mínima de `vdsen-tokens.css`, `vdsen-components.css` y `vdsen-coach-ux.js` en cabecera/cierre (**sin tocar listado de clientes ni diagnósticos de Claude**) | **Muy bajo**: verificado contra PR `#397` (`3b14597`) — auto-merge limpio con **0 conflictos** en `f50e4b7` |
+| [sw.js](sw.js) | `PRECACHE` añade `/assets/ux/{vdsen-tokens.css,vdsen-components.css,vdsen-rest-timer.js,vdsen-training-ergonomics.js}`; `BUILD`, `install`, `activate` y `fetch` intactos | **Bajo**: necesario por regla crítica `T537.7`; revisar manualmente si otro agente edita `PRECACHE` |
+| [renovacion.html](renovacion.html) | Enlaces de lectura/UX (`vdsen-tokens.css`, `vdsen-components.css`, `vdsen-renewal-ux.js`) sin tocar reglas, `localStorage` ni Firebase Auth/Storage (`T897` PASS) | **Nulo** |
+| [assets/coach-renewals.js](assets/coach-renewals.js) | Invocación opcional `window.VDSEN_COACH_PHOTO_UX.renderPreUploadPreview(...)` manteniendo Storage rules (`T898`) y permisos intactos | **Muy bajo** |
+| [manifest.json](manifest.json) | `theme_color` alineado a `#C6FF00` preservando `start_url`, `scope` y tamaño de icono `192x192 512x512` (`T155-H` / `T156-H` PASS) | **Muy bajo** |
+| [deployed-product.cjs](scripts/release/deployed-product.cjs), [release-infrastructure.test.js](tests/release-infrastructure.test.js), [t672-app-release-candidate.test.js](tests/t672-app-release-candidate.test.js) | Registro obligatorio de las `6` rutas `assets/ux/*` en `SERVED_PATHS` / `CANDIDATE_ONLY_SERVED_PATHS` / `ADDED_LATER` | **Bajo**: solo lista de rutas nuevas en `CANDIDATE_ONLY` |
 
 ### Archivos nuevos independientes (0 conflictos esperados)
 - Módulos UX desacoplados: `assets/ux/{vdsen-tokens.css,vdsen-components.css,vdsen-rest-timer.js,vdsen-training-ergonomics.js,vdsen-coach-ux.js,vdsen-renewal-ux.js}`
 - Suite UX + arnés aislado sintético: `tests/t969-t985-ux-modules.test.js`, `tests/antigravity-ux/*`
-- Documentación y demo local excluidos de prod: `docs/antigravity-t969-t985/*`, [ANTIGRAVITY-T969-T985-CHECKPOINT.md](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/ANTIGRAVITY-T969-T985-CHECKPOINT.md)
+- Documentación y demo local excluidos de prod: `docs/antigravity-t969-t985/*`, [ANTIGRAVITY-T969-T985-CHECKPOINT.md](ANTIGRAVITY-T969-T985-CHECKPOINT.md)
 
 ---
 
 ## 2. Verificación de convivencia con Claude Code, Codex y PR #290
 
 1. **Claude Code (`T948–T955`, ya integrado en `origin/codex/client-app-next` @ `f50e4b7` vía PRs `#397`, `#398`, `#399`):**
-   - El ensayo aislado de fusión en worktree temporal (`git worktree add --detach ... f50e4b7` + `git merge --no-commit --no-ff antigravity/t969-t985-ux-performance`) terminó con salida **`0`** (`Automatic merge went well`, **0 conflictos** incluso sobre [vdsen-coach.html](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/vdsen-coach.html) modificada por PR `#397`).
+   - El ensayo aislado de fusión en worktree temporal (`git worktree add --detach ... f50e4b7` + `git merge --no-commit --no-ff antigravity/t969-t985-ux-performance`) terminó con salida **`0`** (`Automatic merge went well`, **0 conflictos** incluso sobre [vdsen-coach.html](vdsen-coach.html) modificada por PR `#397`).
    - Se respetó intacto `assets/coach-client-list.js`, la lógica de identidad y diagnóstico `#clientes` de Claude.
 2. **Codex (`T956–T968`, PR Draft `#396` `codex/t956-t968-engine-validation` @ `08f33ef`):**
    - **0 archivos en común** (PR `#396` opera exclusivamente sobre `assets/progression-*.js`, `scripts/engine-validation/*`, `docs/engine-validation/*`, `tests/t956-t968/*` y `CODEX-T956-T968-CHECKPOINT.md`).
@@ -67,4 +67,4 @@
    - Precompilación estática de Tailwind en App Coach (`package.json` / build-step) para eliminar los `~933 KB` JIT de `cdn.tailwindcss.com`.
    - Subida privada autenticada de fotografías desde App Cliente o comparador clínico lado-a-lado (manteniendo bloqueado `renovacion.html` anónimo).
    - Validación manual con dispositivos Android/iOS físicos y lectores de pantalla reales (VoiceOver / TalkBack / NVDA).
-   - Activación de cualquiera de las propuestas del roadmap [ANTIGRAVITY-PRODUCT-ROADMAP.md](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/docs/antigravity-t969-t985/ANTIGRAVITY-PRODUCT-ROADMAP.md).
+   - Activación de cualquiera de las propuestas del roadmap [ANTIGRAVITY-PRODUCT-ROADMAP.md](docs/antigravity-t969-t985/ANTIGRAVITY-PRODUCT-ROADMAP.md).

@@ -1,7 +1,7 @@
 # ANTIGRAVITY TRAINING UX (`T971–T976` & `T978`)
 
 - **Estado:** `IMPLEMENTADO` · `PROBADO` (pruebas unitarias + emuladores Firebase Auth/Firestore + métricas `after-audit.json`)
-- **Módulos implementados:** [vdsen-training-ergonomics.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-training-ergonomics.js) · [vdsen-rest-timer.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-rest-timer.js) · [vdsen-components.css](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-components.css) · [vdsen-renewal-ux.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-renewal-ux.js) · [vdsen-coach-ux.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-coach-ux.js)
+- **Módulos implementados:** [vdsen-training-ergonomics.js](assets/ux/vdsen-training-ergonomics.js) · [vdsen-rest-timer.js](assets/ux/vdsen-rest-timer.js) · [vdsen-components.css](assets/ux/vdsen-components.css) · [vdsen-renewal-ux.js](assets/ux/vdsen-renewal-ux.js) · [vdsen-coach-ux.js](assets/ux/vdsen-coach-ux.js)
 
 ---
 
@@ -22,9 +22,9 @@
 
 ## 2. T972 — Temporizador de descanso sin pérdida de contexto
 
-Implementado en [vdsen-rest-timer.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-rest-timer.js) sin modificar las duraciones científicas ni solapar `.rt-ring`:
+Implementado en [vdsen-rest-timer.js](assets/ux/vdsen-rest-timer.js) sin modificar las duraciones científicas ni solapar `.rt-ring`:
 - **Controles explícitos añadidas al DOM del modal:** `PAUSAR` / `REANUDAR` y `CANCELAR` (junto a ajustes rápidos).
-- **Aritmética sin deriva por reloj:** `pauseState`, `resumeState`, `adjustState` y `computeRemainingSeconds` anclados a `Date.now()`, con pruebas unitarias en [t969-t985-ux-modules.test.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/tests/t969-t985-ux-modules.test.js#L21-L40).
+- **Aritmética sin deriva por reloj:** `pauseState`, `resumeState`, `adjustState` y `computeRemainingSeconds` anclados a `Date.now()`, con pruebas unitarias en [t969-t985-ux-modules.test.js](tests/t969-t985-ux-modules.test.js#L21-L40).
 - **Persistencia ante recarga / cambio de app:** llave `vdsen_rest_ctx_v1` guarda ejercicio actual, texto de última serie, tiempo restante e indicador de pausa; verificada recuperación de ejercicio y pausa tras `page.reload()` y ocultación completa tras `CANCELAR` (`E2E C07`).
 
 ---

@@ -1730,6 +1730,9 @@ let LOGS = {};         // { "semana_dia_ejercicio": {carga, reps, rir} }
 var _clientJsPdfPromise = null;
 async function _ensureClientJsPDF() {
   if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Se requiere conexión a internet para exportar el PDF.');
+  }
   if (!_clientJsPdfPromise) {
     _clientJsPdfPromise = new Promise(function(resolve, reject) {
       var s = document.createElement('script');
@@ -1737,9 +1740,17 @@ async function _ensureClientJsPDF() {
       s.async = true;
       s.onload = function() {
         if (window.jspdf && window.jspdf.jsPDF) resolve(window.jspdf.jsPDF);
-        else { _clientJsPdfPromise = null; reject(new Error('jsPDF no disponible')); }
+        else {
+          _clientJsPdfPromise = null;
+          if (s.parentNode) s.parentNode.removeChild(s);
+          reject(new Error('No se pudo cargar el generador PDF. Se requiere conexión a internet para exportar el PDF.'));
+        }
       };
-      s.onerror = function() { _clientJsPdfPromise = null; reject(new Error('No se pudo cargar librería PDF')); };
+      s.onerror = function() {
+        _clientJsPdfPromise = null;
+        if (s.parentNode) s.parentNode.removeChild(s);
+        reject(new Error('Se requiere conexión a internet para exportar el PDF.'));
+      };
       document.head.appendChild(s);
     });
   }
@@ -13241,11 +13252,9 @@ var _SET_DRAFTS = Object.create(null);
   var pending = false;
   function restore() {
     pending = false; if (!Object.keys(_SET_DRAFTS).length) return;
-    var rootScope = document.getElementById('tabEntr') || document.getElementById('exPanel') || document;
-    rootScope.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) i.value = _SET_DRAFTS[i.id]; });
+    document.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) i.value = _SET_DRAFTS[i.id]; });
   }
-  var obsTarget = document.getElementById('tabEntr') || document.getElementById('exPanel') || document.body || document.documentElement;
-  new MutationObserver(function() { if (!pending) { pending = true; requestAnimationFrame(restore); } }).observe(obsTarget, { childList: true, subtree: true });
+  new MutationObserver(function() { if (!pending) { pending = true; requestAnimationFrame(restore); } }).observe(document.documentElement, { childList: true, subtree: true });
 })();
 
 function _showSaveOk() {
@@ -16884,13 +16893,22 @@ async function downloadMyPlanPDF(){
     const pdf = await VDSEN_PDF.buildPlanPDF(data);
     pdf.save('VDSEN_Plan_'+(cd.displayName||'mi_plan').replace(/\s+/g,'_')+'.pdf');
     showToast('✅ PDF descargado');
-  }catch(e){ showToast('Error PDF: '+(e.message||e), true); }
+  }catch(e){
+    const msg = (e && e.message) ? String(e.message) : String(e || 'Error desconocido');
+    showToast(/conexi[óo]n|pdf/i.test(msg) ? msg : ('Error PDF: ' + msg), true);
+  }
 }
 window.downloadMyPlanPDF = downloadMyPlanPDF;
 
 async function exportPDF() {
   if (!PLAN) return;
-  const jsPDF = await _ensureClientJsPDF();
+  let jsPDF;
+  try {
+    jsPDF = await _ensureClientJsPDF();
+  } catch (e) {
+    showToast((e && e.message) ? String(e.message) : 'Se requiere conexión a internet para exportar el PDF.', true);
+    return;
+  }
   const doc = new jsPDF({format:'a4', unit:'mm'});
   const M=14, W=182;
 

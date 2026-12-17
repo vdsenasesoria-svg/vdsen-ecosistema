@@ -1,19 +1,41 @@
 // Shared Playwright + Axe + Viewport + Network setup for Antigravity T969-T985.
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
 
-export const TOOLS_DIR = process.env.VDSEN_UX_TOOLS_DIR
-  || 'C:\\Users\\bonaf\\.gemini\\antigravity\\brain\\d23017ec-9eb1-408b-959d-90281a788250\\t969-t985-tools';
-export const ARTIFACTS_DIR = process.env.VDSEN_UX_ARTIFACTS_DIR
-  || 'C:\\Users\\bonaf\\.gemini\\antigravity\\brain\\d23017ec-9eb1-408b-959d-90281a788250\\t969-t985-artifacts';
-export const CHROME_PATH = process.env.VDSEN_UX_CHROME_PATH
-  || 'C:\\Users\\bonaf\\AppData\\Local\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe';
+function findDefaultChrome() {
+  const pwRoot = path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright');
+  if (fs.existsSync(pwRoot)) {
+    const dirs = fs.readdirSync(pwRoot).filter((d) => /^chromium-/.test(d)).sort().reverse();
+    for (const d of dirs) {
+      const exe = path.join(pwRoot, d, 'chrome-win64', 'chrome.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  }
+  return '';
+}
 
-const { chromium } = require(path.join(TOOLS_DIR, 'node_modules', 'playwright-core'));
-export const AXE_PATH = path.join(TOOLS_DIR, 'node_modules', 'axe-core', 'axe.min.js');
+function resolvePackage(pkgName, toolsDir) {
+  const candidates = [
+    toolsDir ? path.join(toolsDir, 'node_modules', pkgName) : '',
+    process.env.NODE_PATH ? process.env.NODE_PATH.split(path.delimiter).map((p) => path.join(p, pkgName)) : [],
+  ].flat().filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return pkgName;
+}
+
+export const TOOLS_DIR = process.env.VDSEN_UX_TOOLS_DIR || '';
+export const ARTIFACTS_DIR = process.env.VDSEN_UX_ARTIFACTS_DIR
+  || path.join(os.tmpdir(), 'vdsen-ux-artifacts');
+export const CHROME_PATH = process.env.VDSEN_UX_CHROME_PATH || findDefaultChrome();
+
+const { chromium } = require(resolvePackage('playwright-core', TOOLS_DIR));
+export const AXE_PATH = path.join(resolvePackage('axe-core', TOOLS_DIR), 'axe.min.js');
 
 // Mandatory CSS viewports + landscape + Android Chromium emulation + 200% zoom simulation.
 export const VIEWPORTS = [

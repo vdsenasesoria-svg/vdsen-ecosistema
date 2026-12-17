@@ -1,14 +1,14 @@
 # ANTIGRAVITY E2E MATRIX & OFFLINE SYNC (`T981`, `T983`)
 
 - **Estado:** `IMPLEMENTADO` · `PROBADO` (Emuladores reales Firebase Auth `9179`, Firestore `8979` con `firestore.rules` y Storage `9279` + Playwright Chromium)
-- **Alcance de esta corrida:** `26 PASS`, `0 FAIL`, `0 PARTIAL`, `1 NOT_SUPPORTED_BY_SECURITY_CONTRACT` ([e2e-matrix.json](file:///C:/Users/bonaf/.gemini/antigravity/brain/d23017ec-9eb1-408b-959d-90281a788250/t969-t985-artifacts/reports/e2e-matrix.json)).
-- **Limitación explícita:** Corre contra emuladores aislados locales (`demo-vdsen-ux-t969`) con 7 atletas sintéticos + 1 coach sintético; no toca datos reales ni despliega Cloud Run/Vercel. La subida anónima de fotografías desde `renovacion.html` no está permitida por el contrato de seguridad vigente (`storage.rules` + [t897-renewals.test.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/tests/t897-renewals.test.js)).
+- **Alcance de esta corrida:** `26 PASS`, `0 FAIL`, `0 PARTIAL`, `1 NOT_SUPPORTED_BY_SECURITY_CONTRACT` ([e2e-matrix.json](<local-artifacts-dir>/reports/e2e-matrix.json)).
+- **Limitación explícita:** Corre contra emuladores aislados locales (`demo-vdsen-ux-t969`) con 7 atletas sintéticos + 1 coach sintético; no toca datos reales ni despliega Cloud Run/Vercel. La subida anónima de fotografías desde `renovacion.html` no está permitida por el contrato de seguridad vigente (`storage.rules` + [t897-renewals.test.js](tests/t897-renewals.test.js)).
 
 ---
 
 ## 1. T981 — Indicador explícito de sincronización (7 estados)
 
-Implementado en [vdsen-training-ergonomics.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/ux/vdsen-training-ergonomics.js) (`classifySyncState`, `#uxHeaderSyncPill`, `wrapSyncHooks`, botón `Reintentar` visible en estados recuperables):
+Implementado en [vdsen-training-ergonomics.js](assets/ux/vdsen-training-ergonomics.js) (`classifySyncState`, `#uxHeaderSyncPill`, `wrapSyncHooks`, botón `Reintentar` visible en estados recuperables):
 
 | Código (`data-sync-state`) | Etiqueta visible | Cuándo se activa |
 |---|---|---|
@@ -20,7 +20,7 @@ Implementado en [vdsen-training-ergonomics.js](file:///c:/Users/bonaf/Documents/
 | `retryable` | `Error recuperable` | Último guardado falló de forma transitoria (permite reintento) |
 | `intervention` | `Requiere intervención` | Regla/autenticación o error no auto-recuperable (`_lastRequiresIntervention`) |
 
-Verificado automáticamente en pruebas unitarias ([t969-t985-ux-modules.test.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/tests/t969-t985-ux-modules.test.js#L56-L64)) y en navegación real offline -> online contra Firestore Emulator (`C11`).
+Verificado automáticamente en pruebas unitarias ([t969-t985-ux-modules.test.js](tests/t969-t985-ux-modules.test.js#L56-L64)) y en navegación real offline -> online contra Firestore Emulator (`C11`).
 
 ---
 
@@ -66,13 +66,13 @@ Verificado automáticamente en pruebas unitarias ([t969-t985-ux-modules.test.js]
 | `R05` | Enlace expirado bloqueado con mensaje claro | `PASS` | `#closed` visible: `ENLACE NO DISPONIBLE` |
 | `R06` | Enlace revocado bloqueado con mensaje claro | `PASS` | `#closed` visible: `ENLACE NO DISPONIBLE` |
 | `R07` | Token inválido/incompleto bloqueado sin error JS | `PASS` | `#closed` visible: `ENLACE NO VÁLIDO` (`pageerror=0`) |
-| `R_PHOTO_POLICY` | Subida directa de fotos desde `renovacion.html` (anónimo sin Auth) | `NOT_SUPPORTED_BY_SECURITY_CONTRACT` | Prohibido por `storage.rules` (`isCoachOwner`) y `tests/t897-renewals.test.js`; la carga real permanece en App Coach ([coach-renewals.js](file:///c:/Users/bonaf/Documents/Antigravity/vdsen-t969-t985-ux/assets/coach-renewals.js)) |
+| `R_PHOTO_POLICY` | Subida directa de fotos desde `renovacion.html` (anónimo sin Auth) | `NOT_SUPPORTED_BY_SECURITY_CONTRACT` | Prohibido por `storage.rules` (`isCoachOwner`) y `tests/t897-renewals.test.js`; la carga real permanece en App Coach ([coach-renewals.js](assets/coach-renewals.js)) |
 
 ---
 
 ## 3. Comando reproducible
 
 ```powershell
-# Desde C:\Users\bonaf\.gemini\antigravity\brain\d23017ec-9eb1-408b-959d-90281a788250\t969-t985-tools
-node $fb emulators:exec --only auth,firestore,storage --config firebase-ux.json --project demo-vdsen-ux-t969 "node C:\Users\bonaf\Documents\Antigravity\vdsen-t969-t985-ux\tests\antigravity-ux\e2e-matrix.mjs"
+# Desde <local-tools-dir>
+node $fb emulators:exec --only auth,firestore,storage --config firebase-ux.json --project demo-vdsen-ux-t969 "node <isolated-worktree>\tests\antigravity-ux\e2e-matrix.mjs"
 ```

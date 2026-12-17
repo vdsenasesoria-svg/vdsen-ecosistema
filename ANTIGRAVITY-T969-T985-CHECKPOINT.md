@@ -2,7 +2,7 @@
 
 - **Agente:** Antigravity (`T969–T985`)
 - **Rama independiente:** `antigravity/t969-t985-ux-performance`
-- **Worktree aislado:** `C:\Users\bonaf\Documents\Antigravity\vdsen-t969-t985-ux`
+- **Worktree aislado:** `<isolated-worktree>`
 - **SHA base en `codex/client-app-next`:** `da6971d90d5e4ce8ca01ef8b6da3fb9622d07f72` (verificado posteriormente sin conflictos contra `origin/codex/client-app-next` @ `f50e4b7`, que incluye PRs `#397`, `#398`, `#399` de Claude)
 - **Commits de desarrollo en la rama:**
   - Commit 1: `4bd3c4c13fa2ed576d7601e1a397edbe4236a0e5` (`feat(ux): implement VDSEN T969-T985 UX, accessibility, performance, design system and E2E suite`)
@@ -14,7 +14,7 @@
   - Emulador Storage aislado: `127.0.0.1:9279`
   - Hub de emuladores aislado: `127.0.0.1:4479`
   - Proyecto emulador: `demo-vdsen-ux-t969`
-- **Directorio externo de herramientas y capturas (fuera del repo):** `C:\Users\bonaf\.gemini\antigravity\brain\d23017ec-9eb1-408b-959d-90281a788250\t969-t985-artifacts\`
+- **Directorio externo de herramientas y capturas (fuera del repo):** `<local-artifacts-dir>\`
 - **Fronteras estrictas respetadas:**
   - Sin ediciones a `assets/coach-client-list.js`, lógica de listado/identidad/diagnóstico de Claude (`T948–T955`), ni lógica científica/autoridad de Codex (`assets/progression-*.js`, `T956–T968`), `api/*`, `firestore.rules`, `storage.rules`, `package.json`, `.release/*`, `.github/workflows/*`, `main` o `PR #290`.
   - Nota explícita sobre `sw.js`: `baseline.cjs unit` detectó la regla crítica `T537.7` que exige precachear en `sw.js` cada `<script src="assets/*.js">` cargado por `vdsen-cliente.html`; se añadió únicamente el bloque de 4 rutas `/assets/ux/*` al arreglo `PRECACHE` manteniendo intactos `BUILD`, `install`, `activate` y `fetch` (Commit 2 `567b59f`).

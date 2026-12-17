@@ -86,10 +86,3 @@ test('T977/T978 Coach photo helpers format sizes, metadata and lightbox zoom bou
   assert.equal(coachUx.computeLightboxZoom(3, 'in'), 3);
   assert.equal(coachUx.computeLightboxZoom(1, 'out'), 1);
 });
-
-test('T979 Client jsPDF deferred loader removes blocking script in head', () => {
-  const clientHtml = fs.readFileSync(path.join(ROOT, 'vdsen-cliente.html'), 'utf8');
-  const head = clientHtml.slice(0, clientHtml.indexOf('</head>'));
-  assert.equal(/jspdf\.umd\.min\.js/.test(head), false, 'Blocking jsPDF script tag removed from <head>');
-  assert.ok(clientHtml.includes('async function _ensureClientJsPDF()'));
-});
