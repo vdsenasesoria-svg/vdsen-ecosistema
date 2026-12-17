@@ -218,19 +218,20 @@ test('inspectClosedV2Fleet preserves frozen V2 shards across legitimate closed-f
   assert.throws(() => inspectClosedV2Fleet(baseEligible, dupCohorts, coachId), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
 });
 
-test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 3 -> Entry 4 -> Entry 5 -> Entry 6 -> Entry 7 -> Entry 8 -> Entry 9 -> Entry 10 -> Entry 11 -> Entry 12 -> Entry 13 -> Entry 14 -> Entry 15 -> Entry 16 -> Entry 17 -> Entry 18 -> Entry 19 -> Entry 20 -> Entry 21 -> Entry 22 -> Entry 23 -> Entry 24 with readerVersion awareness', () => {
+test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 3 -> Entry 4 -> Entry 5 -> Entry 6 -> Entry 7 -> Entry 8 -> Entry 9 -> Entry 10 -> Entry 11 -> Entry 12 -> Entry 13 -> Entry 14 -> Entry 15 -> Entry 16 -> Entry 17 -> Entry 18 -> Entry 19 -> Entry 20 -> Entry 21 -> Entry 22 -> Entry 23 -> Entry 24 -> Entry 25 with readerVersion awareness', () => {
   const {
     PROTECTED_RECOVERY_BASELINES,
     PROTECTED_RECOVERY_BASELINE,
     findProtectedRecoveryBaseline,
     isBaselineChainAnchoredToState,
   } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
-  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 25);
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '49951457468');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '49951015635');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_AzLzFgAcfhWPd3VfymAnWpe3L2fY');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, 'd7f0f2f9190bca90a85ae27712368835d37270db');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[23].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 26);
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '49971341439');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '49970927850');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_GwtY3Ui3v6DyLACrZxkMWoPrSNnZ');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, 'a8ce2d4276412a4099b69f7aac345c1bcf508b05');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[24].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES[24].runId, '49951457468');
   assert.equal(PROTECTED_RECOVERY_BASELINES[23].runId, '49807134987');
   assert.equal(PROTECTED_RECOVERY_BASELINES[22].runId, '49791394913');
   assert.equal(PROTECTED_RECOVERY_BASELINES[21].runId, '49723976728');
@@ -243,7 +244,7 @@ test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 
   assert.equal(PROTECTED_RECOVERY_BASELINES[13].runId, '49205974694');
   assert.equal(PROTECTED_RECOVERY_BASELINES[12].runId, '49130493572');
   assert.equal(PROTECTED_RECOVERY_BASELINES[11].runId, '49057404833');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.expectedLivePids, 811);
+  assert.equal(PROTECTED_RECOVERY_BASELINE.expectedLivePids, 817);
   assert.equal(PROTECTED_RECOVERY_BASELINE.expectedHistoricalPids, 790);
   assert.equal(findProtectedRecoveryBaseline('dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj')?.runId, '48552304493');
   assert.equal(PROTECTED_RECOVERY_BASELINES[10].runId, '48552304493');
