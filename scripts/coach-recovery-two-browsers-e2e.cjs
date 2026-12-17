@@ -111,7 +111,9 @@ function buildStaticAssets() {
 function patchHtml(html, ports, css) {
   let h = html;
   const rep = (a, b) => { if (!h.includes(a)) throw new Error('patch anchor missing: ' + a); h = h.replace(a, () => b); };
-  rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  if (h.includes('<script src="https://cdn.tailwindcss.com"></script>')) rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  else if (h.includes('<link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">')) rep('<link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">', '<style>' + css + '</style>');
+  else throw new Error('tailwind patch anchor missing');
   rep('import { getAuth, signOut,', 'import { getAuth, connectAuthEmulator, signOut,');
   rep('import { initializeFirestore, persistentLocalCache, getFirestore, doc,', 'import { initializeFirestore, persistentLocalCache, getFirestore, connectFirestoreEmulator, doc,');
   rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
