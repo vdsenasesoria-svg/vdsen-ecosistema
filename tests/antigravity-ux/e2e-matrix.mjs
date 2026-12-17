@@ -254,20 +254,18 @@ try {
 
     // W2_C16: Non-invasive #uxNetStatusBanner offline -> online recovery (role=status, aria-live=polite)
     await ctx.setOffline(true);
-    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
     const cliNetOff = await page.evaluate(() => {
       const el = document.getElementById('uxNetStatusBanner');
-      return el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status';
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status');
     });
     await ctx.setOffline(false);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
     const cliNetOn = await page.evaluate(() => {
       const el = document.getElementById('uxNetStatusBanner');
-      return el && !el.hidden && el.getAttribute('data-net-state') === 'online';
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'online');
     });
-    record('Cliente', 'W2_C16', 'Banner de red offline/online accesible y no invasivo en Cliente', (cliNetOff && cliNetOn) ? 'PASS' : 'FAIL');
+    record('Cliente', 'W2_C16', 'Banner de red offline/online accesible y no invasivo en Cliente', (cliNetOff && cliNetOn) ? 'PASS' : 'FAIL', `off=${cliNetOff} on=${cliNetOn}`);
 
     // W2_C17: _ensureClientJsPDF explicit timeout rejects cleanly without hanging promise
     const jspdfTimeoutOk = await page.evaluate(async () => {
@@ -377,20 +375,18 @@ try {
 
     // W2_CO9: Coach non-invasive network status banner offline -> online
     await ctx.setOffline(true);
-    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
     const coachNetOff = await page.evaluate(() => {
       const el = document.getElementById('uxCoachNetBanner');
-      return el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status';
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status');
     });
     await ctx.setOffline(false);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(150);
     const coachNetOn = await page.evaluate(() => {
       const el = document.getElementById('uxCoachNetBanner');
-      return el && !el.hidden && el.getAttribute('data-net-state') === 'online';
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'online');
     });
-    record('Coach', 'W2_CO9', 'Banner de red offline/online accesible y no invasivo en Coach', (coachNetOff && coachNetOn) ? 'PASS' : 'FAIL');
+    record('Coach', 'W2_CO9', 'Banner de red offline/online accesible y no invasivo en Coach', (coachNetOff && coachNetOn) ? 'PASS' : 'FAIL', `off=${coachNetOff} on=${coachNetOn}`);
 
     await ctx.close();
   }
