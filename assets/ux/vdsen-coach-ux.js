@@ -38,12 +38,36 @@
     return z >= 2 ? 1 : 2;
   }
 
-  function openLightbox(srcUrl, caption) {
+  function stepLightboxIndex(currentIdx, total, delta) {
+    var len = Math.max(1, Number(total) || 1);
+    var cur = Number(currentIdx) || 0;
+    var step = Number(delta) || 0;
+    return ((cur + step) % len + len) % len;
+  }
+
+  function formatCoachFilterCount(visibleCount, totalCount) {
+    var v = Math.max(0, Number(visibleCount) || 0);
+    var t = Math.max(0, Number(totalCount) || 0);
+    return 'Mostrando ' + v + ' de ' + t + ' clientes';
+  }
+
+  function shouldShowCoachEmptySearch(visibleCount, totalCount, query) {
+    var v = Math.max(0, Number(visibleCount) || 0);
+    var t = Math.max(0, Number(totalCount) || 0);
+    var q = String(query == null ? '' : query).trim();
+    return v === 0 && (t > 0 || q.length > 0);
+  }
+
+  function openLightbox(srcUrl, caption, galleryItems, startIndex) {
     if (typeof document === 'undefined' || !srcUrl) return null;
     var existing = document.getElementById('uxPhotoLightbox');
     if (existing) existing.remove();
     var prevFocus = document.activeElement;
 
+    var items = Array.isArray(galleryItems) && galleryItems.length
+      ? galleryItems.map(function (it) { return { src: it.src, caption: it.caption || 'Fotografía de evaluación clínica' }; })
+      : [{ src: srcUrl, caption: caption || 'Vista clínica de evaluación' }];
+    var idx = Math.max(0, Math.min(items.length - 1, Number(startIndex) || 0));
     var zoom = 1;
     var ov = document.createElement('div');
     ov.id = 'uxPhotoLightbox';
@@ -52,32 +76,63 @@
     ov.setAttribute('aria-modal', 'true');
     ov.setAttribute('aria-label', 'Inspección clínica de fotografía');
 
+    var navHtml = items.length > 1
+      ? '<button type="button" data-ux-lb-prev aria-label="Fotografía anterior">◀ Anterior</button>' +
+        '<button type="button" data-ux-lb-next aria-label="Siguiente fotografía">Siguiente ▶</button>'
+      : '';
     ov.innerHTML =
-      '<div style="color:#F4F4F0;font-size:13px;font-weight:700;text-align:center" data-ux-lb-cap></div>' +
+      '<div style="display:flex;align-items:center;gap:10px;justify-content:center;flex-wrap:wrap">' +
+        '<div style="color:#F4F4F0;font-size:13px;font-weight:700;text-align:center" data-ux-lb-cap></div>' +
+        (items.length > 1 ? '<span class="ux-lb-count" data-ux-lb-count></span>' : '') +
+      '</div>' +
       '<div style="overflow:auto;max-width:100%;max-height:76vh;display:flex;align-items:center;justify-content:center">' +
         '<img alt="Fotografía de evaluación clínica" style="transform:scale(1)" />' +
       '</div>' +
       '<div class="ux-photo-lightbox-bar">' +
+        navHtml +
         '<button type="button" data-ux-lb-zoom="out">− Alejar</button>' +
-        '<button type="button" data-ux-lb-zoom="toggle">Zoom 1x / 2x</button>' +
+        '<button type="button" data-ux-lb-zoom="toggle" aria-pressed="false">Zoom 1x / 2x</button>' +
         '<button type="button" data-ux-lb-zoom="in">+ Acercar</button>' +
         '<button type="button" data-ux-lb-close>Cerrar</button>' +
       '</div>';
 
-    ov.querySelector('[data-ux-lb-cap]').textContent = caption || 'Vista clínica de evaluación';
     var img = ov.querySelector('img');
-    img.src = srcUrl;
+    var capEl = ov.querySelector('[data-ux-lb-cap]');
+    var cntEl = ov.querySelector('[data-ux-lb-count]');
+
+    function paintSlide() {
+      var cur = items[idx] || items[0];
+      img.src = cur.src;
+      capEl.textContent = cur.caption;
+      if (cntEl) cntEl.textContent = (idx + 1) + ' / ' + items.length;
+    }
 
     function updateZoom(action) {
       zoom = computeLightboxZoom(zoom, action);
       img.style.transform = 'scale(' + zoom + ')';
       var tBtn = ov.querySelector('[data-ux-lb-zoom="toggle"]');
-      if (tBtn) tBtn.textContent = 'Zoom ' + zoom + 'x';
+      if (tBtn) {
+        tBtn.textContent = 'Zoom ' + zoom + 'x';
+        tBtn.setAttribute('aria-pressed', zoom > 1 ? 'true' : 'false');
+      }
     }
+
+    function stepSlide(delta) {
+      if (items.length <= 1) return;
+      idx = stepLightboxIndex(idx, items.length, delta);
+      updateZoom('reset');
+      paintSlide();
+    }
+
+    paintSlide();
 
     ov.querySelectorAll('[data-ux-lb-zoom]').forEach(function (b) {
       b.addEventListener('click', function () { updateZoom(b.getAttribute('data-ux-lb-zoom')); });
     });
+    var prevBtn = ov.querySelector('[data-ux-lb-prev]');
+    var nextBtn = ov.querySelector('[data-ux-lb-next]');
+    if (prevBtn) prevBtn.addEventListener('click', function () { stepSlide(-1); });
+    if (nextBtn) nextBtn.addEventListener('click', function () { stepSlide(1); });
 
     function close() {
       document.removeEventListener('keydown', onKey, true);
@@ -91,6 +146,16 @@
         ev.preventDefault();
         ev.stopPropagation();
         close();
+        return;
+      }
+      if (ev.key === 'ArrowLeft' && items.length > 1) {
+        ev.preventDefault();
+        stepSlide(-1);
+        return;
+      }
+      if (ev.key === 'ArrowRight' && items.length > 1) {
+        ev.preventDefault();
+        stepSlide(1);
         return;
       }
       if (ev.key === 'Tab') {
@@ -292,12 +357,16 @@
       }
     });
 
-    // Attach clinical zoom on rendered evaluation photos inside #advisoryRenewalBlock / modal
+    // Attach clinical zoom (and multi-photo navigation) on rendered evaluation photos inside #advisoryRenewalBlock / modal
     document.addEventListener('click', function (ev) {
       var target = ev.target;
-      if (target && target.tagName === 'IMG' && target.closest('#advisoryRenewalBlock, [data-photo-box], [data-old]')) {
+      var box = target && target.tagName === 'IMG' && target.closest('#advisoryRenewalBlock, [data-photo-box], [data-old]');
+      if (box) {
         ev.preventDefault();
-        openLightbox(target.src, target.alt || 'Fotografía de seguimiento clínico');
+        var imgs = Array.prototype.slice.call(box.querySelectorAll('img')).filter(function (im) { return !!im.src; });
+        var gallery = imgs.map(function (im) { return { src: im.src, caption: im.alt || 'Fotografía de seguimiento clínico' }; });
+        var startIdx = Math.max(0, imgs.indexOf(target));
+        openLightbox(target.src, target.alt || 'Fotografía de seguimiento clínico', gallery, startIdx);
       }
     });
 
@@ -373,12 +442,108 @@
       syncBackToTop();
     }
 
+    function installCoachCockpitHelpers() {
+      var clientesSec = document.getElementById('clientes');
+      var clientList = document.getElementById('clientList');
+      var searchInp = document.getElementById('clientSearchInput');
+      var quickInp = document.getElementById('inicioQuickSearch');
+
+      [searchInp, quickInp].forEach(function (inp) {
+        if (!inp || inp.dataset.uxHintMounted) return;
+        inp.dataset.uxHintMounted = '1';
+        var hint = document.createElement('span');
+        hint.className = 'ux-shortcut-hint';
+        hint.setAttribute('aria-hidden', 'true');
+        hint.textContent = '/ buscar · Esc limpiar';
+        inp.insertAdjacentElement('afterend', hint);
+      });
+
+      if (!clientesSec || !clientList) return;
+
+      var cntEl = document.getElementById('uxCoachFilterCount');
+      if (!cntEl) {
+        cntEl = document.createElement('div');
+        cntEl.id = 'uxCoachFilterCount';
+        cntEl.className = 'ux-coach-filter-count';
+        cntEl.setAttribute('role', 'status');
+        cntEl.setAttribute('aria-live', 'polite');
+        clientList.parentElement.insertBefore(cntEl, clientList);
+      }
+
+      var emptyEl = document.getElementById('uxCoachEmptyState');
+      if (!emptyEl) {
+        emptyEl = document.createElement('div');
+        emptyEl.id = 'uxCoachEmptyState';
+        emptyEl.className = 'ux-coach-empty';
+        emptyEl.hidden = true;
+        emptyEl.innerHTML =
+          '<p>Sin coincidencias para tu búsqueda</p>' +
+          '<button type="button" id="uxCoachClearSearchBtn" class="ux-empty-clear-btn">Limpiar búsqueda</button>';
+        cntEl.insertAdjacentElement('afterend', emptyEl);
+        var clearBtn = emptyEl.querySelector('#uxCoachClearSearchBtn');
+        if (clearBtn) {
+          clearBtn.addEventListener('click', function () {
+            if (searchInp) {
+              searchInp.value = '';
+              try { searchInp.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+            }
+            if (quickInp) {
+              quickInp.value = '';
+              try { quickInp.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+            }
+            var allChip = document.querySelector('#clientFilterBar [data-client-filter="all"]');
+            if (allChip && !allChip.classList.contains('active')) allChip.click();
+            setTimeout(syncCoachFilterUi, 20);
+          });
+        }
+      }
+
+      function syncCoachFilterUi() {
+        var rows = clientList.querySelectorAll('._client-row');
+        var total = rows.length;
+        var visible = 0;
+        for (var i = 0; i < rows.length; i++) {
+          var r = rows[i];
+          if (!r.hidden && r.style.display !== 'none') visible++;
+        }
+        var q = searchInp ? searchInp.value : '';
+        if (total === 0 && !String(q || '').trim()) {
+          cntEl.hidden = true;
+          emptyEl.hidden = true;
+          return;
+        }
+        cntEl.hidden = false;
+        cntEl.textContent = formatCoachFilterCount(visible, total);
+        emptyEl.hidden = !shouldShowCoachEmptySearch(visible, total, q);
+      }
+
+      if (!clientList.dataset.uxCountObs && typeof MutationObserver !== 'undefined') {
+        clientList.dataset.uxCountObs = '1';
+        var ct = null;
+        new MutationObserver(function () {
+          if (ct) return;
+          ct = setTimeout(function () { ct = null; syncCoachFilterUi(); }, 0);
+        }).observe(clientList, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class'] });
+      }
+      if (searchInp && !searchInp.dataset.uxCountBound) {
+        searchInp.dataset.uxCountBound = '1';
+        searchInp.addEventListener('input', function () { setTimeout(syncCoachFilterUi, 10); });
+      }
+      var fBar = document.getElementById('clientFilterBar');
+      if (fBar && !fBar.dataset.uxCountBound) {
+        fBar.dataset.uxCountBound = '1';
+        fBar.addEventListener('click', function () { setTimeout(syncCoachFilterUi, 20); });
+      }
+      syncCoachFilterUi();
+    }
+
     if (document.readyState !== 'loading') {
       hookShowClientDetail();
       normalizeClientModalLayout();
       ensureCoachIconLabels();
       updateCoachNetworkBanner();
       installBackToTop();
+      installCoachCockpitHelpers();
     } else {
       document.addEventListener('DOMContentLoaded', function () {
         hookShowClientDetail();
@@ -386,9 +551,10 @@
         ensureCoachIconLabels();
         updateCoachNetworkBanner();
         installBackToTop();
+        installCoachCockpitHelpers();
       });
     }
-    setTimeout(function () { hookShowClientDetail(); ensureCoachIconLabels(); }, 300);
+    setTimeout(function () { hookShowClientDetail(); ensureCoachIconLabels(); installCoachCockpitHelpers(); }, 300);
   }
 
   function buildSkeletonMarkup(variant, count) {
@@ -417,6 +583,7 @@
     formatFileSize: formatFileSize,
     summarizePhotoMeta: summarizePhotoMeta,
     computeLightboxZoom: computeLightboxZoom,
+    stepLightboxIndex: stepLightboxIndex,
     openLightbox: openLightbox,
     renderPreUploadPreview: renderPreUploadPreview,
     formatCoachNetworkState: formatCoachNetworkState,
@@ -424,6 +591,8 @@
     pickVisibleCoachSearch: pickVisibleCoachSearch,
     shouldClearSearchOnEscape: shouldClearSearchOnEscape,
     shouldShowBackToTop: shouldShowBackToTop,
+    formatCoachFilterCount: formatCoachFilterCount,
+    shouldShowCoachEmptySearch: shouldShowCoachEmptySearch,
     buildSkeletonMarkup: buildSkeletonMarkup,
   };
 });

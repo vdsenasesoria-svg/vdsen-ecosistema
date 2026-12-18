@@ -1076,3 +1076,58 @@ input[inputmode="numeric"],
     position: static !important;
   }
 }
+
+/* ── Wave 4 (T993): Coach 50+ Filter Counter, Empty Search, Fine-Pointer Hints & Lightbox Counter ── */
+.ux-coach-filter-count {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ux-muted);
+  margin: 0 0 8px;
+}
+.ux-coach-empty {
+  border: 1px dashed var(--ux-rule-strong);
+  border-radius: var(--ux-radius-1);
+  background: var(--ux-surface);
+  padding: 16px;
+  margin-bottom: 12px;
+  text-align: center;
+  color: var(--ux-muted);
+  font-size: 13px;
+}
+.ux-coach-empty p {
+  margin: 0 0 10px;
+}
+.ux-empty-clear-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid #C6FF00;
+  background: #C6FF00;
+  color: #0A0A0A !important;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ux-lb-count {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #C6FF00;
+  padding: 2px 8px;
+  border: 1px solid rgba(198, 255, 0, 0.45);
+  border-radius: var(--ux-radius-1);
+}
+.ux-shortcut-hint {
+  display: none;
+  margin-top: 4px;
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  color: var(--ux-muted-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ux-shortcut-hint {
+    display: inline-block;
+  }
+}
