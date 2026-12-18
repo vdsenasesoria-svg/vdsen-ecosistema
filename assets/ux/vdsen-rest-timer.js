@@ -410,6 +410,9 @@ var ov = document.getElementById('restTimerOverlay');
 if (!ctx || !ov) return;
 var clientCtx = typeof window._uxClientCtx === 'function' ? window._uxClientCtx() : {};
 var curPlan = clientCtx.ACTIVE_PLAN_ID || (typeof window.ACTIVE_PLAN_ID !== 'undefined' ? window.ACTIVE_PLAN_ID : null);
+// T1057: this key is shared by every account that signs in on the device. A context of another plan is discarded,
+// and nothing is painted until the current plan is known (the app calls this again when the session resolves).
+if (ctx.planId && !curPlan) return;
 if (curPlan && ctx.planId && curPlan !== ctx.planId) {
 saveContext(null);
 return;

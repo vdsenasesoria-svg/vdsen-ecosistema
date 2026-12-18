@@ -3065,6 +3065,8 @@ async function doLogout() {
     localStorage.removeItem('vdsen_shadow_progression_queue'); // audit recovery contains user/plan evidence
     localStorage.removeItem('vdsen_menu_custom');     // T129: previous user's custom nutrition entries
     localStorage.removeItem('vdsen_last_dia');
+    localStorage.removeItem('vdsen_rest_ctx_v1');     // T1057: rest-timer context (exercise names) of the previous account
+    localStorage.removeItem('vdsen_restEnd'); localStorage.removeItem('vdsen_restTotal');
   } catch(e){}
 }
 
@@ -3688,6 +3690,7 @@ async function loadPlan(user) {
       if (_saveLogsTimer) { clearTimeout(_saveLogsTimer); _saveLogsTimer = null; try { await _doSaveLogs(); } catch(_fl) { /* local backup kept */ } }
     }
     ACTIVE_PLAN_ID = activePlanId; // registrar plan activo actual
+    try { if (window.VDSEN_REST_TIMER_UX_RUNTIME) setTimeout(window.VDSEN_REST_TIMER_UX_RUNTIME.restoreContextIfActive, 0); } catch(e) {} // T1057: the stored rest context may now be checked against this plan
     _logsAuthorityUpdatedAt = 0;
     _resetLogsConcurrencyState();
     var _showBitacoraInfo = false;
