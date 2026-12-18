@@ -38,9 +38,13 @@
   var FACTOR = Object.freeze({ DELOAD_LOAD: 0.9, ICS_LT6: 0.85, ICS_LT7: 0.9, HARD_TWICE: 0.95 });
   var DEFAULT_MAX_SETS = 4;   // uncatalogued exercise: the app's own conservative cap
 
-  function _num(v) { if (v === '' || v === null || v === undefined || typeof v === 'boolean') return null; var n = Number(v); return Number.isFinite(n) ? n : null; }
-  function _clean(n) { return Math.round(n * 1e6) / 1e6; }
-  function _avg(a) { return a.length ? a.reduce(function(x, y) { return x + y; }, 0) / a.length : null; }
+  function _num(v) { if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) return null; var n = Number(v); return Number.isFinite(n) ? (n === 0 ? 0 : n) : null; }
+  function _clean(n) { return Math.abs(n) > Number.MAX_SAFE_INTEGER / 1e6 ? n : Math.round(n * 1e6) / 1e6; }
+  function _avg(a) {
+    if (!a.length) return null;
+    var total = a.reduce(function(x, y) { return x + y; }, 0);
+    return Number.isFinite(total) ? total / a.length : a.reduce(function(x, y) { return x + y / a.length; }, 0);
+  }
   function _grain(unit) { return unit === 'LB' ? 1 : 0.5; }   // same advisory grain as resolveAdvisoryLoad (equipment-independent)
   function _round(v, unit) { var g = _grain(unit); return _clean(Math.round(v / g) * g); }
 
@@ -49,9 +53,9 @@
   function fatigueSignals(post, ci, prevCi) {
     var p = _realPost(post), c = ci && typeof ci === 'object' ? ci : {}, prev = prevCi && typeof prevCi === 'object' ? prevCi : {}, t = [];
     var who5 = _num(c.who5); if (who5 !== null && who5 > 0 && who5 < FATIGUE.WHO5_MIN) t.push('WHO5_LOW');
-    var rpe = p ? _num(p.rpeAverage) : null; if (rpe !== null && rpe > FATIGUE.RPE_MAX) t.push('RPE_HIGH');
+    var rpe = p ? _num(p.rpeAverage) : null; if (rpe !== null && rpe > FATIGUE.RPE_MAX && rpe <= 10) t.push('RPE_HIGH');
     var sleep = p ? _num(p.sleepHours) : null; if (sleep !== null && sleep > 0 && sleep < FATIGUE.SLEEP_MIN) t.push('SLEEP_LOW');
-    var hrv = _num(c.hrv), hrvPrev = _num(prev.hrv); if (hrv !== null && hrvPrev !== null && hrvPrev > 0 && hrv < hrvPrev * FATIGUE.HRV_DROP) t.push('HRV_DOWN');
+    var hrv = _num(c.hrv), hrvPrev = _num(prev.hrv); if (hrv !== null && hrv > 0 && hrvPrev !== null && hrvPrev > 0 && hrv < hrvPrev * FATIGUE.HRV_DROP) t.push('HRV_DOWN');
     var en = _num(c.energia); if (en !== null && en > 0 && en <= FATIGUE.ENERGY_MAX) t.push('ENERGY_LOW');
     return { triggers: t, isDeload: t.length >= FATIGUE.TRIGGERS_FOR_DELOAD };
   }
@@ -63,18 +67,19 @@
   }
   // Set-level metrics of ONE exposure (standard working sets already selected by the caller).
   function metrics(exposure) {
-    var sets = (exposure && exposure.sets) || [];
-    var ics = sets.map(function(s) { return _num(s.ics); }).filter(function(v) { return v !== null && v > 0; });
+    var sets = exposure && Array.isArray(exposure.sets) ? exposure.sets.filter(Boolean) : [];
+    var ics = sets.map(function(s) { return _num(s.ics); }).filter(function(v) { return v !== null && v >= 1 && v <= 10; });
     var rir = sets.map(function(s) { return _num(s.rirReal); }).filter(function(v) { return v !== null && v >= 0 && v <= 5; });
-    var reps = sets.map(function(s) { return _num(s.reps) || 0; }), loads = sets.map(function(s) { return _num(s.load) || 0; });
+    var reps = sets.map(function(s) { return _num(s.reps) || 0; }), loads = sets.map(function(s) { return _num(s.load); });
     return { n: sets.length, avgICS: _avg(ics), avgRIR: _avg(rir), minRIR: rir.length ? Math.min.apply(null, rir) : null, validRir: rir,
-      avgReps: _avg(reps), avgLoad: _avg(loads), unit: exposure && exposure.unit || null };
+      avgReps: _avg(reps), avgLoad: loads.every(function(v) { return v !== null && v >= 0; }) ? _avg(loads) : null, unit: exposure && exposure.unit || null };
   }
   function _targetRir(exposure, prescription) {
     var v = (exposure.sets || []).map(function(s) { return _num(s.rirPrescribed); }).filter(function(x) { return x !== null; });
-    if (v.length) return v[v.length - 1];
+    if (v.length) return v[v.length - 1] >= 0 && v[v.length - 1] <= 5 ? v[v.length - 1] : null;
     var ps = (prescription && prescription.sets) || [], last = ps[ps.length - 1];
-    return last ? _num(last.rirTarget) : null;
+    var target = last ? _num(last.rirTarget) : null;
+    return target >= 0 && target <= 5 ? target : null;
   }
   // Lowest repetition count the prescription accepts: the range minimum, else the smallest per-set target.
   function _repsFloor(prescription) {
@@ -147,7 +152,7 @@
       var setsNew = Math.max(1, Math.round(m.n / 2));
       var comp = { SETS: setsNew }; if (loadNew !== null && loadNew < load) comp.LOAD = loadNew;
       var rbw = ctx.plan && ctx.plan.rirByWeek, tgt = ctx.targetWeek, rirT = rbw && tgt !== undefined ? _num(rbw[tgt] !== undefined ? rbw[tgt] : rbw[String(tgt)]) : null;
-      if (rirT !== null) comp.RIR = rirT;
+      if (rirT !== null && rirT >= 0 && rirT <= 5) comp.RIR = rirT;
       return _decision('DELOAD', 'S-DELOAD', 'DELOAD', 'DOWN', true,
         { dimension: 'DELOAD', ruleId: 'S-DELOAD', previousValue: m.n, rawCandidate: setsNew, finalCandidate: setsNew, components: comp, previousLoad: load, factors: { load: FACTOR.DELOAD_LOAD, sets: 0.5 }, blockers: [] }, evidence, { minExposures: 1 });
     }
@@ -189,7 +194,7 @@
     }
     // 5) add one set (performance-driven, never EIMD-driven). Needs a previous comparable exposure (the progression-direction evidence rule).
     var performedWell = false;
-    if (pm && pm.avgReps > 0) {
+    if (pm && pm.avgReps > 0 && m.avgLoad !== null && pm.avgLoad !== null) {
       var repsHeld = m.avgReps >= pm.avgReps - 0.5;
       var rirHeld = pm.avgRIR === null ? true : (m.avgRIR !== null && m.avgRIR <= pm.avgRIR + 0.5);
       var loadHeld = m.avgLoad >= pm.avgLoad * 0.98;

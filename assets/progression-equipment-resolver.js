@@ -34,11 +34,12 @@
   var INCREMENT_METADATA = Object.freeze({});
 
   function _num(v) {
-    if (v === '' || v === null || v === undefined || typeof v === 'boolean') return null;
+    if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) return null;
     var n = Number(v);
-    return Number.isFinite(n) ? n : null;
+    return Number.isFinite(n) ? (n === 0 ? 0 : n) : null;
   }
-  function _clean(n) { return Math.round(n * 1e6) / 1e6; }
+  function _clean(n) { return Math.abs(n) > Number.MAX_SAFE_INTEGER / 1e6 ? n : Math.round(n * 1e6) / 1e6; }
+  function _has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   function _result(input, extra) {
     var eq = input && input.equipment || {};
     return Object.assign({
@@ -52,22 +53,27 @@
 
   function lookupIncrement(table, gymId, equipmentId) {
     var t = table || INCREMENT_METADATA;
-    return (gymId && equipmentId && t[gymId] && t[gymId][equipmentId]) || null;
+    var gym = gymId && _has(t, gymId) ? t[gymId] : null;
+    return (gym && equipmentId && _has(gym, equipmentId) && gym[equipmentId]) || null;
   }
 
   // Validates metadata and returns the realizable grid description, or the reason it is unusable.
   function describeGrid(meta, unit) {
-    if (!meta || typeof meta !== 'object' || !SOURCES[meta.source]) return { ok: false, reason: 'INCREMENT_SOURCE_MISSING' };
-    if (String(meta.unit || '').toUpperCase() !== String(unit || '').toUpperCase()) return { ok: false, reason: 'UNIT_MISMATCH' };
+    if (!meta || typeof meta !== 'object' || !_has(SOURCES, meta.source)) return { ok: false, reason: 'INCREMENT_SOURCE_MISSING' };
+    var normalized = String(unit || '').toUpperCase();
+    if ((normalized !== 'KG' && normalized !== 'LB') || String(meta.unit || '').toUpperCase() !== normalized) return { ok: false, reason: 'UNIT_MISMATCH' };
     if (meta.kind === 'STEP') {
       var step = _num(meta.step), min = meta.min === undefined ? 0 : _num(meta.min), max = meta.max === undefined ? null : _num(meta.max);
-      if (!(step > 0) || min === null || (max !== null && max < min)) return { ok: false, reason: 'INVALID_INCREMENT_METADATA' };
+      if (!(step >= 1e-6) || step !== _clean(step) || min === null || min < 0 || min !== _clean(min) ||
+          (meta.max !== undefined && (max === null || max < min))) return { ok: false, reason: 'INVALID_INCREMENT_METADATA' };
       return { ok: true, kind: 'STEP', origin: min, step: step, max: max };
     }
     if (meta.kind === 'PLATE_LOADED_BAR') {
       var bar = _num(meta.barWeight), plate = _num(meta.smallestPlate), pmax = meta.max === undefined ? null : _num(meta.max);
-      if (!(bar >= 0) || !(plate > 0) || (pmax !== null && pmax < bar)) return { ok: false, reason: 'INVALID_INCREMENT_METADATA' };
-      return { ok: true, kind: 'PLATE_LOADED_BAR', origin: bar, step: _clean(2 * plate), max: pmax };
+      var pair = plate === null ? null : 2 * plate;
+      if (bar === null || bar < 0 || bar !== _clean(bar) || !Number.isFinite(pair) || pair < 1e-6 || pair !== _clean(pair) ||
+          (meta.max !== undefined && (pmax === null || pmax < bar))) return { ok: false, reason: 'INVALID_INCREMENT_METADATA' };
+      return { ok: true, kind: 'PLATE_LOADED_BAR', origin: bar, step: pair, max: pmax };
     }
     if (meta.kind === 'AVAILABLE_LOADS') {
       var loads = Array.isArray(meta.loads) ? meta.loads.map(_num) : [];
@@ -88,8 +94,13 @@
       return { below: below, above: above };
     }
     if (desired < grid.origin) return { below: null, above: grid.origin };
-    var k = Math.floor(_clean((desired - grid.origin) / grid.step));
-    var lo = _clean(grid.origin + k * grid.step), hi = lo === desired ? lo : _clean(grid.origin + (k + 1) * grid.step);
+    var k = Math.floor((desired - grid.origin) / grid.step);
+    if (!Number.isSafeInteger(k)) return { below: null, above: null };
+    var lo = _clean(grid.origin + k * grid.step);
+    if (lo > desired) lo = _clean(grid.origin + --k * grid.step);
+    var hi = _clean(grid.origin + (k + 1) * grid.step);
+    if (hi <= desired) lo = hi;
+    if (lo === desired) hi = lo;
     if (grid.max !== null) { if (lo > grid.max) lo = null; if (hi > grid.max) hi = null; }
     return { below: lo, above: hi };
   }
@@ -111,7 +122,7 @@
       var state = grid.reason === 'UNIT_MISMATCH' ? STATES.UNIT_MISMATCH : STATES.UNRESOLVED_EQUIPMENT_INCREMENT;
       return _result(input, { resolutionState: state, reasons: [grid.reason] });
     }
-    var mode = MODES[input.roundingMode] || MODES.NEAREST, defaulted = !MODES[input.roundingMode];
+    var defaulted = !_has(MODES, input.roundingMode), mode = defaulted ? MODES.NEAREST : MODES[input.roundingMode];
     var b = _bracket(grid, desired), chosen, reason;
     if (b.below === null && b.above === null) {
       return _result(input, { resolutionState: STATES.OUT_OF_RANGE, incrementSource: meta.source, reasons: ['ABOVE_EQUIPMENT_MAXIMUM'] });
@@ -179,10 +190,11 @@
     if (unit !== 'KG' && unit !== 'LB') { out.reasons.push('LOAD_UNIT_UNKNOWN'); return out; }
     if (current === null || current <= 0 || raw === null || raw <= 0) { out.reasons.push('LOAD_BASE_INVALID'); return out; }
     if (dir !== 'UP' && dir !== 'DOWN') { out.reasons.push('DIRECTION_UNKNOWN'); return out; }
-    var grain = ADVISORY.GRAIN[unit], target = _clean(Math.round(raw / grain) * grain), reason = 'ADVISORY_GRAIN_' + grain;
     var moves = function(v) { return dir === 'UP' ? v > current : v < current; };
-    if (!moves(target)) { target = _clean(raw); reason = 'ADVISORY_RAW'; }   // a tiny rule step is never rounded away into "no change"
-    if (!moves(target) || target <= 0) { out.reasons.push('NO_ADVISORY_MOVE'); return out; }
+    if (!moves(raw)) { out.reasons.push('NO_ADVISORY_MOVE'); return out; }
+    var grain = ADVISORY.GRAIN[unit], target = _clean(Math.round(raw / grain) * grain), reason = 'ADVISORY_GRAIN_' + grain;
+    if (!Number.isFinite(target) || !moves(target)) { target = _clean(raw); reason = 'ADVISORY_RAW'; }
+    if (!Number.isFinite(target) || !moves(target) || target <= 0) { out.reasons.push('NO_ADVISORY_MOVE'); return out; }
     return Object.assign(out, { resolutionState: ADVISORY.RESOLVED, realizableLoad: target, delta: _clean(target - current), roundingReason: reason, incrementSource: ADVISORY.SOURCE });
   }
 
@@ -203,7 +215,7 @@
     if (!input || typeof input !== 'object') return null;
     var kind = String(input.kind === undefined || input.kind === null ? '' : input.kind).trim();
     if (kind === '' || kind === 'NONE') return null;
-    if (!CONFIG_KINDS[kind]) throw new Error('Incremento de carga: tipo desconocido.');
+    if (!_has(CONFIG_KINDS, kind)) throw new Error('Incremento de carga: tipo desconocido.');
     var unit = String(input.unit || '').trim().toUpperCase();
     if (unit !== 'KG' && unit !== 'LB') throw new Error('Incremento de carga: la unidad debe ser KG o LB.');
     var meta = { kind: kind };
