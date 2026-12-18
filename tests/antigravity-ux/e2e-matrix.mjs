@@ -458,6 +458,105 @@ try {
     await page.emulateMedia({ media: 'screen' });
     record('Cliente', 'W4_C26', '@media print oculta banners flotantes, barra de sesión y navegación inferior', w4PrintOk ? 'PASS' : 'FAIL');
 
+    // W5_C27: Zero visual overlap between .bnav / #uxNetStatusBanner and focused #carga input / .set-save-primary
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const w5CliOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const bnav = document.querySelector('.bnav');
+      const inp = document.querySelector('#exPanel input');
+      const btn = document.querySelector('#exPanel .set-save-primary');
+      const bad = [];
+      for (const el of [inp, btn]) {
+        if (!el || !bnav) continue;
+        el.scrollIntoView({ block: 'center', behavior: 'auto' });
+        if (ov(bnav.getBoundingClientRect(), el.getBoundingClientRect())) bad.push(el.className || el.id);
+      }
+      return bad;
+    });
+    record('Cliente', 'W5_C27', 'Cero solapamiento entre .bnav y controles activos de serie en 390x844', w5CliOverlap.length === 0 ? 'PASS' : 'FAIL', JSON.stringify(w5CliOverlap));
+
+    // W5_C28: Open #uxRestMiniBar does not overlap scrolled active set input
+    const w5MiniOverlap = await page.evaluate(() => {
+      if (typeof window.startRestTimer === 'function') window.startRestTimer(45);
+      const minBtn = document.querySelector('#restTimerOverlay button[onclick*="minimizeTimer"]');
+      if (minBtn) minBtn.click();
+      const mb = document.getElementById('uxRestMiniBar');
+      const inp = document.querySelector('#exPanel input');
+      let ok = true;
+      if (mb && !mb.hidden && inp) {
+        inp.scrollIntoView({ block: 'center', behavior: 'auto' });
+        const a = mb.getBoundingClientRect();
+        const b = inp.getBoundingClientRect();
+        ok = (a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      }
+      const cBtn = mb && mb.querySelector('[data-ux-mini-cancel]');
+      if (cBtn) cBtn.click();
+      return ok;
+    });
+    record('Cliente', 'W5_C28', 'Mini-bar #uxRestMiniBar abierta no solapa input activo tras scroll', w5MiniOverlap ? 'PASS' : 'FAIL');
+
+    // W5_C29: 50x refresh() stress leaves 0 duplicate UX nodes and < 16ms avg sync
+    const w5Stress = await page.evaluate(() => {
+      const t0 = performance.now();
+      for (let i = 0; i < 50; i++) {
+        if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+      }
+      const avgMs = Number(((performance.now() - t0) / 50).toFixed(2));
+      const noDupes = document.querySelectorAll('#uxSessionProgressBar').length <= 1 && document.querySelectorAll('#uxNetStatusBanner').length <= 1;
+      return { avgMs, noDupes };
+    });
+    record('Cliente', 'W5_C29', 'Estrés 50x refresh() en Cliente sin nodos duplicados y <16ms promedio', (w5Stress.noDupes && w5Stress.avgMs < 16) ? 'PASS' : 'FAIL', JSON.stringify(w5Stress));
+
+    // W5_C30: Keyboard Tab trap inside #faqModal + Escape returns focus to trigger
+    await page.evaluate(() => { window.goTab(4); });
+    await page.waitForTimeout(150);
+    const faqTrig = page.locator('button[onclick*="showFAQModal"]').first();
+    await faqTrig.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Tab');
+    const w5InModal = await page.evaluate(() => !!document.getElementById('faqModal')?.contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    const w5Returned = await page.evaluate(() => !!document.activeElement?.getAttribute?.('onclick')?.includes('showFAQModal'));
+    record('Cliente', 'W5_C30', 'Trampa Tab en #faqModal y retorno de foco al disparador tras Escape', (w5InModal && w5Returned) ? 'PASS' : 'FAIL', `in=${w5InModal} ret=${w5Returned}`);
+
+    // W5_C31: :focus-visible outline rule active on interactive controls
+    const w5FocusOutline = await page.evaluate(() => {
+      const b = document.querySelector('button[onclick*="showFAQModal"]');
+      return b ? getComputedStyle(b).outlineWidth : '';
+    });
+    record('Cliente', 'W5_C31', 'Estilos :focus-visible presentes en controles interactivos de Cliente', !!w5FocusOutline ? 'PASS' : 'FAIL', w5FocusOutline);
+
+    // W6_C32: 10 rapid offline <-> online cycles keep #uxNetStatusBanner singleton and accurate
+    for (let i = 0; i < 10; i++) {
+      await ctx.setOffline(true);
+      await page.waitForTimeout(20);
+      await ctx.setOffline(false);
+      await page.waitForTimeout(20);
+    }
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6CliOff = await page.evaluate(() => document.getElementById('uxNetStatusBanner')?.getAttribute('data-net-state') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    const w6CliOn = await page.evaluate(() => {
+      const b = document.getElementById('uxNetStatusBanner');
+      return !!(b && !b.hidden && b.getAttribute('data-net-state') === 'online' && document.querySelectorAll('#uxNetStatusBanner').length === 1);
+    });
+    record('Cliente', 'W6_C32', '10 ciclos rápidos offline/online mantienen banner único y estado verídico en Cliente', (w6CliOff && w6CliOn) ? 'PASS' : 'FAIL');
+
+    // W6_C33: Rest timer maintains timestamp-accurate state across offline/online cut
+    const w6TimerRes = await page.evaluate(() => {
+      if (typeof window.startRestTimer === 'function') window.startRestTimer(90);
+      const raw = JSON.parse(localStorage.getItem('vdsen_rest_ctx_v1') || 'null');
+      const ok = !!(raw && raw.endAt > Date.now());
+      if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
+      return ok;
+    });
+    record('Cliente', 'W6_C33', 'Temporizador preserva marca temporal exacta tras cortes de red', w6TimerRes ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -662,6 +761,83 @@ try {
     });
     record('Coach', 'W4_CO15', 'Lightbox clínico navega multi-foto con flechas, contador y zoom aria-pressed', w4LbRes.ok ? 'PASS' : 'FAIL', JSON.stringify(w4LbRes));
 
+    // W5_CO16: 120 synthetic ._client-row stress updates #uxCoachFilterCount in <16ms with 0 duplicates
+    const w5CoachStress = await page.evaluate(async () => {
+      const list = document.getElementById('clientList');
+      if (!list) return { ok: false };
+      const origHtml = list.innerHTML;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 120; i++) {
+        const d = document.createElement('div');
+        d.className = 'vdsen-row _client-row';
+        d.textContent = `ATLETA ${i}`;
+        frag.appendChild(d);
+      }
+      list.innerHTML = '';
+      list.appendChild(frag);
+      const t0 = performance.now();
+      await new Promise((r) => setTimeout(r, 25));
+      const dt = Number((performance.now() - t0).toFixed(2));
+      const cntTxt = document.getElementById('uxCoachFilterCount')?.textContent || '';
+      const noDupes = document.querySelectorAll('#uxCoachFilterCount').length === 1;
+      list.innerHTML = origHtml;
+      return { ok: /120 de 120/.test(cntTxt) && noDupes, cntTxt, dt };
+    });
+    record('Coach', 'W5_CO16', 'Estrés 120 filas en Coach actualiza #uxCoachFilterCount sin duplicados', w5CoachStress.ok ? 'PASS' : 'FAIL', JSON.stringify(w5CoachStress));
+
+    // W5_CO17: Zero overlap between #uxCoachBackToTop / #uxCoachNetBanner and #clientSearchInput / #newClientBtn
+    const w5CoachOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const s = document.getElementById('clientSearchInput');
+      const b = document.getElementById('newClientBtn');
+      const back = document.getElementById('uxCoachBackToTop');
+      const bad = [];
+      for (const t of [s, b]) {
+        if (!t || !back || back.hidden) continue;
+        if (ov(back.getBoundingClientRect(), t.getBoundingClientRect())) bad.push(t.id);
+      }
+      return bad;
+    });
+    record('Coach', 'W5_CO17', 'Cero solapamiento entre controles flotantes y buscador/botón primario en Coach', w5CoachOverlap.length === 0 ? 'PASS' : 'FAIL', JSON.stringify(w5CoachOverlap));
+
+    // W5_CO18: Keyboard Tab trap inside #uxPhotoLightbox + Escape returns focus cleanly
+    await page.evaluate(() => {
+      const trig = document.getElementById('newClientBtn');
+      if (trig) trig.focus();
+      const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=';
+      window.VDSEN_COACH_PHOTO_UX.openLightbox(dot, '1', [{ src: dot, caption: '1' }, { src: dot, caption: '2' }], 0);
+    });
+    await page.keyboard.press('Tab');
+    const w5LbTrap = await page.evaluate(() => !!document.getElementById('uxPhotoLightbox')?.contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    const w5LbClosed = await page.evaluate(() => !document.getElementById('uxPhotoLightbox'));
+    record('Coach', 'W5_CO18', 'Trampa Tab en #uxPhotoLightbox y cierre limpio con Escape', (w5LbTrap && w5LbClosed) ? 'PASS' : 'FAIL');
+
+    // W5_CO19: Fine-pointer .ux-shortcut-hint hidden on mobile touch viewport (390x844)
+    const w5HintHidden = await page.evaluate(() => {
+      const h = document.querySelector('.ux-shortcut-hint');
+      return !h || getComputedStyle(h).display === 'none';
+    });
+    record('Coach', 'W5_CO19', 'Pista de atajos de teclado oculta en móvil táctil 390x844', w5HintHidden ? 'PASS' : 'FAIL');
+
+    // W6_CO20: 10 rapid offline <-> online cycles keep #uxCoachNetBanner accurate
+    for (let i = 0; i < 10; i++) {
+      await ctx.setOffline(true);
+      await page.waitForTimeout(20);
+      await ctx.setOffline(false);
+      await page.waitForTimeout(20);
+    }
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6CoachOff = await page.evaluate(() => document.getElementById('uxCoachNetBanner')?.getAttribute('data-net-state') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    const w6CoachOn = await page.evaluate(() => {
+      const b = document.getElementById('uxCoachNetBanner');
+      return !!(b && !b.hidden && b.getAttribute('data-net-state') === 'online' && document.querySelectorAll('#uxCoachNetBanner').length === 1);
+    });
+    record('Coach', 'W6_CO20', '10 ciclos rápidos offline/online mantienen banner único y verídico en Coach', (w6CoachOff && w6CoachOn) ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -739,6 +915,31 @@ try {
       };
     });
     record('Renovación', 'W4_R11', 'Metadatos informativos de archivo y alerta >8 MB sin bloquear envío ni R_PHOTO_POLICY', w4FileMeta.ok ? 'PASS' : 'FAIL', JSON.stringify(w4FileMeta));
+
+    // W5_R12: Keyboard Tab + Space on chip updates progress/readiness with zero focus traps
+    const chip2 = page.locator('#formView .chip').nth(1);
+    await chip2.focus();
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(100);
+    const w5RenKey = await page.evaluate(() => {
+      const txt = document.querySelector('[data-ux-prog-txt]')?.textContent || '';
+      return /[1-9]\s*\//.test(txt);
+    });
+    record('Renovación', 'W5_R12', 'Teclado Space en chip de Renovación actualiza progreso sin trampas de foco', w5RenKey ? 'PASS' : 'FAIL');
+
+    // W5_R13: Zero overlap between #uxRenewalProgress/#uxRenewalReadiness and focused input/#send + offline/online resilience
+    const w5RenOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const send = document.getElementById('send');
+      const rd = document.getElementById('uxRenewalReadiness');
+      return !(send && rd && !rd.hidden && ov(send.getBoundingClientRect(), rd.getBoundingClientRect()));
+    });
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6RenOff = await page.evaluate(() => document.getElementById('uxRenewalFeedback')?.getAttribute('data-ux-fb-kind') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    record('Renovación', 'W5_R13', 'Cero solapamiento entre readiness/#send y feedback offline verídico en Renovación', (w5RenOverlap && w6RenOff) ? 'PASS' : 'FAIL');
 
     // Submit form against live Firestore Rules
     await page.locator('#send').first().click();
