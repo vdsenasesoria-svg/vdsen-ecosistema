@@ -1131,3 +1131,54 @@ input[inputmode="numeric"],
     display: inline-block;
   }
 }
+
+/* ── Wave 4 (T993): Renewal Readiness & File Metadata Notice ── */
+.ux-renewal-readiness {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule);
+  background: var(--ux-surface);
+  font-family: var(--ux-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ux-ink);
+}
+.ux-jump-pending-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid #C6FF00;
+  background: #C6FF00;
+  color: #0A0A0A !important;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ux-jump-pending-btn[hidden] {
+  display: none !important;
+}
+.ux-file-meta-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.ux-file-meta-item {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  color: var(--ux-muted);
+  padding: 6px 8px;
+  border: 1px solid var(--ux-rule);
+  border-radius: var(--ux-radius-1);
+  background: var(--ux-surface);
+}
+.ux-file-meta-warn {
+  border-color: var(--ux-warn);
+  color: var(--ux-warn);
+}

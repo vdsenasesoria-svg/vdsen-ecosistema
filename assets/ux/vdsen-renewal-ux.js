@@ -53,6 +53,37 @@
     return { valid: true, message: '' };
   }
 
+  function summarizeRequiredReadiness(fields) {
+    var list = Array.isArray(fields) ? fields : [];
+    var total = list.length;
+    var ready = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].ready) ready++;
+    }
+    var pending = Math.max(0, total - ready);
+    var percent = total > 0 ? Math.round((ready / total) * 100) : 100;
+    return { ready: ready, pending: pending, total: total, percent: percent };
+  }
+
+  function summarizeSelectedFileMeta(file, maxBytes) {
+    var limit = Number(maxBytes) > 0 ? Number(maxBytes) : (8 * 1024 * 1024);
+    var rawName = (file && file.name) ? String(file.name) : 'archivo';
+    var displayName = rawName.length > 32 ? (rawName.slice(0, 29) + '...') : rawName;
+    var sizeBytes = Math.max(0, Number(file && file.size) || 0);
+    var sizeLabel = sizeBytes >= 1024 * 1024
+      ? ((sizeBytes / (1024 * 1024)).toFixed(2) + ' MB')
+      : (Math.max(1, Math.round(sizeBytes / 1024)) + ' KB');
+    var oversizeWarning = sizeBytes > limit;
+    return {
+      name: rawName,
+      displayName: displayName,
+      sizeBytes: sizeBytes,
+      sizeLabel: sizeLabel,
+      oversizeWarning: oversizeWarning,
+      warningText: oversizeWarning ? 'Archivo > 8 MB: puede tardar más en enviarse (solo informativo).' : '',
+    };
+  }
+
   function installRuntime() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenRenewalUxInstalled) return;
@@ -121,6 +152,17 @@
         var progEl = document.getElementById('uxRenewalProgress');
         if (progEl && progEl.parentElement) progEl.parentElement.insertBefore(fb, progEl.nextSibling);
       }
+
+      if (!document.getElementById('uxRenewalReadiness')) {
+        var rd = document.createElement('div');
+        rd.id = 'uxRenewalReadiness';
+        rd.className = 'ux-renewal-readiness';
+        rd.innerHTML =
+          '<span data-ux-rd-txt>Listos: 0 / 0 · Pendientes: 0</span>' +
+          '<button type="button" class="ux-jump-pending-btn" data-ux-jump-pending hidden>Ir al primer pendiente</button>';
+        var anchor = document.getElementById('uxRenewalFeedback') || document.getElementById('uxRenewalProgress');
+        if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(rd, anchor.nextSibling);
+      }
     }
 
     function updateFeedback(kind, msg) {
@@ -136,6 +178,8 @@
       fb.textContent = msg;
       fb.hidden = false;
     }
+
+    var _firstPendingEl = null;
 
     function updateProgress() {
       var form = document.getElementById('formView');
@@ -171,6 +215,36 @@
         else sp.removeAttribute('aria-current');
         sp.setAttribute('data-ux-step-done', idx < stepInfo.step ? '1' : '0');
       });
+
+      // Readiness summary over [required] controls, or question blocks when fields omit required attribute
+      var reqEls = Array.prototype.slice.call(form.querySelectorAll('input[required], textarea[required], select[required]'));
+      var readinessList = [];
+      _firstPendingEl = null;
+      if (reqEls.length) {
+        for (var r = 0; r < reqEls.length; r++) {
+          var isR = String(reqEls[r].value || '').trim().length > 0;
+          readinessList.push({ ready: isR });
+          if (!isR && !_firstPendingEl) _firstPendingEl = reqEls[r];
+        }
+      } else {
+        var qEls = form.querySelectorAll('textarea, input:not([type="file"]), select, .chips');
+        for (var q = 0; q < qEls.length; q++) {
+          var qe = qEls[q];
+          var qReady = qe.classList.contains('chips')
+            ? !!qe.querySelector('[aria-pressed="true"]')
+            : String(qe.value || '').trim().length > 0;
+          readinessList.push({ ready: qReady });
+          if (!qReady && !_firstPendingEl) {
+            _firstPendingEl = qe.classList.contains('chips') ? (qe.querySelector('button') || qe) : qe;
+          }
+        }
+      }
+      var rdStats = summarizeRequiredReadiness(readinessList);
+      var rdTxt = document.querySelector('[data-ux-rd-txt]');
+      var jumpBtn = document.querySelector('[data-ux-jump-pending]');
+      if (rdTxt) rdTxt.textContent = 'Listos: ' + rdStats.ready + ' / ' + rdStats.total + ' · Pendientes: ' + rdStats.pending;
+      if (jumpBtn) jumpBtn.hidden = rdStats.pending === 0 || !_firstPendingEl;
+
       if (stats.answered > 0) _dirty = true;
     }
 
@@ -239,6 +313,45 @@
           if (txt) updateFeedback('error', txt);
         }).observe(errEl, { childList: true, characterData: true, subtree: true });
       }
+      var jumpBtn = document.querySelector('[data-ux-jump-pending]');
+      if (jumpBtn && !jumpBtn.dataset.uxBound) {
+        jumpBtn.dataset.uxBound = '1';
+        jumpBtn.addEventListener('click', function () {
+          if (!_firstPendingEl) return;
+          var rm = false;
+          try { rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) {}
+          try { _firstPendingEl.scrollIntoView({ behavior: rm ? 'auto' : 'smooth', block: 'center' }); } catch (_) {}
+          try { _firstPendingEl.focus(); } catch (_) {}
+        });
+      }
+      if (!document.body.dataset.uxFileMetaBound) {
+        document.body.dataset.uxFileMetaBound = '1';
+        document.addEventListener('change', function (ev) {
+          var inp = ev.target;
+          if (!inp || inp.tagName !== 'INPUT' || inp.type !== 'file') return;
+          var next = inp.nextElementSibling && inp.nextElementSibling.classList.contains('ux-file-meta-list')
+            ? inp.nextElementSibling
+            : null;
+          var files = Array.prototype.slice.call(inp.files || []);
+          if (!files.length) {
+            if (next) next.remove();
+            return;
+          }
+          if (!next) {
+            next = document.createElement('div');
+            next.className = 'ux-file-meta-list';
+            inp.insertAdjacentElement('afterend', next);
+          }
+          next.innerHTML = '';
+          files.forEach(function (f) {
+            var meta = summarizeSelectedFileMeta(f);
+            var row = document.createElement('div');
+            row.className = 'ux-file-meta-item' + (meta.oversizeWarning ? ' ux-file-meta-warn' : '');
+            row.textContent = meta.displayName + ' · ' + meta.sizeLabel + (meta.warningText ? (' · ' + meta.warningText) : '');
+            next.appendChild(row);
+          });
+        });
+      }
       window.addEventListener('offline', function () { updateFeedback('offline', 'Sin conexión · revisa tu internet antes de enviar.'); });
       window.addEventListener('online', function () { updateFeedback('ok', 'Conexión restablecida · ya puedes enviar.'); });
     }
@@ -268,5 +381,7 @@
     formatRenewalStatusNotice: formatRenewalStatusNotice,
     computeRenewalStep: computeRenewalStep,
     validateRenewalFieldInline: validateRenewalFieldInline,
+    summarizeRequiredReadiness: summarizeRequiredReadiness,
+    summarizeSelectedFileMeta: summarizeSelectedFileMeta,
   };
 });
