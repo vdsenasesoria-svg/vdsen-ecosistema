@@ -336,6 +336,8 @@
       var rc = m.reasonCodes || [], specific = [];
       if (!m.eligible) {
         if (rc.indexOf('INSUFFICIENT_COMPARABLE_EXPOSURES') >= 0) specific.push(BLOCKERS.EVIDENCE_COUNT_INSUFFICIENT);
+        if (rc.indexOf('LOAD_UNIT_UNKNOWN') >= 0) specific.push(BLOCKERS.ADVISORY_LOAD_UNAVAILABLE);
+        else if (rc.indexOf('UNIT_MISMATCH') >= 0) specific.push(BLOCKERS.UNIT_MISMATCH);
         if (rc.indexOf('READINESS_VETO') >= 0) specific.push(BLOCKERS.READINESS_VETO);
         if (rc.indexOf('CONFLICTING_DIRECTION_ACROSS_EXPOSURES') >= 0) specific.push(BLOCKERS.DIRECTION_CONFLICTING);
         if (rc.indexOf('DIRECTION_NOT_CONFIRMED_BY_PRIOR_EXPOSURE') >= 0) specific.push(BLOCKERS.DIRECTION_UNCONFIRMED);

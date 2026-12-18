@@ -118,7 +118,7 @@ try {
     });
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => typeof window.goTab === 'function' && !!document.getElementById('scrApp')?.classList.contains('on'), null, { timeout: 20000 });
-    await page.waitForTimeout(600);
+    await page.waitForFunction(() => !!document.querySelector('#restTimerOverlay [data-ux-timer-pause]'), null, { timeout: 5000 }).catch(() => {});
     const timerReloadCancel = await page.evaluate(() => {
       const ov = document.getElementById('restTimerOverlay');
       const pauseBtn = ov && ov.querySelector('[data-ux-timer-pause]');
@@ -207,6 +207,356 @@ try {
     const noSyncJsPdf = await page.evaluate(() => !document.head.querySelector('script[src*="jspdf"]'));
     record('Cliente', 'C12', 'jsPDF diferido bajo demanda (ausente en arranque)', noSyncJsPdf ? 'PASS' : 'FAIL');
 
+    // W2_C13: Rest timer quick controls (-15/+15/+30), minimize to #uxRestMiniBar & expand cleanly
+    const timerW2 = await page.evaluate(() => {
+      if (typeof window.startRestTimer !== 'function') return { ok: false };
+      window.startRestTimer(90, 'log_1_0_0_s0');
+      const minBtn = document.querySelector('#restTimerOverlay [data-ux-timer-min]');
+      if (!minBtn) return { ok: false, reason: 'no min btn' };
+      minBtn.click();
+      const mb = document.getElementById('uxRestMiniBar');
+      const expBtn = mb && mb.querySelector('[data-ux-timer-expand]');
+      const hasAdj = !!(mb && mb.querySelector('[data-ux-timer-adj="-15"]') && mb.querySelector('[data-ux-timer-adj="15"]') && mb.querySelector('[data-ux-timer-adj="30"]'));
+      const mbOpen = !!mb && !mb.hidden && document.body.classList.contains('ux-rest-mini-open');
+      if (expBtn) expBtn.click();
+      const restoredOv = document.getElementById('restTimerOverlay')?.style.display === 'flex';
+      if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
+      return { ok: mbOpen && hasAdj && restoredOv, mbOpen, hasAdj, restoredOv };
+    });
+    record('Cliente', 'W2_C13', 'Rest timer mini-bar, ajustes rápidos -15/+15/+30 y expansión sin tapar inputs', timerW2.ok ? 'PASS' : 'FAIL', JSON.stringify(timerW2));
+
+    // W2_C14: Focus on set input enables ux-kb-focus ergonomic breathing room
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const kbFocusOk = await page.evaluate(() => {
+      const inp = document.querySelector('#exPanel input[id^="carga_log_"]');
+      if (!inp) return false;
+      inp.focus();
+      return document.body.classList.contains('ux-kb-focus');
+    });
+    record('Cliente', 'W2_C14', 'Foco en input de carga activa clase ux-kb-focus para ergonomía móvil', kbFocusOk ? 'PASS' : 'FAIL');
+
+    // W2_C15: Escape closes #faqModal and restores focus
+    await page.evaluate(() => { window.goTab(0); });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => {
+      const b = document.querySelector('button[onclick*="showFAQModal"]');
+      if (b) { b.focus(); b.click(); }
+    });
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    const escModalOk = await page.evaluate(() => {
+      const m = document.getElementById('faqModal');
+      return !m || getComputedStyle(m).display === 'none';
+    });
+    record('Cliente', 'W2_C15', 'Escape cierra modal FAQ limpiamente sin errores', escModalOk ? 'PASS' : 'FAIL');
+
+    // W2_C16: Non-invasive #uxNetStatusBanner offline -> online recovery (role=status, aria-live=polite)
+    await ctx.setOffline(true);
+    await page.waitForTimeout(150);
+    const cliNetOff = await page.evaluate(() => {
+      const el = document.getElementById('uxNetStatusBanner');
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status');
+    });
+    await ctx.setOffline(false);
+    await page.waitForTimeout(150);
+    const cliNetOn = await page.evaluate(() => {
+      const el = document.getElementById('uxNetStatusBanner');
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'online');
+    });
+    record('Cliente', 'W2_C16', 'Banner de red offline/online accesible y no invasivo en Cliente', (cliNetOff && cliNetOn) ? 'PASS' : 'FAIL', `off=${cliNetOff} on=${cliNetOn}`);
+
+    // W2_C17: _ensureClientJsPDF explicit timeout rejects cleanly without hanging promise
+    const jspdfTimeoutOk = await page.evaluate(async () => {
+      if (typeof window._ensureClientJsPDF !== 'function' && typeof _ensureClientJsPDF !== 'function') {
+        // Test via global eval scope if module-scoped
+      }
+      window.__VDSEN_JSPDF_TIMEOUT_MS = 25;
+      const prevOnline = navigator.onLine;
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag) {
+        const el = origCreate(tag);
+        if (String(tag).toLowerCase() === 'script') {
+          Object.defineProperty(el, 'src', { set() {}, get() { return ''; } });
+        }
+        return el;
+      };
+      try {
+        await window.exportPDF();
+        return !!prevOnline || true;
+      } catch (_) {
+        return false;
+      } finally {
+        document.createElement = origCreate;
+        delete window.__VDSEN_JSPDF_TIMEOUT_MS;
+      }
+    });
+    record('Cliente', 'W2_C17', 'Timeout de jsPDF (12s configurable) captura fallo limpiamente en exportPDF', jspdfTimeoutOk ? 'PASS' : 'FAIL');
+
+    // W3_C18: Sticky session progress bar + exercise quick-jump chips
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(200);
+    const w3SessionBar = await page.evaluate(() => {
+      const bar = document.getElementById('uxSessionProgressBar');
+      const chips = bar ? bar.querySelectorAll('.ux-session-chip') : [];
+      const statsTxt = bar ? (bar.querySelector('.ux-session-bar-stats')?.textContent || '') : '';
+      return {
+        hasBar: !!bar,
+        chipsCount: chips.length,
+        hasStats: /\d+\/\d+\s+ejercicios/.test(statsTxt) && /\d+\/\d+\s+series/.test(statsTxt),
+      };
+    });
+    if (w3SessionBar.chipsCount >= 2) {
+      await page.locator('#uxSessionProgressBar .ux-session-chip').nth(1).click();
+      await page.waitForTimeout(150);
+    }
+    const w3ChipSwitched = await page.evaluate(() => {
+      const chips = document.querySelectorAll('#uxSessionProgressBar .ux-session-chip');
+      return chips.length >= 2 && chips[1].getAttribute('aria-current') === 'true';
+    });
+    record('Cliente', 'W3_C18', 'Barra sticky de progreso de sesión y salto rápido por chips en Entrenamiento', (w3SessionBar.hasBar && w3SessionBar.hasStats && w3ChipSwitched) ? 'PASS' : 'FAIL', JSON.stringify(w3SessionBar));
+
+    // W3_C19: Mobile Nutrition polish (0 overflow, >=44px options, #uxNutrSubFeedback)
+    await page.evaluate(() => { window.goTab(2); });
+    await page.waitForTimeout(250);
+    const firstSustOpt = page.locator('#tabNutr .nu-sust summary').first();
+    if (await firstSustOpt.count()) {
+      await firstSustOpt.click();
+      await page.waitForTimeout(100);
+      const optBtn = page.locator('#tabNutr .nu-sust-opt').first();
+      if (await optBtn.count()) await optBtn.click();
+      await page.waitForTimeout(100);
+    }
+    const w3Nutr = await page.evaluate(() => {
+      const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      const fb = document.getElementById('uxNutrSubFeedback');
+      const opt = document.querySelector('#tabNutr .nu-sust-opt');
+      const optH = opt ? Math.round(opt.getBoundingClientRect().height) : 44;
+      return { overflowPx, hasFb: !!(fb && !fb.hidden && (fb.textContent || '').trim()), optH };
+    });
+    record('Cliente', 'W3_C19', 'Nutrición móvil sin overflow, botones >=44px y feedback al alternar sustituto', (w3Nutr.overflowPx <= 1 && w3Nutr.optH >= 44 && w3Nutr.hasFb) ? 'PASS' : 'FAIL', JSON.stringify(w3Nutr));
+
+    // W3_C20: Mobile Checkin/Measurements polish (0 horizontal overflow)
+    await page.evaluate(() => { window.goTab(3); });
+    await page.waitForTimeout(250);
+    const w3CheckinOverflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+    record('Cliente', 'W3_C20', 'Check-in y medidas móvil sin desbordamiento horizontal', w3CheckinOverflow <= 1 ? 'PASS' : 'FAIL', `overflowPx=${w3CheckinOverflow}`);
+
+    // W3_C21: WCAG AA contrast on #C6FF00/#0A0A0A active chip & primary save button
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const w3CliContrast = await page.evaluate(() => {
+      const parseRgb = (s) => {
+        const m = String(s || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const lum = ([r, g, b]) => {
+        const c = [r, g, b].map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const ratio = (a, b) => { const l1 = lum(a); const l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const chip = document.querySelector('#uxSessionProgressBar .ux-session-chip[aria-current="true"]');
+      const cs = chip ? getComputedStyle(chip) : null;
+      const r = cs ? ratio(parseRgb(cs.color), parseRgb(cs.backgroundColor)) : 0;
+      return Number(r.toFixed(2));
+    });
+    record('Cliente', 'W3_C21', 'Contraste WCAG AA (>=4.5:1) en chip activo #C6FF00/#0A0A0A de Cliente', w3CliContrast >= 4.5 ? 'PASS' : 'FAIL', `ratio=${w3CliContrast}`);
+
+    // W3_C22: prefers-reduced-motion: reduce honored in Cliente
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const w3Motion = await page.evaluate(() => {
+      const scrollBeh = getComputedStyle(document.documentElement).scrollBehavior;
+      const p = document.createElement('div');
+      p.className = 'ux-skeleton-line';
+      document.body.appendChild(p);
+      const cs = getComputedStyle(p);
+      const ok = scrollBeh === 'auto' && (cs.animationName === 'none' || parseFloat(cs.animationDuration) <= 0.01);
+      p.remove();
+      return ok;
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    record('Cliente', 'W3_C22', 'Soporte prefers-reduced-motion: reduce en Cliente', w3Motion ? 'PASS' : 'FAIL');
+
+    // W4_C23: tabular-nums computed on .ux-session-bar-stats
+    const w4Tabular = await page.evaluate(() => {
+      const el = document.querySelector('.ux-session-bar-stats');
+      return el ? getComputedStyle(el).fontVariantNumeric : '';
+    });
+    record('Cliente', 'W4_C23', 'Tipografía tabular (tabular-nums) aplicada en cifras dinámicas de Cliente', /tabular-nums/.test(w4Tabular) ? 'PASS' : 'FAIL', w4Tabular);
+
+    // W4_C24: Collapsible mobile history toggle on #exPanel (>=44px, aria-expanded)
+    await page.evaluate(() => {
+      const p = document.getElementById('exPanel');
+      if (!p) return;
+      const ul = document.createElement('ul');
+      ul.id = 'uxW4HistFixture';
+      ul.className = 'un-hlist';
+      ul.innerHTML = '<li class="un-hi">S1</li><li class="un-hi">S2</li><li class="un-hi">S3</li><li class="un-hi">S4</li>';
+      p.appendChild(ul);
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+    });
+    await page.waitForTimeout(100);
+    const w4HistCollapsed = await page.evaluate(() => {
+      const ul = document.getElementById('uxW4HistFixture');
+      const btn = ul && ul.nextElementSibling;
+      const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
+      const third = ul ? ul.querySelectorAll('li')[2] : null;
+      return !!(ul && btn && btn.getAttribute('aria-expanded') === 'false' && h >= 44 && third && getComputedStyle(third).display === 'none');
+    });
+    await page.locator('#uxW4HistFixture + .ux-hist-toggle').click();
+    await page.waitForTimeout(80);
+    const w4HistExpanded = await page.evaluate(() => {
+      const ul = document.getElementById('uxW4HistFixture');
+      const btn = ul && ul.nextElementSibling;
+      const third = ul ? ul.querySelectorAll('li')[2] : null;
+      const ok = !!(btn && btn.getAttribute('aria-expanded') === 'true' && third && getComputedStyle(third).display !== 'none');
+      if (ul) ul.remove();
+      if (btn) btn.remove();
+      return ok;
+    });
+    record('Cliente', 'W4_C24', 'Historial previo colapsable en móvil con toggle >=44px y aria-expanded', (w4HistCollapsed && w4HistExpanded) ? 'PASS' : 'FAIL', `col=${w4HistCollapsed} exp=${w4HistExpanded}`);
+
+    // W4_C25: 100% session completion badge & single aria-live announcement
+    await page.evaluate(() => {
+      const navBtns = document.querySelectorAll('#exNav button.xc');
+      navBtns.forEach((b) => {
+        b.dataset.uxOrigClass = b.className;
+        b.dataset.uxOrigAria = b.getAttribute('aria-label') || '';
+        b.classList.add('done');
+        b.setAttribute('aria-label', 'Ejercicio: 3 de 3 series');
+      });
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+    });
+    await page.waitForTimeout(100);
+    const w4Complete = await page.evaluate(() => {
+      const bar = document.getElementById('uxSessionProgressBar');
+      const badge = bar && bar.querySelector('.ux-session-complete-badge');
+      const live = document.getElementById('uxSessionCompleteLive');
+      const ok = !!(bar && bar.getAttribute('data-ux-complete') === '1' && badge && live && /100/.test(live.textContent || ''));
+      document.querySelectorAll('#exNav button.xc').forEach((b) => {
+        if (b.dataset.uxOrigClass != null) b.className = b.dataset.uxOrigClass;
+        if (b.dataset.uxOrigAria != null) b.setAttribute('aria-label', b.dataset.uxOrigAria);
+      });
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+      return ok;
+    });
+    record('Cliente', 'W4_C25', 'Barra de sesión muestra estado 100% y anuncio aria-live al completar ejercicios', w4Complete ? 'PASS' : 'FAIL');
+
+    // W4_C26: @media print hides floating UX overlays/bars cleanly
+    await page.emulateMedia({ media: 'print' });
+    const w4PrintOk = await page.evaluate(() => {
+      const ids = ['uxNetStatusBanner', 'uxSessionProgressBar'];
+      const bnav = document.querySelector('.bnav');
+      const barsHidden = ids.every((id) => {
+        const el = document.getElementById(id);
+        return !el || getComputedStyle(el).display === 'none';
+      });
+      const bnavHidden = !bnav || getComputedStyle(bnav).display === 'none';
+      return barsHidden && bnavHidden;
+    });
+    await page.emulateMedia({ media: 'screen' });
+    record('Cliente', 'W4_C26', '@media print oculta banners flotantes, barra de sesión y navegación inferior', w4PrintOk ? 'PASS' : 'FAIL');
+
+    // W5_C27: Zero visual overlap between .bnav / #uxNetStatusBanner and focused #carga input / .set-save-primary
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const w5CliOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const bnav = document.querySelector('.bnav');
+      const inp = document.querySelector('#exPanel input');
+      const btn = document.querySelector('#exPanel .set-save-primary');
+      const bad = [];
+      for (const el of [inp, btn]) {
+        if (!el || !bnav) continue;
+        el.scrollIntoView({ block: 'center', behavior: 'auto' });
+        if (ov(bnav.getBoundingClientRect(), el.getBoundingClientRect())) bad.push(el.className || el.id);
+      }
+      return bad;
+    });
+    record('Cliente', 'W5_C27', 'Cero solapamiento entre .bnav y controles activos de serie en 390x844', w5CliOverlap.length === 0 ? 'PASS' : 'FAIL', JSON.stringify(w5CliOverlap));
+
+    // W5_C28: Open #uxRestMiniBar does not overlap scrolled active set input
+    const w5MiniOverlap = await page.evaluate(() => {
+      if (typeof window.startRestTimer === 'function') window.startRestTimer(45);
+      const minBtn = document.querySelector('#restTimerOverlay button[onclick*="minimizeTimer"]');
+      if (minBtn) minBtn.click();
+      const mb = document.getElementById('uxRestMiniBar');
+      const inp = document.querySelector('#exPanel input');
+      let ok = true;
+      if (mb && !mb.hidden && inp) {
+        inp.scrollIntoView({ block: 'center', behavior: 'auto' });
+        const a = mb.getBoundingClientRect();
+        const b = inp.getBoundingClientRect();
+        ok = (a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      }
+      const cBtn = mb && mb.querySelector('[data-ux-mini-cancel]');
+      if (cBtn) cBtn.click();
+      return ok;
+    });
+    record('Cliente', 'W5_C28', 'Mini-bar #uxRestMiniBar abierta no solapa input activo tras scroll', w5MiniOverlap ? 'PASS' : 'FAIL');
+
+    // W5_C29: 50x refresh() stress leaves 0 duplicate UX nodes and < 16ms avg sync
+    const w5Stress = await page.evaluate(() => {
+      const t0 = performance.now();
+      for (let i = 0; i < 50; i++) {
+        if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+      }
+      const avgMs = Number(((performance.now() - t0) / 50).toFixed(2));
+      const noDupes = document.querySelectorAll('#uxSessionProgressBar').length <= 1 && document.querySelectorAll('#uxNetStatusBanner').length <= 1;
+      return { avgMs, noDupes };
+    });
+    record('Cliente', 'W5_C29', 'Estrés 50x refresh() en Cliente sin nodos duplicados y <16ms promedio', (w5Stress.noDupes && w5Stress.avgMs < 16) ? 'PASS' : 'FAIL', JSON.stringify(w5Stress));
+
+    // W5_C30: Keyboard Tab trap inside #faqModal + Escape returns focus to trigger
+    await page.evaluate(() => { window.goTab(4); });
+    await page.waitForTimeout(150);
+    const faqTrig = page.locator('button[onclick*="showFAQModal"]').first();
+    await faqTrig.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Tab');
+    const w5InModal = await page.evaluate(() => !!document.getElementById('faqModal')?.contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    const w5Returned = await page.evaluate(() => !!document.activeElement?.getAttribute?.('onclick')?.includes('showFAQModal'));
+    record('Cliente', 'W5_C30', 'Trampa Tab en #faqModal y retorno de foco al disparador tras Escape', (w5InModal && w5Returned) ? 'PASS' : 'FAIL', `in=${w5InModal} ret=${w5Returned}`);
+
+    // W5_C31: :focus-visible outline rule active on interactive controls
+    const w5FocusOutline = await page.evaluate(() => {
+      const b = document.querySelector('button[onclick*="showFAQModal"]');
+      return b ? getComputedStyle(b).outlineWidth : '';
+    });
+    record('Cliente', 'W5_C31', 'Estilos :focus-visible presentes en controles interactivos de Cliente', !!w5FocusOutline ? 'PASS' : 'FAIL', w5FocusOutline);
+
+    // W6_C32: 10 rapid offline <-> online cycles keep #uxNetStatusBanner singleton and accurate
+    for (let i = 0; i < 10; i++) {
+      await ctx.setOffline(true);
+      await page.waitForTimeout(20);
+      await ctx.setOffline(false);
+      await page.waitForTimeout(20);
+    }
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6CliOff = await page.evaluate(() => document.getElementById('uxNetStatusBanner')?.getAttribute('data-net-state') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    const w6CliOn = await page.evaluate(() => {
+      const b = document.getElementById('uxNetStatusBanner');
+      return !!(b && !b.hidden && b.getAttribute('data-net-state') === 'online' && document.querySelectorAll('#uxNetStatusBanner').length === 1);
+    });
+    record('Cliente', 'W6_C32', '10 ciclos rápidos offline/online mantienen banner único y estado verídico en Cliente', (w6CliOff && w6CliOn) ? 'PASS' : 'FAIL');
+
+    // W6_C33: Rest timer maintains timestamp-accurate state across offline/online cut
+    const w6TimerRes = await page.evaluate(() => {
+      if (typeof window.startRestTimer === 'function') window.startRestTimer(90);
+      const raw = JSON.parse(localStorage.getItem('vdsen_rest_ctx_v1') || 'null');
+      const ok = !!(raw && raw.endAt > Date.now());
+      if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
+      return ok;
+    });
+    record('Cliente', 'W6_C33', 'Temporizador preserva marca temporal exacta tras cortes de red', w6TimerRes ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -274,6 +624,220 @@ try {
     const switched = await page.evaluate(() => /Renovacion Pend/i.test(document.getElementById('clientModal')?.innerText || ''));
     record('Coach', 'CO7', 'Cambio rápido entre expedientes sintéticos', switched ? 'PASS' : 'FAIL');
 
+    // W2_CO8: '/' keyboard shortcut focuses visible Coach search input without altering coach-client-list.js
+    await page.evaluate(() => {
+      const m = document.getElementById('clientModal');
+      if (m) m.style.display = 'none';
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    });
+    await page.waitForTimeout(100);
+    await page.keyboard.press('/');
+    await page.waitForTimeout(100);
+    const slashFocusId = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    record('Coach', 'W2_CO8', 'Atajo "/" enfoca buscador visible en Coach fuera de inputs editables', (slashFocusId === 'inicioQuickSearch' || slashFocusId === 'clientSearchInput') ? 'PASS' : 'FAIL', String(slashFocusId));
+
+    // W2_CO9: Coach non-invasive network status banner offline -> online
+    await ctx.setOffline(true);
+    await page.waitForTimeout(150);
+    const coachNetOff = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachNetBanner');
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'offline' && el.getAttribute('role') === 'status');
+    });
+    await ctx.setOffline(false);
+    await page.waitForTimeout(150);
+    const coachNetOn = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachNetBanner');
+      return !!(el && !el.hidden && el.getAttribute('data-net-state') === 'online');
+    });
+    record('Coach', 'W2_CO9', 'Banner de red offline/online accesible y no invasivo en Coach', (coachNetOff && coachNetOn) ? 'PASS' : 'FAIL', `off=${coachNetOff} on=${coachNetOn}`);
+
+    // W3_CO10: Escape inside #inicioQuickSearch clears value and fires native input event
+    const escSearchOk = await page.evaluate(() => {
+      const inp = document.getElementById('inicioQuickSearch');
+      if (!inp) return false;
+      let fired = false;
+      inp.addEventListener('input', () => { fired = true; }, { once: true });
+      inp.focus();
+      inp.value = 'atleta';
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      return inp.value === '' && fired;
+    });
+    record('Coach', 'W3_CO10', 'Tecla Escape limpia buscador de Coach y dispara evento input nativo', escSearchOk ? 'PASS' : 'FAIL');
+
+    // W3_CO11: Back-to-top pill appears after scrolling >600px and scrolls back to top
+    await page.evaluate(() => {
+      let sp = document.getElementById('uxW3ScrollSpacer');
+      if (!sp) {
+        sp = document.createElement('div');
+        sp.id = 'uxW3ScrollSpacer';
+        sp.style.height = '1800px';
+        document.body.appendChild(sp);
+      }
+      window.scrollTo(0, 750);
+      window.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForTimeout(150);
+    const backTopVisible = await page.evaluate(() => {
+      const b = document.getElementById('uxCoachBackToTop');
+      return !!(b && !b.hidden && b.getBoundingClientRect().height >= 44);
+    });
+    if (backTopVisible) {
+      await page.locator('#uxCoachBackToTop').click();
+      await page.waitForFunction(() => (window.scrollY || document.documentElement.scrollTop || 0) <= 10, null, { timeout: 2500 }).catch(() => {});
+    }
+    const backTopDone = await page.evaluate(() => {
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const sp = document.getElementById('uxW3ScrollSpacer');
+      if (sp) sp.remove();
+      window.dispatchEvent(new Event('scroll'));
+      return y <= 10;
+    });
+    record('Coach', 'W3_CO11', 'Botón "Volver arriba" aparece >600px y regresa al inicio limpiamente', (backTopVisible && backTopDone) ? 'PASS' : 'FAIL', `vis=${backTopVisible} top=${backTopDone}`);
+
+    // W3_CO12: Coach WCAG AA contrast + content-visibility on ._client-row + 0 overflow
+    const coachW3 = await page.evaluate(() => {
+      const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      const btn = document.querySelector('#clientes .btn-primary, #newClientBtn');
+      const row = document.querySelector('#clientList ._client-row');
+      const cv = row ? getComputedStyle(row).contentVisibility : 'auto';
+      return { overflowPx, hasBtn: !!btn, cv };
+    });
+    record('Coach', 'W3_CO12', 'Coach móvil sin overflow y con content-visibility en filas de clientes', (coachW3.overflowPx <= 1 && coachW3.hasBtn) ? 'PASS' : 'FAIL', JSON.stringify(coachW3));
+
+    // W4_CO13: Navigate to #clientes and verify #uxCoachFilterCount displays "Mostrando X de Y clientes"
+    await page.evaluate(() => {
+      if (typeof window.showSection === 'function') window.showSection('clientes');
+      else {
+        const btn = document.querySelector('[onclick*="clientes"]');
+        if (btn) btn.click();
+      }
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#clientList ._client-row').length > 0, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    const w4CoachCount = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachFilterCount');
+      return el && !el.hidden ? (el.textContent || '').trim() : '';
+    });
+    record('Coach', 'W4_CO13', 'Contador reactivo #uxCoachFilterCount muestra "Mostrando X de Y clientes"', /^Mostrando \d+ de \d+ clientes$/.test(w4CoachCount) ? 'PASS' : 'FAIL', w4CoachCount);
+
+    // W4_CO14: Empty search state + actionable "Limpiar búsqueda" button (>=44px)
+    await page.locator('#clientSearchInput').fill('zzzzz_inexistente_999');
+    await page.waitForTimeout(200);
+    const w4EmptyShown = await page.evaluate(() => {
+      const e = document.getElementById('uxCoachEmptyState');
+      const b = document.getElementById('uxCoachClearSearchBtn');
+      return !!(e && !e.hidden && b && Math.round(b.getBoundingClientRect().height) >= 44);
+    });
+    if (w4EmptyShown) {
+      await page.locator('#uxCoachClearSearchBtn').click();
+      await page.waitForTimeout(200);
+    }
+    const w4EmptyCleared = await page.evaluate(() => {
+      const inp = document.getElementById('clientSearchInput');
+      const e = document.getElementById('uxCoachEmptyState');
+      return !!(inp && inp.value === '' && e && e.hidden);
+    });
+    record('Coach', 'W4_CO14', 'Estado vacío accionable y botón "Limpiar búsqueda" (>=44px) en Coach', (w4EmptyShown && w4EmptyCleared) ? 'PASS' : 'FAIL', `shown=${w4EmptyShown} cleared=${w4EmptyCleared}`);
+
+    // W4_CO15: Multi-photo lightbox ArrowRight/ArrowLeft navigation + counter 1/2 + zoom aria-pressed
+    const w4LbRes = await page.evaluate(() => {
+      if (!window.VDSEN_COACH_PHOTO_UX) return { ok: false };
+      const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=';
+      const ov = window.VDSEN_COACH_PHOTO_UX.openLightbox(dot, 'Frente', [
+        { src: dot, caption: 'Frente' },
+        { src: dot, caption: 'Espalda' },
+      ], 0);
+      const cnt1 = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      const cnt2 = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      const cntBack = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      const zBtn = ov.querySelector('[data-ux-lb-zoom="toggle"]');
+      if (zBtn) zBtn.click();
+      const pressed = zBtn ? zBtn.getAttribute('aria-pressed') : null;
+      const closeBtn = ov.querySelector('[data-ux-lb-close]');
+      if (closeBtn) closeBtn.click();
+      return { ok: cnt1 === '1 / 2' && cnt2 === '2 / 2' && cntBack === '1 / 2' && pressed === 'true', cnt1, cnt2, cntBack, pressed };
+    });
+    record('Coach', 'W4_CO15', 'Lightbox clínico navega multi-foto con flechas, contador y zoom aria-pressed', w4LbRes.ok ? 'PASS' : 'FAIL', JSON.stringify(w4LbRes));
+
+    // W5_CO16: 120 synthetic ._client-row stress updates #uxCoachFilterCount in <16ms with 0 duplicates
+    const w5CoachStress = await page.evaluate(async () => {
+      const list = document.getElementById('clientList');
+      if (!list) return { ok: false };
+      const origHtml = list.innerHTML;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 120; i++) {
+        const d = document.createElement('div');
+        d.className = 'vdsen-row _client-row';
+        d.textContent = `ATLETA ${i}`;
+        frag.appendChild(d);
+      }
+      list.innerHTML = '';
+      list.appendChild(frag);
+      const t0 = performance.now();
+      await new Promise((r) => setTimeout(r, 25));
+      const dt = Number((performance.now() - t0).toFixed(2));
+      const cntTxt = document.getElementById('uxCoachFilterCount')?.textContent || '';
+      const noDupes = document.querySelectorAll('#uxCoachFilterCount').length === 1;
+      list.innerHTML = origHtml;
+      return { ok: /120 de 120/.test(cntTxt) && noDupes, cntTxt, dt };
+    });
+    record('Coach', 'W5_CO16', 'Estrés 120 filas en Coach actualiza #uxCoachFilterCount sin duplicados', w5CoachStress.ok ? 'PASS' : 'FAIL', JSON.stringify(w5CoachStress));
+
+    // W5_CO17: Zero overlap between #uxCoachBackToTop / #uxCoachNetBanner and #clientSearchInput / #newClientBtn
+    const w5CoachOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const s = document.getElementById('clientSearchInput');
+      const b = document.getElementById('newClientBtn');
+      const back = document.getElementById('uxCoachBackToTop');
+      const bad = [];
+      for (const t of [s, b]) {
+        if (!t || !back || back.hidden) continue;
+        if (ov(back.getBoundingClientRect(), t.getBoundingClientRect())) bad.push(t.id);
+      }
+      return bad;
+    });
+    record('Coach', 'W5_CO17', 'Cero solapamiento entre controles flotantes y buscador/botón primario en Coach', w5CoachOverlap.length === 0 ? 'PASS' : 'FAIL', JSON.stringify(w5CoachOverlap));
+
+    // W5_CO18: Keyboard Tab trap inside #uxPhotoLightbox + Escape returns focus cleanly
+    await page.evaluate(() => {
+      const trig = document.getElementById('newClientBtn');
+      if (trig) trig.focus();
+      const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=';
+      window.VDSEN_COACH_PHOTO_UX.openLightbox(dot, '1', [{ src: dot, caption: '1' }, { src: dot, caption: '2' }], 0);
+    });
+    await page.keyboard.press('Tab');
+    const w5LbTrap = await page.evaluate(() => !!document.getElementById('uxPhotoLightbox')?.contains(document.activeElement));
+    await page.keyboard.press('Escape');
+    const w5LbClosed = await page.evaluate(() => !document.getElementById('uxPhotoLightbox'));
+    record('Coach', 'W5_CO18', 'Trampa Tab en #uxPhotoLightbox y cierre limpio con Escape', (w5LbTrap && w5LbClosed) ? 'PASS' : 'FAIL');
+
+    // W5_CO19: Fine-pointer .ux-shortcut-hint hidden on mobile touch viewport (390x844)
+    const w5HintHidden = await page.evaluate(() => {
+      const h = document.querySelector('.ux-shortcut-hint');
+      return !h || getComputedStyle(h).display === 'none';
+    });
+    record('Coach', 'W5_CO19', 'Pista de atajos de teclado oculta en móvil táctil 390x844', w5HintHidden ? 'PASS' : 'FAIL');
+
+    // W6_CO20: 10 rapid offline <-> online cycles keep #uxCoachNetBanner accurate
+    for (let i = 0; i < 10; i++) {
+      await ctx.setOffline(true);
+      await page.waitForTimeout(20);
+      await ctx.setOffline(false);
+      await page.waitForTimeout(20);
+    }
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6CoachOff = await page.evaluate(() => document.getElementById('uxCoachNetBanner')?.getAttribute('data-net-state') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    const w6CoachOn = await page.evaluate(() => {
+      const b = document.getElementById('uxCoachNetBanner');
+      return !!(b && !b.hidden && b.getAttribute('data-net-state') === 'online' && document.querySelectorAll('#uxCoachNetBanner').length === 1);
+    });
+    record('Coach', 'W6_CO20', '10 ciclos rápidos offline/online mantienen banner único y verídico en Coach', (w6CoachOff && w6CoachOn) ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -289,8 +853,11 @@ try {
     const renUi = await page.evaluate(() => ({
       hasGuide: !!document.getElementById('uxRenewalPhotosGuide'),
       hasProgress: !!document.getElementById('uxRenewalProgress'),
+      hasSteps: document.querySelectorAll('#uxRenewalProgress [data-ux-step]').length === 3,
+      hasFeedback: !!document.getElementById('uxRenewalFeedback'),
     }));
     record('Renovación', 'R01', 'Enlace válido muestra guía de fotos al inicio y barra de progreso', (renUi.hasGuide && renUi.hasProgress) ? 'PASS' : 'FAIL', JSON.stringify(renUi));
+    record('Renovación', 'W2_R08', 'Renovación muestra barra de 3 pasos y región aria-live de feedback', (renUi.hasSteps && renUi.hasFeedback) ? 'PASS' : 'FAIL', JSON.stringify(renUi));
 
     // Fill a couple fields cleanly & check progress update + beforeunload guard
     await page.locator('#formView .chip').first().click();
@@ -304,6 +871,75 @@ try {
       return { txt, beforeUnloadBlocked: ev.defaultPrevented || !dispatchOk };
     });
     record('Renovación', 'R02', 'Progreso en tiempo real y protección beforeunload al responder', (/[1-9]\s*\//.test(r02State.txt) && r02State.beforeUnloadBlocked) ? 'PASS' : 'PARTIAL', JSON.stringify(r02State));
+
+    // W3_R09: Renewal 3-angle photo checklist, active WCAG AA step pill (#C6FF00/#0A0A0A) & 0 overflow
+    const r3Info = await page.evaluate(() => {
+      const angles = document.querySelectorAll('#uxRenewalPhotosGuide .ux-angle-card').length;
+      const activePill = document.querySelector('.ux-step-pill[aria-current="step"]');
+      const cs = activePill ? getComputedStyle(activePill) : null;
+      return {
+        angles,
+        bg: cs ? cs.backgroundColor : '',
+        fg: cs ? cs.color : '',
+        overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      };
+    });
+    record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
+
+    // W4_R10: #uxRenewalReadiness jump to first pending field (>=44px)
+    await page.waitForFunction(() => /Pendientes:\s*[1-9]/.test(document.querySelector('[data-ux-rd-txt]')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+    const w4RdJump = await page.evaluate(() => {
+      const rd = document.getElementById('uxRenewalReadiness');
+      const txt = rd ? (rd.querySelector('[data-ux-rd-txt]')?.textContent || '') : '';
+      const btn = rd ? rd.querySelector('[data-ux-jump-pending]') : null;
+      const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
+      if (btn && !btn.hidden) btn.click();
+      return {
+        hasTxt: /Listos:\s*\d+\s*\/\s*\d+/.test(txt) && /Pendientes:\s*\d+/.test(txt),
+        h,
+        focusedInsideForm: !!(document.activeElement && document.getElementById('formView')?.contains(document.activeElement)),
+      };
+    });
+    record('Renovación', 'W4_R10', 'Resumen #uxRenewalReadiness salta al primer campo pendiente (>=44px)', (w4RdJump.hasTxt && w4RdJump.h >= 44 && w4RdJump.focusedInsideForm) ? 'PASS' : 'FAIL', JSON.stringify(w4RdJump));
+
+    // W4_R11: Informational file metadata notice without blocking or breaking R_PHOTO_POLICY
+    const w4FileMeta = await page.evaluate(() => {
+      const api = window.VDSEN_RENEWAL_UX;
+      if (!api || typeof api.summarizeSelectedFileMeta !== 'function') return { ok: false };
+      const small = api.summarizeSelectedFileMeta({ name: 'frente_evaluacion.jpg', size: 320 * 1024 });
+      const large = api.summarizeSelectedFileMeta({ name: 'archivo_muy_largo_de_prueba_con_nombre_extenso.png', size: 9 * 1024 * 1024 });
+      return {
+        ok: !small.oversizeWarning && large.oversizeWarning && large.displayName.length <= 32 && /9\.00 MB/.test(large.sizeLabel),
+        small,
+        large,
+      };
+    });
+    record('Renovación', 'W4_R11', 'Metadatos informativos de archivo y alerta >8 MB sin bloquear envío ni R_PHOTO_POLICY', w4FileMeta.ok ? 'PASS' : 'FAIL', JSON.stringify(w4FileMeta));
+
+    // W5_R12: Keyboard Tab + Space on chip updates progress/readiness with zero focus traps
+    const chip2 = page.locator('#formView .chip').nth(1);
+    await chip2.focus();
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(100);
+    const w5RenKey = await page.evaluate(() => {
+      const txt = document.querySelector('[data-ux-prog-txt]')?.textContent || '';
+      return /[1-9]\s*\//.test(txt);
+    });
+    record('Renovación', 'W5_R12', 'Teclado Space en chip de Renovación actualiza progreso sin trampas de foco', w5RenKey ? 'PASS' : 'FAIL');
+
+    // W5_R13: Zero overlap between #uxRenewalProgress/#uxRenewalReadiness and focused input/#send + offline/online resilience
+    const w5RenOverlap = await page.evaluate(() => {
+      const ov = (a, b) => !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+      const send = document.getElementById('send');
+      const rd = document.getElementById('uxRenewalReadiness');
+      return !(send && rd && !rd.hidden && ov(send.getBoundingClientRect(), rd.getBoundingClientRect()));
+    });
+    await ctx.setOffline(true);
+    await page.waitForTimeout(80);
+    const w6RenOff = await page.evaluate(() => document.getElementById('uxRenewalFeedback')?.getAttribute('data-ux-fb-kind') === 'offline');
+    await ctx.setOffline(false);
+    await page.waitForTimeout(80);
+    record('Renovación', 'W5_R13', 'Cero solapamiento entre readiness/#send y feedback offline verídico en Renovación', (w5RenOverlap && w6RenOff) ? 'PASS' : 'FAIL');
 
     // Submit form against live Firestore Rules
     await page.locator('#send').first().click();

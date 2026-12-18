@@ -1728,17 +1728,31 @@ let USER = null;
 let PLAN = null;
 let LOGS = {};         // { "semana_dia_ejercicio": {carga, reps, rir} }
 var _clientJsPdfPromise = null;
-async function _ensureClientJsPDF() {
+async function _ensureClientJsPDF(timeoutMs) {
   if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('Se requiere conexión a internet para exportar el PDF.');
   }
   if (!_clientJsPdfPromise) {
+    var ms = (typeof timeoutMs === 'number' && timeoutMs > 0)
+      ? timeoutMs
+      : ((typeof window !== 'undefined' && typeof window.__VDSEN_JSPDF_TIMEOUT_MS === 'number' && window.__VDSEN_JSPDF_TIMEOUT_MS > 0) ? window.__VDSEN_JSPDF_TIMEOUT_MS : 12000);
     _clientJsPdfPromise = new Promise(function(resolve, reject) {
+      var settled = false;
       var s = document.createElement('script');
       s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
       s.async = true;
+      var timerId = setTimeout(function() {
+        if (settled) return;
+        settled = true;
+        _clientJsPdfPromise = null;
+        if (s.parentNode) s.parentNode.removeChild(s);
+        reject(new Error('Tiempo de espera agotado al cargar el generador PDF. Se requiere conexión a internet para exportar el PDF.'));
+      }, ms);
       s.onload = function() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
         if (window.jspdf && window.jspdf.jsPDF) resolve(window.jspdf.jsPDF);
         else {
           _clientJsPdfPromise = null;
@@ -1747,6 +1761,9 @@ async function _ensureClientJsPDF() {
         }
       };
       s.onerror = function() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
         _clientJsPdfPromise = null;
         if (s.parentNode) s.parentNode.removeChild(s);
         reject(new Error('Se requiere conexión a internet para exportar el PDF.'));
@@ -3048,6 +3065,8 @@ async function doLogout() {
     localStorage.removeItem('vdsen_shadow_progression_queue'); // audit recovery contains user/plan evidence
     localStorage.removeItem('vdsen_menu_custom');     // T129: previous user's custom nutrition entries
     localStorage.removeItem('vdsen_last_dia');
+    localStorage.removeItem('vdsen_rest_ctx_v1');     // T1057: rest-timer context (exercise names) of the previous account
+    localStorage.removeItem('vdsen_restEnd'); localStorage.removeItem('vdsen_restTotal');
   } catch(e){}
 }
 
@@ -3671,6 +3690,7 @@ async function loadPlan(user) {
       if (_saveLogsTimer) { clearTimeout(_saveLogsTimer); _saveLogsTimer = null; try { await _doSaveLogs(); } catch(_fl) { /* local backup kept */ } }
     }
     ACTIVE_PLAN_ID = activePlanId; // registrar plan activo actual
+    try { if (window.VDSEN_REST_TIMER_UX_RUNTIME) setTimeout(window.VDSEN_REST_TIMER_UX_RUNTIME.restoreContextIfActive, 0); } catch(e) {} // T1057: the stored rest context may now be checked against this plan
     _logsAuthorityUpdatedAt = 0;
     _resetLogsConcurrencyState();
     var _showBitacoraInfo = false;

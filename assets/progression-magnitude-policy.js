@@ -89,12 +89,18 @@
   });
 
   function _num(value) {
-    if (value === '' || value === null || value === undefined || typeof value === 'boolean') return null;
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
     var n = Number(value);
-    return Number.isFinite(n) ? n : null;
+    return Number.isFinite(n) ? (n === 0 ? 0 : n) : null;
+  }
+  function _reps(value) { var n = _num(value); return Number.isSafeInteger(n) && n > 0 ? n : null; }
+  function _rir(value) { var n = _num(value); return Number.isInteger(n) && n >= 0 && n <= 5 ? n : null; }
+  function _targetRir(set, prescribed) {
+    var v = set.rirPrescribed;
+    return _rir(v === null || v === undefined || v === '' ? prescribed.rirTarget : v);
   }
   // Floating-point hygiene only (100 * 1.025 -> 102.49999999999999); NOT equipment rounding.
-  function _clean(n) { return Math.round(n * 1e6) / 1e6; }
+  function _clean(n) { return n > Number.MAX_SAFE_INTEGER / 1e6 ? n : Math.round(n * 1e6) / 1e6; }
   function _time(value) {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
     if (typeof value === 'string') { var t = Date.parse(value); return Number.isFinite(t) ? t : null; }
@@ -177,8 +183,8 @@
   function selectRepresentativeSet(exposure, prescription) {
     var sets = exposure && Array.isArray(exposure.sets) ? exposure.sets.filter(function(s) { return _isWorkingSet(s, prescription); }) : [];
     if (!sets.length) return null;
-    // canonical order = ascending setIndex (stable), independent of the order the evidence arrives in
-    sets = sets.map(function(s, i) { return [s, i]; }).sort(function(a, b) { return (_num(a[0].setIndex) - _num(b[0].setIndex)) || (a[1] - b[1]); }).map(function(x) { return x[0]; });
+    // The filtered array is independent of the input. Stable sort preserves equal indices.
+    sets.sort(function(a, b) { return _num(a.setIndex) - _num(b.setIndex); });
     var set = sets[sets.length - 1], presSets = (prescription && prescription.sets) || [];
     var presSet = presSets[Math.min(set.setIndex, presSets.length - 1)] || presSets[presSets.length - 1] || {};
     return { set: set, presSet: presSet, workingSets: sets, provenance: EVIDENCE_BASIS };
@@ -189,27 +195,52 @@
   function _comparable(exposures, input) {
     var kept = [], excluded = [], pid = input.prescriptionExerciseId;
     var planEdit = _time(input.plan && input.plan.updatedAt);
-    (Array.isArray(exposures) ? exposures : []).forEach(function(x) {
+    var latestError = null, latestUnitUnknown = false, lastSlot = null, lastKeptSlot = null;
+    var ordered = Array.isArray(exposures) ? exposures.slice() : [];
+    ordered.sort(function(a, b) {
+      return (_num(a && a.week) || 0) - (_num(b && b.week) || 0) ||
+        (_num(a && a.dayIndex) || 0) - (_num(b && b.dayIndex) || 0);
+    });
+    ordered.forEach(function(x) {
       var tag = { week: x && x.week, dayIndex: x && x.dayIndex };
       function drop(reason) { excluded.push(Object.assign(tag, { reason: reason })); }
       if (!x || x.prescriptionExerciseId !== pid) return drop(REASONS.PID_MISMATCH);
       if (x.planId !== undefined && input.planId && x.planId !== input.planId) return drop(REASONS.PLAN_MISMATCH);
       if (x.clientId !== undefined && input.clientId && x.clientId !== input.clientId) return drop(REASONS.CLIENT_MISMATCH);
-      var sets = (x.sets || []), real = [], sawAuto = false, sawExpress = false, sawNonWorking = false;
+      if (!Array.isArray(x.sets)) { latestError = REASONS.INVALID_EVIDENCE; return drop(latestError); }
+      var sets = x.sets, real = [], sawAuto = false, sawExpress = false, sawNonWorking = false, sawInvalid = false;
       sets.forEach(function(s) {
         if (!s || s.done !== true) return;
         if (s.autoFilled === true) { sawAuto = true; return; }
         if (_isExpressSet(s)) { sawExpress = true; return; }
         if (!_isWorkingSet(s, input.prescription)) { sawNonWorking = true; return; }
-        var reps = _num(s.reps);
-        if (reps === null || reps <= 0) return;
+        if (_reps(s.reps) === null) { sawInvalid = true; return; }
         real.push(s);
       });
-      if (!real.length) return drop(sawAuto ? REASONS.AUTOFILLED_EVIDENCE : sawExpress ? REASONS.EXPRESS_EVIDENCE : sawNonWorking ? REASONS.NO_WORKING_SET : REASONS.INVALID_EVIDENCE);
-      var last = selectRepresentativeSet({ sets: real }, input.prescription).set, ts = _time(last.ts);
+      if (!real.length) {
+        if (sawInvalid) latestError = REASONS.INVALID_EVIDENCE;
+        return drop(sawAuto ? REASONS.AUTOFILLED_EVIDENCE : sawExpress ? REASONS.EXPRESS_EVIDENCE : sawNonWorking ? REASONS.NO_WORKING_SET : REASONS.INVALID_EVIDENCE);
+      }
+      var representative = selectRepresentativeSet({ sets: real }, input.prescription);
+      var last = representative.set, ts = _time(last.ts);
       if (planEdit !== null && (ts === null || ts < planEdit)) return drop(REASONS.PRESCRIPTION_CHANGED);
-      real = selectRepresentativeSet({ sets: real }, input.prescription).workingSets; // canonical setIndex order
-      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: real, unit: String(last.unit || 'KG').toUpperCase(), painFlag: x.painFlag === true });
+      var slot = x.week + ':' + x.dayIndex;
+      if (x.week !== undefined && x.dayIndex !== undefined && slot === lastSlot) {
+        if (lastKeptSlot === slot) { kept.pop(); lastKeptSlot = null; }
+        latestError = REASONS.INVALID_EVIDENCE;
+        return drop(latestError);
+      }
+      lastSlot = slot;
+      var unit = String(last.unit || 'KG').toUpperCase();
+      // A mixed unit and a single unknown unit are both UNIT_MISMATCH; the unknown one is also flagged so the consumer can
+      // report it as the LOAD data block it has always been (ADVISORY_LOAD_UNAVAILABLE, T582-04) instead of an equipment block.
+      var mixedUnit = real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; });
+      latestUnitUnknown = !mixedUnit && unit !== 'KG' && unit !== 'LB';
+      latestError = (mixedUnit || latestUnitUnknown) ? REASONS.UNIT_MISMATCH : null;
+      if (latestError) return drop(latestError);
+      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets,
+        unit: unit, painFlag: x.painFlag === true });
+      lastKeptSlot = slot;
     });
     var latestUnit = kept.length ? kept[kept.length - 1].unit : null;
     var finalKept = kept.filter(function(x) {
@@ -217,22 +248,27 @@
       excluded.push({ week: x.week, dayIndex: x.dayIndex, reason: REASONS.UNIT_MISMATCH });
       return false;
     });
-    return { kept: finalKept, excluded: excluded };
+    return { kept: finalKept, excluded: excluded, latestError: latestError, latestUnitUnknown: latestUnitUnknown };
   }
 
   function _repRange(prescription) {
     var r = prescription && prescription.repsRange;
-    if (r && _num(r.min) !== null && _num(r.max) !== null) return { min: _num(r.min), max: _num(r.max) };
-    var targets = ((prescription && prescription.sets) || []).map(function(s) { return _num(s && s.repsTarget); })
+    // A legacy range label is display text. Its operative targets remain per-set.
+    if (r && typeof r === 'object') {
+      var min = _reps(r.min), max = _reps(r.max);
+      return min !== null && max !== null && min <= max ? { min: min, max: max } : null;
+    }
+    var targets = ((prescription && prescription.sets) || []).map(function(s) { return _reps(s && s.repsTarget); })
       .filter(function(n) { return n !== null; });
     return targets.length ? { min: Math.min.apply(null, targets), max: Math.max.apply(null, targets) } : null;
   }
 
   function _loadCandidate(ruleId, load, pct, sign) {
-    var blockers = [REASONS.EQUIPMENT_INCREMENT_POLICY_MISSING];
-    if (load === null || load <= 0) blockers = [REASONS.NO_LOAD_BASE];
+    var raw = load > 0 ? _clean(load * (1 + sign * pct / 100)) : null;
+    if (!Number.isFinite(raw) || raw <= 0 || (sign === 1 ? raw <= load : raw >= load)) raw = null;
+    var blockers = [raw === null ? REASONS.NO_LOAD_BASE : REASONS.EQUIPMENT_INCREMENT_POLICY_MISSING];
     return { dimension: 'LOAD', ruleId: ruleId, unitPct: sign * pct, previousValue: load,
-      rawCandidate: (load === null || load <= 0) ? null : _clean(load + load * sign * pct / 100),
+      rawCandidate: raw,
       finalCandidate: null, boundState: null, blockers: blockers };
   }
   function _repsCandidate(ruleId, target, delta, range) {
@@ -285,8 +321,7 @@
   // Decision-set values of an exposure (last executed set, same basis as the latest).
   function _decisionSet(exposure, prescription) {
     var rep = selectRepresentativeSet(exposure, prescription), last = rep.set, presLast = rep.presSet;
-    var rirTarget = _num(last.rirPrescribed); if (rirTarget === null) rirTarget = _num(presLast.rirTarget);
-    return { reps: _num(last.reps), repsTarget: _num(presLast.repsTarget), rirReal: _num(last.rirReal), rirTarget: rirTarget };
+    return { reps: _reps(last.reps), repsTarget: _reps(presLast.repsTarget), rirReal: _rir(last.rirReal), rirTarget: _targetRir(last, presLast) };
   }
 
   function evaluate(input) {
@@ -312,6 +347,8 @@
       comparableExposures: cmp.kept.map(function(x) { return { week: x.week, dayIndex: x.dayIndex }; }),
       excludedExposures: cmp.excluded
     });
+    // The previous load and effort cannot stand in for a newest working exposure with ambiguous units.
+    if (cmp.latestError) { res.reasonCodes.push(cmp.latestError); if (cmp.latestUnitUnknown) res.reasonCodes.push('LOAD_UNIT_UNKNOWN'); return res; }
     var latest = cmp.kept[cmp.kept.length - 1];
     if (!latest) { res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES); return res; }
 
@@ -319,13 +356,13 @@
     var repSet = selectRepresentativeSet(latest, input.prescription), sets = repSet.workingSets, last = repSet.set;
     var presSets = input.prescription.sets || [];
     var presLast = repSet.presSet;
-    var repsTarget = _num(presLast.repsTarget);
+    var repsTarget = _reps(presLast.repsTarget);
     var repsTargets = sets.map(function(s) {
-      var p = presSets[Math.min(s.setIndex, presSets.length - 1)]; return p ? _num(p.repsTarget) : null;
+      var p = presSets[Math.min(s.setIndex, presSets.length - 1)]; return p ? _reps(p.repsTarget) : null;
     });
     var reps = _num(last.reps), load = _num(last.load), unit = latest.unit;
-    var rirTarget = _num(last.rirPrescribed); if (rirTarget === null) rirTarget = _num(presLast.rirTarget);
-    var rirReal = _num(last.rirReal);
+    var rirTarget = _targetRir(last, presLast);
+    var rirReal = _rir(last.rirReal);
     var range = _repRange(input.prescription);
     res.evidence = { basis: EVIDENCE_BASIS, workingSetCount: sets.length, week: latest.week, dayIndex: latest.dayIndex, setIndex: last.setIndex,
       rirPrescribed: rirTarget, rirObserved: rirReal, repsTarget: repsTarget, repsExecuted: reps,
@@ -355,7 +392,9 @@
       res.eligible = cmp.kept.length >= res.minExposures && !ctx.readinessVeto && ctx.safetyConflict !== true && !stPain;
       return res;
     }
-    if (repsTarget === null) { res.reasonCodes.push(REASONS.TARGET_NOT_NUMERIC); return res; }
+    if (repsTarget === null || (input.prescription.repsRange && typeof input.prescription.repsRange === 'object' && !range)) {
+      res.reasonCodes.push(REASONS.TARGET_NOT_NUMERIC); return res;
+    }
     res.minExposures = MIN_COMPARABLE_EXPOSURES;
     var threshold = cmp.kept.length >= res.minExposures;
     if (!threshold) res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES);
@@ -393,6 +432,7 @@
         // First comparable occurrence: REST +30 s ONLY (E is not applied simultaneously).
         res.ruleId = 'C'; res.dimension = 'REST';
         var restNow = _num(presLast.restSeconds);
+        if (!Number.isSafeInteger(restNow) || restNow < 0 || !Number.isSafeInteger(restNow + REST_INCREMENT_SECONDS)) restNow = null;
         res.candidates = [{ dimension: 'REST', ruleId: 'C', deltaSeconds: REST_INCREMENT_SECONDS, previousValue: restNow,
           rawCandidate: restNow === null ? null : restNow + REST_INCREMENT_SECONDS,
           finalCandidate: restNow === null ? null : restNow + REST_INCREMENT_SECONDS, boundState: null,

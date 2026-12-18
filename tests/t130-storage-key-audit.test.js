@@ -16,6 +16,7 @@
  *   vdsen_shadow_progression_queue user/plan-scoped — cleared in doLogout
  *   vdsen_menu_custom      user-scoped  — cleared in doLogout (T129)
  *   vdsen_restEnd/Total    session-scoped — cleared via stopRestTimer() in doLogout (T129)
+ *   vdsen_rest_ctx_v1      user/plan-scoped — rest-timer UI context (exercise names); cleared in doLogout and ignored for another plan (T1057)
  *   vdsen_light_mode       device-global — theme preference, must NOT be cleared
  *   vdsen_timer_off        device-global — feature toggle, must NOT be cleared
  *   vdsen_express_off      device-global — feature toggle, must NOT be cleared
@@ -121,7 +122,7 @@ function collectKeys(src) {
 
 const knownClientKeys = new Set([
   'vdsen_uid', 'vdsen_active_plan_id', 'vdsen_logs_backup', 'vdsen_log_conflicts', 'vdsen_shadow_progression_queue', 'vdsen_menu_custom',
-  'vdsen_restEnd', 'vdsen_restTotal', 'vdsen_light_mode', 'vdsen_timer_off',
+  'vdsen_restEnd', 'vdsen_restTotal', 'vdsen_rest_ctx_v1', 'vdsen_light_mode', 'vdsen_timer_off',
   'vdsen_express_off', 'vdsen_last_tab', 'vdsen_last_dia',
   'vdsen_plan_changed', 'vdsen_plan_updated_info',
 ]);
