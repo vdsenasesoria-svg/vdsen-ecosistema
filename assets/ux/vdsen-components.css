@@ -1182,3 +1182,26 @@ input[inputmode="numeric"],
   border-color: var(--ux-warn);
   color: var(--ux-warn);
 }
+
+/* ── Wave 5 (T999): Zero Floating/Sticky Overlap Hardening ── */
+#tabEntr {
+  scroll-padding-bottom: 108px;
+  padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
+}
+#exPanel input,
+#exPanel .set-save-primary,
+#formView input,
+#formView textarea,
+#formView #send,
+#clientSearchInput,
+#inicioQuickSearch,
+#newClientBtn {
+  scroll-margin-top: 168px;
+  scroll-margin-bottom: 112px;
+}
+body.ux-rest-mini-open .ux-net-banner {
+  top: calc(4px + env(safe-area-inset-top, 0px));
+}
+.ux-photo-lightbox-bar button {
+  max-width: 100%;
+}
