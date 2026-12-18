@@ -13,11 +13,18 @@ const SRC = fs.readFileSync(path.join(ROOT, 'assets', 'ux', 'vdsen-rest-timer.js
 const CLIENT = fs.readFileSync(path.join(ROOT, 'vdsen-cliente.html'), 'utf8');
 
 function el(extra) {
+  const noop = () => {};
   const e = Object.assign({
-    textContent: '', innerHTML: '', className: '', style: {},
-    setAttribute() {}, getAttribute() { return null; }, addEventListener() {}, remove() {}, appendChild() {}, insertBefore() {},
-    querySelector() { return null; }, parentElement: null,
+    textContent: '', innerHTML: '', className: '', style: {}, dataset: {},
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    setAttribute: noop, getAttribute: () => null, addEventListener: noop, removeEventListener: noop, remove: noop,
+    appendChild: noop, insertBefore: noop, prepend: noop, append: noop, focus: noop,
+    querySelector: () => null, querySelectorAll: () => [],
   }, extra || {});
+  // A parent exists lazily so DOM-placement code in the module has somewhere to insert into.
+  let parent = null;
+  Object.defineProperty(e, 'parentElement', { get() { return parent || (parent = el()); }, configurable: true });
+  Object.defineProperty(e, 'parentNode', { get() { return e.parentElement; }, configurable: true });
   return e;
 }
 
