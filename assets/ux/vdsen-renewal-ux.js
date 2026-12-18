@@ -367,6 +367,18 @@
       injectUpfrontGuides();
       guardSubmitDoubleClick();
       updateProgress();
+      var fv = document.getElementById('formView');
+      if (fv && !fv.dataset.uxProgObs && typeof MutationObserver !== 'undefined') {
+        fv.dataset.uxProgObs = '1';
+        var pt = null;
+        new MutationObserver(function (mutations) {
+          var onlyUx = mutations.every(function (m) {
+            return m.target && m.target.closest && (m.target.closest('#uxRenewalReadiness') || m.target.closest('#uxRenewalProgress') || m.target.closest('#uxRenewalFeedback'));
+          });
+          if (onlyUx || pt) return;
+          pt = setTimeout(function () { pt = null; updateProgress(); }, 0);
+        }).observe(fv, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'style'] });
+      }
     }
 
     if (document.readyState !== 'loading') setTimeout(boot, 120);

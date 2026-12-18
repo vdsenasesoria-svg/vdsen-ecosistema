@@ -613,7 +613,8 @@ try {
         if (btn) btn.click();
       }
     });
-    await page.waitForTimeout(250);
+    await page.waitForFunction(() => document.querySelectorAll('#clientList ._client-row').length > 0, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
     const w4CoachCount = await page.evaluate(() => {
       const el = document.getElementById('uxCoachFilterCount');
       return el && !el.hidden ? (el.textContent || '').trim() : '';
@@ -757,6 +758,7 @@ try {
       record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
 
       // W4_R10: #uxRenewalReadiness jump to first pending field (>=44px)
+      await pR3.waitForFunction(() => /Pendientes:\s*[1-9]/.test(document.querySelector('[data-ux-rd-txt]')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
       const w4RdJump = await pR3.evaluate(() => {
         const rd = document.getElementById('uxRenewalReadiness');
         const txt = rd ? (rd.querySelector('[data-ux-rd-txt]')?.textContent || '') : '';
