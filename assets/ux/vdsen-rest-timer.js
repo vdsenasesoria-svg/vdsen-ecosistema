@@ -473,6 +473,10 @@
       if (document.visibilityState === 'visible') restoreContextIfActive();
     });
     window.addEventListener('pageshow', restoreContextIfActive);
+    window.addEventListener('fbReady', function () {
+      wrapGlobals();
+      setTimeout(restoreContextIfActive, 180);
+    });
     window.addEventListener('DOMContentLoaded', function () {
       wrapGlobals();
       setTimeout(restoreContextIfActive, 250);

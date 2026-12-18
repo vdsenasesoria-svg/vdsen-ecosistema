@@ -118,7 +118,7 @@ try {
     });
     await page.reload({ waitUntil: 'load' });
     await page.waitForFunction(() => typeof window.goTab === 'function' && !!document.getElementById('scrApp')?.classList.contains('on'), null, { timeout: 20000 });
-    await page.waitForTimeout(600);
+    await page.waitForFunction(() => !!document.querySelector('#restTimerOverlay [data-ux-timer-pause]'), null, { timeout: 5000 }).catch(() => {});
     const timerReloadCancel = await page.evaluate(() => {
       const ov = document.getElementById('restTimerOverlay');
       const pauseBtn = ov && ov.querySelector('[data-ux-timer-pause]');
