@@ -2459,7 +2459,7 @@
   <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, signOut, updatePassword, EmailAuthProvider, reauthenticateWithCredential, signInWithEmailAndPassword, onAuthStateChanged, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, getDocsFromServer, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { initializeFirestore, persistentLocalCache, getFirestore, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, getDocsFromServer, query, where, orderBy, limit, updateDoc, addDoc, deleteDoc, onSnapshot, serverTimestamp, runTransaction, deleteField, writeBatch, memoryLocalCache } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
@@ -2475,6 +2475,12 @@
   
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
+  // T951: once this device's stored copy was found to disagree with the server, the Coach reads without it. Nothing stored
+  // is erased: the client app shares that store and may hold training sets it has not sent yet.
+  const COACH_BUILD = '17dic-a';
+  const _SERVER_ONLY_KEY = 'vdsen_coach_server_only';
+  const _coachServerOnly = (() => { try { return localStorage.getItem(_SERVER_ONLY_KEY) === '1'; } catch (e) { return false; } })();
+  if (_coachServerOnly) { try { initializeFirestore(app, { localCache: memoryLocalCache() }); } catch (_) {} }   // the block below then reuses it
   let db;
   try {
     db = initializeFirestore(app, { localCache: persistentLocalCache() });
@@ -4233,11 +4239,72 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const fresh = document.getElementById('clientListFreshness');
     const warning = document.getElementById('clientListWarning');
     const time = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-    if (fresh) fresh.textContent = confirmed ? '· actualizada ' + time : '· sin confirmar';
+    if (fresh) fresh.textContent = (confirmed ? '· actualizada ' + time : '· sin confirmar') + ' · v' + COACH_BUILD + (_coachServerOnly ? ' · lectura directa' : '');
     if (warning) {
       warning.style.display = confirmed ? 'none' : '';
       warning.innerHTML = confirmed ? '' : 'Lista sin confirmar con el servidor (sin conexión o conexión inestable): puede faltar algún cliente o dato. ' + _CLIENT_LIST_RETRY;
     }
+  }
+
+  // T951: every load is checked against the list the server holds, read without the stored copy.
+  let _serverCheckRechecked = false, _clientListError = null;
+  function _fetchServerClientList() {
+    const lib = window.VDSENCoachClientList;
+    if (!lib || !lib.fetchServerList || !currentCoach || typeof currentCoach.getIdToken !== 'function') return Promise.resolve(null);
+    const coachId = currentCoach.uid;
+    return currentCoach.getIdToken().then(token => lib.fetchServerList({ fetch: window.fetch.bind(window), projectId: firebaseConfig.projectId, coachId, token }));
+  }
+
+  async function _verifyClientList(seq, shownIds) {
+    if (navigator.onLine === false) return;
+    let server;
+    try { server = await _fetchServerClientList(); } catch (e) { console.warn('loadClientList: sin comparar con el servidor', e && e.message); return; }
+    if (!server || seq !== _clientListSeq) return;
+    const lib = window.VDSENCoachClientList;
+    const diff = lib.compare(server, shownIds);
+    const step = lib.nextStep(diff, _serverCheckRechecked, _coachServerOnly);
+    if (step === 'ok') {
+      _serverCheckRechecked = false;
+      const fresh = document.getElementById('clientListFreshness');
+      if (fresh && !/sin confirmar/.test(fresh.textContent)) fresh.textContent += ' · coincide con el servidor (' + server.length + ')';
+      return;
+    }
+    if (step === 'recheck') { _serverCheckRechecked = true; setTimeout(() => { if (currentCoach && seq === _clientListSeq) loadClientList(); }, 2500); return; }
+    if (step === 'switch' && _switchToServerReads()) return;
+    _showServerMismatch(diff);
+  }
+
+  // Automatic only right after opening the app, with nothing half done on screen, and once per tab.
+  function _switchToServerReads() {
+    const modal = document.getElementById('clientModal');
+    if (performance.now() > 120000 || window._importedPlan || (modal && modal.style.display && modal.style.display !== 'none')) return false;
+    try {
+      if (sessionStorage.getItem(_SERVER_ONLY_KEY)) return false;
+      sessionStorage.setItem(_SERVER_ONLY_KEY, '1');
+    } catch (e) { return false; }
+    return _setServerReads(true);
+  }
+
+  function _setServerReads(on) {
+    try { if (on) localStorage.setItem(_SERVER_ONLY_KEY, '1'); else localStorage.removeItem(_SERVER_ONLY_KEY); }
+    catch (e) { return false; }
+    location.reload();
+    return true;
+  }
+
+  const _SERVER_READS_BUTTON = '<button type="button" class="btn-secondary" style="margin-top:8px;min-height:40px" onclick="window._setServerReads(true)">Leer directo del servidor</button>';
+  function _serverRecordRow(c, note) {
+    return `<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong>${_escH(c.displayName || c.email || c.id)}</strong><span style="color:var(--text-muted)">${_escH(note)}</span><button type="button" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px" onclick="showClientDetail('${_escH(c.id)}')">Expediente →</button></div>`;
+  }
+
+  function _showServerMismatch(diff) {
+    const warning = document.getElementById('clientListWarning');
+    if (!warning) return;
+    let html = '<div>Esta pantalla no coincide con el servidor.</div>';
+    if (diff.missing.length) html += '<div style="margin-top:4px">Faltan aquí:</div>' + diff.missing.slice(0, 15).map(c => _serverRecordRow(c, c.archived === true ? 'archivado' : 'en el servidor')).join('');
+    if (diff.extra.length) html += `<div style="margin-top:4px">Hay ${diff.extra.length} en pantalla que el servidor ya no tiene.</div>`;
+    warning.style.display = '';
+    warning.innerHTML = html + (_coachServerOnly ? _CLIENT_LIST_RETRY : _SERVER_READS_BUTTON);
   }
 
   // A plan that could not be read is not a plan that does not exist.
@@ -4526,10 +4593,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           });
         }, 60000);
       }
+      _clientListError = null;
+      _verifyClientList(seq, snap.empty ? [] : _lastCoachRowData.map(r => r.c.id));
     } catch (e) {
       if (seq !== _clientListSeq) return;
       _noteClientListState(false);
-      container.innerHTML = '<p class="text-red-400 text-sm">Error al cargar clientes: ' + _escH(e.message) + '</p>' + _CLIENT_LIST_RETRY;
+      _clientListError = String((e && (e.code || e.name)) || 'error');
+      container.innerHTML = '<p class="text-red-400 text-sm">Error al cargar clientes: ' + _escH(e.message) + '</p>' + _CLIENT_LIST_RETRY + (_coachServerOnly ? '' : ' ' + _SERVER_READS_BUTTON);
       console.error("loadClientList error:", e);
     }
     document.getElementById("newClientBtn").onclick = () => createClientModal();
@@ -8575,7 +8645,10 @@ Reporte:
     if (!select) return;
     const snap = await _readCoachClientsInFlight();
     select.innerHTML = '<option value="">-- Selecciona cliente --</option>';
-    snap.forEach(d => { const _o = document.createElement('option'); _o.value = d.id; _o.textContent = d.data().displayName || d.id; select.appendChild(_o); });
+    const _choices = [];
+    snap.forEach(d => _choices.push({ id: d.id, name: d.data().displayName || d.id }));
+    _choices.sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+    _choices.forEach(c => { const _o = document.createElement('option'); _o.value = c.id; _o.textContent = c.name; select.appendChild(_o); });
     // T117-H: clear stale _importedPlan and planBuilder when the selected client changes.
     // Without this, a plan parsed for client A remains in window._importedPlan after the
     // coach switches planClientSelect to client B; clicking "Guardar y activar" would then
@@ -10005,7 +10078,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (document.visibilityState === 'visible' && currentCoach && _clientListState.at && Date.now() - _clientListState.at > 10 * 60 * 1000) loadClientList();
   });
 
-  // Coach-only, on screen: at which step a record stops showing (server → loaded list → filter and search).
+  // Coach-only, on screen: at which step a record stops showing (server → loaded list → filter and search → drawn).
+  // "Server" is read directly, so a stale or unsent change stored on this device cannot alter the answer.
+  let _clientDiagReport = '';
   async function _diagnoseClientList() {
     const box = document.getElementById('clientListDiag');
     const lib = window.VDSENCoachClientList;
@@ -10013,28 +10088,43 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     box.style.display = '';
     box.textContent = 'Consultando el servidor…';
     const q = (document.getElementById('clientSearchInput') || {}).value || '';
-    const close = '<button type="button" class="btn-secondary" style="margin-top:8px;min-height:36px;font-size:11px" onclick="document.getElementById(\'clientListDiag\').style.display=\'none\'">Cerrar</button>';
-    let server;
-    try { server = await getDocsFromServer(query(collection(db, 'clients'), where('coachId', '==', currentCoach.uid))); }
-    catch (e) { box.innerHTML = 'No se pudo consultar el servidor. Revisa la conexión. ' + close; return; }
-    const records = [];
-    server.forEach(d => records.push({ id: d.id, ...d.data() }));
+    const button = (label, action) => `<button type="button" class="btn-secondary" style="margin-top:8px;min-height:36px;font-size:11px" onclick="${action}">${label}</button> `;
+    let server = null, failure = '';
+    try { server = await _fetchServerClientList(); } catch (e) { failure = String((e && e.message) || 'sin respuesta'); }
     const rows = Array.from(document.querySelectorAll('._client-row'));
     const loaded = new Map(rows.map(r => [r.dataset.cid, _clientRowModel(r)]));
-    const archived = records.filter(c => c.archived === true).length;
-    const shown = rows.filter(r => r.style.display !== 'none').length;
-    let html = `<div>En el servidor: <strong>${records.length}</strong> (archivados ${archived}) · en la lista cargada: <strong>${loaded.size}</strong> · visibles ahora: <strong>${shown}</strong></div>`;
-    const missing = records.filter(c => !loaded.has(c.id));
-    const wanted = lib.normalize(q) ? records.filter(c => lib.matches(lib.haystack(c), q)) : missing;
-    if (lib.normalize(q) && !wanted.length) html += `<div style="margin-top:6px">Ninguna ficha del servidor coincide con «${_escH(q)}».</div>`;
-    if (!lib.normalize(q)) html += `<div style="margin-top:6px">${missing.length ? 'Faltan en la lista:' : 'No falta ninguna en la lista. Escribe un nombre en el buscador para revisar uno.'}</div>`;
-    wanted.slice(0, 10).forEach(c => {
-      const why = lib.explain(c, loaded.get(c.id), _clientListFilter, q);
-      html += `<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong>${_escH(c.displayName || c.email || c.id)}</strong><span style="color:var(--text-muted)">${_escH(why.text)}</span><button type="button" class="btn-secondary" style="min-height:34px;font-size:11px" onclick="showClientDetail('${_escH(c.id)}')">Abrir expediente</button></div>`;
-    });
-    box.innerHTML = html + close;
+    const drawn = rows.filter(r => r.getClientRects().length > 0).length;
+    const state = lib.view(rows.map(_clientRowModel), _clientListFilter, q);
+    const pending = await lib.countPendingWrites(window.indexedDB, firebaseConfig.projectId);
+    const diff = server ? lib.compare(server, rows.map(r => r.dataset.cid)) : null;
+    const worker = navigator.serviceWorker && navigator.serviceWorker.controller ? new URL(navigator.serviceWorker.controller.scriptURL).pathname : 'ninguno';
+    const facts = { build: COACH_BUILD, host: location.host, serverOnly: _coachServerOnly, online: navigator.onLine !== false,
+      confirmedAt: _clientListState.confirmed ? new Date(_clientListState.at).toISOString() : 'no confirmada',
+      server: server ? server.length : null, archived: server ? server.filter(c => c.archived === true).length : null,
+      loaded: rows.length, unique: loaded.size, filtered: state.shown, drawn, missing: diff ? diff.missing.length : null,
+      extra: diff ? diff.extra.length : null, pending, worker, error: failure || _clientListError || 'ninguno', agent: navigator.userAgent };
+    _clientDiagReport = lib.report(facts);
+    let html = `<div><strong>Diagnóstico</strong> · v${COACH_BUILD} · ${_escH(location.host)} · ${_coachServerOnly ? 'lectura directa' : 'copia guardada'}</div>`;
+    html += server
+      ? `<div>En el servidor: <strong>${server.length}</strong> (archivados ${facts.archived}) · en la lista cargada: <strong>${rows.length}</strong> (distintas ${loaded.size}) · visibles ahora: <strong>${drawn}</strong></div>`
+      : `<div>No se pudo consultar el servidor. Revisa la conexión. En la lista cargada: <strong>${rows.length}</strong> · visibles: <strong>${drawn}</strong></div>`;
+    html += `<div style="color:var(--text-muted)">Cambios sin enviar en este dispositivo: ${pending === null ? 'sin dato' : pending}</div>`;
+    if (server) {
+      const note = c => loaded.has(c.id) ? lib.explain(c, loaded.get(c.id), _clientListFilter, q).text : 'Está en el servidor pero no en la lista cargada (no en la lista).';
+      const wanted = lib.normalize(q) ? server.filter(c => lib.matches(lib.haystack(c), q)) : diff.missing;
+      if (lib.normalize(q) && !wanted.length) html += `<div style="margin-top:6px">Ninguna ficha del servidor coincide con «${_escH(q)}».</div>`;
+      if (!lib.normalize(q)) html += `<div style="margin-top:6px">${diff.missing.length ? 'Faltan en la lista:' : 'No falta ninguna en la lista. Escribe un nombre en el buscador para revisar uno.'}</div>`;
+      html += wanted.slice(0, 15).map(c => _serverRecordRow(c, note(c))).join('');
+    }
+    html += '<div>' + button('Copiar diagnóstico', 'window._copyClientDiagnosis()')
+      + button(_coachServerOnly ? 'Volver a usar la copia guardada' : 'Leer directo del servidor', `window._setServerReads(${!_coachServerOnly})`)
+      + button('Cerrar', "document.getElementById('clientListDiag').style.display='none'") + '</div>';
+    box.innerHTML = html;
   }
+  window._copyClientDiagnosis = () => navigator.clipboard.writeText(_clientDiagReport)
+    .then(() => showToast('Diagnóstico copiado'), () => showToast('No se pudo copiar', true));
   window._diagnoseClientList = _diagnoseClientList;
+  window._setServerReads = _setServerReads;
 
   function _computeResponsiveMenuLayout(viewport, triggerRect, menuSize, align) {
     const vw = (viewport && Number(viewport.width)) || 0;
@@ -16333,7 +16423,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (_detailClientId !== clientId) return;
     if (!clientSnap.exists()) {
       // The short reference tells apart a missing record from a wrong id without showing the whole id.
-      body.innerHTML = `<p class="text-red-400">El servidor no encontró esta ficha (ref. ${_escH(String(clientId).slice(0, 4))}). Recarga la página.</p>` + retry;
+      body.innerHTML = `<p class="text-red-400">El servidor no encontró esta ficha (ref. ${_escH(String(clientId).slice(0, 4))}). Recarga la página.</p>` + retry + (_coachServerOnly ? '' : ' ' + _SERVER_READS_BUTTON);
       return;
     }
     _detailClientData = clientSnap.data();
