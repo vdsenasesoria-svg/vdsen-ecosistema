@@ -11,6 +11,11 @@ const CLIENT_HTML_PATH = path.join(ROOT, 'vdsen-cliente.html');
 const trigger = require(path.join(ROOT, 'api', 'autonomous-progression-trigger.js'));
 const shadow = require(path.join(ROOT, 'assets', 'progression-auto-apply-shadow.js'));
 
+
+// Fixture dates are relative to the real clock: the engine ignores clients whose last verified activity is older
+// than its inactivity window (28 days), so absolute 2026-11 dates turned this test red once that window elapsed.
+const T = (daysAgo, hhmmss) => new Date(Date.now() - daysAgo * 86400e3).toISOString().slice(0, 10) + 'T' + hhmmss + 'Z';
+
 const UID = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const COACH = 'z82EDPvsCaabfMN3eGAP3rpxeMt1';
 const PLAN = 'syntheticPlan0000001';
@@ -32,7 +37,7 @@ function makeInMemoryDb(seedDocs, startsDocs = []) {
     exists: val !== undefined,
     data: () => (val === undefined ? undefined : JSON.parse(JSON.stringify(val))),
     createTime: { toMillis: () => Date.parse('2026-10-01T00:00:00Z') },
-    updateTime: { toMillis: () => Date.parse('2026-11-20T06:30:00Z') },
+    updateTime: { toMillis: () => Date.parse(T(1, '06:30:00')) },
   });
   const docRef = (key) => ({
     _key: key,
@@ -108,8 +113,8 @@ function baseSeed(entries) {
         }],
       }],
     },
-    ['logs/' + UID]: { planId: PLAN, updatedAt: Date.parse('2026-11-20T06:45:00Z'), entries },
-    ['logs/' + UID + '/mesos/' + PLAN]: { planId: PLAN, updatedAt: Date.parse('2026-11-20T06:45:00Z'), entries },
+    ['logs/' + UID]: { planId: PLAN, updatedAt: Date.parse(T(1, '06:45:00')), entries },
+    ['logs/' + UID + '/mesos/' + PLAN]: { planId: PLAN, updatedAt: Date.parse(T(1, '06:45:00')), entries },
   };
 }
 
@@ -170,7 +175,7 @@ test('T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idemp
   const starts = [{
     id: PLAN + '_3_0_0',
     data: {
-      at: { toMillis: () => Date.parse('2026-11-20T06:20:00Z') },
+      at: { toMillis: () => Date.parse(T(1, '06:20:00')) },
       planId: PLAN,
       prescriptionExerciseId: PID,
       week: 3,
@@ -184,9 +189,9 @@ test('T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idemp
   // Trigger executes OK (HTTP 200), creates 1 PENDING record with INSUFFICIENT_COMPARABLE_EXPOSURES (eligible=false, applied=[]),
   // second reload returns NO_CHANGE (idempotent), entries & plan untouched.
   const entriesSingle = {
-    ...makeExposureLogs(3, 60, 6, 3, '2026-11-20T06:40:00Z'),
+    ...makeExposureLogs(3, 60, 6, 3, T(1, '06:40:00')),
     progrec_3_0: {
-      calculatedAt: '2026-11-20T06:40:00Z',
+      calculatedAt: T(1, '06:40:00'),
       recommendations: [{
         prescriptionExerciseId: PID,
         exerciseName: 'Press Convergente Inclinado',
@@ -232,9 +237,9 @@ test('T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idemp
   // Case B: Single exposure where client rec is 'maintain' (no numeric delta) ->
   // Trigger executes OK (HTTP 200), record is REJECTED (NO_NUMERIC_DELTA), AUTO count = 0 (NOT an engine failure!)
   const entriesMaintain = {
-    ...makeExposureLogs(3, 60, 6, 3, '2026-11-20T06:40:00Z'),
+    ...makeExposureLogs(3, 60, 6, 3, T(1, '06:40:00')),
     progrec_3_0: {
-      calculatedAt: '2026-11-20T06:40:00Z',
+      calculatedAt: T(1, '06:40:00'),
       recommendations: [{
         prescriptionExerciseId: PID,
         exerciseName: 'Press Convergente Inclinado',
@@ -261,10 +266,10 @@ test('T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idemp
 
   // Case C: Two comparable exposures -> SHADOW candidate created (PENDING, magnitude.eligible=true, applied=[])
   const entriesTwo = {
-    ...makeExposureLogs(2, 60, 6, 4, '2026-11-13T06:40:00Z'),
-    ...makeExposureLogs(3, 60, 6, 4, '2026-11-20T06:40:00Z'),
+    ...makeExposureLogs(2, 60, 6, 4, T(8, '06:40:00')),
+    ...makeExposureLogs(3, 60, 6, 4, T(1, '06:40:00')),
     progrec_3_0: {
-      calculatedAt: '2026-11-20T06:40:00Z',
+      calculatedAt: T(1, '06:40:00'),
       recommendations: [{
         prescriptionExerciseId: PID,
         exerciseName: 'Press Convergente Inclinado',
