@@ -33,20 +33,24 @@
   });
 
   function _validTime(value) { return typeof value === 'string' && Number.isFinite(Date.parse(value)); }
+  function _positiveNumber(value) {
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+    var n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
   function _daysForPid(plan, pid) {
     return (Array.isArray(plan && plan.days) ? plan.days : []).filter(function(day) {
-      return (day.exercises || []).some(function(ex) { return ex.prescriptionExerciseId === pid; });
-    }).map(function(day) { return day.dayIndex; }).filter(Number.isInteger).sort(function(a, b) { return a - b; });
+      return day && Array.isArray(day.exercises) && day.exercises.some(function(ex) { return ex && ex.prescriptionExerciseId === pid; });
+    }).map(function(day) { return day.dayIndex; }).filter(function(d) { return Number.isSafeInteger(d) && d >= 0; }).sort(function(a, b) { return a - b; });
   }
   function resolveNextExposure(plan, pid, week, dayIndex) {
+    var lastWeek = _positiveNumber(plan && plan.weeks);
+    if (!pid || !Number.isSafeInteger(week) || week < 1 || !Number.isSafeInteger(dayIndex) || dayIndex < 0 ||
+        !Number.isSafeInteger(lastWeek) || week > lastWeek) return null;
     var days = _daysForPid(plan, pid);
-    var lastWeek = Number(plan && plan.weeks);
-    if (!pid || !Number.isInteger(week) || !Number.isInteger(dayIndex) || !Number.isInteger(lastWeek)) return null;
-    for (var w = week; w <= lastWeek; w++) {
-      for (var i = 0; i < days.length; i++) {
-        if (w > week || days[i] > dayIndex) return { week: w, dayIndex: days[i] };
-      }
-    }
+    var next = days.find(function(d) { return d > dayIndex; });
+    if (next !== undefined) return { week: week, dayIndex: next };
+    if (days.length && week < lastWeek) return { week: week + 1, dayIndex: days[0] };
     return null;
   }
   function _fingerprint(parts) {
@@ -90,8 +94,9 @@
     if (_latestIntervention(input.interventions, input.planId, pid, input.calculatedAt))
       return { state: STATES.STALE, reasonCode: REASONS.COACH_OVERRIDE, nextExposure: null };
     var days = Array.isArray(plan.days) ? plan.days : [];
-    var sourceDay = days.find(function(day) { return day.dayIndex === input.dayIndex; });
-    var sourceMatches = (sourceDay && sourceDay.exercises || []).filter(function(ex) { return ex.prescriptionExerciseId === pid; });
+    var sourceDay = days.find(function(day) { return day && day.dayIndex === input.dayIndex; });
+    var sourceMatches = (sourceDay && Array.isArray(sourceDay.exercises) ? sourceDay.exercises : [])
+      .filter(function(ex) { return ex && ex.prescriptionExerciseId === pid; });
     if (sourceMatches.length !== 1 || input.sourcePidCount > 1)
       return { state: STATES.REJECTED, reasonCode: REASONS.IDENTITY_CONFLICT, nextExposure: null };
     if (rec.exerciseId && sourceMatches[0].exerciseId && rec.exerciseId !== sourceMatches[0].exerciseId)
@@ -105,14 +110,15 @@
         return { state: STATES.REJECTED, reasonCode: 'UNAUTHORIZED_ALTERNATIVE', nextExposure: null };
     }
     if (rec.action === 'increase_load' || rec.action === 'reduce_load') {
-      if (!Number.isFinite(Number(rec.newLoad)) || Number(rec.newLoad) <= 0)
+      if (_positiveNumber(rec.newLoad) === null)
         return { state: STATES.REJECTED, reasonCode: REASONS.NON_COMPARABLE_VALUE, nextExposure: null };
       dimension = 'LOAD';
     } else if (rec.action === 'increase_reps' || rec.action === 'reduce_reps' || rec.action === 'maintain') {
-      if (!Number.isInteger(Number(rec.newReps)) || Number(rec.newReps) <= 0)
+      if (!Number.isSafeInteger(_positiveNumber(rec.newReps)))
         return { state: STATES.REJECTED, reasonCode: REASONS.NON_COMPARABLE_VALUE, nextExposure: null };
-      var targets = (sourceMatches[0].sets || []).map(function(s) { return Number(s.repsTarget); });
-      if (!targets.length || targets.some(function(t) { return !Number.isInteger(t) || t <= 0 || t !== targets[0]; }))
+      var prescribed = sourceMatches[0].sets;
+      var targets = Array.isArray(prescribed) ? prescribed.map(function(s) { return _positiveNumber(s && s.repsTarget); }) : [];
+      if (!targets.length || targets.some(function(t) { return !Number.isSafeInteger(t) || t !== targets[0]; }))
         return { state: STATES.REJECTED, reasonCode: REASONS.NON_COMPARABLE_VALUE, nextExposure: null };
       if (rec.action === 'maintain' && Number(rec.newReps) === targets[0])
         return { state: STATES.REJECTED, reasonCode: REASONS.NO_NUMERIC_DELTA, nextExposure: null };
@@ -231,7 +237,9 @@
   // Idempotent by operationKey; revision-checked; APPLIED can only be created while the activation flag is on.
   function lifecycleTransition(record, to, p) {
     p = p || {};
-    if (!record || !p.operationKey || !STATES[to] || to === STATES.PENDING) return { ok: false, reasonCode: REASONS.INVALID_TRANSITION };
+    if (!record || !p.operationKey || !Object.prototype.hasOwnProperty.call(STATES, to) ||
+        !Object.prototype.hasOwnProperty.call(ALLOWED_TRANSITIONS, record.state) || to === STATES.PENDING)
+      return { ok: false, reasonCode: REASONS.INVALID_TRANSITION };
     if ((record.events || []).some(function(e) { return e.operationKey === p.operationKey; })) return { ok: true, idempotent: true, record: record };
     // Browser clients never receive this capability: the sole override is for
     // the authenticated trusted executor, after it has re-read every guard in
@@ -276,7 +284,9 @@
     var all = Object.keys(records || {}).map(function(k) { return records[k]; }).filter(function(r) { return r && r.planId === planId; });
     var counts = {}; Object.keys(STATES).forEach(function(k) { counts[k] = 0; });
     // A recommendation known to have committed after its authority ended is never counted as pending.
-    all.forEach(function(r) { if (counts[r.state] !== undefined && !(r.state === STATES.PENDING && decisionStanding(r) === 'LATE')) counts[r.state]++; });
+    all.forEach(function(r) {
+      if (Object.prototype.hasOwnProperty.call(counts, r.state) && !(r.state === STATES.PENDING && decisionStanding(r) === 'LATE')) counts[r.state]++;
+    });
     all.sort(function(a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     return { planId: planId, autoCount: counts.PENDING, counts: counts, items: all.slice(0, 8).map(function(r) {
       return { key: r.key, revision: r.revision, state: r.state, reasonCode: r.reasonCode,
