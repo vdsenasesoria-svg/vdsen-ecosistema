@@ -10,7 +10,7 @@ const entries = () => Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['
 const history = () => Object.fromEntries(Array.from({ length: 6 }, (_, i) => ['pid_' + i, { lastWeight: 50 + i, lastReps: 8 }]));
 const root = () => ({ planId: OLD, currentWeek: 6, entries: entries(), exerciseHistory: history(), exerciseUnits: {} });
 const archive = () => ({ planId: OLD, currentWeek: 6, entries: entries(), exerciseHistory: history(), exerciseUnits: {} });
-const meso = (over) => Object.assign({ planId: NEW, currentWeek: 1, entries: { exsub_1_1_0: { name: 'synthetic substitute' } }, exerciseHistory: history(), exerciseUnits: {} }, over || {});
+const meso = (over) => Object.assign({ planId: NEW, currentWeek: 1, entries: { exsub_1_1_0: { nombre: 'synthetic substitute', original: 'synthetic original', nota: 'synthetic note' } }, exerciseHistory: history(), exerciseUnits: {} }, over || {});
 const classify = (m, extra) => classifyClosedAlignmentLogState(Object.assign({ activePlanId: NEW, root: root(), meso: m, priorArchive: archive() }, extra || {}));
 const INVALID = { status: 'INVALID', archivedPredecessorPlanId: null };
 
