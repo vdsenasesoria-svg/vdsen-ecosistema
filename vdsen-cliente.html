@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=Inter:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- jsPDF se carga bajo demanda en _ensureClientJsPDF() para no bloquear el arranque -->
 <!-- Service Worker (offline support) -->
 <script>
 // Runtime identity for support and the service-worker URL.  It is deliberately
@@ -1429,6 +1429,8 @@ html.rc-open{overflow:hidden}
   .bnav { max-width: 960px; margin-inline: auto; left: 0; right: 0; }
 }
 </style>
+<link rel="stylesheet" href="assets/ux/vdsen-tokens.css">
+<link rel="stylesheet" href="assets/ux/vdsen-components.css">
 </head>
 <body>
 <!-- VDSEN icon system: one inline sprite, currentColor strokes (no emoji in navigation / controls) -->
@@ -1716,6 +1718,8 @@ html.rc-open{overflow:hidden}
 <script src="assets/progression-auto-apply-shadow.js"></script>
 <script src="assets/progression-effective-prescription.js"></script>
 <script src="assets/progression-application-consumer.js"></script>
+<script src="assets/ux/vdsen-rest-timer.js"></script>
+<script src="assets/ux/vdsen-training-ergonomics.js"></script>
 <script>
 // ══════════════════════════════════════════════════
 // STATE
@@ -1723,6 +1727,47 @@ html.rc-open{overflow:hidden}
 let USER = null;
 let PLAN = null;
 let LOGS = {};         // { "semana_dia_ejercicio": {carga, reps, rir} }
+var _clientJsPdfPromise = null;
+async function _ensureClientJsPDF() {
+  if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Se requiere conexión a internet para exportar el PDF.');
+  }
+  if (!_clientJsPdfPromise) {
+    _clientJsPdfPromise = new Promise(function(resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+      s.async = true;
+      s.onload = function() {
+        if (window.jspdf && window.jspdf.jsPDF) resolve(window.jspdf.jsPDF);
+        else {
+          _clientJsPdfPromise = null;
+          if (s.parentNode) s.parentNode.removeChild(s);
+          reject(new Error('No se pudo cargar el generador PDF. Se requiere conexión a internet para exportar el PDF.'));
+        }
+      };
+      s.onerror = function() {
+        _clientJsPdfPromise = null;
+        if (s.parentNode) s.parentNode.removeChild(s);
+        reject(new Error('Se requiere conexión a internet para exportar el PDF.'));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return _clientJsPdfPromise;
+}
+window._uxClientCtx = function() {
+  return {
+    PLAN: PLAN,
+    LOGS: LOGS,
+    CURRENT_WEEK: typeof CURRENT_WEEK !== 'undefined' ? CURRENT_WEEK : 1,
+    ACTIVE_PLAN_ID: typeof ACTIVE_PLAN_ID !== 'undefined' ? ACTIVE_PLAN_ID : null,
+    DIA_ACTIVO: typeof DIA_ACTIVO !== 'undefined' ? DIA_ACTIVO : 0,
+    EJ_ACTIVO: typeof EJ_ACTIVO !== 'undefined' ? EJ_ACTIVO : 0,
+    EJERCICIOS_DIA: typeof _EJERCICIOS_DIA !== 'undefined' ? _EJERCICIOS_DIA : [],
+    LIFECYCLE_STATE: typeof LIFECYCLE_STATE !== 'undefined' ? LIFECYCLE_STATE : null
+  };
+};
 var _sraPersisted = { clientId: null, planId: null, entries: {}, version: 0 };
 var _sraSaveGeneration = 0;
 function _acceptSraPersisted(clientId, planId, entries, version) {
@@ -7813,7 +7858,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+(saved.ics||'—')+_pumpSpan+'</div>'+
         '</div>'+
         '<button onclick="editSet(\''+key+'\')" title="Corregir esta serie" style="'+
-            'margin-left:auto;padding:6px 12px;border:1px solid var(--rule-strong);border-radius:var(--r-1);'+
+            'margin-left:auto;min-height:44px;padding:8px 14px;border:1px solid var(--rule-strong);border-radius:var(--r-1);'+
             'background:transparent;color:var(--accent);font-family:var(--font-num);font-size:11px;letter-spacing:.08em;font-weight:700;cursor:pointer;flex-shrink:0">EDITAR</button>'+
       '</div>';
     } else if (s === activeSi) {
@@ -14676,38 +14721,23 @@ function parsearYRenderComidas(texto) {
 
       var sustHtml = '';
       if (sustList.length > 0) {
-        var opts = sustList.map(function(s, si) {
-          var safeSust = JSON.stringify(sustList);
-          var safeBase = base.replace(/"/g,'&quot;');
-          return '<button onclick="aplicarSustInlineIdx(\'' + key + '\',' + si + ')" ' +
-            'style="background:var(--dk);border:1px solid var(--bd);color:var(--mt);font-size:10px;font-family:var(--ff);letter-spacing:.5px;padding:3px 8px;cursor:pointer;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px">' +
-            s + '</button>';
-        }).join('');
         // Store sustList on window keyed by alim key for retrieval on click
         window._sustData = window._sustData || {};
-        window._sustData[key] = { base: base, list: sustList };;
-        // Rebuild opts with numbered badges and clear "elige 1" framing
+        window._sustData[key] = { base: base, list: sustList };
         var optsBadged = sustList.map(function(s, si) {
-          return '<div onclick="aplicarSustInlineIdx(\'' + key + '\',' + si + ')" style="' +
-            'display:flex;align-items:baseline;gap:6px;padding:5px 8px;' +
-            'background:var(--dk);border:1px solid #2a3a2a;cursor:pointer;' +
-            'border-radius:0;margin-bottom:3px">'+
-            '<span style="font-size:10px;color:var(--gold);font-family:var(--ff);' +
-            'letter-spacing:1px;flex-shrink:0;font-weight:700">' + (si+1) + '.</span>' +
-            '<span style="font-size:11px;color:var(--mt);line-height:1.3">' + s + '</span>' +
-            '</div>';
+          return '<button type="button" class="nu-sust-opt" onclick="aplicarSustInlineIdx(\'' + key + '\',' + si + ')">' +
+            '<span style="font-size:11px;color:var(--accent);font-family:var(--font-num);letter-spacing:1px;flex-shrink:0;font-weight:700">' + (si+1) + '.</span>' +
+            '<span>' + s + '</span>' +
+            '</button>';
         }).join('');
-        sustHtml = '<div style="margin-top:6px;margin-left:8px">' +
-          '<div style="font-size:9.5px;color:var(--gold);font-family:var(--ff);' +
-          'letter-spacing:1.5px;margin-bottom:4px;opacity:.8">↔ ELIGE 1 SUSTITUTO:</div>' +
-          optsBadged +
-          (isSustd ? '<div onclick="aplicarSustInlineIdx(\'' + key + '\',-1)" style="' +
-            'display:flex;align-items:center;gap:6px;padding:4px 8px;background:#1a0a0a;' +
-            'border:1px solid #3a1a1a;cursor:pointer;margin-bottom:3px">' +
-            '<span style="font-size:10px;color:#c94a3a">↺</span>' +
-            '<span style="font-size:10px;color:#c94a3a">Volver al original</span>' +
-            '</div>' : '') +
-          '</div>';
+        var resetBtn = isSustd
+          ? '<button type="button" class="nu-sust-opt nu-sust-opt-reset" onclick="aplicarSustInlineIdx(\'' + key + '\',-1)">' +
+              '<span style="font-weight:700">↺</span><span>Volver al alimento original</span></button>'
+          : '';
+        sustHtml = '<details class="nu-sust">' +
+          '<summary>' + (isSustd ? 'Cambiar sustituto (' + sustList.length + ' opciones)' : 'Ver ' + sustList.length + ' sustitutos equivalentes') + '</summary>' +
+          '<div class="nu-sust-list">' + optsBadged + resetBtn + '</div>' +
+          '</details>';
       }
 
       var hasSust = sustList.length > 0;
@@ -16303,13 +16333,13 @@ function renderPerfil() {
         + rows + '</div>';
     })()}
     ${PLAN.clientMessage ? `<div style="margin-top:14px;padding:14px 16px;background:rgba(196,255,0,.05);border:1px solid rgba(196,255,0,.2);border-radius:10px">
-      <div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">💬 MENSAJE DE TU COACH</div>
+      <div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">MENSAJE DE TU COACH</div>
       <div style="font-size:13px;color:var(--tx);line-height:1.65;white-space:pre-wrap">${PLAN.clientMessage.replace(/</g,'&lt;')}</div>
     </div>` : ''}
-    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">📈 MI SEGUIMIENTO PERIÓDICO</button>
-    <button onclick="openIntake()" style="width:100%;background:rgba(196,255,0,.08);border:1px solid rgba(196,255,0,.30);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">📋 FICHA DE EVALUACIÓN 360° INICIAL</button>
-    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">❓ AYUDA · CÓMO USAR LA APP</button>
-    <div id="_coachContactBtn" style="margin-top:10px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">💬 CONTACTAR A MI COACH</button></div>
+    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">MI SEGUIMIENTO PERIÓDICO</button>
+    <button onclick="openIntake()" style="width:100%;background:rgba(196,255,0,.08);border:1px solid rgba(196,255,0,.30);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">FICHA DE EVALUACIÓN 360° INICIAL</button>
+    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">AYUDA · CÓMO USAR LA APP</button>
+    <div id="_coachContactBtn" style="margin-top:10px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">CONTACTAR A MI COACH</button></div>
     <button class="pdf-btn" onclick="downloadMyPlanPDF()" style="margin-top:10px">⬇ DESCARGAR MI PLAN PDF</button>
     <div id="_pwaInstallRow" style="display:none;margin-top:10px">
       <button onclick="_pwaInstallGo()" style="width:100%;background:rgba(126,192,255,.08);border:1px solid rgba(126,192,255,.35);color:#7ec0ff;font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">📲 INSTALAR VDSEN</button>
@@ -16778,7 +16808,7 @@ const VDSEN_PDF = (() => {
     s.y+=2;
   }
   async function buildPlanPDF(data){
-    const { jsPDF } = window.jspdf; const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
+    const jsPDF = await _ensureClientJsPDF(); const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
     await _loadFonts(doc);
     const hm=[data.cliente||'', data.fecha||''].filter(Boolean).join(' · ');
     _wmName = data.cliente || '';
@@ -16863,13 +16893,22 @@ async function downloadMyPlanPDF(){
     const pdf = await VDSEN_PDF.buildPlanPDF(data);
     pdf.save('VDSEN_Plan_'+(cd.displayName||'mi_plan').replace(/\s+/g,'_')+'.pdf');
     showToast('✅ PDF descargado');
-  }catch(e){ showToast('Error PDF: '+(e.message||e), true); }
+  }catch(e){
+    const msg = (e && e.message) ? String(e.message) : String(e || 'Error desconocido');
+    showToast(/conexi[óo]n|pdf/i.test(msg) ? msg : ('Error PDF: ' + msg), true);
+  }
 }
 window.downloadMyPlanPDF = downloadMyPlanPDF;
 
-function exportPDF() {
+async function exportPDF() {
   if (!PLAN) return;
-  const {jsPDF} = window.jspdf;
+  let jsPDF;
+  try {
+    jsPDF = await _ensureClientJsPDF();
+  } catch (e) {
+    showToast((e && e.message) ? String(e.message) : 'Se requiere conexión a internet para exportar el PDF.', true);
+    return;
+  }
   const doc = new jsPDF({format:'a4', unit:'mm'});
   const M=14, W=182;
 
