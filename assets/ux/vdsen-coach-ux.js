@@ -174,6 +174,18 @@
     return null;
   }
 
+  function shouldClearSearchOnEscape(key, targetId, currentValue) {
+    if (key !== 'Escape') return false;
+    if (targetId !== 'inicioQuickSearch' && targetId !== 'clientSearchInput') return false;
+    return String(currentValue == null ? '' : currentValue).length > 0;
+  }
+
+  function shouldShowBackToTop(scrollY, threshold) {
+    var y = Number(scrollY) || 0;
+    var lim = Number(threshold) > 0 ? Number(threshold) : 600;
+    return y > lim;
+  }
+
   function formatCoachNetworkState(isOnline, wasOffline) {
     if (isOnline === false) {
       return { visible: true, state: 'offline', text: 'Sin conexión · lectura en caché local' };
@@ -241,8 +253,15 @@
       }
     }
 
-    // Keyboard shortcuts: '/' focuses visible existing search input; Alt+1..4 switches client modal tabs
+    // Keyboard shortcuts: Escape clears active Coach search; '/' focuses visible search; Alt+1..4 switches client tabs
     document.addEventListener('keydown', function (ev) {
+      var tgt = ev.target;
+      if (shouldClearSearchOnEscape(ev.key, tgt && tgt.id, tgt && tgt.value)) {
+        ev.preventDefault();
+        tgt.value = '';
+        try { tgt.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+        return;
+      }
       if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         if (isEditableTarget(ev.target)) return;
         var clientInp = document.getElementById('clientSearchInput');
@@ -330,17 +349,43 @@
     window.addEventListener('online', updateCoachNetworkBanner);
     window.addEventListener('offline', updateCoachNetworkBanner);
 
+    function installBackToTop() {
+      if (!document.body || document.getElementById('uxCoachBackToTop')) return;
+      var btn = document.createElement('button');
+      btn.id = 'uxCoachBackToTop';
+      btn.type = 'button';
+      btn.className = 'ux-back-to-top';
+      btn.setAttribute('aria-label', 'Volver arriba');
+      btn.textContent = '↑ Arriba';
+      btn.hidden = true;
+      document.body.appendChild(btn);
+
+      var syncBackToTop = function () {
+        var y = window.scrollY || document.documentElement.scrollTop || 0;
+        btn.hidden = !shouldShowBackToTop(y, 600);
+      };
+      window.addEventListener('scroll', syncBackToTop, { passive: true });
+      btn.addEventListener('click', function () {
+        var rm = false;
+        try { rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) {}
+        try { window.scrollTo({ top: 0, behavior: rm ? 'auto' : 'smooth' }); } catch (_) { window.scrollTo(0, 0); }
+      });
+      syncBackToTop();
+    }
+
     if (document.readyState !== 'loading') {
       hookShowClientDetail();
       normalizeClientModalLayout();
       ensureCoachIconLabels();
       updateCoachNetworkBanner();
+      installBackToTop();
     } else {
       document.addEventListener('DOMContentLoaded', function () {
         hookShowClientDetail();
         normalizeClientModalLayout();
         ensureCoachIconLabels();
         updateCoachNetworkBanner();
+        installBackToTop();
       });
     }
     setTimeout(function () { hookShowClientDetail(); ensureCoachIconLabels(); }, 300);
@@ -377,6 +422,8 @@
     formatCoachNetworkState: formatCoachNetworkState,
     isEditableTarget: isEditableTarget,
     pickVisibleCoachSearch: pickVisibleCoachSearch,
+    shouldClearSearchOnEscape: shouldClearSearchOnEscape,
+    shouldShowBackToTop: shouldShowBackToTop,
     buildSkeletonMarkup: buildSkeletonMarkup,
   };
 });

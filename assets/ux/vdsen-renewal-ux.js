@@ -46,6 +46,13 @@
     return { step: 1, labels: labels };
   }
 
+  function validateRenewalFieldInline(value, required) {
+    if (!required) return { valid: true, message: '' };
+    var txt = String(value == null ? '' : value).trim();
+    if (!txt) return { valid: false, message: 'Campo recomendado antes de enviar tu ficha.' };
+    return { valid: true, message: '' };
+  }
+
   function installRuntime() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     if (window.__vdsenRenewalUxInstalled) return;
@@ -66,9 +73,14 @@
         box.setAttribute('aria-label', 'Instrucciones obligatorias de fotografías');
         box.innerHTML =
           '<h2>Fotografías de reevaluación obligatorias</h2>' +
-          '<p style="font-size:13px;line-height:1.45;color:#B0B0A8;margin:0 0 8px">' +
+          '<p style="font-size:13px;line-height:1.45;color:#B8B8B0;margin:0 0 8px">' +
             'Prepara tus fotografías antes de concluir tu renovación para evaluar el bloque con precisión:' +
           '</p>' +
+          '<div class="ux-renewal-angles" aria-label="Ángulos requeridos">' +
+            '<div class="ux-angle-card"><strong>1. Frente</strong><span>Cuerpo completo, postura relajada</span></div>' +
+            '<div class="ux-angle-card"><strong>2. Perfil lateral</strong><span>Mismo ángulo e iluminación uniforme</span></div>' +
+            '<div class="ux-angle-card"><strong>3. Espalda</strong><span>Sin contraluz ni sombras duras</span></div>' +
+          '</div>' +
           '<ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.5;color:#F4F4F0">' +
             PHOTO_GUIDE_ITEMS.map(function (it) { return '<li style="margin-bottom:4px">' + it + '</li>'; }).join('') +
           '</ul>';
@@ -189,7 +201,36 @@
       host.addEventListener('submit', markSubmitting);
       var sendBtn = document.getElementById('send');
       if (sendBtn) sendBtn.addEventListener('click', markSubmitting);
-      host.addEventListener('input', updateProgress);
+      host.addEventListener('input', function (ev) {
+        updateProgress();
+        var tgt = ev.target;
+        if (tgt && tgt.classList && tgt.classList.contains('ux-field-warn')) {
+          var res = validateRenewalFieldInline(tgt.value, tgt.hasAttribute('required'));
+          if (res.valid) {
+            tgt.classList.remove('ux-field-warn');
+            var next = tgt.nextElementSibling;
+            if (next && next.classList.contains('ux-inline-hint')) next.remove();
+          }
+        }
+      });
+      host.addEventListener('focusout', function (ev) {
+        var tgt = ev.target;
+        if (!tgt || !tgt.matches || !tgt.matches('input[required], textarea[required]')) return;
+        var res = validateRenewalFieldInline(tgt.value, true);
+        var next = tgt.nextElementSibling;
+        if (!res.valid) {
+          tgt.classList.add('ux-field-warn');
+          if (!next || !next.classList.contains('ux-inline-hint')) {
+            var hint = document.createElement('div');
+            hint.className = 'ux-inline-hint';
+            hint.textContent = res.message;
+            tgt.insertAdjacentElement('afterend', hint);
+          }
+        } else {
+          tgt.classList.remove('ux-field-warn');
+          if (next && next.classList.contains('ux-inline-hint')) next.remove();
+        }
+      });
       host.addEventListener('click', function () { setTimeout(updateProgress, 10); });
       var errEl = document.getElementById('err');
       if (errEl && typeof MutationObserver !== 'undefined') {
@@ -226,5 +267,6 @@
     countAnsweredFields: countAnsweredFields,
     formatRenewalStatusNotice: formatRenewalStatusNotice,
     computeRenewalStep: computeRenewalStep,
+    validateRenewalFieldInline: validateRenewalFieldInline,
   };
 });
