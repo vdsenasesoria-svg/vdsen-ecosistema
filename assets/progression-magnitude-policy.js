@@ -232,7 +232,9 @@
       }
       lastSlot = slot;
       var unit = String(last.unit || 'KG').toUpperCase();
-      latestError = (unit !== 'KG' && unit !== 'LB') || real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; })
+      // Only a MIXED unit is a mismatch. A single unknown unit keeps flowing to the load resolver, which reports it as
+      // ADVISORY_LOAD_UNAVAILABLE (the only LOAD data block; T582-04) instead of an equipment-data block.
+      latestError = real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; })
         ? REASONS.UNIT_MISMATCH : null;
       if (latestError) return drop(latestError);
       kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets,
