@@ -703,8 +703,9 @@ body.ux-rest-mini-open #tabPerfil {
   background: var(--ux-surface);
 }
 .ux-step-pill[aria-current="step"] {
+  background: #C6FF00;
   border-color: #C6FF00;
-  color: #C6FF00;
+  color: #0A0A0A;
 }
 .ux-step-pill[data-ux-step-done="1"] {
   border-color: rgba(198, 255, 0, 0.45);
@@ -986,4 +987,23 @@ body.ux-rest-mini-open #tabPerfil {
   font-size: 12px;
   color: var(--ux-warn);
   font-weight: 600;
+}
+
+/* ── Wave 3 (T987): WCAG AA Foreground on #C6FF00 & Reduced-Motion Hardening ── */
+.btn-primary,
+.set-save-primary,
+#send,
+.ux-session-chip[aria-current="true"],
+.ux-step-pill[aria-current="step"],
+.ux-back-to-top,
+.vdsen-chip.active,
+[data-ux-accent-fill="1"] {
+  color: #0A0A0A !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ux-session-fill,
+  .ux-progress-fill,
+  .ux-photo-lightbox img {
+    transition: none !important;
+  }
 }

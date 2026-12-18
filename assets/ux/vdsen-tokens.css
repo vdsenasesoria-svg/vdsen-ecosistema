@@ -5,13 +5,13 @@
   --ux-plate: #161616;
   --ux-plate-hi: #1D1D1B;
   --ux-ink: #F4F4F0;
-  --ux-muted: #B0B0A8;
-  --ux-muted-soft: #96968E;
+  --ux-muted: #B8B8B0;
+  --ux-muted-soft: #A3A39B;
   --ux-accent: #C6FF00;
   --ux-accent-fill: #C6FF00;
   --ux-on-accent: #0A0A0A;
-  --ux-danger: #D15C50;
-  --ux-warn: #D9A74A;
+  --ux-danger: #F07A70;
+  --ux-warn: #E8B85C;
   --ux-ok: #78B878;
   --ux-info: #6AACEE;
   --ux-rule: rgba(244, 244, 240, 0.14);
@@ -43,12 +43,27 @@
   --ux-rule-strong: rgba(10, 10, 10, 0.30);
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+.bnav .nb:focus-visible,
+.vdsen-chip:focus-visible,
+.ux-session-chip:focus-visible,
+.ux-step-pill:focus-visible,
+.nu-sust-opt:focus-visible,
 :focus-visible {
-  outline: 2px solid var(--accent, var(--ux-accent));
+  outline: 2px solid var(--ux-accent, #C6FF00);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
