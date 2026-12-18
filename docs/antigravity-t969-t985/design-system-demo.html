@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VDSEN — Sistema de Diseño Local (T984 · Excluido de Producción)</title>
+  <link rel="stylesheet" href="../../assets/ux/vdsen-tokens.css">
+  <link rel="stylesheet" href="../../assets/ux/vdsen-components.css">
+  <style>
+    body { margin: 0; padding: 24px; background: var(--ux-bg); color: var(--ux-ink); font-family: var(--ux-font-body); }
+    main { max-width: 920px; margin: 0 auto; display: grid; gap: 20px; }
+    .demo-section { border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-2); padding: 16px; background: var(--ux-surface); }
+    .demo-title { font-family: var(--ux-font-display); font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase; margin: 0 0 10px; }
+    .swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .swatch { border: 1px solid var(--ux-rule); padding: 12px; border-radius: var(--ux-radius-1); font-size: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn-demo { min-height: 44px; padding: 10px 16px; border-radius: var(--ux-radius-1); font-weight: 700; cursor: pointer; border: 1px solid var(--ux-rule-strong); background: var(--ux-plate); color: var(--ux-ink); }
+    .btn-demo-accent { background: var(--ux-accent-fill); color: var(--ux-on-accent); border-color: transparent; }
+    .btn-demo-danger { border-color: var(--ux-danger); color: var(--ux-ink); background: rgba(209,92,80,0.16); }
+    .demo-hdr { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--ux-rule); padding-bottom: 14px; }
+    .demo-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .demo-field { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ux-ink); }
+    .demo-input, .demo-select { min-height: 44px; padding: 10px 12px; border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-2); background: var(--ux-plate); color: var(--ux-ink); font-family: var(--ux-font-body); font-size: 15px; }
+    .demo-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    .demo-table th, .demo-table td { border-bottom: 1px solid var(--ux-rule); padding: 10px 8px; text-align: left; }
+    .demo-table th { color: var(--ux-muted); font-family: var(--ux-font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .demo-msg { padding: 12px; border-radius: var(--ux-radius-2); border: 1px solid var(--ux-rule-strong); background: var(--ux-plate); font-size: 13px; line-height: 1.45; }
+    .demo-msg-ok { border-left: 3px solid var(--ux-ok); }
+    .demo-msg-warn { border-left: 3px solid var(--ux-warn); }
+    .demo-empty { border: 1px dashed var(--ux-rule-strong); border-radius: var(--ux-radius-2); padding: 18px; text-align: center; color: var(--ux-muted); }
+    .demo-modal-card { border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-2); background: var(--ux-plate-hi); padding: 16px; }
+    .demo-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-2); background: var(--ux-bg); }
+    .demo-nav button { min-height: 44px; padding: 8px 14px; border: 1px solid transparent; border-radius: var(--ux-radius-1); background: transparent; color: var(--ux-muted); font-weight: 700; cursor: pointer; }
+    .demo-nav button[aria-current="page"] { color: var(--ux-accent); border-bottom: 2px solid var(--ux-accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="demo-hdr">
+      <div>
+        <div style="font-family:var(--ux-font-mono);font-size:11px;color:var(--ux-accent);letter-spacing:0.12em">VDSEN 2.0 DESIGN SYSTEM · LOCAL BENCHMARK</div>
+        <h1 style="font-family:var(--ux-font-display);font-size:32px;margin:4px 0 0;letter-spacing:0.04em">SISTEMA DE DISEÑO MINIMALISTA (T984)</h1>
+      </div>
+      <button type="button" class="btn-demo" onclick="document.documentElement.classList.toggle('light-mode')">Alternar tema oscuro / claro</button>
+    </header>
+
+    <section class="demo-section">
+      <h2 class="demo-title">1. Tokens de color &amp; contraste AA</h2>
+      <div class="swatches">
+        <div class="swatch" style="background:#0A0A0A;color:#F4F4F0"><strong>Off-Black</strong><br>#0A0A0A · Fondo base</div>
+        <div class="swatch" style="background:#F4F4F0;color:#0A0A0A"><strong>Hueso</strong><br>#F4F4F0 · Texto / Superficie clara</div>
+        <div class="swatch" style="background:#C6FF00;color:#0A0A0A"><strong>Ácido Lima</strong><br>#C6FF00 · Acción primaria (#0A0A0A texto)</div>
+        <div class="swatch" style="background:#161616;color:#B0B0A8"><strong>Metadato AA</strong><br>#B0B0A8 · &gt;8:1 sobre #0A0A0A</div>
+        <div class="swatch" style="background:#2A1210;color:#F4F4F0;border-color:#D15C50"><strong>Alerta Metálica</strong><br>#D15C50 · Error / Acción destructiva</div>
+      </div>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">2. Controles &ge;44px &amp; Badges</h2>
+      <div class="row">
+        <button type="button" class="btn-demo btn-demo-accent">GUARDAR SERIE</button>
+        <button type="button" class="btn-demo">EDITAR MARCA</button>
+        <button type="button" class="btn-demo btn-demo-danger">CANCELAR DESCANSO</button>
+      </div>
+      <div class="ux-badge-row" style="margin-top:12px">
+        <span class="ux-badge ux-badge-tech">Unilateral</span>
+        <span class="ux-badge ux-badge-tech">Biserie</span>
+        <span class="ux-badge">Máquina</span>
+        <span class="ux-badge">Peso corporal</span>
+        <span class="ux-badge">Con lastre</span>
+        <span class="ux-badge">KG</span>
+      </div>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">3. Estados de sincronización (T981)</h2>
+      <div class="row">
+        <span class="ux-sync-pill" data-sync-state="confirmed"><span class="ux-sync-dot"></span>Guardado confirmado</span>
+        <span class="ux-sync-pill" data-sync-state="pending"><span class="ux-sync-dot"></span>Guardado pendiente</span>
+        <span class="ux-sync-pill" data-sync-state="local"><span class="ux-sync-dot"></span>Datos locales</span>
+        <span class="ux-sync-pill" data-sync-state="offline"><span class="ux-sync-dot"></span>Sin conexión</span>
+        <span class="ux-sync-pill" data-sync-state="syncing"><span class="ux-sync-dot"></span>Sincronizando</span>
+        <span class="ux-sync-pill" data-sync-state="retryable"><span class="ux-sync-dot"></span>Error recuperable</span>
+        <span class="ux-sync-pill" data-sync-state="intervention"><span class="ux-sync-dot"></span>Requiere intervención</span>
+      </div>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">4. Sustitución Nutricional &amp; Divulgación Progresiva</h2>
+      <details class="nu-sust">
+        <summary>Ver 2 sustitutos equivalentes</summary>
+        <div class="nu-sust-list">
+          <button type="button" class="nu-sust-opt">1. 160 g pechuga de pavo a la plancha</button>
+          <button type="button" class="nu-sust-opt">2. 35 g proteína isolate sin lactosa</button>
+        </div>
+      </details>
+      <details class="ux-disclosure">
+        <summary>Nota técnica: Controla 3 segundos en excéntrica…</summary>
+        <div class="ux-disclosure-body">Controla 3 segundos en excéntrica, pausa breve cerca del pecho sin rebotar y empuja estable.</div>
+      </details>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">5. Escala tipográfica &amp; Espaciado</h2>
+      <div style="display:grid;gap:8px">
+        <div style="font-family:var(--ux-font-display);font-size:28px;letter-spacing:0.04em">Display · Big Shoulders Display 28px · TÍTULOS DE BLOQUE</div>
+        <div style="font-family:var(--ux-font-body);font-size:15px;font-weight:600">Body · Inter 15px · Instrucciones y texto clínico legible</div>
+        <div style="font-family:var(--ux-font-mono);font-size:12px;color:var(--ux-muted)">Mono · IBM Plex Mono 12px · 82.5 KG × 9 · RIR 2 · SEM 2/4</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;font-family:var(--ux-font-mono);font-size:11px;color:var(--ux-muted)">
+          <span class="ux-badge">4px base</span>
+          <span class="ux-badge">8px compacto</span>
+          <span class="ux-badge">12px tarjeta</span>
+          <span class="ux-badge">16px sección</span>
+          <span class="ux-badge">44px min tap</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">6. Campos, Selectores &amp; Tablas</h2>
+      <div class="demo-grid-2">
+        <label class="demo-field" for="demoLoad">Carga de trabajo (admite coma o punto)
+          <input id="demoLoad" class="demo-input" type="text" inputmode="decimal" value="82,5" />
+        </label>
+        <label class="demo-field" for="demoRir">Selector de RIR / unidad
+          <select id="demoRir" class="demo-select">
+            <option value="2">RIR 2 · 2 reps en recámara (KG)</option>
+            <option value="1">RIR 1 · 1 rep en recámara (KG)</option>
+            <option value="0">RIR 0 · Fallo técnico (LB)</option>
+          </select>
+        </label>
+      </div>
+      <table class="demo-table">
+        <thead>
+          <tr><th scope="col">Serie</th><th scope="col">Carga</th><th scope="col">Reps</th><th scope="col">RIR</th><th scope="col">Estado</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>S1</td><td>82.5 kg</td><td>9</td><td>0</td><td>Confirmada</td></tr>
+          <tr><td>S2</td><td>82.5 kg</td><td>8</td><td>1</td><td>Pendiente</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">7. Mensajes, Confirmaciones &amp; Estado vacío</h2>
+      <div style="display:grid;gap:10px">
+        <div class="demo-msg demo-msg-ok" role="status"><strong>Confirmación:</strong> Serie 1 guardada en bitácora (82.5 kg × 9 · RIR 0).</div>
+        <div class="demo-msg demo-msg-warn"><strong>Aviso verídico de motor:</strong> Modo observación activo (`NUMERIC_APPLY_ENABLED=false`).</div>
+        <div class="ux-truth-banner">Aún no tienes un plan activo asignado por tu coach. Al asignarse, aquí verás tu sesión diaria real (sin simular completitud).</div>
+        <div class="demo-empty">Sin fotografías de reevaluación adjuntas todavía en este ciclo.</div>
+      </div>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">8. Modal &amp; Navegación</h2>
+      <div class="demo-modal-card" role="region" aria-label="Ejemplo de modal clínico">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong>Descanso activo · Serie 1 de 3</strong>
+          <button type="button" class="btn-demo">Minimizar</button>
+        </div>
+        <p style="margin:8px 0 0;font-size:13px;color:var(--ux-muted)">Modal compacto con controles explícitos de Pausar, Cancelar y ajuste rápido.</p>
+      </div>
+      <nav class="demo-nav" aria-label="Navegación ejemplo VDSEN" style="margin-top:12px">
+        <button type="button" aria-current="page">Inicio</button>
+        <button type="button">Entreno</button>
+        <button type="button">Nutrición</button>
+        <button type="button">Check-in</button>
+        <button type="button">Perfil</button>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>
