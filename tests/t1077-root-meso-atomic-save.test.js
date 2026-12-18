@@ -137,3 +137,24 @@ test('T1077-7 single device online: both documents receive the same entry in one
   for (const p of ['logs/ath', 'logs/ath/mesos/planA']) { assert.equal(s.docs[p].entries.log_2_0_1_s1.carga, '13', p); assert.equal(s.docs[p].entries.log_1_0_0_s0.carga, '100', p); }
   assert.equal(s.log.filter((l) => l.path === 'logs/ath/mesos/planA').length, 1, 'the mesocycle is written exactly once per save (no duplicate standalone write)');
 });
+
+// ── start markers: the Firestore rules accept an exposure start marker only when get() of the committed mesocycle already holds the set it points to. The T599 sandbox (real
+// rules) caught the first atomic version issuing the marker BEFORE the transaction that carries the mesocycle: every marker was denied and the server never saw the exposure start.
+function markerProbe(dev, server) {
+  const seen = [];
+  dev.box._writeStartMarkers = (uid, planId, setMap) => { seen.push(Object.keys(setMap).map((k) => !!(((server.docs['logs/' + uid + '/mesos/' + planId] || {}).entries || {})[k]))); };
+  return seen;
+}
+test('T1077-8 the start marker goes out only after the mesocycle that holds its set is committed (atomic path)', async () => {
+  const s = makeServer(raceBase()), d = makeDevice(s, 'A'); d.load(); const seen = markerProbe(d, s);
+  d.log('log_2_0_1_s1', { carga: '13', reps: '10', unit: 'KG', ts: 1000 });
+  assert.equal(await d.save(), true);
+  assert.ok(seen.length >= 1, 'markers were requested');
+  assert.ok(seen.every((flags) => flags.length && flags.every(Boolean)), 'the set was already in the committed mesocycle: ' + JSON.stringify(seen));
+});
+test('T1077-9 same guarantee when the transaction is unavailable and the standalone mesocycle write takes over', async () => {
+  const s = makeServer(raceBase()), d = makeDevice(s, 'A', { txFail: true }); d.load(); const seen = markerProbe(d, s);
+  d.log('log_2_0_1_s1', { carga: '13', reps: '10', unit: 'KG', ts: 1000 });
+  await d.save();
+  assert.ok(seen.length >= 1 && seen.every((flags) => flags.every(Boolean)), JSON.stringify(seen));
+});

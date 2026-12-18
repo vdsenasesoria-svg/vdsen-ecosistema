@@ -12811,6 +12811,7 @@ async function _doSaveLogs() {
     // Nothing changes in what counts as saved: the save still waits for BOTH to settle through _fbWriteOrQueue (acked / held locally / rejected); no optimistic success.
     // El fallo del path nuevo es no-fatal: datos seguros en legacy y localStorage.
     var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null, _rootOutcome = { deferred: false, fenced: false };
+    function _markStarts() { if (ACTIVE_PLAN_ID && typeof _writeStartMarkers === 'function') _writeStartMarkers(_uidAtStart, ACTIVE_PLAN_ID, _dE.set); }
     var _rootUnbound = (typeof _rootLogUnbound !== 'undefined' && _rootLogUnbound);
     // T1077: when the root write is going to run as a server transaction (online, bound root) the plan-bound mesocycle copy commits INSIDE that same transaction, so two devices that save the
     // same set at the same moment can never leave different winners in the two documents (they used to be two independent commits that the server could order differently). Offline, unbound,
@@ -12823,8 +12824,9 @@ async function _doSaveLogs() {
       return p;
     }
     if (ACTIVE_PLAN_ID) {
-      if (!_mesoAtomic) _mesoP = _mesoStandalone();
-      if (typeof _writeStartMarkers === 'function') _writeStartMarkers(_uidAtStart, ACTIVE_PLAN_ID, _dE.set);
+      // The exposure start marker is only allowed (rules: get() of the committed meso) AFTER the set it points to is persisted, so it goes out once the meso is known to be
+      // committed: right behind the standalone write (as before) or after the transaction that carries it.
+      if (!_mesoAtomic) { _mesoP = _mesoStandalone(); _markStarts(); }
     }
     // T441: the root write is only issued while the same athlete is still signed in (checked synchronously, no wait added).
     if (!_rootUnbound && USER && USER.uid === _uidAtStart) {
@@ -12838,10 +12840,10 @@ async function _doSaveLogs() {
       if (_atomicRoot && _atomicRoot.state === 'queued') {
         // held on the device: the transaction outcome is not known yet. Its confirmation (or failure) decides whether the standalone meso write is still needed.
         _mesoWrite = _atomicRoot; _mesoOk = true;
-        _atomicRoot.done.then(function() { if (!_rootOutcome.mesoCommitted && USER && USER.uid === _uidAtStart) _mesoStandalone(); },
-          function() { if (!_rootOutcome.mesoCommitted && USER && USER.uid === _uidAtStart) _mesoStandalone(); });
-      } else if (_rootOutcome.mesoCommitted) { _mesoWrite = _atomicRoot; _mesoOk = true; }
-      else _mesoP = _mesoStandalone();
+        var _afterHeld = function() { if (USER && USER.uid === _uidAtStart) { if (!_rootOutcome.mesoCommitted) _mesoStandalone(); _markStarts(); } };
+        _atomicRoot.done.then(_afterHeld, _afterHeld);
+      } else if (_rootOutcome.mesoCommitted) { _mesoWrite = _atomicRoot; _mesoOk = true; _markStarts(); }
+      else { _mesoP = _mesoStandalone(); _markStarts(); }
     }
     if (_mesoP) {
       try { _mesoWrite = await _mesoP; _mesoOk = true; }
