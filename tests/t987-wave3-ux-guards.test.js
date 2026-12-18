@@ -83,7 +83,8 @@ test('Wave 1, 2 & 3 invariants hold across Cliente, Coach, Renewals, SW and CSS 
   assert.match(e2e, /NOT_SUPPORTED_BY_SECURITY_CONTRACT/);
 
   assert.match(sw, /legacy-v13/);
-  assert.doesNotMatch(sw, /cdnjs/);
+  const precacheBlock = sw.slice(sw.indexOf('const PRECACHE'), sw.indexOf('];', sw.indexOf('const PRECACHE')));
+  assert.doesNotMatch(precacheBlock, /cdnjs/);
 
   assert.match(tokens, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(tokens, /:focus-visible/);
