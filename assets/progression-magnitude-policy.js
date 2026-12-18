@@ -183,8 +183,8 @@
   function selectRepresentativeSet(exposure, prescription) {
     var sets = exposure && Array.isArray(exposure.sets) ? exposure.sets.filter(function(s) { return _isWorkingSet(s, prescription); }) : [];
     if (!sets.length) return null;
-    // canonical order = ascending setIndex (stable), independent of the order the evidence arrives in
-    sets = sets.map(function(s, i) { return [s, i]; }).sort(function(a, b) { return (_num(a[0].setIndex) - _num(b[0].setIndex)) || (a[1] - b[1]); }).map(function(x) { return x[0]; });
+    // The filtered array is independent of the input. Stable sort preserves equal indices.
+    sets.sort(function(a, b) { return _num(a.setIndex) - _num(b.setIndex); });
     var set = sets[sets.length - 1], presSets = (prescription && prescription.sets) || [];
     var presSet = presSets[Math.min(set.setIndex, presSets.length - 1)] || presSets[presSets.length - 1] || {};
     return { set: set, presSet: presSet, workingSets: sets, provenance: EVIDENCE_BASIS };
@@ -235,7 +235,7 @@
       latestError = (unit !== 'KG' && unit !== 'LB') || real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; })
         ? REASONS.UNIT_MISMATCH : null;
       if (latestError) return drop(latestError);
-      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets, representative: representative,
+      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets,
         unit: unit, painFlag: x.painFlag === true });
       lastKeptSlot = slot;
     });
@@ -250,7 +250,8 @@
 
   function _repRange(prescription) {
     var r = prescription && prescription.repsRange;
-    if (r) {
+    // A legacy range label is display text. Its operative targets remain per-set.
+    if (r && typeof r === 'object') {
       var min = _reps(r.min), max = _reps(r.max);
       return min !== null && max !== null && min <= max ? { min: min, max: max } : null;
     }
@@ -315,8 +316,8 @@
   var DIRECTION = { A: 'UP', DP: 'UP', C: 'REST', D: 'DOWN', E: 'DOWN', 'D+E': 'DOWN', MAINTAIN: 'HOLD' };
   function _directionOf(rule) { return DIRECTION[rule] || 'UNKNOWN'; }
   // Decision-set values of an exposure (last executed set, same basis as the latest).
-  function _decisionSet(exposure) {
-    var rep = exposure.representative, last = rep.set, presLast = rep.presSet;
+  function _decisionSet(exposure, prescription) {
+    var rep = selectRepresentativeSet(exposure, prescription), last = rep.set, presLast = rep.presSet;
     return { reps: _reps(last.reps), repsTarget: _reps(presLast.repsTarget), rirReal: _rir(last.rirReal), rirTarget: _targetRir(last, presLast) };
   }
 
@@ -349,7 +350,7 @@
     if (!latest) { res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES); return res; }
 
     // ── Decision set: the LAST valid working set of the latest exposure (T523 product policy). ──
-    var repSet = latest.representative, sets = repSet.workingSets, last = repSet.set;
+    var repSet = selectRepresentativeSet(latest, input.prescription), sets = repSet.workingSets, last = repSet.set;
     var presSets = input.prescription.sets || [];
     var presLast = repSet.presSet;
     var repsTarget = _reps(presLast.repsTarget);
@@ -388,7 +389,9 @@
       res.eligible = cmp.kept.length >= res.minExposures && !ctx.readinessVeto && ctx.safetyConflict !== true && !stPain;
       return res;
     }
-    if (repsTarget === null || (input.prescription.repsRange && !range)) { res.reasonCodes.push(REASONS.TARGET_NOT_NUMERIC); return res; }
+    if (repsTarget === null || (input.prescription.repsRange && typeof input.prescription.repsRange === 'object' && !range)) {
+      res.reasonCodes.push(REASONS.TARGET_NOT_NUMERIC); return res;
+    }
     res.minExposures = MIN_COMPARABLE_EXPOSURES;
     var threshold = cmp.kept.length >= res.minExposures;
     if (!threshold) res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES);
@@ -405,7 +408,7 @@
     // cmp.kept: stale / excluded / non-comparable exposures never count as persistence.
     var priorCls = null;
     if (prior) {
-      var pds = _decisionSet(prior);
+      var pds = _decisionSet(prior, input.prescription);
       priorCls = (pds.reps === null || pds.repsTarget === null) ? null : _classify(pds.reps, pds.repsTarget, pds.rirReal, pds.rirTarget);
     }
     function review(branch, reason) {
@@ -491,7 +494,7 @@
     if (res.coachReviewRequired) {
       res.directionConsistency = 'NOT_APPLICABLE'; // a review state is not an action: no confirmation needed
     } else if (prior && (direction === 'UP' || direction === 'DOWN')) {
-      var ps = _decisionSet(prior);
+      var ps = _decisionSet(prior, input.prescription);
       var priorDirection = (ps.reps === null || ps.repsTarget === null) ? 'UNKNOWN' : _directionOf(_refine(_classify(ps.reps, ps.repsTarget, ps.rirReal, ps.rirTarget), ps.reps, range));
       res.previousExposureSignal = priorDirection;
       if (priorDirection === direction) res.directionConsistency = 'CONSISTENT';
