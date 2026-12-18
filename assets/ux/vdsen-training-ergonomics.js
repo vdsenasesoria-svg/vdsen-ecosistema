@@ -593,6 +593,121 @@
       }, true);
     }
 
+    function renderSessionProgressBar() {
+      var tabEntr = document.getElementById('tabEntr');
+      var exNav = document.getElementById('exNav');
+      if (!tabEntr || !exNav) {
+        var stale = document.getElementById('uxSessionProgressBar');
+        if (stale && stale.parentElement) stale.parentElement.removeChild(stale);
+        return;
+      }
+      var btns = exNav.querySelectorAll('button.xc');
+      var items = [];
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        var ei = b.getAttribute('data-ei');
+        var nameEl = b.querySelector('.xc-name');
+        var name = (nameEl && nameEl.textContent ? nameEl.textContent : b.getAttribute('title') || ('Ej ' + (i + 1))).trim();
+        var aria = b.getAttribute('aria-label') || '';
+        var m = aria.match(/(\d+)\s+de\s+(\d+)\s+series/i);
+        var doneSets = 0;
+        var totalSets = 0;
+        if (m) {
+          doneSets = Number(m[1]) || 0;
+          totalSets = Number(m[2]) || 0;
+        } else {
+          var dots = b.querySelectorAll('i');
+          totalSets = dots.length;
+          doneSets = b.querySelectorAll('i.on').length;
+        }
+        items.push({
+          ei: ei == null ? String(i) : ei,
+          name: name,
+          doneSets: doneSets,
+          totalSets: totalSets,
+          allDone: b.classList.contains('done'),
+          active: b.classList.contains('on') || b.getAttribute('aria-current') === 'true',
+        });
+      }
+      var stats = computeSessionProgressFromItems(items);
+      var sig = stats.completedExercises + '/' + stats.totalExercises + ':' + stats.completedSets + '/' + stats.totalSets + ':' + stats.activeIndex + ':' + items.map(function (x) { return x.ei + (x.active ? '*' : '') + (x.allDone ? '!' : ''); }).join(',');
+      var bar = document.getElementById('uxSessionProgressBar');
+      if (bar && bar.dataset.uxSig === sig) return;
+      if (!bar) {
+        bar = document.createElement('section');
+        bar.id = 'uxSessionProgressBar';
+        bar.className = 'ux-session-bar';
+        bar.setAttribute('role', 'region');
+        bar.setAttribute('aria-label', 'Progreso de la sesión');
+        exNav.parentElement.insertBefore(bar, exNav);
+      }
+      bar.dataset.uxSig = sig;
+      var chipsHtml = items.map(function (it, idx) {
+        var shortLabel = it.name.length > 22 ? (it.name.slice(0, 21) + '…') : it.name;
+        var numTxt = it.allDone ? '✓' : String(idx + 1);
+        return '<button type="button" class="ux-session-chip" data-ux-jump-ei="' + esc(it.ei) + '" aria-current="' + (it.active ? 'true' : 'false') + '" data-ux-done="' + (it.allDone ? '1' : '0') + '" title="' + esc(it.name) + '">' +
+          '<span class="ux-chip-num">' + numTxt + '</span>' +
+          '<span>' + esc(shortLabel) + '</span>' +
+          '</button>';
+      }).join('');
+      bar.innerHTML =
+        '<div class="ux-session-bar-head">' +
+          '<span class="ux-session-bar-title">SESIÓN DE HOY</span>' +
+          '<span class="ux-session-bar-stats">' + stats.completedExercises + '/' + stats.totalExercises + ' ejercicios · ' + stats.completedSets + '/' + stats.totalSets + ' series (' + stats.percent + '%)</span>' +
+        '</div>' +
+        '<div class="ux-session-track" aria-hidden="true"><div class="ux-session-fill" style="width:' + stats.percent + '%"></div></div>' +
+        '<div class="ux-session-chips" role="group" aria-label="Salto rápido de ejercicios">' + chipsHtml + '</div>';
+
+      if (!bar.dataset.uxBound) {
+        bar.dataset.uxBound = '1';
+        bar.addEventListener('click', function (ev) {
+          var btn = ev.target && ev.target.closest ? ev.target.closest('[data-ux-jump-ei]') : null;
+          if (!btn) return;
+          var targetEi = btn.getAttribute('data-ux-jump-ei');
+          var navBtn = document.querySelector('#exNav button.xc[data-ei="' + targetEi + '"]');
+          if (navBtn) navBtn.click();
+          var panel = document.getElementById('exPanel');
+          if (panel && typeof panel.scrollIntoView === 'function') {
+            try { panel.scrollIntoView({ behavior: prefersReducedMotion(window) ? 'auto' : 'smooth', block: 'nearest' }); } catch (_) {}
+          }
+        });
+      }
+    }
+
+    function enhanceNutritionAndMeasurements() {
+      var tabNutr = document.getElementById('tabNutr');
+      if (!tabNutr) return;
+      var fb = document.getElementById('uxNutrSubFeedback');
+      if (!fb) {
+        fb = document.createElement('div');
+        fb.id = 'uxNutrSubFeedback';
+        fb.className = 'ux-nutr-feedback';
+        fb.setAttribute('role', 'status');
+        fb.setAttribute('aria-live', 'polite');
+        fb.hidden = true;
+        tabNutr.insertBefore(fb, tabNutr.firstChild);
+      }
+      if (!tabNutr.dataset.uxNutrBound) {
+        tabNutr.dataset.uxNutrBound = '1';
+        tabNutr.addEventListener('click', function (ev) {
+          var opt = ev.target && ev.target.closest ? ev.target.closest('.nu-sust-opt') : null;
+          if (!opt) return;
+          var det = opt.closest('.nu-sust');
+          var isReset = opt.classList.contains('nu-sust-opt-reset');
+          if (det) {
+            if (isReset) det.classList.remove('ux-sust-applied');
+            else det.classList.add('ux-sust-applied');
+          }
+          var live = document.getElementById('uxNutrSubFeedback');
+          if (live) {
+            var label = (opt.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+            live.textContent = isReset ? 'Alimento original restaurado' : ('Sustitución aplicada: ' + label);
+            live.hidden = false;
+          }
+        });
+      }
+    }
+
     function bootAll() {
       wrapCompleteSet();
       wrapSyncHooks();
@@ -602,6 +717,8 @@
       enhanceHistoryGuard();
       ensureIconAriaLabels();
       enhanceAccessibleModals();
+      renderSessionProgressBar();
+      enhanceNutritionAndMeasurements();
       updateSyncPill();
 
       var exPanel = document.getElementById('exPanel');
@@ -614,8 +731,25 @@
             t = null;
             enhanceSetInputs(exPanel);
             enhanceExerciseCard();
+            renderSessionProgressBar();
           }, 0);
         }).observe(exPanel, { childList: true, subtree: true });
+      }
+      var tabEntr = document.getElementById('tabEntr');
+      if (tabEntr && !tabEntr.dataset.uxBarMut && typeof MutationObserver !== 'undefined') {
+        tabEntr.dataset.uxBarMut = '1';
+        var bt = null;
+        new MutationObserver(function (mutations) {
+          var onlyBar = mutations.every(function (m) {
+            var tgt = m.target;
+            return tgt && tgt.closest && !!tgt.closest('#uxSessionProgressBar');
+          });
+          if (onlyBar || bt) return;
+          bt = setTimeout(function () {
+            bt = null;
+            renderSessionProgressBar();
+          }, 0);
+        }).observe(tabEntr, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-label'] });
       }
     }
 
@@ -665,6 +799,50 @@
     };
   }
 
+  function prefersReducedMotion(winObj) {
+    var w = winObj || (typeof window !== 'undefined' ? window : null);
+    if (!w || typeof w.matchMedia !== 'function') return false;
+    try {
+      return !!w.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function computeSessionProgressFromItems(items) {
+    var list = Array.isArray(items) ? items : [];
+    var totalExercises = list.length;
+    var completedExercises = 0;
+    var totalSets = 0;
+    var completedSets = 0;
+    var activeIndex = -1;
+    var activeName = '';
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
+      var ds = Math.max(0, Number(it.doneSets) || 0);
+      var ts = Math.max(0, Number(it.totalSets) || 0);
+      completedSets += ds;
+      totalSets += ts;
+      if (it.allDone || (ts > 0 && ds >= ts)) completedExercises++;
+      if (it.active && activeIndex === -1) {
+        activeIndex = i;
+        activeName = String(it.name || '');
+      }
+    }
+    var percent = totalSets > 0
+      ? Math.min(100, Math.round((completedSets / totalSets) * 100))
+      : (totalExercises > 0 ? Math.min(100, Math.round((completedExercises / totalExercises) * 100)) : 0);
+    return {
+      totalExercises: totalExercises,
+      completedExercises: completedExercises,
+      totalSets: totalSets,
+      completedSets: completedSets,
+      percent: percent,
+      activeIndex: activeIndex,
+      activeName: activeName,
+    };
+  }
+
   function buildSkeletonMarkup(variant, count) {
     var n = Math.max(1, Math.min(8, Number(count) || 3));
     var out = '';
@@ -693,6 +871,8 @@
     classifySyncState: classifySyncState,
     formatNetworkBannerState: formatNetworkBannerState,
     buildSkeletonMarkup: buildSkeletonMarkup,
+    prefersReducedMotion: prefersReducedMotion,
+    computeSessionProgressFromItems: computeSessionProgressFromItems,
     SYNC_LABELS: SYNC_LABELS,
   };
 });

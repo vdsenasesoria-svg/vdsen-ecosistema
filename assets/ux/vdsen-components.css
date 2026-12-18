@@ -798,3 +798,123 @@ body.ux-rest-mini-open #tabPerfil {
 #uxRenewalProgress {
   min-height: 72px;
 }
+
+/* ── Wave 3 (T987): Sticky Session Progress Bar, Exercise Chips & Mobile Nutrition/Checkin Polish ── */
+.ux-session-bar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: rgba(10, 10, 10, 0.96);
+  color: #F4F4F0;
+  border: 1px solid var(--ux-rule-strong);
+  border-radius: var(--ux-radius-1);
+}
+.ux-session-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.ux-session-bar-title {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #C6FF00;
+}
+.ux-session-bar-stats {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #F4F4F0;
+}
+.ux-session-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(244, 244, 240, 0.14);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.ux-session-fill {
+  height: 100%;
+  background: #C6FF00;
+  transition: width 0.2s ease;
+}
+.ux-session-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+.ux-session-chip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: #161616;
+  color: #F4F4F0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ux-session-chip[data-ux-done="1"] {
+  border-color: rgba(198, 255, 0, 0.55);
+}
+.ux-session-chip[aria-current="true"] {
+  background: #C6FF00 !important;
+  color: #0A0A0A !important;
+  border-color: #C6FF00 !important;
+}
+.ux-chip-num {
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 800;
+}
+.ux-nutr-feedback {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid #C6FF00;
+  background: #0A0A0A;
+  color: #F4F4F0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ux-nutr-feedback[hidden] {
+  display: none !important;
+}
+.nu-sust.ux-sust-applied > summary {
+  border-color: #C6FF00;
+}
+#tabNutr .nu-panel,
+#tabNutr .meal,
+#tabCheckin .ci-card {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#tabNutr .nu-sust summary,
+#tabNutr .nu-sust-opt,
+#tabNutr .nu-log {
+  min-height: 44px;
+  min-width: 44px;
+}
+#tabNutr table,
+#tabCheckin table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
