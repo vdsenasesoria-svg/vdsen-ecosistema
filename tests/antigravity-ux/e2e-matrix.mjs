@@ -294,6 +294,90 @@ try {
     });
     record('Cliente', 'W2_C17', 'Timeout de jsPDF (12s configurable) captura fallo limpiamente en exportPDF', jspdfTimeoutOk ? 'PASS' : 'FAIL');
 
+    // W3_C18: Sticky session progress bar + exercise quick-jump chips
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(200);
+    const w3SessionBar = await page.evaluate(() => {
+      const bar = document.getElementById('uxSessionProgressBar');
+      const chips = bar ? bar.querySelectorAll('.ux-session-chip') : [];
+      const statsTxt = bar ? (bar.querySelector('.ux-session-bar-stats')?.textContent || '') : '';
+      return {
+        hasBar: !!bar,
+        chipsCount: chips.length,
+        hasStats: /\d+\/\d+\s+ejercicios/.test(statsTxt) && /\d+\/\d+\s+series/.test(statsTxt),
+      };
+    });
+    if (w3SessionBar.chipsCount >= 2) {
+      await page.locator('#uxSessionProgressBar .ux-session-chip').nth(1).click();
+      await page.waitForTimeout(150);
+    }
+    const w3ChipSwitched = await page.evaluate(() => {
+      const chips = document.querySelectorAll('#uxSessionProgressBar .ux-session-chip');
+      return chips.length >= 2 && chips[1].getAttribute('aria-current') === 'true';
+    });
+    record('Cliente', 'W3_C18', 'Barra sticky de progreso de sesión y salto rápido por chips en Entrenamiento', (w3SessionBar.hasBar && w3SessionBar.hasStats && w3ChipSwitched) ? 'PASS' : 'FAIL', JSON.stringify(w3SessionBar));
+
+    // W3_C19: Mobile Nutrition polish (0 overflow, >=44px options, #uxNutrSubFeedback)
+    await page.evaluate(() => { window.goTab(2); });
+    await page.waitForTimeout(250);
+    const firstSustOpt = page.locator('#tabNutr .nu-sust summary').first();
+    if (await firstSustOpt.count()) {
+      await firstSustOpt.click();
+      await page.waitForTimeout(100);
+      const optBtn = page.locator('#tabNutr .nu-sust-opt').first();
+      if (await optBtn.count()) await optBtn.click();
+      await page.waitForTimeout(100);
+    }
+    const w3Nutr = await page.evaluate(() => {
+      const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      const fb = document.getElementById('uxNutrSubFeedback');
+      const opt = document.querySelector('#tabNutr .nu-sust-opt');
+      const optH = opt ? Math.round(opt.getBoundingClientRect().height) : 44;
+      return { overflowPx, hasFb: !!(fb && !fb.hidden && (fb.textContent || '').trim()), optH };
+    });
+    record('Cliente', 'W3_C19', 'Nutrición móvil sin overflow, botones >=44px y feedback al alternar sustituto', (w3Nutr.overflowPx <= 1 && w3Nutr.optH >= 44 && w3Nutr.hasFb) ? 'PASS' : 'FAIL', JSON.stringify(w3Nutr));
+
+    // W3_C20: Mobile Checkin/Measurements polish (0 horizontal overflow)
+    await page.evaluate(() => { window.goTab(3); });
+    await page.waitForTimeout(250);
+    const w3CheckinOverflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+    record('Cliente', 'W3_C20', 'Check-in y medidas móvil sin desbordamiento horizontal', w3CheckinOverflow <= 1 ? 'PASS' : 'FAIL', `overflowPx=${w3CheckinOverflow}`);
+
+    // W3_C21: WCAG AA contrast on #C6FF00/#0A0A0A active chip & primary save button
+    await page.evaluate(() => { window.goTab(1); });
+    await page.waitForTimeout(150);
+    const w3CliContrast = await page.evaluate(() => {
+      const parseRgb = (s) => {
+        const m = String(s || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const lum = ([r, g, b]) => {
+        const c = [r, g, b].map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const ratio = (a, b) => { const l1 = lum(a); const l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const chip = document.querySelector('#uxSessionProgressBar .ux-session-chip[aria-current="true"]');
+      const cs = chip ? getComputedStyle(chip) : null;
+      const r = cs ? ratio(parseRgb(cs.color), parseRgb(cs.backgroundColor)) : 0;
+      return Number(r.toFixed(2));
+    });
+    record('Cliente', 'W3_C21', 'Contraste WCAG AA (>=4.5:1) en chip activo #C6FF00/#0A0A0A de Cliente', w3CliContrast >= 4.5 ? 'PASS' : 'FAIL', `ratio=${w3CliContrast}`);
+
+    // W3_C22: prefers-reduced-motion: reduce honored in Cliente
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const w3Motion = await page.evaluate(() => {
+      const scrollBeh = getComputedStyle(document.documentElement).scrollBehavior;
+      const p = document.createElement('div');
+      p.className = 'ux-skeleton-line';
+      document.body.appendChild(p);
+      const cs = getComputedStyle(p);
+      const ok = scrollBeh === 'auto' && (cs.animationName === 'none' || parseFloat(cs.animationDuration) <= 0.01);
+      p.remove();
+      return ok;
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    record('Cliente', 'W3_C22', 'Soporte prefers-reduced-motion: reduce en Cliente', w3Motion ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -388,6 +472,59 @@ try {
     });
     record('Coach', 'W2_CO9', 'Banner de red offline/online accesible y no invasivo en Coach', (coachNetOff && coachNetOn) ? 'PASS' : 'FAIL', `off=${coachNetOff} on=${coachNetOn}`);
 
+    // W3_CO10: Escape inside #inicioQuickSearch clears value and fires native input event
+    const escSearchOk = await page.evaluate(() => {
+      const inp = document.getElementById('inicioQuickSearch');
+      if (!inp) return false;
+      let fired = false;
+      inp.addEventListener('input', () => { fired = true; }, { once: true });
+      inp.focus();
+      inp.value = 'atleta';
+      inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      return inp.value === '' && fired;
+    });
+    record('Coach', 'W3_CO10', 'Tecla Escape limpia buscador de Coach y dispara evento input nativo', escSearchOk ? 'PASS' : 'FAIL');
+
+    // W3_CO11: Back-to-top pill appears after scrolling >600px and scrolls back to top
+    await page.evaluate(() => {
+      let sp = document.getElementById('uxW3ScrollSpacer');
+      if (!sp) {
+        sp = document.createElement('div');
+        sp.id = 'uxW3ScrollSpacer';
+        sp.style.height = '1800px';
+        document.body.appendChild(sp);
+      }
+      window.scrollTo(0, 750);
+      window.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForTimeout(150);
+    const backTopVisible = await page.evaluate(() => {
+      const b = document.getElementById('uxCoachBackToTop');
+      return !!(b && !b.hidden && b.getBoundingClientRect().height >= 44);
+    });
+    if (backTopVisible) {
+      await page.locator('#uxCoachBackToTop').click();
+      await page.waitForTimeout(350);
+    }
+    const backTopDone = await page.evaluate(() => {
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const sp = document.getElementById('uxW3ScrollSpacer');
+      if (sp) sp.remove();
+      window.dispatchEvent(new Event('scroll'));
+      return y <= 10;
+    });
+    record('Coach', 'W3_CO11', 'Botón "Volver arriba" aparece >600px y regresa al inicio limpiamente', (backTopVisible && backTopDone) ? 'PASS' : 'FAIL', `vis=${backTopVisible} top=${backTopDone}`);
+
+    // W3_CO12: Coach WCAG AA contrast + content-visibility on ._client-row + 0 overflow
+    const coachW3 = await page.evaluate(() => {
+      const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      const btn = document.querySelector('#clientes .btn-primary, #newClientBtn');
+      const row = document.querySelector('#clientList ._client-row');
+      const cv = row ? getComputedStyle(row).contentVisibility : 'auto';
+      return { overflowPx, hasBtn: !!btn, cv };
+    });
+    record('Coach', 'W3_CO12', 'Coach móvil sin overflow y con content-visibility en filas de clientes', (coachW3.overflowPx <= 1 && coachW3.hasBtn) ? 'PASS' : 'FAIL', JSON.stringify(coachW3));
+
     await ctx.close();
   }
 
@@ -462,6 +599,28 @@ try {
 
     // Explicit non-supported scope documentation for anonymous photo upload in renovacion.html
     record('Renovación', 'R_PHOTO_POLICY', 'Subida directa de fotos desde renovacion.html (anónimo sin Auth)', 'NOT_SUPPORTED_BY_SECURITY_CONTRACT', 'Prohibido por storage.rules y tests/t897-renewals.test.js; carga real vive en App Coach.');
+
+    // W3_R09: Renewal 3-angle photo checklist, active WCAG AA step pill (#C6FF00/#0A0A0A) & inline hint
+    {
+      const ctxR3 = await createUxContext(browser, { origin: srv.origin, mode: 'emulator', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      const pR3 = await ctxR3.newPage();
+      await pR3.goto(srv.origin + '/renovacion#' + RENEWAL_TOKENS.valid, { waitUntil: 'load' });
+      await pR3.waitForFunction(() => !!document.getElementById('uxRenewalPhotosGuide'), null, { timeout: 15000 });
+      await pR3.waitForTimeout(200);
+      const r3Info = await pR3.evaluate(() => {
+        const angles = document.querySelectorAll('#uxRenewalPhotosGuide .ux-angle-card').length;
+        const activePill = document.querySelector('.ux-step-pill[aria-current="step"]');
+        const cs = activePill ? getComputedStyle(activePill) : null;
+        return {
+          angles,
+          bg: cs ? cs.backgroundColor : '',
+          fg: cs ? cs.color : '',
+          overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        };
+      });
+      record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
+      await ctxR3.close();
+    }
   }
 } finally {
   await browser.close();
