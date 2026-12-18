@@ -50,6 +50,8 @@
     }
     if (id.indexOf(':var:') !== -1) {
       var pVar = id.split(':var:');
+      if (pVar.length !== 2 || !pVar[0] || pVar[0].indexOf(':unauth:') !== -1 || pVar[1].indexOf(':') !== -1 || !normalizeToken(pVar[1]))
+        return { prescriptionExerciseId: pVar[0] || null, isVariant: true, isAuthorized: false, variantToken: null };
       return { prescriptionExerciseId: pVar[0], isVariant: true, isAuthorized: true, variantToken: pVar[1] };
     }
     if (id.indexOf(':unauth:') !== -1) {
@@ -62,20 +64,21 @@
   function entryMatchesTarget(entry, targetId) {
     if (!entry || !targetId) return false;
     var parsed = parseExecutionId(targetId);
-    if (!parsed.prescriptionExerciseId) return false;
+    if (!parsed.prescriptionExerciseId || (parsed.isVariant && !parsed.variantToken)) return false;
 
-    // Explicit executionExerciseId match always takes precedence
-    if (entry.executionExerciseId && entry.executionExerciseId === targetId) return true;
+    // An explicit execution identity cannot override a different persisted PID.
+    var entrySubPid = entry.substitutedFrom && (entry.substitutedFrom.prescriptionExerciseId || entry.substitutedFrom.pid);
+    if ((entry.prescriptionExerciseId && entry.prescriptionExerciseId !== parsed.prescriptionExerciseId) ||
+        (entrySubPid && entrySubPid !== parsed.prescriptionExerciseId)) return false;
+    if (entry.executionExerciseId) return entry.executionExerciseId === targetId && (parsed.isVariant || !entry.substitutedFrom);
 
     if (!parsed.isVariant) {
       // Matching original exercise
-      if (entry.executionExerciseId && entry.executionExerciseId !== targetId) return false;
       if (entry.substitutedFrom) return false; // Substituted entry cannot match original
       return entry.prescriptionExerciseId === parsed.prescriptionExerciseId;
     }
 
     // Matching a variant: targetId is pid:var:token or pid:unauth:token
-    var entrySubPid = entry.substitutedFrom && (entry.substitutedFrom.prescriptionExerciseId || entry.substitutedFrom.pid);
     if (entrySubPid !== parsed.prescriptionExerciseId && entry.prescriptionExerciseId !== parsed.prescriptionExerciseId) {
       return false;
     }
