@@ -509,20 +509,24 @@
     var _modalTriggerMap = new WeakMap();
     var _lastFocusedTrigger = null;
 
+    function isReallyVisible(el) {
+      if (!el || el.hidden) return false;
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }
+
     function getVisibleActiveModal() {
       var ids = ['faqModal', 'exHistModal', 'intakeModal', 'segModal', 'wnModal', 'biModal', 'restTimerOverlay'];
       for (var i = ids.length - 1; i >= 0; i--) {
         var el = document.getElementById(ids[i]);
-        if (el && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden') {
-          return el;
-        }
+        if (isReallyVisible(el)) return el;
       }
       var dialogs = document.querySelectorAll('[role="dialog"]');
       for (var j = dialogs.length - 1; j >= 0; j--) {
         var d = dialogs[j];
-        if (!d.hidden && getComputedStyle(d).display !== 'none' && getComputedStyle(d).visibility !== 'hidden') {
-          return d;
-        }
+        if (isReallyVisible(d)) return d;
       }
       return null;
     }
@@ -549,12 +553,23 @@
       }
       if (trig && typeof trig.focus === 'function' && document.contains(trig)) {
         try { trig.focus(); } catch (_) {}
+        setTimeout(function () {
+          if (document.activeElement === document.body && document.contains(trig)) {
+            try { trig.focus(); } catch (_) {}
+          }
+        }, 0);
       }
     }
 
     function enhanceAccessibleModals() {
       if (window.__vdsenModalA11yInstalled) return;
       window.__vdsenModalA11yInstalled = true;
+      document.addEventListener('focusin', function (ev) {
+        var active = getVisibleActiveModal();
+        if (!active && ev.target && ev.target !== document.body && ev.target !== document.documentElement) {
+          _lastFocusedTrigger = ev.target;
+        }
+      }, true);
       document.addEventListener('pointerdown', function (ev) {
         var active = getVisibleActiveModal();
         if (!active && ev.target && ev.target.closest) {
@@ -563,7 +578,12 @@
         }
       }, true);
       document.addEventListener('keydown', function (ev) {
-        var modal = getVisibleActiveModal();
+        var active = getVisibleActiveModal();
+        if (!active && (ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.closest) {
+          var kbtn = ev.target.closest('button, a, [role="button"]');
+          if (kbtn) _lastFocusedTrigger = kbtn;
+        }
+        var modal = active;
         if (!modal) {
           if (ev.key === 'Enter' || ev.key === ' ') _lastFocusedTrigger = document.activeElement;
           return;
@@ -585,7 +605,7 @@
           if (ev.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
             ev.preventDefault();
             last.focus();
-          } else if (!ev.shiftKey && document.activeElement === last) {
+          } else if (!ev.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
             ev.preventDefault();
             first.focus();
           }
