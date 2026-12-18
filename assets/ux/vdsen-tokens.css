@@ -71,3 +71,7 @@ summary:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+.ux-tabular {
+  font-variant-numeric: tabular-nums;
+}

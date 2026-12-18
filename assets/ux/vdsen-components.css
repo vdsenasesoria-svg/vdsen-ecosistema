@@ -1007,3 +1007,72 @@ body.ux-rest-mini-open #tabPerfil {
     transition: none !important;
   }
 }
+
+/* ── Wave 4 (T993): Gym Readability (tabular-nums), Collapsible History, Session Complete & @media print ── */
+.t-num,
+.num-in,
+input[inputmode="decimal"],
+input[inputmode="numeric"],
+.rt-num,
+.ux-rest-minibar-time,
+.ux-session-bar-stats,
+.ux-chip-num,
+.nu-kcal b,
+.meal-tot,
+#uxRenewalProgress [data-ux-prog-txt],
+#uxCoachFilterCount,
+[data-ux-lb-count],
+#uxRenewalReadiness {
+  font-variant-numeric: tabular-nums;
+}
+.ux-session-bar[data-ux-complete="1"] {
+  border-color: #C6FF00;
+}
+.ux-session-complete-badge {
+  background: #C6FF00;
+  color: #0A0A0A !important;
+  padding: 2px 8px;
+  border-radius: var(--ux-radius-1);
+  font-family: var(--ux-font-mono);
+  font-size: 11px;
+  font-weight: 800;
+}
+@media (max-width: 767px) {
+  .ux-hist-collapsed .ux-hist-extra {
+    display: none !important;
+  }
+}
+.ux-hist-toggle {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  border-radius: var(--ux-radius-1);
+  border: 1px solid var(--ux-rule-strong);
+  background: #161616;
+  color: #F4F4F0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media print {
+  .ux-net-banner,
+  #uxNetStatusBanner,
+  #uxCoachNetBanner,
+  .ux-rest-minibar,
+  #uxRestMiniBar,
+  #restTimerOverlay,
+  .ux-back-to-top,
+  #uxCoachBackToTop,
+  .ux-session-bar,
+  #uxSessionProgressBar,
+  .bnav,
+  .ux-photo-lightbox,
+  .ux-shortcut-hint,
+  #uxCoachEmptyState {
+    display: none !important;
+  }
+  #clientes > .mb-3 {
+    position: static !important;
+  }
+}

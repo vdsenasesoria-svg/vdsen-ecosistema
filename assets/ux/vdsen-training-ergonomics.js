@@ -637,6 +637,21 @@
       }
       var stats = computeSessionProgressFromItems(items);
       var sig = stats.completedExercises + '/' + stats.totalExercises + ':' + stats.completedSets + '/' + stats.totalSets + ':' + stats.activeIndex + ':' + items.map(function (x) { return x.ei + (x.active ? '*' : '') + (x.allDone ? '!' : ''); }).join(',');
+      var _announcedCompleteSig = '';
+
+      function ensureSessionCompleteLive() {
+        var lr = document.getElementById('uxSessionCompleteLive');
+        if (!lr && document.body) {
+          lr = document.createElement('div');
+          lr.id = 'uxSessionCompleteLive';
+          lr.className = 'sr-only';
+          lr.setAttribute('role', 'status');
+          lr.setAttribute('aria-live', 'polite');
+          document.body.appendChild(lr);
+        }
+        return lr;
+      }
+
       var bar = document.getElementById('uxSessionProgressBar');
       if (bar && bar.dataset.uxSig === sig) return;
       if (!bar) {
@@ -648,6 +663,12 @@
         exNav.parentElement.insertBefore(bar, exNav);
       }
       bar.dataset.uxSig = sig;
+      var complete = isSessionComplete(stats);
+      if (complete) bar.setAttribute('data-ux-complete', '1');
+      else {
+        bar.removeAttribute('data-ux-complete');
+        _announcedCompleteSig = '';
+      }
       var chipsHtml = items.map(function (it, idx) {
         var shortLabel = it.name.length > 22 ? (it.name.slice(0, 21) + '…') : it.name;
         var numTxt = it.allDone ? '✓' : String(idx + 1);
@@ -659,10 +680,19 @@
       bar.innerHTML =
         '<div class="ux-session-bar-head">' +
           '<span class="ux-session-bar-title">SESIÓN DE HOY</span>' +
+          (complete ? '<span class="ux-session-complete-badge">SESIÓN COMPLETA · 100%</span>' : '') +
           '<span class="ux-session-bar-stats">' + stats.completedExercises + '/' + stats.totalExercises + ' ejercicios · ' + stats.completedSets + '/' + stats.totalSets + ' series (' + stats.percent + '%)</span>' +
         '</div>' +
         '<div class="ux-session-track" aria-hidden="true"><div class="ux-session-fill" style="width:' + stats.percent + '%"></div></div>' +
         '<div class="ux-session-chips" role="group" aria-label="Salto rápido de ejercicios">' + chipsHtml + '</div>';
+      if (complete) {
+        var cSig = stats.totalExercises + ':' + stats.totalSets;
+        if (_announcedCompleteSig !== cSig) {
+          _announcedCompleteSig = cSig;
+          var lr = ensureSessionCompleteLive();
+          if (lr) lr.textContent = 'Sesión del día completada al 100 por ciento';
+        }
+      }
 
       if (!bar.dataset.uxBound) {
         bar.dataset.uxBound = '1';
@@ -722,11 +752,51 @@
       }
     }
 
+    function enhanceCompactExerciseHistory(scope) {
+      var host = scope || document.getElementById('exPanel');
+      if (!host) return;
+      var lists = host.querySelectorAll('.un-hlist, .ex-hist-list');
+      for (var i = 0; i < lists.length; i++) {
+        var list = lists[i];
+        var items = list.querySelectorAll('li.un-hi, .ex-hist-item, :scope > li');
+        if (items.length <= 2) continue;
+        for (var j = 2; j < items.length; j++) items[j].classList.add('ux-hist-extra');
+        var expanded = list.dataset.uxHistExpanded === '1';
+        if (!expanded) list.classList.add('ux-hist-collapsed');
+        else list.classList.remove('ux-hist-collapsed');
+        var btn = list.nextElementSibling && list.nextElementSibling.classList && list.nextElementSibling.classList.contains('ux-hist-toggle')
+          ? list.nextElementSibling
+          : null;
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ux-hist-toggle';
+          list.insertAdjacentElement('afterend', btn);
+        }
+        btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        btn.textContent = expanded ? 'Ocultar historial' : ('Ver historial completo (' + items.length + ')');
+        if (!btn.dataset.uxHistBound) {
+          btn.dataset.uxHistBound = '1';
+          btn.addEventListener('click', (function (targetList, targetBtn, totalLen) {
+            return function () {
+              var nextExp = targetList.dataset.uxHistExpanded !== '1';
+              targetList.dataset.uxHistExpanded = nextExp ? '1' : '0';
+              if (nextExp) targetList.classList.remove('ux-hist-collapsed');
+              else targetList.classList.add('ux-hist-collapsed');
+              targetBtn.setAttribute('aria-expanded', nextExp ? 'true' : 'false');
+              targetBtn.textContent = nextExp ? 'Ocultar historial' : ('Ver historial completo (' + totalLen + ')');
+            };
+          })(list, btn, items.length));
+        }
+      }
+    }
+
     function bootAll() {
       wrapCompleteSet();
       wrapSyncHooks();
       enhanceSetInputs();
       enhanceExerciseCard();
+      enhanceCompactExerciseHistory();
       enhanceHomeSummary();
       enhanceHistoryGuard();
       ensureIconAriaLabels();
@@ -745,6 +815,7 @@
             t = null;
             enhanceSetInputs(exPanel);
             enhanceExerciseCard();
+            enhanceCompactExerciseHistory(exPanel);
             renderSessionProgressBar();
           }, 0);
         }).observe(exPanel, { childList: true, subtree: true });
@@ -857,6 +928,23 @@
     };
   }
 
+  function computeHistoryCollapseState(count, isMobile, expanded) {
+    var n = Math.max(0, Number(count) || 0);
+    var collapsible = !!(isMobile && n > 2);
+    var isCollapsed = collapsible && !expanded;
+    return {
+      collapsible: collapsible,
+      collapsed: isCollapsed,
+      visibleCount: isCollapsed ? 2 : n,
+      totalCount: n,
+      label: isCollapsed ? ('Ver historial completo (' + n + ')') : 'Ocultar historial',
+    };
+  }
+
+  function isSessionComplete(stats) {
+    return !!(stats && stats.totalExercises > 0 && stats.completedExercises >= stats.totalExercises);
+  }
+
   function buildSkeletonMarkup(variant, count) {
     var n = Math.max(1, Math.min(8, Number(count) || 3));
     var out = '';
@@ -887,6 +975,8 @@
     buildSkeletonMarkup: buildSkeletonMarkup,
     prefersReducedMotion: prefersReducedMotion,
     computeSessionProgressFromItems: computeSessionProgressFromItems,
+    computeHistoryCollapseState: computeHistoryCollapseState,
+    isSessionComplete: isSessionComplete,
     SYNC_LABELS: SYNC_LABELS,
   };
 });
