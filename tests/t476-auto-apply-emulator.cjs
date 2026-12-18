@@ -93,7 +93,7 @@ function clientContext(f) {
       setDoc: (ref, value, opts) => setDoc(ref, cloneKeepingFieldValues(value), opts),   // T593-R: host-realm copy (the vm objects are cross-realm) that keeps the real FieldValue delete sentinel
       runTransaction: (db, fn) => runTransaction(db, tx => fn({
         get: ref => tx.get(ref),
-        set: (ref, value, opts) => tx.set(ref, /decisions/.test(ref.path) ? value : structuredClone(value), opts),   // T603: the decision record carries a serverTimestamp sentinel (not cloneable)
+        set: (ref, value, opts) => tx.set(ref, /decisions/.test(ref.path) ? value : cloneKeepingFieldValues(value), opts),   // T603: the decision record carries a serverTimestamp sentinel (not cloneable)   // T1077: the plan-bound copy now rides in this transaction, so the delete sentinel must survive here too
         update: (ref, value) => tx.update(ref, structuredClone(value))
       })) },
     LOGS: { progrec_1_0: f.parent }, REAL_WEEK: 1, EXERCISE_UNITS: {}, EXERCISE_HISTORY: {},
