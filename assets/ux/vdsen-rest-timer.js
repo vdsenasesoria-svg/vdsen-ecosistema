@@ -476,6 +476,7 @@
     window.addEventListener('fbReady', function () {
       wrapGlobals();
       setTimeout(restoreContextIfActive, 180);
+      setTimeout(restoreContextIfActive, 800);
     });
     window.addEventListener('DOMContentLoaded', function () {
       wrapGlobals();

@@ -696,6 +696,50 @@ try {
     });
     record('Renovación', 'R02', 'Progreso en tiempo real y protección beforeunload al responder', (/[1-9]\s*\//.test(r02State.txt) && r02State.beforeUnloadBlocked) ? 'PASS' : 'PARTIAL', JSON.stringify(r02State));
 
+    // W3_R09: Renewal 3-angle photo checklist, active WCAG AA step pill (#C6FF00/#0A0A0A) & 0 overflow
+    const r3Info = await page.evaluate(() => {
+      const angles = document.querySelectorAll('#uxRenewalPhotosGuide .ux-angle-card').length;
+      const activePill = document.querySelector('.ux-step-pill[aria-current="step"]');
+      const cs = activePill ? getComputedStyle(activePill) : null;
+      return {
+        angles,
+        bg: cs ? cs.backgroundColor : '',
+        fg: cs ? cs.color : '',
+        overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      };
+    });
+    record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
+
+    // W4_R10: #uxRenewalReadiness jump to first pending field (>=44px)
+    await page.waitForFunction(() => /Pendientes:\s*[1-9]/.test(document.querySelector('[data-ux-rd-txt]')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+    const w4RdJump = await page.evaluate(() => {
+      const rd = document.getElementById('uxRenewalReadiness');
+      const txt = rd ? (rd.querySelector('[data-ux-rd-txt]')?.textContent || '') : '';
+      const btn = rd ? rd.querySelector('[data-ux-jump-pending]') : null;
+      const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
+      if (btn && !btn.hidden) btn.click();
+      return {
+        hasTxt: /Listos:\s*\d+\s*\/\s*\d+/.test(txt) && /Pendientes:\s*\d+/.test(txt),
+        h,
+        focusedInsideForm: !!(document.activeElement && document.getElementById('formView')?.contains(document.activeElement)),
+      };
+    });
+    record('Renovación', 'W4_R10', 'Resumen #uxRenewalReadiness salta al primer campo pendiente (>=44px)', (w4RdJump.hasTxt && w4RdJump.h >= 44 && w4RdJump.focusedInsideForm) ? 'PASS' : 'FAIL', JSON.stringify(w4RdJump));
+
+    // W4_R11: Informational file metadata notice without blocking or breaking R_PHOTO_POLICY
+    const w4FileMeta = await page.evaluate(() => {
+      const api = window.VDSEN_RENEWAL_UX;
+      if (!api || typeof api.summarizeSelectedFileMeta !== 'function') return { ok: false };
+      const small = api.summarizeSelectedFileMeta({ name: 'frente_evaluacion.jpg', size: 320 * 1024 });
+      const large = api.summarizeSelectedFileMeta({ name: 'archivo_muy_largo_de_prueba_con_nombre_extenso.png', size: 9 * 1024 * 1024 });
+      return {
+        ok: !small.oversizeWarning && large.oversizeWarning && large.displayName.length <= 32 && /9\.00 MB/.test(large.sizeLabel),
+        small,
+        large,
+      };
+    });
+    record('Renovación', 'W4_R11', 'Metadatos informativos de archivo y alerta >8 MB sin bloquear envío ni R_PHOTO_POLICY', w4FileMeta.ok ? 'PASS' : 'FAIL', JSON.stringify(w4FileMeta));
+
     // Submit form against live Firestore Rules
     await page.locator('#send').first().click();
     await page.waitForFunction(() => {
@@ -736,59 +780,6 @@ try {
 
     // Explicit non-supported scope documentation for anonymous photo upload in renovacion.html
     record('Renovación', 'R_PHOTO_POLICY', 'Subida directa de fotos desde renovacion.html (anónimo sin Auth)', 'NOT_SUPPORTED_BY_SECURITY_CONTRACT', 'Prohibido por storage.rules y tests/t897-renewals.test.js; carga real vive en App Coach.');
-
-    // W3_R09: Renewal 3-angle photo checklist, active WCAG AA step pill (#C6FF00/#0A0A0A) & inline hint
-    {
-      const ctxR3 = await createUxContext(browser, { origin: srv.origin, mode: 'emulator', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-      const pR3 = await ctxR3.newPage();
-      await pR3.goto(srv.origin + '/renovacion#' + RENEWAL_TOKENS.valid, { waitUntil: 'load' });
-      await pR3.waitForFunction(() => !!document.getElementById('uxRenewalPhotosGuide'), null, { timeout: 15000 });
-      await pR3.waitForTimeout(200);
-      const r3Info = await pR3.evaluate(() => {
-        const angles = document.querySelectorAll('#uxRenewalPhotosGuide .ux-angle-card').length;
-        const activePill = document.querySelector('.ux-step-pill[aria-current="step"]');
-        const cs = activePill ? getComputedStyle(activePill) : null;
-        return {
-          angles,
-          bg: cs ? cs.backgroundColor : '',
-          fg: cs ? cs.color : '',
-          overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
-        };
-      });
-      record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
-
-      // W4_R10: #uxRenewalReadiness jump to first pending field (>=44px)
-      await pR3.waitForFunction(() => /Pendientes:\s*[1-9]/.test(document.querySelector('[data-ux-rd-txt]')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
-      const w4RdJump = await pR3.evaluate(() => {
-        const rd = document.getElementById('uxRenewalReadiness');
-        const txt = rd ? (rd.querySelector('[data-ux-rd-txt]')?.textContent || '') : '';
-        const btn = rd ? rd.querySelector('[data-ux-jump-pending]') : null;
-        const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
-        if (btn && !btn.hidden) btn.click();
-        return {
-          hasTxt: /Listos:\s*\d+\s*\/\s*\d+/.test(txt) && /Pendientes:\s*\d+/.test(txt),
-          h,
-          focusedInsideForm: !!(document.activeElement && document.getElementById('formView')?.contains(document.activeElement)),
-        };
-      });
-      record('Renovación', 'W4_R10', 'Resumen #uxRenewalReadiness salta al primer campo pendiente (>=44px)', (w4RdJump.hasTxt && w4RdJump.h >= 44 && w4RdJump.focusedInsideForm) ? 'PASS' : 'FAIL', JSON.stringify(w4RdJump));
-
-      // W4_R11: Informational file metadata notice without blocking or breaking R_PHOTO_POLICY
-      const w4FileMeta = await pR3.evaluate(() => {
-        const api = window.VDSEN_RENEWAL_UX;
-        if (!api || typeof api.summarizeSelectedFileMeta !== 'function') return { ok: false };
-        const small = api.summarizeSelectedFileMeta({ name: 'frente_evaluacion.jpg', size: 320 * 1024 });
-        const large = api.summarizeSelectedFileMeta({ name: 'archivo_muy_largo_de_prueba_con_nombre_extenso.png', size: 9 * 1024 * 1024 });
-        return {
-          ok: !small.oversizeWarning && large.oversizeWarning && large.displayName.length <= 32 && /9\.00 MB/.test(large.sizeLabel),
-          small,
-          large,
-        };
-      });
-      record('Renovación', 'W4_R11', 'Metadatos informativos de archivo y alerta >8 MB sin bloquear envío ni R_PHOTO_POLICY', w4FileMeta.ok ? 'PASS' : 'FAIL', JSON.stringify(w4FileMeta));
-
-      await ctxR3.close();
-    }
   }
 } finally {
   await browser.close();
