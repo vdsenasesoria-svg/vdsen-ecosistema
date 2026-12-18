@@ -378,6 +378,86 @@ try {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     record('Cliente', 'W3_C22', 'Soporte prefers-reduced-motion: reduce en Cliente', w3Motion ? 'PASS' : 'FAIL');
 
+    // W4_C23: tabular-nums computed on .ux-session-bar-stats
+    const w4Tabular = await page.evaluate(() => {
+      const el = document.querySelector('.ux-session-bar-stats');
+      return el ? getComputedStyle(el).fontVariantNumeric : '';
+    });
+    record('Cliente', 'W4_C23', 'Tipografía tabular (tabular-nums) aplicada en cifras dinámicas de Cliente', /tabular-nums/.test(w4Tabular) ? 'PASS' : 'FAIL', w4Tabular);
+
+    // W4_C24: Collapsible mobile history toggle on #exPanel (>=44px, aria-expanded)
+    await page.evaluate(() => {
+      const p = document.getElementById('exPanel');
+      if (!p) return;
+      const ul = document.createElement('ul');
+      ul.id = 'uxW4HistFixture';
+      ul.className = 'un-hlist';
+      ul.innerHTML = '<li class="un-hi">S1</li><li class="un-hi">S2</li><li class="un-hi">S3</li><li class="un-hi">S4</li>';
+      p.appendChild(ul);
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+    });
+    await page.waitForTimeout(100);
+    const w4HistCollapsed = await page.evaluate(() => {
+      const ul = document.getElementById('uxW4HistFixture');
+      const btn = ul && ul.nextElementSibling;
+      const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
+      const third = ul ? ul.querySelectorAll('li')[2] : null;
+      return !!(ul && btn && btn.getAttribute('aria-expanded') === 'false' && h >= 44 && third && getComputedStyle(third).display === 'none');
+    });
+    await page.locator('#uxW4HistFixture + .ux-hist-toggle').click();
+    await page.waitForTimeout(80);
+    const w4HistExpanded = await page.evaluate(() => {
+      const ul = document.getElementById('uxW4HistFixture');
+      const btn = ul && ul.nextElementSibling;
+      const third = ul ? ul.querySelectorAll('li')[2] : null;
+      const ok = !!(btn && btn.getAttribute('aria-expanded') === 'true' && third && getComputedStyle(third).display !== 'none');
+      if (ul) ul.remove();
+      if (btn) btn.remove();
+      return ok;
+    });
+    record('Cliente', 'W4_C24', 'Historial previo colapsable en móvil con toggle >=44px y aria-expanded', (w4HistCollapsed && w4HistExpanded) ? 'PASS' : 'FAIL', `col=${w4HistCollapsed} exp=${w4HistExpanded}`);
+
+    // W4_C25: 100% session completion badge & single aria-live announcement
+    await page.evaluate(() => {
+      const navBtns = document.querySelectorAll('#exNav button.xc');
+      navBtns.forEach((b) => {
+        b.dataset.uxOrigClass = b.className;
+        b.dataset.uxOrigAria = b.getAttribute('aria-label') || '';
+        b.classList.add('done');
+        b.setAttribute('aria-label', 'Ejercicio: 3 de 3 series');
+      });
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+    });
+    await page.waitForTimeout(100);
+    const w4Complete = await page.evaluate(() => {
+      const bar = document.getElementById('uxSessionProgressBar');
+      const badge = bar && bar.querySelector('.ux-session-complete-badge');
+      const live = document.getElementById('uxSessionCompleteLive');
+      const ok = !!(bar && bar.getAttribute('data-ux-complete') === '1' && badge && live && /100/.test(live.textContent || ''));
+      document.querySelectorAll('#exNav button.xc').forEach((b) => {
+        if (b.dataset.uxOrigClass != null) b.className = b.dataset.uxOrigClass;
+        if (b.dataset.uxOrigAria != null) b.setAttribute('aria-label', b.dataset.uxOrigAria);
+      });
+      if (window.VDSEN_UX_ERGONOMICS_RUNTIME) window.VDSEN_UX_ERGONOMICS_RUNTIME.refresh();
+      return ok;
+    });
+    record('Cliente', 'W4_C25', 'Barra de sesión muestra estado 100% y anuncio aria-live al completar ejercicios', w4Complete ? 'PASS' : 'FAIL');
+
+    // W4_C26: @media print hides floating UX overlays/bars cleanly
+    await page.emulateMedia({ media: 'print' });
+    const w4PrintOk = await page.evaluate(() => {
+      const ids = ['uxNetStatusBanner', 'uxSessionProgressBar'];
+      const bnav = document.querySelector('.bnav');
+      const barsHidden = ids.every((id) => {
+        const el = document.getElementById(id);
+        return !el || getComputedStyle(el).display === 'none';
+      });
+      const bnavHidden = !bnav || getComputedStyle(bnav).display === 'none';
+      return barsHidden && bnavHidden;
+    });
+    await page.emulateMedia({ media: 'screen' });
+    record('Cliente', 'W4_C26', '@media print oculta banners flotantes, barra de sesión y navegación inferior', w4PrintOk ? 'PASS' : 'FAIL');
+
     await ctx.close();
   }
 
@@ -525,6 +605,62 @@ try {
     });
     record('Coach', 'W3_CO12', 'Coach móvil sin overflow y con content-visibility en filas de clientes', (coachW3.overflowPx <= 1 && coachW3.hasBtn) ? 'PASS' : 'FAIL', JSON.stringify(coachW3));
 
+    // W4_CO13: Navigate to #clientes and verify #uxCoachFilterCount displays "Mostrando X de Y clientes"
+    await page.evaluate(() => {
+      if (typeof window.showSection === 'function') window.showSection('clientes');
+      else {
+        const btn = document.querySelector('[onclick*="clientes"]');
+        if (btn) btn.click();
+      }
+    });
+    await page.waitForTimeout(250);
+    const w4CoachCount = await page.evaluate(() => {
+      const el = document.getElementById('uxCoachFilterCount');
+      return el && !el.hidden ? (el.textContent || '').trim() : '';
+    });
+    record('Coach', 'W4_CO13', 'Contador reactivo #uxCoachFilterCount muestra "Mostrando X de Y clientes"', /^Mostrando \d+ de \d+ clientes$/.test(w4CoachCount) ? 'PASS' : 'FAIL', w4CoachCount);
+
+    // W4_CO14: Empty search state + actionable "Limpiar búsqueda" button (>=44px)
+    await page.locator('#clientSearchInput').fill('zzzzz_inexistente_999');
+    await page.waitForTimeout(200);
+    const w4EmptyShown = await page.evaluate(() => {
+      const e = document.getElementById('uxCoachEmptyState');
+      const b = document.getElementById('uxCoachClearSearchBtn');
+      return !!(e && !e.hidden && b && Math.round(b.getBoundingClientRect().height) >= 44);
+    });
+    if (w4EmptyShown) {
+      await page.locator('#uxCoachClearSearchBtn').click();
+      await page.waitForTimeout(200);
+    }
+    const w4EmptyCleared = await page.evaluate(() => {
+      const inp = document.getElementById('clientSearchInput');
+      const e = document.getElementById('uxCoachEmptyState');
+      return !!(inp && inp.value === '' && e && e.hidden);
+    });
+    record('Coach', 'W4_CO14', 'Estado vacío accionable y botón "Limpiar búsqueda" (>=44px) en Coach', (w4EmptyShown && w4EmptyCleared) ? 'PASS' : 'FAIL', `shown=${w4EmptyShown} cleared=${w4EmptyCleared}`);
+
+    // W4_CO15: Multi-photo lightbox ArrowRight/ArrowLeft navigation + counter 1/2 + zoom aria-pressed
+    const w4LbRes = await page.evaluate(() => {
+      if (!window.VDSEN_COACH_PHOTO_UX) return { ok: false };
+      const dot = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=';
+      const ov = window.VDSEN_COACH_PHOTO_UX.openLightbox(dot, 'Frente', [
+        { src: dot, caption: 'Frente' },
+        { src: dot, caption: 'Espalda' },
+      ], 0);
+      const cnt1 = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      const cnt2 = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      const cntBack = ov.querySelector('[data-ux-lb-count]')?.textContent;
+      const zBtn = ov.querySelector('[data-ux-lb-zoom="toggle"]');
+      if (zBtn) zBtn.click();
+      const pressed = zBtn ? zBtn.getAttribute('aria-pressed') : null;
+      const closeBtn = ov.querySelector('[data-ux-lb-close]');
+      if (closeBtn) closeBtn.click();
+      return { ok: cnt1 === '1 / 2' && cnt2 === '2 / 2' && cntBack === '1 / 2' && pressed === 'true', cnt1, cnt2, cntBack, pressed };
+    });
+    record('Coach', 'W4_CO15', 'Lightbox clínico navega multi-foto con flechas, contador y zoom aria-pressed', w4LbRes.ok ? 'PASS' : 'FAIL', JSON.stringify(w4LbRes));
+
     await ctx.close();
   }
 
@@ -619,6 +755,36 @@ try {
         };
       });
       record('Renovación', 'W3_R09', 'Renovación muestra 3 ángulos, paso activo #C6FF00/#0A0A0A AA y cero overflow', (r3Info.angles === 3 && r3Info.overflowPx <= 1 && /198,\s*255,\s*0/.test(r3Info.bg) && /10,\s*10,\s*10/.test(r3Info.fg)) ? 'PASS' : 'FAIL', JSON.stringify(r3Info));
+
+      // W4_R10: #uxRenewalReadiness jump to first pending field (>=44px)
+      const w4RdJump = await pR3.evaluate(() => {
+        const rd = document.getElementById('uxRenewalReadiness');
+        const txt = rd ? (rd.querySelector('[data-ux-rd-txt]')?.textContent || '') : '';
+        const btn = rd ? rd.querySelector('[data-ux-jump-pending]') : null;
+        const h = btn ? Math.round(btn.getBoundingClientRect().height) : 0;
+        if (btn && !btn.hidden) btn.click();
+        return {
+          hasTxt: /Listos:\s*\d+\s*\/\s*\d+/.test(txt) && /Pendientes:\s*\d+/.test(txt),
+          h,
+          focusedInsideForm: !!(document.activeElement && document.getElementById('formView')?.contains(document.activeElement)),
+        };
+      });
+      record('Renovación', 'W4_R10', 'Resumen #uxRenewalReadiness salta al primer campo pendiente (>=44px)', (w4RdJump.hasTxt && w4RdJump.h >= 44 && w4RdJump.focusedInsideForm) ? 'PASS' : 'FAIL', JSON.stringify(w4RdJump));
+
+      // W4_R11: Informational file metadata notice without blocking or breaking R_PHOTO_POLICY
+      const w4FileMeta = await pR3.evaluate(() => {
+        const api = window.VDSEN_RENEWAL_UX;
+        if (!api || typeof api.summarizeSelectedFileMeta !== 'function') return { ok: false };
+        const small = api.summarizeSelectedFileMeta({ name: 'frente_evaluacion.jpg', size: 320 * 1024 });
+        const large = api.summarizeSelectedFileMeta({ name: 'archivo_muy_largo_de_prueba_con_nombre_extenso.png', size: 9 * 1024 * 1024 });
+        return {
+          ok: !small.oversizeWarning && large.oversizeWarning && large.displayName.length <= 32 && /9\.00 MB/.test(large.sizeLabel),
+          small,
+          large,
+        };
+      });
+      record('Renovación', 'W4_R11', 'Metadatos informativos de archivo y alerta >8 MB sin bloquear envío ni R_PHOTO_POLICY', w4FileMeta.ok ? 'PASS' : 'FAIL', JSON.stringify(w4FileMeta));
+
       await ctxR3.close();
     }
   }
