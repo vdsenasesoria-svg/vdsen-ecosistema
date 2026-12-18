@@ -128,10 +128,15 @@ function saveHarness({ rootPlanId, devicePlan, activePlanId = rootPlanId, txErro
   const setCalls = [], txSets = [], toasts = [];
   const setDoc = (ref, data) => { setCalls.push(ref); if (mesoRejects && ref.includes('/mesos/')) return Promise.reject(Object.assign(new Error('denied'), { code: 'permission-denied' }));
     store[ref] = Object.assign({}, store[ref] || {}, { planId: data.planId }); return Promise.resolve(); };
+  // T1077: the plan-bound mesocycle copy now commits inside the same transaction as the root. The harness keeps the two contracts apart: `txSets` = ROOT documents written by the
+  // transaction, `setCalls` = every write of a mesocycle document (standalone or inside the transaction), so each assertion keeps its original meaning.
   const runTransaction = async (_db, fn) => {
     if (txError) throw Object.assign(new Error(txError), { code: txError });
-    return fn({ get: async (ref) => ({ exists: () => !!store[ref], data: () => structuredClone(store[ref]) }),
-      set: (ref, data) => { txSets.push(ref); store[ref] = Object.assign({}, store[ref] || {}, { planId: data.planId }); } });
+    let deniedMeso = false;
+    const r = await fn({ get: async (ref) => ({ exists: () => !!store[ref], data: () => structuredClone(store[ref]) }),
+      set: (ref, data) => { if (ref.includes('/mesos/')) { setCalls.push(ref); if (mesoRejects) deniedMeso = true; } else txSets.push(ref); store[ref] = Object.assign({}, store[ref] || {}, { planId: data.planId }); } });
+    if (deniedMeso) throw Object.assign(new Error('denied'), { code: 'permission-denied' });
+    return r;
   };
   const box = { USER: { uid: 'c1' }, ACTIVE_PLAN_ID: devicePlan, LOGS_PLAN_ID: devicePlan, LOGS: { log_1_0_0_s1: { done: true, prescriptionExerciseId: 'old-pid-1', reps: 12 } },
     REAL_WEEK: 2, EXERCISE_UNITS: {}, EXERCISE_HISTORY: {}, _saveLogsTimer: null, _logsReqSeq: 0, _logsAckedSeq: 0, _logsWriteInFlight: 0, _logsAuthorityUpdatedAt: 0,
