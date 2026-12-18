@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const admin = require('firebase-admin');
 const { randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
 const { createObservationLane, digest } = require('../../scripts/engine-continuity/observation.cjs');
 const { sample } = require('./fixture.cjs');
 
@@ -111,3 +113,38 @@ for (const [label, apply, reason] of [
   const docs = (await s.refs.get()).docs;
   assert.equal(docs.filter(d => d.id.startsWith('decision-')).length, 1);
 });
+
+function runChild(collection, key, identityKey, startAt) {
+  return new Promise((resolve, reject) => {
+    const c = spawn(process.execPath, [path.join(__dirname, 'observe-child.cjs'), collection, JSON.stringify(key), identityKey, String(startAt)], { env: process.env });
+    let out = '', err = '';
+    c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; });
+    c.on('close', code => code === 0 ? resolve(JSON.parse(out)) : reject(new Error('child ' + code + ': ' + err)));
+  });
+}
+
+test('T1078 several OS processes observing the same sealed exposure at the same instant produce exactly one decision (3 rounds)', async () => {
+  for (let round = 0; round < 3; round++) {
+    const s = await setup(), { cfg, lane } = s;
+    assert.equal((await lane.closeSyntheticSession(cfg.key)).status, 'SEALED');
+    const results = await Promise.all(Array.from({ length: 4 }, () => runChild(s.collection, cfg.key, s.principal.identityKey, Date.now() + 2500)));
+    assert.equal(results.filter(r => r.status === 'RECORDED_UNCONFIRMED').length, 1, JSON.stringify(results));
+    assert.ok(results.every(r => r.numericAuthority === false));
+    assert.ok(results.every(r => ['RECORDED_UNCONFIRMED', 'CONFIRMED_OBSERVATION'].includes(r.status)), 'every process gets a defined outcome: ' + JSON.stringify(results));
+    const docs = (await s.refs.get()).docs;
+    assert.equal(docs.filter(d => d.id.startsWith('decision-')).length, 1, 'one decision document');
+    assert.equal(docs.filter(d => /overlay|ledger/.test(d.id)).length, 0, 'no numeric effect');
+    assert.deepEqual((await s.refs.doc('logbook-' + cfg.key.clientId).get()).data().entries, cfg.entries, 'history intact');
+    assert.equal((await lane.observe(cfg.key, s.principal, { confirmOnly: true })).status, 'CONFIRMED_OBSERVATION');
+  }
+});
+
+test('T1078 a process observing for another client of the same cohort is denied while the owner is served, concurrently', async () => {
+  const s = await setup(), { cfg, lane } = s;
+  assert.equal((await lane.closeSyntheticSession(cfg.key)).status, 'SEALED');
+  const at = Date.now() + 2500;
+  const [owner, intruder] = await Promise.all([runChild(s.collection, cfg.key, s.principal.identityKey, at), runChild(s.collection, cfg.key, s.other, at)]);
+  assert.equal(owner.status, 'RECORDED_UNCONFIRMED'); assert.equal(intruder.reason, 'IDENTITY_MISMATCH');
+  assert.equal((await s.refs.get()).docs.filter(d => d.id.startsWith('decision-')).length, 1);
+});
+
