@@ -221,7 +221,8 @@
         if (sawInvalid) latestError = REASONS.INVALID_EVIDENCE;
         return drop(sawAuto ? REASONS.AUTOFILLED_EVIDENCE : sawExpress ? REASONS.EXPRESS_EVIDENCE : sawNonWorking ? REASONS.NO_WORKING_SET : REASONS.INVALID_EVIDENCE);
       }
-      var last = selectRepresentativeSet({ sets: real }, input.prescription).set, ts = _time(last.ts);
+      var representative = selectRepresentativeSet({ sets: real }, input.prescription);
+      var last = representative.set, ts = _time(last.ts);
       if (planEdit !== null && (ts === null || ts < planEdit)) return drop(REASONS.PRESCRIPTION_CHANGED);
       var slot = x.week + ':' + x.dayIndex;
       if (x.week !== undefined && x.dayIndex !== undefined && slot === lastSlot) {
@@ -234,8 +235,8 @@
       latestError = (unit !== 'KG' && unit !== 'LB') || real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; })
         ? REASONS.UNIT_MISMATCH : null;
       if (latestError) return drop(latestError);
-      real = selectRepresentativeSet({ sets: real }, input.prescription).workingSets; // canonical setIndex order
-      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: real, unit: unit, painFlag: x.painFlag === true });
+      kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets, representative: representative,
+        unit: unit, painFlag: x.painFlag === true });
       lastKeptSlot = slot;
     });
     var latestUnit = kept.length ? kept[kept.length - 1].unit : null;
@@ -314,8 +315,8 @@
   var DIRECTION = { A: 'UP', DP: 'UP', C: 'REST', D: 'DOWN', E: 'DOWN', 'D+E': 'DOWN', MAINTAIN: 'HOLD' };
   function _directionOf(rule) { return DIRECTION[rule] || 'UNKNOWN'; }
   // Decision-set values of an exposure (last executed set, same basis as the latest).
-  function _decisionSet(exposure, prescription) {
-    var rep = selectRepresentativeSet(exposure, prescription), last = rep.set, presLast = rep.presSet;
+  function _decisionSet(exposure) {
+    var rep = exposure.representative, last = rep.set, presLast = rep.presSet;
     return { reps: _reps(last.reps), repsTarget: _reps(presLast.repsTarget), rirReal: _rir(last.rirReal), rirTarget: _targetRir(last, presLast) };
   }
 
@@ -348,7 +349,7 @@
     if (!latest) { res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES); return res; }
 
     // ── Decision set: the LAST valid working set of the latest exposure (T523 product policy). ──
-    var repSet = selectRepresentativeSet(latest, input.prescription), sets = repSet.workingSets, last = repSet.set;
+    var repSet = latest.representative, sets = repSet.workingSets, last = repSet.set;
     var presSets = input.prescription.sets || [];
     var presLast = repSet.presSet;
     var repsTarget = _reps(presLast.repsTarget);
@@ -404,7 +405,7 @@
     // cmp.kept: stale / excluded / non-comparable exposures never count as persistence.
     var priorCls = null;
     if (prior) {
-      var pds = _decisionSet(prior, input.prescription);
+      var pds = _decisionSet(prior);
       priorCls = (pds.reps === null || pds.repsTarget === null) ? null : _classify(pds.reps, pds.repsTarget, pds.rirReal, pds.rirTarget);
     }
     function review(branch, reason) {
@@ -490,7 +491,7 @@
     if (res.coachReviewRequired) {
       res.directionConsistency = 'NOT_APPLICABLE'; // a review state is not an action: no confirmation needed
     } else if (prior && (direction === 'UP' || direction === 'DOWN')) {
-      var ps = _decisionSet(prior, input.prescription);
+      var ps = _decisionSet(prior);
       var priorDirection = (ps.reps === null || ps.repsTarget === null) ? 'UNKNOWN' : _directionOf(_refine(_classify(ps.reps, ps.repsTarget, ps.rirReal, ps.rirTarget), ps.reps, range));
       res.previousExposureSignal = priorDirection;
       if (priorDirection === direction) res.directionConsistency = 'CONSISTENT';

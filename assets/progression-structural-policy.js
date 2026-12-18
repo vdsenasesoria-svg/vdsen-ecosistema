@@ -43,10 +43,14 @@
   function _avg(a) {
     if (!a.length) return null;
     var total = a.reduce(function(x, y) { return x + y; }, 0);
-    return Number.isFinite(total) ? total / a.length : a.reduce(function(x, y) { return x + y / a.length; }, 0);
+    return Number.isFinite(total) ? total / a.length : a.reduce(function(mean, y, i) { return mean + (y - mean) / (i + 1); }, 0);
   }
   function _grain(unit) { return unit === 'LB' ? 1 : 0.5; }   // same advisory grain as resolveAdvisoryLoad (equipment-independent)
-  function _round(v, unit) { var g = _grain(unit); return _clean(Math.round(v / g) * g); }
+  // Round toward the current load so the display grain cannot deepen a deload.
+  function _roundDeload(v, unit) {
+    var g = _grain(unit);
+    return v > Number.MAX_SAFE_INTEGER ? v : _clean(Math.ceil(v / g) * g);
+  }
 
   // Fatigue signals. Auto-closed / partial post-sessions carry DEFAULTS the athlete never entered (eimd 2, sleep 7, rpe 7): they are missing evidence, never evidence.
   function _realPost(post) { return post && typeof post === 'object' && post.autoClosed !== true && post.partial !== true ? post : null; }
@@ -148,7 +152,7 @@
 
     // 1) DELOAD (>= 2 fatigue signals): fatigue outranks everything, and priority never overrides it.
     if (signals.isDeload) {
-      var load = m.avgLoad, loadNew = load && load > 0 && (unit === 'KG' || unit === 'LB') ? _round(load * FACTOR.DELOAD_LOAD, unit) : null;
+      var load = m.avgLoad, loadNew = load && load > 0 && (unit === 'KG' || unit === 'LB') ? _roundDeload(load * FACTOR.DELOAD_LOAD, unit) : null;
       var setsNew = Math.max(1, Math.round(m.n / 2));
       var comp = { SETS: setsNew }; if (loadNew !== null && loadNew < load) comp.LOAD = loadNew;
       var rbw = ctx.plan && ctx.plan.rirByWeek, tgt = ctx.targetWeek, rirT = rbw && tgt !== undefined ? _num(rbw[tgt] !== undefined ? rbw[tgt] : rbw[String(tgt)]) : null;

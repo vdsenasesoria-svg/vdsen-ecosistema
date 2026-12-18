@@ -5,5 +5,7 @@
 - PR #396 antes de sincronizar `08f33ef2127886ce5ed6b853df26c9bed901c0a8`. Merge normal de canónica `c3a60219c1dc1d90fd97ed86b94d072c2f6f8077`.
 - B1 implementado. 74 casos de frontera y 573 pruebas focalizadas anteriores en verde. Validación de la base aislada en curso.
 - B2 implementado. 6,144 casos generativos con semilla `1566445573`, regresiones de ciclo sombra y 1,127 pruebas focalizadas en verde.
-- B3 y B4 pendientes de validación.
+- #396 sincronizado por fast-forward remoto al merge `c3a60219`, con 3,127 PASS, 0 FAIL y un SKIP de Windows. Críticas más T956–T968, 316 PASS.
+- B3 implementado. Simulación de 120 atletas, 24 semanas y 13,497 sesiones ejecutadas. Reproducción del exceso de descarga por redondeo y comprobación de igualdad de decisiones al reutilizar la selección de series.
+- B4 pendiente de validación.
 - Alcance sintético en Node. Autorización productiva y W3 fuera del alcance.
