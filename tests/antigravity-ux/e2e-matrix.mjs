@@ -504,7 +504,7 @@ try {
     });
     if (backTopVisible) {
       await page.locator('#uxCoachBackToTop').click();
-      await page.waitForTimeout(350);
+      await page.waitForFunction(() => (window.scrollY || document.documentElement.scrollTop || 0) <= 10, null, { timeout: 2500 }).catch(() => {});
     }
     const backTopDone = await page.evaluate(() => {
       const y = window.scrollY || document.documentElement.scrollTop || 0;

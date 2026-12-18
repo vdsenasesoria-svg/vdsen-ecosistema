@@ -593,6 +593,12 @@
       }, true);
     }
 
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    }
+
     function renderSessionProgressBar() {
       var tabEntr = document.getElementById('tabEntr');
       var exNav = document.getElementById('exNav');
@@ -699,6 +705,14 @@
             else det.classList.add('ux-sust-applied');
           }
           var live = document.getElementById('uxNutrSubFeedback');
+          if (!live) {
+            live = document.createElement('div');
+            live.id = 'uxNutrSubFeedback';
+            live.className = 'ux-nutr-feedback';
+            live.setAttribute('role', 'status');
+            live.setAttribute('aria-live', 'polite');
+            tabNutr.insertBefore(live, tabNutr.firstChild);
+          }
           if (live) {
             var label = (opt.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
             live.textContent = isReset ? 'Alimento original restaurado' : ('Sustitución aplicada: ' + label);

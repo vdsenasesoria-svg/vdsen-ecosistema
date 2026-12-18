@@ -78,7 +78,9 @@ test('Wave 1, 2 & 3 invariants hold across Cliente, Coach, Renewals, SW and CSS 
   assert.match(renewals, /deps\.confirm/);
   assert.match(renewals, /consentAt/);
   assert.match(renewals, /exercise-media/);
-  assert.match(renewals, /NOT_SUPPORTED_BY_SECURITY_CONTRACT/);
+  assert.match(renewals, /kind:\s*['"]renewal['"]/);
+  const e2e = fs.readFileSync(path.join(ROOT, 'tests/antigravity-ux/e2e-matrix.mjs'), 'utf8');
+  assert.match(e2e, /NOT_SUPPORTED_BY_SECURITY_CONTRACT/);
 
   assert.match(sw, /legacy-v13/);
   assert.doesNotMatch(sw, /cdnjs/);
