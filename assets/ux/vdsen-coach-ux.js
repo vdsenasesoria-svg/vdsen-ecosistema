@@ -346,6 +346,26 @@
     setTimeout(function () { hookShowClientDetail(); ensureCoachIconLabels(); }, 300);
   }
 
+  function buildSkeletonMarkup(variant, count) {
+    var n = Math.max(1, Math.min(8, Number(count) || 3));
+    var out = '';
+    for (var i = 0; i < n; i++) {
+      if (variant === 'card') {
+        out += '<div class="ux-skeleton-card" aria-hidden="true">' +
+          '<div class="ux-skeleton-line w-60"></div>' +
+          '<div class="ux-skeleton-line w-85"></div>' +
+          '<div class="ux-skeleton-line w-40"></div>' +
+          '</div>';
+      } else {
+        out += '<div class="ux-skeleton-row" aria-hidden="true">' +
+          '<div class="ux-skeleton-line w-40"></div>' +
+          '<div class="ux-skeleton-line w-60"></div>' +
+          '</div>';
+      }
+    }
+    return out;
+  }
+
   installCoachModalUx();
 
   return {
@@ -357,5 +377,6 @@
     formatCoachNetworkState: formatCoachNetworkState,
     isEditableTarget: isEditableTarget,
     pickVisibleCoachSearch: pickVisibleCoachSearch,
+    buildSkeletonMarkup: buildSkeletonMarkup,
   };
 });

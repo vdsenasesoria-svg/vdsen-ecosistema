@@ -730,3 +730,71 @@ body.ux-rest-mini-open #tabPerfil {
 .ux-renewal-feedback[hidden] {
   display: none !important;
 }
+
+/* ── Wave 3 (T987): Perceived Performance, Content-Visibility, VDSEN 2.0 Skeletons & CLS Prevention ── */
+#tabNutr .meal,
+#tabCheckin .ci-card,
+#exPanel .ex-hist-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+#clientList ._client-row,
+#pendientesList .vdsen-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+.ux-skeleton-card {
+  background: #161616;
+  border: 1px solid rgba(198, 255, 0, 0.14);
+  border-radius: var(--ux-radius-1);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.ux-skeleton-row {
+  background: #161616;
+  border: 1px solid rgba(244, 244, 240, 0.12);
+  border-radius: var(--ux-radius-1);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ux-skeleton-line {
+  height: 12px;
+  border-radius: var(--ux-radius-1);
+  background: linear-gradient(90deg, #161616 20%, rgba(198, 255, 0, 0.14) 50%, #161616 80%);
+  background-size: 200% 100%;
+  animation: ux-shimmer 1.4s ease-in-out infinite;
+}
+.ux-skeleton-line.w-40 { width: 40%; }
+.ux-skeleton-line.w-60 { width: 60%; }
+.ux-skeleton-line.w-85 { width: 85%; }
+@media (prefers-reduced-motion: reduce) {
+  .ux-skeleton,
+  .ux-skeleton-card,
+  .ux-skeleton-row,
+  .ux-skeleton-line {
+    animation: none !important;
+  }
+}
+#tabCheckin canvas,
+#tabResumen canvas {
+  min-height: 48px;
+}
+.ux-chart-slot {
+  min-height: 120px;
+}
+#advisoryRenewalBlock img {
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+#uxHomeOperationalStrip {
+  min-height: 88px;
+}
+#uxSessionProgressBar {
+  min-height: 76px;
+}
+#uxRenewalProgress {
+  min-height: 72px;
+}
