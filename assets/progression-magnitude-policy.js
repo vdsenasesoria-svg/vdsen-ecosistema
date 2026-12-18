@@ -195,7 +195,7 @@
   function _comparable(exposures, input) {
     var kept = [], excluded = [], pid = input.prescriptionExerciseId;
     var planEdit = _time(input.plan && input.plan.updatedAt);
-    var latestError = null, lastSlot = null, lastKeptSlot = null;
+    var latestError = null, latestUnitUnknown = false, lastSlot = null, lastKeptSlot = null;
     var ordered = Array.isArray(exposures) ? exposures.slice() : [];
     ordered.sort(function(a, b) {
       return (_num(a && a.week) || 0) - (_num(b && b.week) || 0) ||
@@ -232,10 +232,11 @@
       }
       lastSlot = slot;
       var unit = String(last.unit || 'KG').toUpperCase();
-      // Only a MIXED unit is a mismatch. A single unknown unit keeps flowing to the load resolver, which reports it as
-      // ADVISORY_LOAD_UNAVAILABLE (the only LOAD data block; T582-04) instead of an equipment-data block.
-      latestError = real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; })
-        ? REASONS.UNIT_MISMATCH : null;
+      // A mixed unit and a single unknown unit are both UNIT_MISMATCH; the unknown one is also flagged so the consumer can
+      // report it as the LOAD data block it has always been (ADVISORY_LOAD_UNAVAILABLE, T582-04) instead of an equipment block.
+      var mixedUnit = real.some(function(s) { return String(s.unit || 'KG').toUpperCase() !== unit; });
+      latestUnitUnknown = !mixedUnit && unit !== 'KG' && unit !== 'LB';
+      latestError = (mixedUnit || latestUnitUnknown) ? REASONS.UNIT_MISMATCH : null;
       if (latestError) return drop(latestError);
       kept.push({ week: x.week, dayIndex: x.dayIndex, sets: representative.workingSets,
         unit: unit, painFlag: x.painFlag === true });
@@ -247,7 +248,7 @@
       excluded.push({ week: x.week, dayIndex: x.dayIndex, reason: REASONS.UNIT_MISMATCH });
       return false;
     });
-    return { kept: finalKept, excluded: excluded, latestError: latestError };
+    return { kept: finalKept, excluded: excluded, latestError: latestError, latestUnitUnknown: latestUnitUnknown };
   }
 
   function _repRange(prescription) {
@@ -347,7 +348,7 @@
       excludedExposures: cmp.excluded
     });
     // The previous load and effort cannot stand in for a newest working exposure with ambiguous units.
-    if (cmp.latestError) { res.reasonCodes.push(cmp.latestError); return res; }
+    if (cmp.latestError) { res.reasonCodes.push(cmp.latestError); if (cmp.latestUnitUnknown) res.reasonCodes.push('LOAD_UNIT_UNKNOWN'); return res; }
     var latest = cmp.kept[cmp.kept.length - 1];
     if (!latest) { res.reasonCodes.push(REASONS.INSUFFICIENT_COMPARABLE_EXPOSURES); return res; }
 
