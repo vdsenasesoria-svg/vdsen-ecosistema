@@ -38,8 +38,8 @@
   <main>
     <header class="demo-hdr">
       <div>
-        <div style="font-family:var(--ux-font-mono);font-size:11px;color:var(--ux-accent);letter-spacing:0.12em">VDSEN 2.0 DESIGN SYSTEM · LOCAL BENCHMARK</div>
-        <h1 style="font-family:var(--ux-font-display);font-size:32px;margin:4px 0 0;letter-spacing:0.04em">SISTEMA DE DISEÑO MINIMALISTA (T984)</h1>
+        <div style="font-family:var(--ux-font-mono);font-size:11px;color:var(--ux-accent);letter-spacing:0.12em">VDSEN 2.0 DESIGN SYSTEM · EL ESFUERZO NO ES NEGOCIABLE</div>
+        <h1 style="font-family:var(--ux-font-display);font-size:32px;margin:4px 0 0;letter-spacing:0.04em">SISTEMA DE DISEÑO VDSEN 2.0 (OLAS 1–4 · T993)</h1>
       </div>
       <button type="button" class="btn-demo" onclick="document.documentElement.classList.toggle('light-mode')">Alternar tema oscuro / claro</button>
     </header>
@@ -167,6 +167,46 @@
         <button type="button">Check-in</button>
         <button type="button">Perfil</button>
       </nav>
+    </section>
+
+    <section class="demo-section">
+      <h2 class="demo-title">9. Ola 2–4: Sesión, Timer, Coach 50+, Skeletons &amp; Renovación</h2>
+      <div style="display:grid;gap:12px">
+        <div class="ux-session-bar" data-ux-complete="1" style="position:static">
+          <div class="ux-session-bar-head">
+            <span class="ux-session-bar-title">SESIÓN DE HOY</span>
+            <span class="ux-session-complete-badge">SESIÓN COMPLETA · 100%</span>
+            <span class="ux-session-bar-stats">3/3 ejercicios · 9/9 series (100%)</span>
+          </div>
+          <div class="ux-session-track" aria-hidden="true"><div class="ux-session-fill" style="width:100%"></div></div>
+          <div class="ux-session-chips">
+            <button type="button" class="ux-session-chip" aria-current="true" data-ux-done="1"><span class="ux-chip-num">✓</span><span>Press banca</span></button>
+            <button type="button" class="ux-session-chip" data-ux-done="1"><span class="ux-chip-num">✓</span><span>Remo con barra</span></button>
+          </div>
+        </div>
+
+        <div class="ux-skeleton-card" aria-hidden="true">
+          <div class="ux-skeleton-line w-60"></div>
+          <div class="ux-skeleton-line w-85"></div>
+          <div class="ux-skeleton-line w-40"></div>
+        </div>
+
+        <div class="ux-coach-filter-count ux-tabular">Mostrando 0 de 52 clientes</div>
+        <div class="ux-coach-empty">
+          <p>Sin coincidencias para tu búsqueda</p>
+          <button type="button" class="ux-empty-clear-btn">Limpiar búsqueda</button>
+        </div>
+
+        <div class="ux-renewal-steps">
+          <span class="ux-step-pill" data-ux-step-done="1">1. Guía fotos</span>
+          <span class="ux-step-pill" aria-current="step">2. Cuestionario</span>
+          <span class="ux-step-pill">3. Envío</span>
+        </div>
+        <div class="ux-renewal-readiness">
+          <span>Listos: 11 / 14 · Pendientes: 3</span>
+          <button type="button" class="ux-jump-pending-btn">Ir al primer pendiente</button>
+        </div>
+      </div>
     </section>
   </main>
 </body>
