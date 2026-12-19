@@ -12811,17 +12811,39 @@ async function _doSaveLogs() {
     // Nothing changes in what counts as saved: the save still waits for BOTH to settle through _fbWriteOrQueue (acked / held locally / rejected); no optimistic success.
     // El fallo del path nuevo es no-fatal: datos seguros en legacy y localStorage.
     var _mesoOk = false, _rootWrite = null, _mesoWrite = null, _mesoP = null, _rootP = null, _rootOutcome = { deferred: false, fenced: false };
-    if (ACTIVE_PLAN_ID) {
-      _mesoP = _fbWriteOrQueue(FB.setDoc(FB.doc(FB.db, 'logs', _uidAtStart, 'mesos', ACTIVE_PLAN_ID), _mw.data, { mergeFields: _ownedFields }));
-      _mesoP.catch(function() { /* settled and handled below; never an unhandled rejection */ });
-      if (typeof _writeStartMarkers === 'function') _writeStartMarkers(_uidAtStart, ACTIVE_PLAN_ID, _dE.set);
-    }
+    function _markStarts() { if (ACTIVE_PLAN_ID && typeof _writeStartMarkers === 'function') _writeStartMarkers(_uidAtStart, ACTIVE_PLAN_ID, _dE.set); }
     var _rootUnbound = (typeof _rootLogUnbound !== 'undefined' && _rootLogUnbound);
+    // T1077: when the root write is going to run as a server transaction (online, bound root) the plan-bound mesocycle copy commits INSIDE that same transaction, so two devices that save the
+    // same set at the same moment can never leave different winners in the two documents (they used to be two independent commits that the server could order differently). Offline, unbound,
+    // or when the transaction defers/fails, the standalone queue-aware meso write below is used exactly as before.
+    var _mesoAtomic = !!(ACTIVE_PLAN_ID && !_rootUnbound && USER && USER.uid === _uidAtStart && FB && typeof FB.runTransaction === 'function' &&
+      !(typeof navigator !== 'undefined' && navigator.onLine === false));
+    function _mesoStandalone() {
+      var p = _fbWriteOrQueue(FB.setDoc(FB.doc(FB.db, 'logs', _uidAtStart, 'mesos', ACTIVE_PLAN_ID), _mw.data, { mergeFields: _ownedFields }));
+      p.catch(function() { /* settled and handled below; never an unhandled rejection */ });
+      return p;
+    }
+    if (ACTIVE_PLAN_ID) {
+      // The exposure start marker is only allowed (rules: get() of the committed meso) AFTER the set it points to is persisted, so it goes out once the meso is known to be
+      // committed: right behind the standalone write (as before) or after the transaction that carries it.
+      if (!_mesoAtomic) { _mesoP = _mesoStandalone(); _markStarts(); }
+    }
     // T441: the root write is only issued while the same athlete is still signed in (checked synchronously, no wait added).
     if (!_rootUnbound && USER && USER.uid === _uidAtStart) {
       const ref = FB.doc(FB.db, 'logs', _uidAtStart);
+      if (_mesoAtomic) _rootOutcome.meso = { ref: FB.doc(FB.db, 'logs', _uidAtStart, 'mesos', ACTIVE_PLAN_ID), data: _mw.data, opts: { mergeFields: _ownedFields } };
       _rootP = _fbWriteOrQueue(_guardedRootWrite(ref, _mw.data, { mergeFields: _ownedFields }, _payload.planId, _rootOutcome));
       _rootP.catch(function() { /* settled and handled below */ });
+    }
+    if (_mesoAtomic && _rootP) {
+      var _atomicRoot = await _rootP;
+      if (_atomicRoot && _atomicRoot.state === 'queued') {
+        // held on the device: the transaction outcome is not known yet. Its confirmation (or failure) decides whether the standalone meso write is still needed.
+        _mesoWrite = _atomicRoot; _mesoOk = true;
+        var _afterHeld = function() { if (USER && USER.uid === _uidAtStart) { if (!_rootOutcome.mesoCommitted) _mesoStandalone(); _markStarts(); } };
+        _atomicRoot.done.then(_afterHeld, _afterHeld);
+      } else if (_rootOutcome.mesoCommitted) { _mesoWrite = _atomicRoot; _mesoOk = true; _markStarts(); }
+      else { _mesoP = _mesoStandalone(); _markStarts(); }
     }
     if (_mesoP) {
       try { _mesoWrite = await _mesoP; _mesoOk = true; }
@@ -13349,13 +13371,16 @@ function _guardedRootWrite(ref, data, opts, planId, outcome) {
   return FB.runTransaction(FB.db, async function(tx) {
     var clientSnap = await tx.get(clientRef);
     var bound = clientSnap && clientSnap.exists() ? (clientSnap.data() || {}).activePlanId : null;
-    if (bound !== planId) return 'FENCED';
+    if (bound !== planId) { if (outcome && outcome.meso) tx.set(outcome.meso.ref, outcome.meso.data, outcome.meso.opts); return 'FENCED'; }
     var snap = await tx.get(ref);
     var cur = snap && snap.exists() ? snap.data() : null;
-    if (cur && cur.planId !== planId) return 'FENCED';
+    if (cur && cur.planId !== planId) { if (outcome && outcome.meso) tx.set(outcome.meso.ref, outcome.meso.data, outcome.meso.opts); return 'FENCED'; }
+    // T1077: the plan-bound copy is not fenced by the active plan (it only ever lands in its own mesocycle) and commits atomically with the root.
+    if (outcome && outcome.meso) tx.set(outcome.meso.ref, outcome.meso.data, outcome.meso.opts);
     tx.set(ref, data, opts);
     return 'WRITTEN';
   }).then(function(r) {
+    if (outcome && outcome.meso && (r === 'WRITTEN' || r === 'FENCED')) outcome.mesoCommitted = true;
     if (r === 'FENCED') { _defer('FENCED'); console.warn('ROOT_LOG_PLAN_FENCED', 'the root log or the active plan is not this save\'s plan; this save stays in its own mesocycle'); }
     return r;
   }, function(err) {

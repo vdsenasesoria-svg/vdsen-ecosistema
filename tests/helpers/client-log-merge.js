@@ -17,7 +17,7 @@ const DELETE = { __delete: true };
 // rejection behave exactly as the sandbox's direct writes did.
 function txDouble(fb) {
   return async function runTransaction(_db, fn) {
-    let pending = null, planOfSet = null;
+    const pendings = []; let planOfSet = null;   // T1077: a transaction may set several documents (root + plan-bound mesocycle)
     const pathOf = (ref) => (typeof ref === 'string' ? ref : (ref && (ref.path || (ref.segments && ref.segments.join('/')))) || String(ref));
     const result = await fn({
       get: async (ref) => {
@@ -29,9 +29,9 @@ function txDouble(fb) {
         const rp = srv.rootPlanId;
         return { exists: () => rp !== undefined && rp !== null, data: () => ({ planId: rp }) };
       },
-      set: (ref, data, opts) => { planOfSet = data && data.planId; pending = fb.setDoc(ref, data, opts); },
+      set: (ref, data, opts) => { const isMeso = /\/mesos\//.test(pathOf(ref)); if (!isMeso) planOfSet = data && data.planId; pendings.push(fb.setDoc(ref, data, opts)); },
     });
-    if (pending) await pending;
+    if (pendings.length) await Promise.all(pendings);
     if (planOfSet && fb.__server && Object.prototype.hasOwnProperty.call(fb.__server, 'rootPlanId')) fb.__server.rootPlanId = planOfSet;
     return result;
   };

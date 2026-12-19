@@ -98,17 +98,73 @@
     return best;
   }
 
+  // T1091: the terminal outcome of an engine record, from what is persisted on it (never from the client or the clock). null while it is still pending.
+  var OUTCOMES = {
+    MATERIALIZED: 'Aplicada al plan', NO_CHANGE: 'Sin cambio necesario', REJECTED: 'Rechazada', STALE: 'Descartada por desactualizada',
+    DUPLICATE: 'Duplicada: ya existía una decisión', BLOCKED_BY_STOP: 'Detenida por STOP', WINDOW_EXPIRED: 'Fuera de su ventana',
+    ERROR_RECOVERABLE: 'Error recuperable: se reintenta', ERROR_UNEXPECTED: 'Error inesperado: requiere revisión',
+  };
+  var RECOVERABLE_CODES = { unavailable: 1, 'deadline-exceeded': 1, aborted: 1, DEFERRED: 1, FENCED: 1 };
+  function classifyOutcome(record, context) {
+    var r = record && typeof record === 'object' ? record : null, c = context && typeof context === 'object' ? context : {};
+    if (!r) return null;
+    var reasons = [].concat(r.reasonCodes || [], r.reasonCode || [], r.reason || []).map(String);
+    var has = function (re) { return reasons.some(function (x) { return re.test(x); }); };
+    var errorCode = r.errorCode || (r.error && (r.error.code || r.error)) || null;
+    var out = null;
+    if (errorCode) out = RECOVERABLE_CODES[String(errorCode)] ? 'ERROR_RECOVERABLE' : 'ERROR_UNEXPECTED';
+    else if (has(/^DUPLICATE|ALREADY_(RECORDED|PRESENT)|ORIGINAL_PRESENT/)) out = 'DUPLICATE';
+    else if (r.state === 'APPLIED') out = 'MATERIALIZED';
+    else if (r.state === 'REJECTED') out = 'REJECTED';
+    else if (r.state === 'STALE') out = c.standing === 'LATE' ? 'WINDOW_EXPIRED' : 'STALE';
+    else if (r.state === 'PENDING' && c.standing === 'LATE') out = 'WINDOW_EXPIRED';
+    else if (r.state === 'PENDING' && c.stopped === true) out = 'BLOCKED_BY_STOP';
+    else if (has(/NO_ADJUSTMENT_NEEDED|^NO_CHANGE$/) || r.state === 'NO_CHANGE') out = 'NO_CHANGE';
+    return out ? { code: out, label: OUTCOMES[out] } : null;
+  }
+
+  // T1091: what the engine still needs before it can evaluate the newest trained session, read from the persisted logbook only. It never infers a set,
+  // a closure or a recommendation, and never reports a person: week/day coordinates and counts only.
+  function evaluationGap(meso, plan) {
+    var entries = meso && meso.entries && typeof meso.entries === 'object' ? meso.entries : {}, best = null;
+    Object.keys(entries).forEach(function (k) {
+      var m = /^log_(\d+)_(\d+)_(\d+)_s(\d+)$/.exec(k);
+      if (!m || !entries[k]) return;
+      var w = Number(m[1]), d = Number(m[2]);
+      if (!best || w > best.week || (w === best.week && d > best.day)) best = { week: w, day: d };
+    });
+    if (!best) return { stage: 'NO_SETS', state: 'pending', detail: 'Aún no hay series registradas en este plan: el motor no tiene nada que evaluar.', recoverable: false };
+    var tag = best.week + '_' + best.day, where = 'Semana ' + best.week + ' · día ' + (best.day + 1) + ': ';
+    var logged = 0; Object.keys(entries).forEach(function (k) { if (k.indexOf('log_' + tag + '_') === 0 && entries[k] && entries[k].done === true) logged++; });
+    var day = plan && Array.isArray(plan.days) ? plan.days.filter(function (x) { return x && x.dayIndex === best.day; })[0] : null;
+    var planned = day && Array.isArray(day.exercises) ? day.exercises.reduce(function (n, ex) { return n + (ex && Array.isArray(ex.sets) ? ex.sets.length : 0); }, 0) : null;
+    var done = !!entries['done_' + tag], post = !!entries['postsession_' + tag], rec = !!entries['progrec_' + tag];
+    if (rec) return { stage: 'EVALUATED', state: 'ok', detail: where + 'el motor ya generó su recomendación.', recoverable: false, week: best.week, day: best.day };
+    if (!done) {
+      var partial = planned !== null && logged < planned;
+      return { stage: partial ? 'SETS_PARTIAL' : 'SESSION_OPEN', state: 'pending', recoverable: false, week: best.week, day: best.day,
+        detail: where + logged + (planned !== null ? ' de ' + planned : '') + ' series registradas y la sesión no está cerrada: el motor evalúa al cerrar la sesión.' };
+    }
+    if (!post) return { stage: 'AWAITING_POSTSESSION', state: 'pending', recoverable: false, week: best.week, day: best.day,
+      detail: where + 'sesión cerrada sin check-in post-sesión: sin él la evaluación queda en revisión.' };
+    return { stage: 'AWAITING_RECOMMENDATION', state: 'pending', recoverable: true, week: best.week, day: best.day,
+      detail: where + 'sesión cerrada y con check-in, pero la recomendación no se guardó (por ejemplo, la app se cerró antes). El servidor puede recuperarla desde esta bitácora; no se inventa ningún dato.' };
+  }
+
   // The newest engine record of this plan, with whether the server's commit instant backs it. Read only.
-  function engineRows(add, meso, planId, standingOf) {
+  function engineRows(add, meso, planId, standingOf, plan, stopped) {
     var closed = lastClosed(meso.entries);
     add('session', 'Última sesión cerrada', closed ? 'ok' : 'unknown', closed ? 'Semana ' + closed.week + ' · día ' + (closed.day + 1) + '.' : 'Ninguna registrada en este plan.');
+    var gap = evaluationGap(meso, plan);
+    add('evaluation', 'Qué le falta al motor para evaluar', gap.state, gap.detail);
     var records = Object.keys(meso.progressionApplications || {}).map(function (k) { return meso.progressionApplications[k]; })
       .filter(function (r) { return r && r.planId === planId; });
     if (!records.length) { add('decision', 'Última decisión del motor', 'unknown', 'Sin recomendaciones registradas para este plan.'); return; }
     records.sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var r = records[0], standing = typeof standingOf === 'function' ? standingOf(r) : (r.confirmation ? 'UNPROVEN' : 'UNBOUND');
     var unusable = standing === 'LATE' || standing === 'UNPROVEN';
-    var text = [STATE_TEXT[r.state] || String(r.state || 'Sin estado').slice(0, 30),
+    var outcome = classifyOutcome(r, { standing: standing, stopped: stopped === true });
+    var text = [outcome ? outcome.label : (STATE_TEXT[r.state] || String(r.state || 'Sin estado').slice(0, 30)),
       String(r.exerciseNameSnapshot || '').slice(0, 60), when(r.updatedAt), STANDING_TEXT[standing] || ''].filter(Boolean).join(' · ');
     add('decision', 'Última decisión del motor', unusable && (r.state === 'PENDING' || r.state === 'STALE') ? 'blocked' : r.state === 'PENDING' ? 'pending' : 'ok', text + '.');
   }
@@ -156,7 +212,7 @@
       var saved = i.meso && when(i.meso.updatedAt);
       add('sync', 'Último guardado en la nube', saved ? 'ok' : 'unknown', saved || 'Sin fecha registrada.');
     }
-    if (i.meso && (!i.meso.planId || i.meso.planId === i.activePlanId)) engineRows(add, i.meso, i.activePlanId, i.standing);
+    if (i.meso && (!i.meso.planId || i.meso.planId === i.activePlanId)) engineRows(add, i.meso, i.activePlanId, i.standing, plan, i.stopped);
     var s = i.status && typeof i.status === 'object' ? i.status : null;
     var code = s ? (s.errorCode || s.status || '') : '';
     var verified = !!(s && s.numericApplyAuthorized === true && VERIFIED[s.status]);
@@ -173,5 +229,5 @@
     return rows;
   }
 
-  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain };
+  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain, evaluationGap: evaluationGap, classifyOutcome: classifyOutcome, OUTCOMES: OUTCOMES };
 });

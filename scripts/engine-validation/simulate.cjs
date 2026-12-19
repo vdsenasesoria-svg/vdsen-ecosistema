@@ -38,10 +38,13 @@ function replayRecommendation(plan, pid, planId, clientId, week, dayIndex, load,
   return { created: first.created.length, duplicateRecords: replay.created.length };
 }
 
-function simulate(profileName, weeks, seed) {
+function simulate(profileName, weeks, seed, experiment) {
   const profile = PROFILES[profileName], random = randomFor(seed);
-  if (!profile || !HORIZONS.includes(weeks) || !Number.isSafeInteger(seed)) throw new TypeError('SIMULATION_INPUT');
-  const { pid, plan, prescription, planId, clientId } = fixture([0, 2], weeks);
+  const days = experiment?.days || [0, 2], observe = experiment?.observe;
+  if (!profile || !(HORIZONS.includes(weeks) || experiment && weeks === 24) || !Number.isSafeInteger(seed) ||
+    !Array.isArray(days) || !days.length || days.some((d, i) => !Number.isInteger(d) || d < 0 || d > 6 ||
+      i > 0 && d <= days[i - 1])) throw new TypeError('SIMULATION_INPUT');
+  const { pid, plan, prescription, planId, clientId } = fixture(days, weeks);
   prescription.muscleGroup = 'dorsal_ancho';
   if (profile.priority) plan.musclePriorities = { [profile.priority]: [prescription.muscleGroup] };
   if (profile.range) prescription.repsRange = profile.range;
@@ -52,20 +55,25 @@ function simulate(profileName, weeks, seed) {
   const decisions = [];
   let load = 100, repTarget = profile.range ? profile.range.max - 2 : 10, sets = profile.initialSets || 3;
   let rest = 90, streak = 0, previousDirection, capacity = repTarget, fatigue = 0;
-  for (let i = 0; i < 2 * weeks; i++) {
-    const week = Math.floor(i / 2) + 1, dayIndex = i % 2 ? 2 : 0;
+  const slots = days.length * weeks;
+  for (let i = 0; i < slots; i++) {
+    const week = Math.floor(i / days.length) + 1, dayIndex = days[i % days.length];
     capacity += profile.gain / 4;
+    if (experiment?.shock === true && i === Math.floor(slots / 2)) capacity -= 3;
     const tired = random() < (profile.fatigue || 0.08);
     fatigue = fatigue * 0.62 + (tired ? 1.4 : 0);
-    if (random() < (profile.missing || 0.04) || random() < (profile.substitutions || 0)) {
+    const absent = random() < (profile.missing || 0.04);
+    const substituted = !absent && random() < (profile.substitutions || 0);
+    if (absent || substituted) {
       counts.missing++;
       counts.blockedByMissing++;
+      observe?.({ i, kind: substituted ? 'SUBSTITUTION_UNOBSERVED' : 'MISSING' });
       streak = 0;
       continue;
     }
     const setCount = sets;
     const reps = Math.max(1, Math.round(capacity - (load - 100) / 4 - fatigue + signedNudge((random() - 0.5) * 3, 1.5)));
-    if (!counts.duplicateReplays && i < 2 * weeks - 1) {
+    if (!counts.duplicateReplays && i < slots - 1) {
       const replay = replayRecommendation(plan, pid, planId, clientId, week, dayIndex, load, reps, setCount);
       counts.duplicateReplays = replay.created;
       counts.duplicateRecords = replay.duplicateRecords;
@@ -80,38 +88,65 @@ function simulate(profileName, weeks, seed) {
     const result = policy.evaluate({ prescriptionExerciseId: pid, plan, prescription: rx, exposures: history,
       context: { structural: { entries: structuralEntries, targetWeek: week } } });
     const candidate = result.candidates[0];
+    const event = observe || experiment?.admit ? { i, week, dayIndex, tired, fatigue, reps, setCount,
+      unit: result.evidence?.unit, comparable: result.comparableExposureCount, rule: result.ruleId,
+      direction: result.direction, dimension: result.dimension, magnitude: candidate?.rawCandidate,
+      previous: candidate?.previousValue, reasons: result.reasonCodes, eligible: result.eligible,
+      oneExposure: result.eligible && !result.previousExposure && result.comparableExposureCount === 1,
+      safety: result.structural?.safety === true, strength: reps - repTarget, fatigueSignal: result.structural?.evidence?.fatigueTriggers || [] } : null;
     if (result.candidates.length > 1) counts.contradictory++;
     if (result.eligible && !result.previousExposure && result.comparableExposureCount === 1) counts.noPrior++;
     if (!result.eligible || !candidate) {
       counts[result.ruleId === 'MAINTAIN' || result.direction === 'HOLD' ? 'hold' : 'rejected']++;
+      observe?.({ ...event, kind: result.direction === 'HOLD' ? 'HOLD' : 'REJECTED' });
       streak = 0;
       continue;
     }
-    if (i === 2 * weeks - 1) { counts.unresolved++; continue; }
-    let moved = false;
+    if (i === slots - 1) {
+      counts.unresolved++;
+      observe?.({ ...event, kind: 'UNRESOLVED', primary: 'NO_NEXT_SLOT' });
+      continue;
+    }
+    if (experiment?.admit && !experiment.admit(event)) {
+      counts.hold++;
+      streak = 0;
+      observe?.({ ...event, kind: 'EXPERIMENTAL_HOLD' });
+      continue;
+    }
+    let moved = false, unresolvedReason = null;
     // Synthetic feedback only. This assumes a configurable grid and never calls an executor.
     if (candidate.dimension === 'LOAD') {
       const resolution = equipment.resolveForCandidate({ magnitude: result, equipment: { loadIncrement: {
         source: 'COACH_CONFIGURED', unit: 'KG', kind: 'STEP', step: profile.step || 2.5, min: 2.5, max: 160,
       } } });
-      if (resolution?.resolutionState !== 'RESOLVED') { counts.unresolved++; streak = 0; continue; }
+      if (resolution?.resolutionState !== 'RESOLVED') {
+        counts.unresolved++;
+        observe?.({ ...event, kind: 'UNRESOLVED', primary: resolution?.resolutionState || 'UNRESOLVED_GRID' });
+        streak = 0;
+        continue;
+      }
       counts[resolution.realizableLoad > load ? 'loadUp' : 'loadDown']++;
+      if (event) event.appliedDelta = resolution.realizableLoad - load;
       load = resolution.realizableLoad;
       moved = true;
     } else if (candidate.dimension === 'REPS' && Number.isInteger(candidate.finalCandidate)) {
       counts[candidate.finalCandidate > repTarget ? 'repsUp' : 'repsDown']++;
+      if (event) event.appliedDelta = candidate.finalCandidate - repTarget;
       repTarget = candidate.finalCandidate;
       moved = true;
     } else if (candidate.dimension === 'SETS' && Number.isInteger(candidate.finalCandidate)) {
       counts[candidate.finalCandidate > sets ? 'setsUp' : 'setsDown']++;
+      if (event) event.appliedDelta = candidate.finalCandidate - sets;
       sets = candidate.finalCandidate;
       moved = true;
     } else if (candidate.dimension === 'REST' && Number.isFinite(candidate.finalCandidate)) {
       counts.rest++;
+      if (event) event.appliedDelta = candidate.finalCandidate - rest;
       rest = candidate.finalCandidate;
       moved = true;
     } else if (candidate.dimension === 'DELOAD') {
       counts.deload++;
+      if (event) event.appliedDelta = candidate.components.SETS - sets;
       sets = candidate.components.SETS;
       // Track the structural composite without assuming a verified LOAD increment.
       moved = true;
@@ -119,6 +154,7 @@ function simulate(profileName, weeks, seed) {
       counts.hold++;
     } else {
       counts.unresolved++;
+      unresolvedReason = candidate.blockers[0] || 'UNSUPPORTED_MAGNITUDE';
     }
     if (moved && ['UP', 'DOWN'].includes(result.direction)) {
       if (previousDirection && previousDirection !== result.direction) counts.oscillations++;
@@ -129,6 +165,8 @@ function simulate(profileName, weeks, seed) {
       streak = 0;
     }
     decisions.push({ week, dayIndex, rule: result.ruleId, dimension: result.dimension, moved });
+    observe?.({ ...event, ...(unresolvedReason ? { kind: 'UNRESOLVED', primary: unresolvedReason } :
+      { kind: moved ? 'ADJUSTED' : 'HOLD' }) });
   }
   return { profile: profileName, weeks, seed, counts, final: { load, repTarget, sets, rest }, decisions };
 }
@@ -162,4 +200,4 @@ function batch(repetitions = 20, seed = 956) {
 if (require.main === module) {
   console.log(JSON.stringify(batch(Number(process.argv[2] ?? 20), Number(process.argv[3] ?? 956)), null, 2));
 }
-module.exports = { simulate, batch };
+module.exports = { simulate, batch, profiles: Object.freeze(Object.keys(PROFILES)), horizons: Object.freeze([...HORIZONS]) };

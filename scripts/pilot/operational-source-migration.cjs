@@ -710,12 +710,32 @@ function archivePreservesRoot(root, archive, oldPlanId) {
   return true;
 }
 
+// T1081: a mesocycle document can exist for a plan the athlete has NOT trained yet: opening the new plan and substituting or skipping an exercise
+// creates it (plus the carried-over exercise history) before any set is logged. That is the same "unstarted" fact as a missing document, so it is
+// recognized, but only when it holds NOTHING that is training evidence: every entry is a substitution/skip marker (exsub_/exskip_ week_day_exercise),
+// and the carried-over history and units are exactly the predecessor's. Any set, completion, check-in, post-session or progression entry, any other
+// key, a different history or another plan id keeps it INVALID.
+const NON_EVIDENCE_ENTRY = /^(?:exsub|exskip)_\d+_\d+_\d+$/;
+function isUntrainedMesocycleOfPlan(meso, root, activePlanId) {
+  if (!meso || typeof meso !== 'object' || Array.isArray(meso)) return false;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return false;
+  if (meso.planId !== activePlanId) return false;
+  const entries = meso.entries;
+  if (entries === undefined || entries === null) return false;
+  if (typeof entries !== 'object' || Array.isArray(entries)) return false;
+  if (!Object.keys(entries).every((k) => NON_EVIDENCE_ENTRY.test(k) && entries[k] && typeof entries[k] === 'object' && !Array.isArray(entries[k]) && entries[k].done !== true)) return false;
+  const rootHistory = normalizeOptionalLogMap(root.exerciseHistory), mesoHistory = normalizeOptionalLogMap(meso.exerciseHistory);
+  const rootUnits = normalizeOptionalLogMap(root.exerciseUnits), mesoUnits = normalizeOptionalLogMap(meso.exerciseUnits);
+  if (!rootHistory || !mesoHistory || !rootUnits || !mesoUnits) return false;
+  return isDeepStrictEqual(stableCanonical(rootHistory), stableCanonical(mesoHistory)) && isDeepStrictEqual(stableCanonical(rootUnits), stableCanonical(mesoUnits));
+}
+
 function classifyClosedAlignmentLogState({ activePlanId, root, meso, priorArchive = null, planPids } = {}) {
   if (isValidLogMirrorPair(activePlanId, root, meso, planPids)) {
     return { status: 'CONFIRMED_MIRROR', archivedPredecessorPlanId: null };
   }
   if (
-    meso === null &&
+    (meso === null || isUntrainedMesocycleOfPlan(meso, root, activePlanId)) &&
     root !== null &&
     typeof root === 'object' &&
     !Array.isArray(root) &&
@@ -871,7 +891,7 @@ async function alignClosedCohortWindowsTransaction({
       const meso = data(mesoSnap);
       let priorArchive = null;
       const recognizeUnstarted = allowUnstartedMesocycle || operationalRealignment;
-      if (recognizeUnstarted && meso === null && root && typeof root === 'object' && !Array.isArray(root) &&
+      if (recognizeUnstarted && (meso === null || isUntrainedMesocycleOfPlan(meso, root, client.activePlanId)) && root && typeof root === 'object' && !Array.isArray(root) &&
           ID.test(root.planId || '') && root.planId !== client.activePlanId) {
         priorArchive = data(await tx.get(db.doc('logs/' + uid + '/mesos/' + root.planId)));
       }
@@ -1199,6 +1219,7 @@ module.exports = {
   extractPlanExecutionPids,
   archivePreservesRoot,
   classifyClosedAlignmentLogState,
+  isUntrainedMesocycleOfPlan,
   createClosedCohortMigrationRehearsal,
   createClosedCohortRollbackRehearsal,
   verifyClosedBeforeIncompatibleSoftwareRehearsal,

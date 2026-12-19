@@ -77,6 +77,9 @@ function buildStaticAssets() {
   fs.writeFileSync(path.join(runtime, 'tw-in.css'), '@tailwind base;\n@tailwind components;\n@tailwind utilities;\n');
   r = cli('tailwindcss/lib/cli.js', ['-i', path.join(runtime, 'tw-in.css'), '-o', path.join(runtime, 'tw.css'), '--content', path.join(repo, 'vdsen-coach.html')], { cwd: runtime, encoding: 'utf8' });
   if (r.status !== 0) throw new Error('tailwind build failed: ' + (r.stderr || '').slice(0, 300));
+  // T1087: drift gate for the committed static stylesheet, built with the same pinned Tailwind (3.4.17) this run installed.
+  const drift = spawnSync(process.execPath, [path.join(repo, 'scripts', 'build', 'build-coach-tailwind.cjs'), '--check'], { cwd: repo, encoding: 'utf8', env: Object.assign({}, process.env, { VDSEN_TAILWIND_CLI: path.join(runtime, 'node_modules', 'tailwindcss', 'lib', 'cli.js') }) });
+  check('tailwind-estatico:sin-deriva', drift.status === 0, drift.status === 0 ? (drift.stdout || '').trim().split('\n').pop() : ((drift.stderr || '') + (drift.stdout || '')).slice(-300));
   const names = { 'firebase-app.js': 'e-app.js', 'firebase-auth.js': 'e-auth.js', 'firebase-firestore.js': 'e-fs.js', 'firebase-storage.js': 'e-storage.js' };
   const base = 'https://www.gstatic.com/firebasejs/10.12.0/';
   const local = url => {
@@ -92,7 +95,9 @@ function buildStaticAssets() {
 // In-memory patch of the Coach page: a demo project wired to the local emulators; the repository file is not touched.
 function patchHtml(html, ports, css) {
   let h = html; const rep = (a, b) => { if (!h.includes(a)) throw new Error('patch anchor missing: ' + a); h = h.replace(a, () => b); };
-  rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  if (h.includes('<script src="https://cdn.tailwindcss.com"></script>')) rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  else if (h.includes('<link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">')) { /* T1087: the page is served with the COMMITTED static stylesheet, so this run exercises the real file */ }
+  else throw new Error('tailwind patch anchor missing');
   rep('import { getAuth, signOut,', 'import { getAuth, connectAuthEmulator, signOut,');
   rep('persistentLocalCache, getFirestore, doc,', 'persistentLocalCache, getFirestore, connectFirestoreEmulator, doc,');
   rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
