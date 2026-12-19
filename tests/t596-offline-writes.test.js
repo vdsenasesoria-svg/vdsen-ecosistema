@@ -43,9 +43,10 @@ test('T596-2 a write that is not confirmed is QUEUED (immediately when the devic
 
 test('T596-3 an immediate rejection (a real error before any grace) still fails the save, as before', async () => {
   const h = harness({ online: true, grace: 500 });
-  const p = h.box._doSaveLogs(); await tick(5); h.pending[0].reject(Object.assign(new Error('x'), { code: 'unavailable' })); // meso write: error is non-fatal by design
-  await tick(5); h.pending[1].reject(Object.assign(new Error('write failed'), { code: 'permission-denied' }));
-  assert.equal(await p, false); assert.ok(h.calls.toasts.some((m) => /Error al guardar/.test(m)));
+  // T1077: online, the mesocycle copy commits inside the root transaction (the test double turns each tx.set into one pending write): a real error still fails the whole save.
+  const p = h.box._doSaveLogs(); await tick(5); assert.ok(h.pending.length >= 1);
+  h.pending.forEach((w) => w.reject(Object.assign(new Error('write failed'), { code: 'permission-denied' })));
+  await tick(5); assert.equal(await p, false); assert.ok(h.calls.toasts.some((m) => /Error al guardar/.test(m)));
 });
 
 test('T596-4 saving a set OFFLINE no longer blocks: _doSaveLogs returns true, leaves the on-device backup, shows the pending badge and does not claim a confirmed save', async () => {
