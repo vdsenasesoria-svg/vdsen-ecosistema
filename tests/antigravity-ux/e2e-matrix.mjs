@@ -988,6 +988,9 @@ try {
       const pCli = await ctxP.newPage();
       await pCli.goto(`${srv.origin}/vdsen-cliente.html`, { waitUntil: 'domcontentloaded' });
       await pCli.waitForTimeout(700);
+      await pCli.addStyleTag({ url: `${srv.origin}/assets/ux/vdsen-product-ux.css` });
+      await pCli.addScriptTag({ url: `${srv.origin}/assets/ux/vdsen-workout-flow.js` });
+      await pCli.addScriptTag({ url: `${srv.origin}/assets/ux/vdsen-nutrition-checkin.js` });
       const cliChecks = await pCli.evaluate(() => {
         const wf = window.VDSEN_WORKOUT_FLOW;
         const nc = window.VDSEN_NUTRITION_CHECKIN;
@@ -1053,6 +1056,10 @@ try {
       const pCo = await ctxC.newPage();
       await pCo.goto(`${srv.origin}/vdsen-coach.html`, { waitUntil: 'domcontentloaded' });
       await pCo.waitForTimeout(700);
+      await pCo.addStyleTag({ url: `${srv.origin}/assets/ux/vdsen-product-ux.css` });
+      await pCo.addScriptTag({ url: `${srv.origin}/assets/ux/vdsen-coach-priorities.js` });
+      await pCo.addScriptTag({ url: `${srv.origin}/assets/ux/vdsen-photo-comparator.js` });
+      await pCo.addScriptTag({ url: `${srv.origin}/assets/ux/vdsen-coach-expediente-ux.js` });
       const coChecks = await pCo.evaluate(() => {
         const pr = window.VDSEN_COACH_PRIORITIES;
         const pc = window.VDSEN_PHOTO_COMPARATOR;

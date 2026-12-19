@@ -51,6 +51,15 @@ async function runGallery() {
           : `${server.origin}/renovacion.html?r=${RENEWAL_TOKENS.open}`;
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(s.surface === 'coach' ? 900 : 700);
+      await page.addStyleTag({ url: `${server.origin}/assets/ux/vdsen-product-ux.css` });
+      if (s.surface === 'coach') {
+        await page.addScriptTag({ url: `${server.origin}/assets/ux/vdsen-coach-priorities.js` });
+        await page.addScriptTag({ url: `${server.origin}/assets/ux/vdsen-photo-comparator.js` });
+        await page.addScriptTag({ url: `${server.origin}/assets/ux/vdsen-coach-expediente-ux.js` });
+      } else if (s.surface === 'cliente') {
+        await page.addScriptTag({ url: `${server.origin}/assets/ux/vdsen-workout-flow.js` });
+        await page.addScriptTag({ url: `${server.origin}/assets/ux/vdsen-nutrition-checkin.js` });
+      }
 
       await page.evaluate((act) => {
         if (act === 'tab0' && window.goTab) window.goTab(0);
