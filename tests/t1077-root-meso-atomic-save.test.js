@@ -34,6 +34,7 @@ function makeDevice(server, name, o) {
       // T891 test double: the binding transaction reads the server (clients/{uid} defaults to this device's plan when the sandbox has no client doc).
       runTransaction: async (_db, fn) => {
         if (!online || o.txFail) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+        if (o.txAbortOnce && !o.__aborted) { o.__aborted = true; throw Object.assign(new Error('aborted'), { code: 'aborted' }); }
         const writes = [];
         const r = await fn({ get: async (ref) => { const d = server.docs[ref] || (/^clients\//.test(ref) ? { activePlanId: box.ACTIVE_PLAN_ID } : undefined); return { exists: () => !!d, data: () => J(d) }; },
           set: (ref, data, opts) => writes.push([ref, data, opts]) });
@@ -157,4 +158,39 @@ test('T1077-9 same guarantee when the transaction is unavailable and the standal
   d.log('log_2_0_1_s1', { carga: '13', reps: '10', unit: 'KG', ts: 1000 });
   await d.save();
   assert.ok(seen.length >= 1 && seen.every((flags) => flags.every(Boolean)), JSON.stringify(seen));
+});
+
+// ── T1098: the other mutations of the logbook ride the same single writer ─────────────────────────────────────────────────────────────────────────────────────────
+const sameWinner = (s, key) => { const r = ((s.docs['logs/ath'] || {}).entries || {})[key], m = ((s.docs['logs/ath/mesos/planA'] || {}).entries || {})[key]; return { r, m }; };
+test('T1098-5 an EDIT of an already saved set from two devices at once ends with the same value on both documents', async () => {
+  const s = makeServer(raceBase()), sch = scheduler();
+  const a = makeDevice(s, 'A', { gate: sch.gateFor('A') }), b = makeDevice(s, 'B', { gate: sch.gateFor('B') }); a.load(); b.load();
+  a.log('log_1_0_0_s0', { carga: '101', reps: '10', unit: 'KG', ts: 2000 }); b.log('log_1_0_0_s0', { carga: '102', reps: '10', unit: 'KG', ts: 2001 });
+  const pa = a.box._doSaveLogs(), pb = b.box._doSaveLogs();
+  for (let i = 0; i < 40 && sch.count() < 2; i++) await tick(5);
+  await tick(40); await sch.release(mixed); await Promise.all([pa, pb]); await tick(20);
+  const { r, m } = sameWinner(s, 'log_1_0_0_s0');
+  assert.ok(r && m); assert.equal(r.carga, m.carga, 'root and mesocycle disagree'); assert.ok(['101', '102'].includes(r.carga));
+});
+test('T1098-6 an authorised DELETE is applied to both documents or to none', async () => {
+  const s = makeServer(raceBase()); const d = makeDevice(s, 'A'); d.load();
+  d.remove('log_1_0_0_s0'); assert.equal(await d.save(), true);
+  const { r, m } = sameWinner(s, 'log_1_0_0_s0'); assert.equal(r, undefined); assert.equal(m, undefined);
+});
+test('T1098-7 the transaction aborts once and is retried: one coherent final state, nothing duplicated or lost', async () => {
+  const s = makeServer(raceBase()); const d = makeDevice(s, 'A', { txAbortOnce: true }); d.load();
+  d.log('log_2_0_1_s1', { carga: '13', reps: '10', unit: 'KG', ts: 3000 });
+  await d.save(); await tick(30); await d.save(); await tick(30);
+  const { r, m } = sameWinner(s, 'log_2_0_1_s1');
+  assert.ok(r && m && r.carga === m.carga && r.carga === '13', JSON.stringify({ r, m }));
+  assert.deepEqual(serverKeys(s).sort(), serverKeys(s, 'logs/ath/mesos/planA').sort(), 'same key set on both documents');
+});
+test('T1098-8 a late write from a device that still holds the REPLACED plan never reaches the new plan documents', async () => {
+  const docs = raceBase(); docs['clients/ath'] = { activePlanId: 'planB' };
+  const s = makeServer(docs); const d = makeDevice(s, 'A'); d.load();
+  const before = JSON.stringify(s.docs['logs/ath']);
+  d.log('log_2_0_1_s1', { carga: '13', reps: '10', unit: 'KG', ts: 4000 });
+  await d.save(); await tick(30);
+  assert.equal(JSON.stringify(s.docs['logs/ath']), before, 'the root of the new plan is untouched');
+  assert.equal(((s.docs['logs/ath/mesos/planB'] || {}).entries || {}).log_2_0_1_s1, undefined, 'nothing written into the new plan mesocycle');
 });
