@@ -124,7 +124,9 @@ function buildStaticAssets() {
 function patchCoachHtml(html, ports, css) {
   let h = html;
   const rep = (a, b) => { if (!h.includes(a)) throw new Error('coach patch anchor missing: ' + a); h = h.replace(a, () => b); };
-  rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  if (h.includes('<script src="https://cdn.tailwindcss.com"></script>')) rep('<script src="https://cdn.tailwindcss.com"></script>', '<style>' + css + '</style>');
+  else if (h.includes('<link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">')) rep('<link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">', '<style>' + css + '</style>');
+  else throw new Error('tailwind patch anchor missing');
   rep('import { getAuth, signOut,', 'import { getAuth, connectAuthEmulator, signOut,');
   rep('import { initializeFirestore, persistentLocalCache, getFirestore, doc,', 'import { initializeFirestore, persistentLocalCache, getFirestore, connectFirestoreEmulator, doc,');
   rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
@@ -241,7 +243,7 @@ async function signInEmulator(authPort, email, password) {
         const rel = u.pathname.slice('/assets/'.length).replace(/[^a-zA-Z0-9_.\-/]/g, '');
         const full = path.join(repo, 'assets', rel);
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-          res.setHeader('Content-Type', full.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/octet-stream');
+          res.setHeader('Content-Type', full.endsWith('.js') ? 'text/javascript; charset=utf-8' : full.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/octet-stream');
           res.end(fs.readFileSync(full));
           return;
         }

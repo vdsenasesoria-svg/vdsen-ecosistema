@@ -9,7 +9,6 @@
   <meta name="apple-mobile-web-app-title" content="VDSEN Coach">
   <title>VDSEN Coach</title>
   <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='28' fill='%230A0A0A'/><polygon points='96,26 112,42 96,58 80,42' fill='%23C6FF00'/><text x='96' y='142' font-size='92' text-anchor='middle' fill='%23F4F4F0' font-family='sans-serif' font-weight='bold'>V</text></svg>">
-  <script src="https://cdn.tailwindcss.com"></script>
   <!-- Sin importmap: URLs directas para máxima compatibilidad (Chrome, Brave, Safari, Edge, Firefox) -->
   <!-- jsPDF y PDF.js se cargan bajo demanda (_ensureJsPDF / _ensurePdfJs) -->
   <!-- Fuentes VDSEN Brand -->
@@ -805,6 +804,8 @@
   </style>
   <link rel="stylesheet" href="assets/ux/vdsen-tokens.css">
   <link rel="stylesheet" href="assets/ux/vdsen-components.css">
+  <!-- T1087: Tailwind goes LAST, exactly where the Play CDN used to inject its <style> (the end of <head>), so utilities keep winning over same-specificity component rules. -->
+  <link rel="stylesheet" href="assets/ux/vdsen-coach-tailwind.css">
 </head>
 <body>
 <div class="sidebar">
