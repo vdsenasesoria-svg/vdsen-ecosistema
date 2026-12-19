@@ -268,5 +268,44 @@
       numericApply: f.numericApplyEnabled === true ? 'Aplicación numérica activada' : 'Aplicación numérica desactivada: el motor evalúa y registra, no cambia cargas' };
   }
 
-  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain, evaluationGap: evaluationGap, classifyOutcome: classifyOutcome, engineStage: engineStage, OUTCOMES: OUTCOMES };
+  // T1146–T1149: what a stored decision REALLY says about magnitude. Every PENDING record carries the constant reasonCode MAGNITUDE_POLICY_MISSING (a Phase-1 label); the
+  // magnitude itself is computed separately (SHADOW) and attached as record.magnitude. This reads the attached result; it never computes or applies anything.
+  var MAG_TEXT = {
+    REJECTED: ['Rechazada', 'La recomendación no se evalúa numéricamente.'],
+    COACH_REVIEW: ['Requiere tu revisión', 'El esfuerzo o las repeticiones no coinciden con lo prescrito: la regla VDSEN manda la decisión al Coach, no calcula un cambio.'],
+    RULE_UNRESOLVED: ['Regla sin resolver', 'La regla A (progresar si el esfuerzo fue más fácil) no está definida cuando el RIR objetivo es 0. Necesita una decisión metodológica del propietario; el motor no inventa el umbral.'],
+    NUMERIC_CANDIDATE: ['Propuesta numérica calculada', 'Hay un cambio calculado con la evidencia. No se aplica mientras la aplicación numérica esté desactivada.'],
+    HOLD: ['Mantener', 'La regla indica mantener la carga o el volumen actual.'],
+    NO_ADJUSTMENT: ['Sin ajuste necesario', 'Lo ejecutado coincide con lo prescrito: no corresponde cambiar carga ni repeticiones.'],
+    INSUFFICIENT_EVIDENCE: ['Evidencia insuficiente', 'Faltan datos comparables para decidir una magnitud.'],
+    NO_MAGNITUDE: ['Sin cálculo de magnitud', 'El registro no trae el resultado de la política de magnitud.']
+  };
+  var REJECTED_REASON = { UNAUTHORIZED_ALTERNATIVE: 'Se ejecutó un ejercicio distinto al prescrito y el plan no lo autoriza como alternativa.', NO_NEXT_EXPOSURE: 'No hay próxima exposición en el plan.', IDENTITY_CONFLICT: 'La identidad del ejercicio es ambigua.', COACH_KEEP_ORIGINAL: 'El Coach decidió conservar la prescripción original.' };
+  var INSUFFICIENT_CODES = ['INSUFFICIENT_COMPARABLE_EXPOSURES', 'RIR_EVIDENCE_MISSING', 'NO_WORKING_SET', 'TARGET_NOT_NUMERIC', 'NO_LOAD_BASE', 'NO_REST_BASE'];
+  var NUMERIC_ACTIONS = { increase_load: 'LOAD', reduce_load: 'LOAD', increase_reps: 'REPS', reduce_reps: 'REPS' };
+  function magnitudeOutcome(rec) {
+    rec = rec || {};
+    var m = rec.magnitude || null, code, extra = '';
+    var codes = (m && Array.isArray(m.reasonCodes)) ? m.reasonCodes : [];
+    if (rec.state === 'REJECTED') { code = 'REJECTED'; extra = REJECTED_REASON[rec.reasonCode] || ''; }
+    else if (!m) code = 'NO_MAGNITUDE';
+    else if (m.coachReviewRequired) code = 'COACH_REVIEW';
+    else if (m.unresolved) code = 'RULE_UNRESOLVED';
+    else if (m.eligible === true && m.dimension === 'FREEZE') code = 'HOLD';
+    else if (m.eligible === true && m.dimension) code = 'NUMERIC_CANDIDATE';
+    else if (codes.some(function(c) { return INSUFFICIENT_CODES.indexOf(c) >= 0; })) code = 'INSUFFICIENT_EVIDENCE';
+    else if (m.ruleId === 'MAINTAIN' || codes.indexOf('NO_ADJUSTMENT_NEEDED') >= 0) code = 'NO_ADJUSTMENT';
+    else code = 'NO_MAGNITUDE';
+    var t = MAG_TEXT[code];
+    var legacy = NUMERIC_ACTIONS[rec.action] || null;
+    // The Client's trigger recommendation and the server policy are different authorities (the server decides). Flag when they point at a numeric change the policy did not produce.
+    var disagree = !!legacy && code !== 'NUMERIC_CANDIDATE' && code !== 'REJECTED';
+    var blocked = !!(m && Array.isArray(m.activationBlockers) && m.activationBlockers.indexOf('NUMERIC_ACTIVATION_DISABLED') >= 0);
+    return { code: code, label: t[0], detail: (extra ? extra + ' ' : '') + t[1], dimension: m && m.dimension || null, ruleId: m && m.ruleId || null,
+      hasNumericCandidate: code === 'NUMERIC_CANDIDATE', needsOwnerDecision: code === 'RULE_UNRESOLVED' || code === 'COACH_REVIEW',
+      clientAdvisoryDisagrees: disagree, numericApplicationBlocked: blocked || !m || m.eligible !== true,
+      applied: false };
+  }
+
+  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain, evaluationGap: evaluationGap, classifyOutcome: classifyOutcome, engineStage: engineStage, magnitudeOutcome: magnitudeOutcome, OUTCOMES: OUTCOMES };
 });

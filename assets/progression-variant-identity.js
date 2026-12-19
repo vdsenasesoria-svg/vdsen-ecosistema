@@ -168,6 +168,22 @@
     };
   }
 
+  // T1150: five DIFFERENT permissions for an executed exercise that is not the prescribed one. Executing and recording are never blocked by the app; evaluating and
+  // progressing exist only for an alternative the Coach listed in the plan; changing the prescription is always the Coach's. History is never transferred.
+  function substitutionPermissions(plan, prescriptionExerciseId, executionExerciseId) {
+    var v = validateExecutionAuthorization(plan, prescriptionExerciseId, executionExerciseId);
+    var different = !!executionExerciseId && executionExerciseId !== prescriptionExerciseId;
+    var authorized = v.ok === true;
+    return {
+      isSubstitution: different, authorized: authorized, reason: authorized ? null : v.reason,
+      execute: true, record: true,
+      evaluate: authorized, progress: authorized,
+      modifyPrescription: false, transferHistory: false,
+      history: !different ? 'PRESCRIBED' : 'OWN_SEPARATE_HISTORY',
+      coachAction: authorized ? null : 'Añadir el ejercicio como alternativa del plan si debe poder progresar'
+    };
+  }
+
   return {
     normalizeToken: normalizeToken,
     isAuthorizedAlternative: isAuthorizedAlternative,
@@ -176,6 +192,7 @@
     entryMatchesTarget: entryMatchesTarget,
     findPrescribedExercise: findPrescribedExercise,
     matchAlternative: matchAlternative,
-    validateExecutionAuthorization: validateExecutionAuthorization
+    validateExecutionAuthorization: validateExecutionAuthorization,
+    substitutionPermissions: substitutionPermissions
   };
 });
