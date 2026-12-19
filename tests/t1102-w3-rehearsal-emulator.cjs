@@ -188,6 +188,18 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     await assert.rejects(activate(athlete), /V2_STOP_ACTIVE|OPERATIONAL_STOP_ACTIVE/);
     assert.notEqual((await materialize()).status, 'MATERIALIZED', 'con STOP activo el motor no escribe');
     assert.equal((await meso()).progressionApplications, undefined);
+    // T1115: la intención de activación se registra con la sesión viva del Coach aunque STOP esté activo; no escribe fences ni activa nada.
+    const Intent = require('../scripts/pilot/activation-intent.cjs');
+    const verifyCoach = async token => { if (token === 'coach-tok') return { uid: coachId }; throw new Error('INVALID_TOKEN'); };
+    const intentArgs = { db, verifyIdToken: verifyCoach, idToken: 'coach-tok', coachId, cohortId, activation: activationOf(athlete), runtime };
+    assert.equal((await Intent.recordActivationIntent(intentArgs)).status, 'RECORDED');
+    assert.equal((await Intent.recordActivationIntent(intentArgs)).status, 'ALREADY_RECORDED', 'idempotente por revisión de plan');
+    await assert.rejects(Intent.recordActivationIntent({ ...intentArgs, idToken: 'athlete-tok' }), /INVALID_TOKEN|INTENT_ACTOR_INVALID/, 'solo con la sesión del Coach');
+    await assert.rejects(Intent.recordActivationIntent({ ...intentArgs, activation: { ...activationOf(athlete), planContentHash: 'f'.repeat(64) } }), /INTENT_ACTIVATION_NOT_CURRENT/, 'una activación que no es la vigente no se registra');
+    assert.deepEqual(await Intent.consumeActivationIntent({ db, clientId: athlete, runtime }), { status: 'NOT_NOW', reason: 'STOP_ACTIVE_OR_OUT_OF_RELEASE_SCOPE' }, 'con STOP activo la intención no consume');
+    assert.equal((await read(RC + 'numericPilot_cohort_' + cohortId)).enabled, false, 'registrar la intención no activa nada');
+    assert.equal((await require('../scripts/pilot/evidence-catchup.cjs').catchUpCohortEvidence({ db, cohortId, runtime })).status, 'NOT_ACTIVE', 'sin integración activa el barrido no evalúa nada');
+    assert.equal((await meso()).progressionApplications, undefined, 'y no escribe');
 
     // ── 5. liberación ligada a la ventana y activación ──────────────────────────────────────────────────────────────────────────
     await sleepUntil(s1 + 200);
@@ -199,7 +211,11 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
       const [n0, g0] = await live();
       assert.equal(L.integrationActive(n0, g0), false, 'liberada pero sin activar: INTEGRATION_PENDING, no observable');
       assert.equal(L.deriveState({ stopStopped: false, windowShortened: true, integrationChecked: true, integrationActive: L.integrationActive(n0, g0), closeArmed: true, triggerPathVerified: true }), 'INTEGRATION_PENDING'); }
-    const a1 = await activate(athlete);
+    // T1115: la activación llega por la intención registrada, SIN sesión de Coach, y produce la misma operación que la vía manual.
+    const consumed = await Intent.consumeActivationIntent({ db, clientId: athlete, runtime });
+    assert.equal(consumed.status, 'ACTIVATED', JSON.stringify(consumed));
+    const a1 = consumed.result;
+    assert.equal((await Intent.consumeActivationIntent({ db, clientId: athlete, runtime })).status, 'ALREADY_CONSUMED', 'una intención se consume una sola vez');
     { const L = require('../scripts/pilot/window-lifecycle.cjs');
       assert.equal(L.integrationActive(await read(RC + 'numericPilot_cohort_' + cohortId), await read(RC + 'autonomousProgression_cohort_' + cohortId)), true, 'tras la activación real la integración está efectivamente activa'); }
     assert.equal(a1.status, 'COMMITTED', JSON.stringify(a1));
@@ -208,8 +224,13 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     const B0 = await meso();
 
     // ── 6. materialización HISTÓRICA: recomendaciones de sesiones anteriores a la ventana ─────────────────────────────────────────────
-    const m1 = await materialize(CAUSE_HIST);
-    assert.equal(m1.status, 'MATERIALIZED', JSON.stringify(m1));
+    // T1119: ya sin petición del cliente: el servidor evalúa la evidencia YA persistida en cuanto la autoridad está abierta (navegador cerrado / sesión previa).
+    const CatchUp = require('../scripts/pilot/evidence-catchup.cjs');
+    const sweep = await CatchUp.catchUpCohortEvidence({ db, cohortId, runtime, causeRef: CAUSE_HIST });
+    assert.equal(sweep.status, 'DONE', JSON.stringify(sweep));
+    const m1 = { status: sweep.members[athlete].status, created: sweep.members[athlete].created };
+    assert.equal(m1.status, 'MATERIALIZED', JSON.stringify(sweep));
+    for (const uid of members.slice(1)) assert.notEqual(sweep.members[uid].status, 'MATERIALIZED', 'miembros sin evidencia: nada que evaluar (' + uid + ')');
     const afterHist = await meso();
     const H = Object.keys(afterHist.progressionApplications);
     assert.ok(H.length > 0 && H.every(k => afterHist.progressionApplications[k].state === 'PENDING'), 'histórico: todo PENDING');
@@ -262,6 +283,7 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     const ctl = await read(RC + 'autoCohortRenewalControl');
     assert.equal(ctl.stopped, true); assert.ok(ctl.stopEpoch > 2, 'nuevo stopEpoch ' + JSON.stringify(stopped));
     await assert.rejects(activate(athlete), /V2_STOP_ACTIVE|OPERATIONAL_STOP_ACTIVE|V2_STOP_RELEASE_SCOPE_VIOLATION/, 'cerrado: no se activa');
+    assert.equal((await CatchUp.catchUpCohortEvidence({ db, cohortId, runtime })).status, 'NOT_ACTIVE', 'cerrada la cohorte, el barrido no evalúa');
 
     // ── 11. recuperación de vigencia: la cohorte vuelve a su envelope original, cerrada ───────────────────────────────────────────────
     const restoreArgs = await approve({ newOperationId: 'w-restore-1', startsAt: envelope.startsAt, expiresAt: envelope.expiresAt, nonce: 'nonce-t1102-r1', stopEpoch: ctl.stopEpoch, windowKind: 'RESTORE' });
