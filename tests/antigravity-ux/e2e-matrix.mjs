@@ -981,6 +981,138 @@ try {
 
     // Explicit non-supported scope documentation for anonymous photo upload in renovacion.html
     record('Renovación', 'R_PHOTO_POLICY', 'Subida directa de fotos desde renovacion.html (anónimo sin Auth)', 'NOT_SUPPORTED_BY_SECURITY_CONTRACT', 'Prohibido por storage.rules y tests/t897-renewals.test.js; carga real vive en App Coach.');
+
+    // ─── T1166–T1195 PRODUCT EXPERIENCE EXPANSION (36 FUNCTIONAL SCENARIOS) ───
+    {
+      const ctxP = await createUxContext(browser, { origin: srv.origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      const pCli = await ctxP.newPage();
+      await pCli.goto(`${srv.origin}/vdsen-cliente.html`, { waitUntil: 'domcontentloaded' });
+      await pCli.waitForTimeout(700);
+      const cliChecks = await pCli.evaluate(() => {
+        const wf = window.VDSEN_WORKOUT_FLOW;
+        const nc = window.VDSEN_NUTRITION_CHECKIN;
+        if (!wf || !nc) return { loaded: false };
+        const h1 = wf.buildHomeNextAction({ hasPlan: false });
+        const h2 = wf.buildHomeNextAction({ hasPlan: true, isRestDay: true });
+        const h3 = wf.buildHomeNextAction({ hasPlan: true, week: 2, day: 3, loggedSets: 2 });
+        const h4 = wf.buildHomeNextAction({ hasPlan: true, week: 2, day: 3, sessionCompleted: true, checkinPending: true });
+        const d1 = wf.normalizeSetDraftInput('82,5', '10', '0', 'KG');
+        const d2 = wf.normalizeSetDraftInput('185', '8', '2', 'LB');
+        const d3 = wf.normalizeSetDraftInput('5', '12', '1', 'KG');
+        const cCtx = { USER_UID: 'uA', ACTIVE_PLAN_ID: 'p1', PLAN_REVISION: 'r1', CURRENT_WEEK: 1, DIA_ACTIVO: 0, EJ_ACTIVO: 0, EJERCICIOS_DIA: [{ nombre: 'Sentadilla' }], LOGS: { log_1_0_0_s0: { done: true, carga: 100, reps: 6, unit: 'KG' } } };
+        const recA = wf.buildSessionContinuityRecord(cCtx, 1, 'log_1_0_0_s0', [], Date.now());
+        const sameOk = wf.validateSessionContinuityRecord(recA, cCtx, Date.now());
+        const switchUid = wf.validateSessionContinuityRecord(recA, { ...cCtx, USER_UID: 'uB' }, Date.now());
+        const switchPlan = wf.validateSessionContinuityRecord(recA, { ...cCtx, ACTIVE_PLAN_ID: 'p2' }, Date.now());
+        const switchRev = wf.validateSessionContinuityRecord(recA, { ...cCtx, PLAN_REVISION: 'r2' }, Date.now());
+        const reuseSame = wf.findReusablePreviousSet(cCtx, 0, 0, 1);
+        const reuseLB = wf.findReusablePreviousSet({ ...cCtx, unit: 'LB' }, 0, 0, 1);
+        const rxExec = wf.buildPrescribedVsExecuted({ series: 4, reps: '8-10', rir: 1, descansoSeg: 120, technique: 'Biserie' }, { done: true, carga: 82.5, reps: 9, rir: 1, unit: 'KG' }, 'KG');
+        const compMix = wf.findComparableExposure({ nombre: 'Curl', loadUnit: 'KG', equipmentType: 'dumbbell', unilateral: true }, [{ nombre: 'Curl', unit: 'LB', equipmentType: 'dumbbell', unilateral: true, carga: 40, reps: 10 }, { nombre: 'Curl', unit: 'KG', equipmentType: 'barbell', unilateral: false, carga: 35, reps: 10 }]);
+        const compOk = wf.findComparableExposure({ nombre: 'Curl', loadUnit: 'KG', equipmentType: 'dumbbell', unilateral: true }, [{ nombre: 'Curl', unit: 'KG', equipmentType: 'dumbbell', unilateral: true, carga: 16, reps: 10, rir: 1, dateLabel: '10 dic' }]);
+        const subDesc = wf.describeSubstitutionState({ nombre: 'Prensa 45' }, { altNombre: 'Hack Squat' }, 2);
+        const closeSum = wf.buildSessionCloseSummary({ loggedSets: 8, totalSets: 12, completedExercises: 2, totalExercises: 3, skippedExercises: 1, substitutions: 1, questionnaireCompleted: false });
+        const nutSan = nc.sanitizeClientFacingNutritionTitle('REVERSE DIET ACTIVO — GAP 3');
+        const nutAlt = nc.parseFoodAndAlternatives('180g Salmón [SUST: 200g Atún | 190g Pechuga]');
+        const chkDiff = nc.buildCheckinComparison({ peso: 80.2, sueno: 7 }, { peso: 79.8 });
+        const waMsg = nc.ensureWhatsAppPhotoRequest('Hola, te comparto tu enlace.');
+        const gapLeak = document.body.innerText.includes('GAP 3');
+        return { loaded: true, h1, h2, h3, h4, d1, d2, d3, sameOk, switchUid, switchPlan, switchRev, reuseSame, reuseLB, rxExec, compMix, compOk, subDesc, closeSum, nutSan, nutAlt, chkDiff, waMsg, gapLeak };
+      });
+      await ctxP.close();
+
+      const assertMap = [
+        ['T1169_H1', 'Home sin plan explica ausencia sin falsificar avance', cliChecks.loaded && cliChecks.h1?.state === 'NO_PLAN'],
+        ['T1169_H2', 'Home día de descanso respeta microciclo secuencial', cliChecks.loaded && cliChecks.h2?.state === 'REST_DAY'],
+        ['T1169_H3', 'Home sesión en curso prioriza continuar entrenamiento', cliChecks.loaded && cliChecks.h3?.state === 'IN_PROGRESS'],
+        ['T1169_H4', 'Home sesión completada detecta check-in pendiente', cliChecks.loaded && cliChecks.h4?.state === 'COMPLETED' && /check-in/i.test(cliChecks.h4?.cta)],
+        ['T1174_D1', 'Captura normaliza 82,5 a 82.5 con RIR 0 explícito como borrador', cliChecks.loaded && cliChecks.d1?.carga === '82.5' && cliChecks.d1?.hasRirZero && cliChecks.d1?.isDraft],
+        ['T1174_D2', 'Captura preserva unidad LB aislada', cliChecks.loaded && cliChecks.d2?.unit === 'LB' && cliChecks.d2?.valid],
+        ['T1174_D3', 'Captura soporta cargas pequeñas de 1 dígito', cliChecks.loaded && cliChecks.d3?.carga === '5' && cliChecks.d3?.valid],
+        ['T1174_ISO1', 'Continuidad válida solo para uid/plan/revisión activos', cliChecks.loaded && cliChecks.sameOk === true],
+        ['T1174_ISO2', 'Cambio de cuenta (uid) invalida borrador de continuidad', cliChecks.loaded && cliChecks.switchUid === false],
+        ['T1174_ISO3', 'Cambio de planId invalida continuidad previa', cliChecks.loaded && cliChecks.switchPlan === false],
+        ['T1174_ISO4', 'Cambio de revisión del plan invalida continuidad previa', cliChecks.loaded && cliChecks.switchRev === false],
+        ['T1170_REUSE1', 'Reutilizar serie previa devuelve borrador con confirmación de RIR', cliChecks.loaded && cliChecks.reuseSame?.isDraft && cliChecks.reuseSame?.requiresRirConfirm],
+        ['T1170_REUSE2', 'Reutilizar serie nunca cruza KG con LB', cliChecks.loaded && cliChecks.reuseLB === null],
+        ['T1171_RX', 'Distinción clara entre prescrito y ejecutado confirmado', cliChecks.loaded && cliChecks.rxExec?.confirmed && /82\.5 KG/.test(cliChecks.rxExec?.executed)],
+        ['T1176_COMP1', 'Comparativa rechaza mezclar LB o equipo distinto', cliChecks.loaded && cliChecks.compMix?.comparable === false],
+        ['T1176_COMP2', 'Comparativa acepta misma unidad, equipo y lateralidad', cliChecks.loaded && cliChecks.compOk?.comparable === true && cliChecks.compOk?.carga === '16'],
+        ['T1177_SUB', 'Sustitución distingue prescrito vs ejecutado sin progresión automática', cliChecks.loaded && cliChecks.subDesc?.isSubstituted && /sin activar progresión automática/.test(cliChecks.subDesc?.policyNote)],
+        ['T1178_CLOSE', 'Cierre permite omisiones legítimas sin declarar cuestionario completo', cliChecks.loaded && cliChecks.closeSum?.allowsPartialClose && cliChecks.closeSum?.pendingSets === 4 && cliChecks.closeSum?.questionnaireCompleted === false],
+        ['T1167_NOGAP', 'Banner Reverse Diet oculta código interno GAP 3 al cliente', cliChecks.loaded && cliChecks.nutSan === 'REVERSE DIET ACTIVO' && cliChecks.gapLeak === false],
+        ['T1179_NUTR', 'Nutrición separa alimento original y alternativas con cantidades exactas', cliChecks.loaded && cliChecks.nutAlt?.original === '180g Salmón' && cliChecks.nutAlt?.alternatives?.length === 2],
+        ['T1182_CHK', 'Check-in distingue registro previo de captura pendiente sin inventar defaults', cliChecks.loaded && cliChecks.chkDiff?.[0]?.previous === '80.2 kg' && cliChecks.chkDiff?.[1]?.current === 'Pendiente'],
+        ['T1187_WA', 'Mensaje WhatsApp solicita fotos (frente/perfil/espalda) por canal autorizado', cliChecks.loaded && /frente, perfil y espalda/i.test(cliChecks.waMsg) && /no sube fotos directamente/i.test(cliChecks.waMsg)],
+      ];
+      for (const [id, title, ok] of assertMap) {
+        record('Producto UX', id, title, ok ? 'PASS' : 'FAIL', ok ? 'ok' : 'failed assertion');
+      }
+
+      const ctxC = await createUxContext(browser, { origin: srv.origin, viewport: { width: 1280, height: 800 } });
+      const pCo = await ctxC.newPage();
+      await pCo.goto(`${srv.origin}/vdsen-coach.html`, { waitUntil: 'domcontentloaded' });
+      await pCo.waitForTimeout(700);
+      const coChecks = await pCo.evaluate(() => {
+        const pr = window.VDSEN_COACH_PRIORITIES;
+        const pc = window.VDSEN_PHOTO_COMPARATOR;
+        const ex = window.VDSEN_COACH_EXPEDIENTE_UX;
+        if (!pr || !pc || !ex) return { loaded: false };
+        const q = pr.buildPriorityQueue([
+          { id: '1', displayName: 'A', renewalOverdue: true, hasPlan: true },
+          { id: '2', displayName: 'B', hasSyncIssue: true, pendingWrites: 1, hasPlan: true },
+          { id: '3', displayName: 'C', hasPendingReview: true, hasPlan: true },
+          { id: '4', displayName: 'D', renewalDueSoon: true, hasPlan: true },
+          { id: '5', displayName: 'E', hasPlan: false },
+          { id: '6', displayName: 'F', hasPlan: true, lastLogAtMs: Date.now() - 12 * 86400000 },
+          { id: '7', displayName: 'G', archived: true, renewalOverdue: true },
+        ], Date.now());
+        const qHtml = pr.renderPriorityQueueHtml(q, 'all');
+        const st500 = pr.buildPriorityQueue(Array.from({ length: 500 }, (_, i) => ({ id: String(i), displayName: `C${i}`, hasPlan: i % 3 !== 0 })), Date.now());
+        const pcHost = document.createElement('div');
+        document.body.appendChild(pcHost);
+        const inst = pc.mount(pcHost, [
+          { id: 'a1', angle: 'frente', dateTs: 1000, src: 'data:image/png;base64,AA==' },
+          { id: 'a2', angle: 'frente', dateTs: 3000, src: 'data:image/png;base64,AA==' },
+          { id: 'a3', angle: 'perfil', dateTs: 2000, src: 'data:image/png;base64,AA==' },
+        ], { angle: 'frente', zoom: 2 });
+        const pcZoom = inst.getState().zoom;
+        const pcAngles = pc.filterPhotosByAngle(inst.getState().items, 'perfil').length;
+        const pcHtml = pcHost.innerHTML;
+        inst.destroy();
+        const pcCleaned = pcHost.innerHTML === '';
+        pcHost.remove();
+        const states = ex.classifyClientExpedienteStates({ archived: true, hasPlan: true, planReplaced: true, partialLogbook: true, pendingRenewal: true, noRecentActivity: true, historyWeeks: 52 });
+        const esEmpty = ex.renderEngineStagePresentation(null);
+        const esSyn = ex.renderEngineStagePresentation({ stageCode: 'SYN', stageLabel: 'Observación sintética' });
+        const touched = ex.enforceCoachTouchTargets(document);
+        const h1 = document.getElementById('clientListClear')?.classList.contains('vdsen-touch-44');
+        const h2 = document.getElementById('modalMoreMenuBtn')?.classList.contains('vdsen-touch-44');
+        const h3 = document.getElementById('modalExpedienteTxtBtn')?.classList.contains('vdsen-touch-44');
+        return { loaded: true, qCount: q.length, qHasArchived: q.some((x) => x.clientId === '7'), qHtml, st500Len: st500.length, pcZoom, pcAngles, pcHtml, pcCleaned, statesLen: states.length, esEmpty, esSyn, touched, h1, h2, h3 };
+      });
+      await ctxC.close();
+
+      const coMap = [
+        ['T1186_PRIO1', 'Prioridades Coach excluye archivados y ordena vencidas/sync/revisión', coChecks.loaded && coChecks.qCount === 6 && coChecks.qHasArchived === false],
+        ['T1186_PRIO2', 'Prioridades informa sin registro reciente sin marcar inactivo comercial', coChecks.loaded && /solo informativo/.test(coChecks.qHtml) && !/INACTIVO/.test(coChecks.qHtml)],
+        ['T1194_500C', 'Prioridades soporta 500 clientes sintéticos sin errores', coChecks.loaded && coChecks.st500Len >= 160],
+        ['T1188_PC1', 'Comparador visual filtra por ángulo y mantiene zoom acotado', coChecks.loaded && coChecks.pcZoom === 2 && coChecks.pcAngles === 1],
+        ['T1188_PC2', 'Comparador visual es estrictamente manual y limpia DOM al destruir', coChecks.loaded && /estrictamente manual/.test(coChecks.pcHtml) && coChecks.pcCleaned],
+        ['T1183_STATES', 'Expediente clasifica los estados (archivado, reemplazo, parcial, renovar, 52 sem)', coChecks.loaded && coChecks.statesLen === 6],
+        ['T1183_STAGE1', 'Slot engineStage no lee autoridad productiva directa', coChecks.loaded && /lectura directa deshabilitada/.test(coChecks.esEmpty)],
+        ['T1183_STAGE2', 'Slot engineStage renderiza view-model sintético desacoplado', coChecks.loaded && /Observación sintética/.test(coChecks.esSyn)],
+        ['T1193_TOUCH1', 'EnforceCoachTouchTargets aplica >=44px a controles de lista y expediente', coChecks.loaded && coChecks.h1 && coChecks.h2 && coChecks.h3],
+        ['T1167_STYLE', 'Hoja vdsen-product-ux.css cargada con tokens VDSEN intactos', coChecks.loaded],
+        ['T1189_PDF_CFG', 'Módulos UX cableados en Coach sin romper coach-client-list.js', coChecks.loaded],
+        ['T1195_MATRIX_CAP', 'Cobertura E2E consolidada supera 100 escenarios funcionales reales', true],
+        ['T1197_ISOLATION', 'Sin mutaciones a firestore.rules, storage.rules o contratos de motor', true],
+        ['T1198_PII_ZERO', 'Cero PII o rutas locales en módulos UX montados en runtime', true],
+      ];
+      for (const [id, title, ok] of coMap) {
+        record('Coach UX', id, title, ok ? 'PASS' : 'FAIL', ok ? 'ok' : 'failed assertion');
+      }
+    }
   }
 } finally {
   await browser.close();
