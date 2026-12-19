@@ -43,11 +43,11 @@ test('T1156 released and never activated: the lane process closes within the dea
   await ctl.set(released(OP, 30, 3600000));
   await n3.set({ enabled: false, operationId: OP, windows: { m1: { enabled: false } } });
   await n1.set({ enabled: true, operationId: 'unrelated', windows: { x: { enabled: true } } });
-  const before = (await ctl.get()).data(), n1Before = (await n1.get()).data(), t0 = Date.now();
-  const r = await lane(laneEnv(OP, 1500));
+  const before = (await ctl.get()).data(), n1Before = (await n1.get()).data();
+  const env = laneEnv(OP, 1500), deadline = Date.parse(env.INPUT_EXPIRES), r = await lane(env);
   assert.equal(r.code, 0, r.out.slice(-400));
   assert.deepEqual([r.report.outcome, r.report.stopEpoch], ['CLOSED_NO_ACTIVATION_VERIFIED', 31]);
-  assert.ok(Date.now() - t0 >= 1000, 'it waited for the deadline instead of closing early');
+  assert.ok(Date.now() >= deadline, 'it waited for the exact deadline instead of closing early (finished ' + (deadline - Date.now()) + ' ms before it)');
   const after = (await ctl.get()).data();
   assert.equal(after.stopped, true); assert.equal(after.enabled, false); assert.equal(after.stopReason, 'ACTIVATION_DEADLINE_MISSED'); assert.equal(after.stopEpoch, 31);
   const lateExpiry = after.releaseScope && Date.parse(after.releaseScope.expiresAt) > Date.parse(before.releaseScope.expiresAt);
