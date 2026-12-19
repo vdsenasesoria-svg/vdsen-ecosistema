@@ -76,7 +76,8 @@ const SUITES = [
   { name: 'T894 plan carry-over', file: path.join('tests', 't894-plan-carryover-emulator.cjs') },
   { name: 'T897 renewal rules', file: path.join('tests', 't897-renewals-emulator.cjs') },
   { name: 'T1078 engine recovery observation', file: path.join('tests', 't1078-engine-recovery-emulator.cjs') },
-  { name: 'T1102 W3 rehearsal', file: path.join('tests', 't1102-w3-rehearsal-emulator.cjs') }
+  { name: 'T1102 W3 rehearsal', file: path.join('tests', 't1102-w3-rehearsal-emulator.cjs') },
+  { name: 'T1113 activation deadline stop', file: path.join('tests', 't1113-activation-deadline-emulator.cjs') }
 ].filter(x => fs.existsSync(path.join(__dirname, '..', x.file)));
 const ONLY = process.env.VDSEN_EMU_ONLY;   // e.g. "rules" to run a single suite (used for RED demonstrations)
 const isWin = process.platform === 'win32';

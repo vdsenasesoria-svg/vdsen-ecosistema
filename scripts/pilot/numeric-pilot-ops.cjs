@@ -68,7 +68,7 @@ function invocation(env, action) {
     return resolveProtectedWorkflowGovernance(env, action);
   }
 
-  if (action === 'stop' || action === 'restore-off-runtime' || action === 'close-window-stop') {
+  if (action === 'stop' || action === 'restore-off-runtime' || action === 'close-window-stop' || action === 'activation-deadline-stop') {
     // STOP and restore-off-runtime are emergency safety disarm/rollback actions.
     // They do NOT require the activation release switch and are never blocked by job re-runs.
     if (env.VDSEN_NUMERIC_PILOT_STOP_ENABLED === 'false') {
