@@ -50,7 +50,21 @@ async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now,
   if (integrationActive(num, auto)) return { outcome: 'ACTIVATION_CONFIRMED', stopEpoch: ctl.stopEpoch ?? null };
 
   // The decision is taken again inside the transaction: an activation that lands at the last moment wins, and so does a replaced window.
-  const wrote = await db.runTransaction(async (tx) => {
+  // T1156: two lane processes (a retry while the first still waits) contend for the same document; the loser used to die with a 409 lock timeout. Contention is
+  // retried a few times and, if the other process already closed it, that is the verified outcome.
+  const contention = (e) => /409|lock timeout|ABORTED|contention/i.test(String(e && e.message || e));
+  let wrote = false;
+  for (let attempt = 1; ; attempt++) {
+    try { wrote = await closeOnce(); break; }
+    catch (e) {
+      if (!contention(e)) throw e;
+      const seen = await readDoc(db, CONTROL);
+      if (closedDoc(seen)) return { outcome: 'ALREADY_STOPPED', stopEpoch: seen.stopEpoch ?? null };
+      if (attempt >= 5) throw e;
+      await sleep(250 * attempt);
+    }
+  }
+  async function closeOnce() { return db.runTransaction(async (tx) => {
     const cur = await txRead(tx, db, CONTROL);
     if (!released(cur) || !same(cur.releaseScope)) return false;
     const [n2, a2] = await cohortDocs((p) => txRead(tx, db, p));
@@ -63,7 +77,7 @@ async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now,
       endedRelease: { releasedAt: cur.releasedAt || null, releasedBy: cur.releasedBy || null, releaseReason: cur.releaseReason || null },
     });
     return true;
-  });
+  }); }
   const after = await readDoc(db, CONTROL);
   if (closedDoc(after)) return { outcome: wrote ? 'CLOSED_NO_ACTIVATION_VERIFIED' : 'ALREADY_STOPPED', stopEpoch: after.stopEpoch ?? null };
   if (!wrote && released(after) && same(after.releaseScope)) return { outcome: 'ACTIVATION_CONFIRMED', stopEpoch: after.stopEpoch ?? null };
