@@ -226,6 +226,24 @@
     add('engine', 'Estado del motor', verified ? 'ok' : s ? 'pending' : 'unknown', verified ? 'Integrado y verificado.' : engineText || (s && s.engineState ? explain(s.engineState) : 'No informado.'));
     add('authority', 'Autoridad numérica', verified ? 'ok' : 'pending', verified ? 'Concedida.' : 'No concedida: el motor no cambia cargas ni repeticiones.');
     nextSteps(add, rows);
+    // T1157: ONE headline for the Coach, from facts only. What this screen cannot read (STOP / window / activation) stays unknown and is never shown as running.
+    var recs = i.meso ? Object.keys(i.meso.progressionApplications || {}).map(function (k) { return i.meso.progressionApplications[k]; }).filter(function (r) { return r && r.planId === i.activePlanId; }) : [];
+    if (recs.length) {
+      var tally = {};
+      recs.forEach(function (r) { var o = magnitudeOutcome(r); tally[o.code] = (tally[o.code] || 0) + 1; });
+      var parts = [['NUMERIC_CANDIDATE', 'con propuesta numérica'], ['HOLD', 'para mantener'], ['NO_ADJUSTMENT', 'sin ajuste necesario'], ['COACH_REVIEW', 'requieren tu revisión'], ['RULE_UNRESOLVED', 'con regla sin resolver'],
+        ['INSUFFICIENT_EVIDENCE', 'con evidencia insuficiente'], ['REJECTED', 'rechazadas'], ['NO_MAGNITUDE', 'sin cálculo']].filter(function (x) { return tally[x[0]]; }).map(function (x) { return tally[x[0]] + ' ' + x[1]; });
+      var needs = (tally.COACH_REVIEW || 0) + (tally.RULE_UNRESOLVED || 0);
+      add('magnitude', 'Magnitud de las decisiones', needs ? 'pending' : 'ok', recs.length + ' decisiones: ' + parts.join(', ') + '. Ninguna se ha aplicado: la aplicación numérica está desactivada.');
+    }
+    var gapNow = i.meso ? evaluationGap(i.meso, plan) : null;
+    var progrecCount = i.meso ? Object.keys((i.meso.entries) || {}).filter(function (k) { return /^progrec_\d+_\d+$/.test(k); }).length : 0;
+    var stage = engineStage({ planActive: true, logbookReady: i.meso === undefined ? undefined : !!i.meso && (!i.meso.planId || i.meso.planId === i.activePlanId),
+      integration: !s ? undefined : verified ? 'VALID' : (s.engineState === 'AUTHORIZATION_PENDING' || s.engineState === 'AUTHORIZATION_PREPARING') ? 'PENDING' : 'BLOCKED',
+      stopActive: i.stopActive, windowOpen: i.windowOpen, windowScheduled: i.windowScheduled, activationEffective: i.activationEffective,
+      recommendations: progrecCount, evaluation: recs.length ? 'DONE' : (gapNow && gapNow.state === 'pending' && progrecCount > 0 ? 'PENDING' : 'NONE'), numericApplyEnabled: false });
+    rows.unshift({ key: 'stage', label: 'Estado del motor ahora', state: stage.severity === 'ok' ? 'ok' : stage.severity === 'high' || stage.severity === 'error' ? 'blocked' : 'pending',
+      detail: stage.label + '. ' + stage.action + ' ' + stage.numericApply + '.' });
     return rows;
   }
 
@@ -243,6 +261,7 @@
     OBSERVATION_AVAILABLE: ['Observación temporal disponible', 'Hay una ventana autorizada programada. Si el motor está detenido, no estará activo hasta que arranque la ventana y la integración quede verificada.', 'info'],
     WINDOW_WITHOUT_INTEGRATION: ['Ventana abierta · integración sin activar', 'La ventana está abierta, pero el motor NO está activo para este cliente: sin integración verificada no se registrará nada. Completa la integración antes del plazo o la ventana se cerrará.', 'high'],
     OBSERVING: ['Observación activa', 'El motor está observando. No hay nada que hacer.', 'ok'],
+    AUTHORITY_UNKNOWN: ['Estado de autorización no confirmado', 'La integración está lista, pero esta pantalla no puede confirmar si el motor está habilitado ahora. No lo des por activo hasta verlo confirmado.', 'info'],
     WAITING_TRAINING: ['Esperando entrenamiento', 'Todo está preparado. El motor evaluará la próxima sesión que el cliente guarde.', 'ok'],
     RECOMMENDATIONS_AVAILABLE: ['Recomendaciones disponibles', 'Hay recomendaciones guardadas; aún no hay evaluación del motor.', 'info'],
     EVALUATION_PENDING: ['Evaluación pendiente', 'El motor aún no ha evaluado la última sesión guardada.', 'info'],
@@ -258,6 +277,7 @@
     else if (f.integration !== 'VALID') code = f.windowOpen ? 'WINDOW_WITHOUT_INTEGRATION' : 'INTEGRATION_PENDING';
     else if (f.windowOpen && f.activationEffective !== true) code = 'WINDOW_WITHOUT_INTEGRATION';
     else if (f.stopActive && !f.windowOpen) code = f.windowScheduled ? 'OBSERVATION_AVAILABLE' : 'ENGINE_STOPPED';
+    else if (f.stopActive === undefined && f.windowOpen === undefined && f.evaluation !== 'DONE' && f.evaluation !== 'PENDING' && !(f.recommendations > 0)) code = 'AUTHORITY_UNKNOWN';
     else if (f.evaluation === 'DONE') code = 'EVALUATION_DONE';
     else if (f.evaluation === 'PENDING') code = 'EVALUATION_PENDING';
     else if (f.recommendations > 0) code = 'RECOMMENDATIONS_AVAILABLE';
