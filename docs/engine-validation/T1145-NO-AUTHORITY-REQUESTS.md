@@ -13,7 +13,7 @@ Public-safe: counts only. Source: Cloud Run executor logs (`vdsen-operational-ex
 
 ## Corrected behavior (implemented; reaches production only through the normal client release)
 * `api/_triggerOutcome.js` — one safe classification: SUCCESS, NO_CHANGE, DUPLICATE, DEFERRED, WAITING_FOR_AUTHORITY, BLOCKED_BY_STOP, STALE, REJECTED, RECOVERABLE_ERROR, PERMANENT_ERROR, each with a bounded `retryAfterSeconds`, `evidenceDiscarded:false` always, and "unknown answer" = recoverable (never success, never permanent).
-* Client (`vdsen-cliente.html`): an authority-denied answer starts a **5-minute wait** per account/plan; saves inside it send nothing (the intent is kept). No loop (no timer), bounded, other statuses unchanged.
+* Client (`vdsen-cliente.html`): an authority-denied answer starts a **5-minute wait** per account/plan; saves inside it send nothing (the intent is kept), **except the save that closes a session (`done_`/`postsession_` in that save's own delta), which always asks once**: the browser gate (expired-window scenario) showed that skipping it could delay the one decision that matters, because authority may open between the denial and the end of the session. The measured reduction below replays timestamps without that exception; it adds at most one request per closed session, so the real reduction is slightly smaller. No loop (no timer), bounded, other statuses unchanged.
 * Recovery of the opportunity does not depend on the Client: the server evidence sweep (`evidence-catchup`) evaluates evidence already persisted once authority opens, limited to that authority's scope.
 
 ## Measured effect (replaying the real timestamps with the 5-minute wait)

@@ -41,3 +41,14 @@ test('T1145 a new authority is not blocked for another account/plan', async () =
   c.box.ACTIVE_PLAN_ID = 'p2'; c.box._scheduleTrustedProgression('u', 'p2'); await tick();
   assert.equal(c.calls.length, 2);
 });
+
+test('T1145 a save that CLOSES a session always reaches the server, even during the wait (authority may have opened since the denial)', async () => {
+  const c = client({ current: 'OUT_OF_ALLOWLIST' });
+  for (let i = 0; i < 10; i++) await c.save();
+  assert.equal(c.calls.length, 1, 'per-set saves wait');
+  c.box._scheduleTrustedProgression('u', 'p', false, true); await tick();
+  assert.equal(c.calls.length, 2, 'the closing save asks once more');
+  // and the page code really passes the closing flag from this save's own delta
+  assert.match(html, /_closesSession = Object\.keys\(\(_dE && _dE\.set\) \|\| \{\}\)\.some\(function\(k\) \{ return \/\^\(done\|postsession\)_/);
+  assert.equal((html.match(/_scheduleTrustedProgression\(_uidAtStart, _payload\.planId, false, _closesSession\)/g) || []).length, 2);
+});
