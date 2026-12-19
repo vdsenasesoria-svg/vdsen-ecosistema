@@ -21,12 +21,30 @@
     window.setEjActivo(ei); await sleep(350);
     const ci = find(new RegExp('^carga_log_\\d+_' + di + '_' + ei + '_s' + si + '$')); if (!ci) throw new Error('no carga input d' + di + ' e' + ei + ' s' + si);
     const key = ci.id.replace('carga_', '');
+    const trace = window.__rirTrace && ei === 4 && si === 2 ? window.__rirTrace : null;
+    const captureRir = () => document.getElementById('rir_' + key);
     const set = (id, val) => { const el = document.getElementById(id); if (!el) throw new Error('missing ' + id); el.value = String(val); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
     set('carga_' + key, v.carga); set('reps_' + key, v.reps);
-    if (v.rir !== undefined && v.rir !== null) { const rb = document.getElementById('rir_btn_' + key + '_' + v.rir); if (!rb) throw new Error('missing rir btn'); rb.click(); await sleep(120); }
+    let selectedRir = null;
+    if (v.rir !== undefined && v.rir !== null) {
+      const rb = document.getElementById('rir_btn_' + key + '_' + v.rir);
+      if (!rb) throw new Error('missing rir btn');
+      rb.click();
+      if (trace) {
+        selectedRir = captureRir();
+        trace.expected = v.rir;
+        trace.afterSelection = selectedRir?.value ?? null;
+      }
+      await sleep(120);
+    }
     if (v.ics) set('ics_' + key, v.ics);
     if (v.pump) { const pb = document.getElementById('pump_' + key + '_' + v.pump); pb && pb.click(); await sleep(120); }
     const save = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('onclick') || '').startsWith("completeSet('" + key + "'")); if (!save) throw new Error('no save button ' + key);
+    if (trace) {
+      const beforeSave = captureRir();
+      trace.beforeSave = beforeSave?.value ?? null;
+      trace.nodeReplaced = !!selectedRir && selectedRir !== beforeSave;
+    }
     save.click(); await sleep(1100); return key;
   };
   // finish(di, post): "COMPLETAR" -> post-session modal (muscle soreness, joint pain, sleep, RPE) -> "GUARDAR Y CALCULAR PROGRESIÓN"

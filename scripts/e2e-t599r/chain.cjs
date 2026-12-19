@@ -122,6 +122,7 @@ async function runCase(label, def) {
       await p.ev("window.__finish(0," + JSON.stringify(def.post) + ")");
     } else {
       const specs = []; def.ex.forEach((e, ei) => e.sets.forEach((s, si) => specs.push([ei, si, e.w2(si)])));
+      if (label === 'T1') await p.ev('window.__rirTrace = {}');
       await p.ev("window.__session(0," + JSON.stringify(specs.map(([ei, si, v]) => [ei, si, v])) + "," + JSON.stringify(def.post) + ")");
     }
     await sleep(2500);
@@ -131,6 +132,13 @@ async function runCase(label, def) {
     const m1 = await waitFor(async () => { const m = await L.meso(a); return L.recordsOf(m).length ? m : null; }, 25000) || await L.meso(a);
     await sleep(NUMERIC ? 3000 : 1000);
     const mAfter = await L.meso(a);
+    if (label === 'T1') {
+      const key = 'log_' + weekAtStart + '_0_4_s2';
+      const trace = await p.ev('window.__rirTrace');
+      const root = afterRoot.entries?.[key], meso = mAfter.entries?.[key];
+      rec.rest2Evidence = { ...trace, rootPresent: !!root, mesoPresent: !!meso,
+        rootRir: root?.rir_real ?? null, mesoRir: meso?.rir_real ?? null };
+    }
     rec.progrecSeenByClient = (afterRoot.entries && afterRoot.entries['progrec_' + (weekAtStart) + '_0'] && afterRoot.entries['progrec_' + weekAtStart + '_0'].recommendations || []).map((r) => ({ exerciseName: r.exerciseName, action: r.action, newLoad: r.newLoad, newReps: r.newReps, newSets: r.newSets, prescriptionExerciseId: r.prescriptionExerciseId }));
     rec.deloadTriggers = (afterRoot.entries && afterRoot.entries['progrec_' + weekAtStart + '_0'] || {}).deloadTriggers || null;
     rec.summary = mAfter.progressionApplicationSummary || null;
