@@ -13,9 +13,9 @@ It does **not** mean the magnitude is missing. `MAGNITUDE_POLICY_MISSING` is a c
 
 The REJECTED record is the substitution case (section 4). In **all 7**, `numericApplyAllowed=false` and `NUMERIC_ACTIVATION_DISABLED` is an activation blocker: nothing could be applied even with a candidate.
 
-Across the whole 38-record simulation (31 historical + 7): eligible numeric candidates exist in a small minority (DP / A-reps / C rest / freeze); the rest are coach-review (D, D+E), maintain, or unresolved A.
+Across the 38-record simulation: 6 of the 31 historical records carry an eligible result (1 DP load, 1 rule-A reps, 3 rule-C rest +30 s, 1 freeze); none of the 7 from the session does. The rest are coach-review (D, D+E), maintain, or unresolved A.
 
-**Client advisory vs server policy.** Of the 6 PENDING records, the Client's trigger advisory suggested a numeric load increase (or sets) for 4 where the server policy said MAINTAIN. The server is the single authority (T586); the advisory is only a trigger. `magnitudeOutcome(...).clientAdvisoryDisagrees` now makes that visible.
+**Client advisory vs server policy.** Of the 6 PENDING records, the Client's trigger advisory suggested a numeric load increase for 2 (server policy: 1 unresolved rule A, 1 MAINTAIN); the other 4 advisories were volume/freeze actions, a different dimension. The server is the single authority (T586); the advisory is only a trigger. `magnitudeOutcome(...).clientAdvisoryDisagrees` now makes that visible.
 
 ## 2. Path serie → siguiente exposición and status of each stage
 | Stage | Module | State |
