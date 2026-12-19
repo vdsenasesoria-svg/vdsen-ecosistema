@@ -2510,6 +2510,16 @@ async function main() {
     console.log(JSON.stringify(rep, null, 2));
     return;
   }
+  if (cmd === 'activation-deadline-stop') {
+    // T1113: independent close of a released window whose integration was never effectively activated by the deadline. It can only close.
+    const { activationDeadlineStop, SAFE } = require('./activation-deadline-stop.cjs');
+    const { createFirestoreRestTxDb } = require('./v2-transition-runner.cjs');
+    const report = await activationDeadlineStop({ db: createFirestoreRestTxDb({ projectId, googleToken }), deadlineIso: env.INPUT_EXPIRES,
+      expect: { windowOperationId: env.INPUT_MIGRATION_ID, cohortId: String(env.INPUT_UID || '').replace(/^COHORT:/, '') } });
+    console.log(JSON.stringify({ event: 'activation-deadline-stop', ...report }));
+    if (!SAFE.has(report.outcome)) process.exitCode = 1;
+    return;
+  }
   if (cmd === 'close-window-stop') {
     // T916: independent persisted closure of a temporary release; it can only close.
     const { closeWindowStop, SAFE } = require('./close-window-stop.cjs');

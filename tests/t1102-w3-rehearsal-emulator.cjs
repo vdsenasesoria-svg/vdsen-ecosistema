@@ -193,7 +193,15 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     await sleepUntil(s1 + 200);
     await assert.rejects(release(2), /STOP_RELEASE_WINDOW_BINDING_REQUIRED/);
     await release(2, 'w-window-1');
+    // T1112: lo ocurrido en W3. STOP liberado con la ventana acortada NO es una ventana observable: la integración sigue sin activar.
+    { const L = require('../scripts/pilot/window-lifecycle.cjs');
+      const live = async () => [await read(RC + 'numericPilot_cohort_' + cohortId), await read(RC + 'autonomousProgression_cohort_' + cohortId)];
+      const [n0, g0] = await live();
+      assert.equal(L.integrationActive(n0, g0), false, 'liberada pero sin activar: INTEGRATION_PENDING, no observable');
+      assert.equal(L.deriveState({ stopStopped: false, windowShortened: true, integrationChecked: true, integrationActive: L.integrationActive(n0, g0), closeArmed: true, triggerPathVerified: true }), 'INTEGRATION_PENDING'); }
     const a1 = await activate(athlete);
+    { const L = require('../scripts/pilot/window-lifecycle.cjs');
+      assert.equal(L.integrationActive(await read(RC + 'numericPilot_cohort_' + cohortId), await read(RC + 'autonomousProgression_cohort_' + cohortId)), true, 'tras la activación real la integración está efectivamente activa'); }
     assert.equal(a1.status, 'COMMITTED', JSON.stringify(a1));
     assert.equal((await activate(athlete)).operationId, a1.operationId, 'reintento de activación idempotente');
     await unchangedPlans();
