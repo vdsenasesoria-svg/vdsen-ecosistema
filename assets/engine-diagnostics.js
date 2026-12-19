@@ -229,5 +229,44 @@
     return rows;
   }
 
-  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain, evaluationGap: evaluationGap, classifyOutcome: classifyOutcome, OUTCOMES: OUTCOMES };
+  // T1124: ONE plain-language stage for the Coach, from facts only. A released STOP is never "active": the engine counts as running only
+  // when the integration is effectively active AND authority is open. `facts` is built by the caller from server-held state.
+  //   planActive, logbookReady, integration ('NONE'|'PENDING'|'VALID'|'BLOCKED'|'RETRYABLE_ERROR'), stopActive, windowScheduled, windowOpen,
+  //   activationEffective, sessionObserved, recommendations (n), evaluation ('NONE'|'PENDING'|'DONE'), numericApplyEnabled
+  var STAGES = {
+    NO_PLAN: ['Sin plan activo', 'Activa un plan para que el motor pueda seguirlo.', 'high'],
+    LOGBOOK_PENDING: ['Bitácora sin preparar', 'Abre la ficha del cliente para revisar la bitácora; no se modificó ningún registro.', 'high'],
+    REVIEW_NEEDED: ['Revisión necesaria', 'El motor no puede integrarse con este plan tal como está. Revisa el plan o consulta el detalle.', 'high'],
+    RECOVERABLE_ERROR: ['Error recuperable', 'Pulsa «Recuperar integración». No cambia el plan ni los registros.', 'warn'],
+    INTEGRATION_PENDING: ['Integración pendiente', 'Falta completar la integración del plan con el motor. Mientras tanto el motor no registra decisiones.', 'warn'],
+    ENGINE_STOPPED: ['Integración válida · motor detenido', 'No hay nada que hacer: el motor sigue detenido (STOP) y no registra decisiones hasta que se abra una ventana autorizada.', 'info'],
+    OBSERVATION_AVAILABLE: ['Observación temporal disponible', 'Hay una ventana autorizada programada. Si el motor está detenido, no estará activo hasta que arranque la ventana y la integración quede verificada.', 'info'],
+    WINDOW_WITHOUT_INTEGRATION: ['Ventana abierta · integración sin activar', 'La ventana está abierta, pero el motor NO está activo para este cliente: sin integración verificada no se registrará nada. Completa la integración antes del plazo o la ventana se cerrará.', 'high'],
+    OBSERVING: ['Observación activa', 'El motor está observando. No hay nada que hacer.', 'ok'],
+    WAITING_TRAINING: ['Esperando entrenamiento', 'Todo está preparado. El motor evaluará la próxima sesión que el cliente guarde.', 'ok'],
+    RECOMMENDATIONS_AVAILABLE: ['Recomendaciones disponibles', 'Hay recomendaciones guardadas; aún no hay evaluación del motor.', 'info'],
+    EVALUATION_PENDING: ['Evaluación pendiente', 'El motor aún no ha evaluado la última sesión guardada.', 'info'],
+    EVALUATION_DONE: ['Evaluación completada', 'El motor evaluó la sesión y dejó sus decisiones registradas y explicadas.', 'ok']
+  };
+  function engineStage(f) {
+    f = f || {};
+    var code;
+    if (!f.planActive) code = 'NO_PLAN';
+    else if (f.logbookReady === false) code = 'LOGBOOK_PENDING';
+    else if (f.integration === 'BLOCKED') code = 'REVIEW_NEEDED';
+    else if (f.integration === 'RETRYABLE_ERROR') code = 'RECOVERABLE_ERROR';
+    else if (f.integration !== 'VALID') code = f.windowOpen ? 'WINDOW_WITHOUT_INTEGRATION' : 'INTEGRATION_PENDING';
+    else if (f.windowOpen && f.activationEffective !== true) code = 'WINDOW_WITHOUT_INTEGRATION';
+    else if (f.stopActive && !f.windowOpen) code = f.windowScheduled ? 'OBSERVATION_AVAILABLE' : 'ENGINE_STOPPED';
+    else if (f.evaluation === 'DONE') code = 'EVALUATION_DONE';
+    else if (f.evaluation === 'PENDING') code = 'EVALUATION_PENDING';
+    else if (f.recommendations > 0) code = 'RECOMMENDATIONS_AVAILABLE';
+    else if (f.windowOpen) code = f.sessionObserved ? 'OBSERVING' : 'WAITING_TRAINING';
+    else code = 'WAITING_TRAINING';
+    var t = STAGES[code];
+    return { code: code, label: t[0], action: t[1], severity: t[2], running: code === 'OBSERVING' || code === 'WAITING_TRAINING' || code === 'EVALUATION_DONE' || code === 'EVALUATION_PENDING' || code === 'RECOMMENDATIONS_AVAILABLE' ? f.windowOpen === true && f.activationEffective === true : false,
+      numericApply: f.numericApplyEnabled === true ? 'Aplicación numérica activada' : 'Aplicación numérica desactivada: el motor evalúa y registra, no cambia cargas' };
+  }
+
+  return { diagnose: diagnose, planReadiness: planReadiness, explain: explain, evaluationGap: evaluationGap, classifyOutcome: classifyOutcome, engineStage: engineStage, OUTCOMES: OUTCOMES };
 });
