@@ -1,5 +1,5 @@
 'use strict';
-// T1115/T1116 — PROTOTYPE, NOT WIRED to any production route, workflow, executor verb or scheduler.
+// T1115/T1116/T1137–T1140 — wired ONLY behind the staging gate (api/_stagingAuthorityRoutes.js); NOT reachable from any production route, workflow, executor verb or scheduler.
 //
 // Problem: activating a plan needs the Coach's identity and an open STOP at the same instant. A plan activated while STOP is active ends as
 // "pending"; when authority opens later (a temporary window) somebody has to press "Recuperar integración" with a live Coach session.
@@ -66,13 +66,21 @@ async function recordActivationIntent({ db, verifyIdToken, idToken, coachId, coh
     const intentId = intentIdOf({ coachId, clientId: activation.clientId, planId: activation.planId, planRevision: live.planRevision });
     const ref = db.doc(INTENTS + intentId);
     const existing = data(await tx.get(ref));
+    const control = data(await tx.get(db.doc(ROOT + 'autoCohortRenewalControl')));
+    const cohortDoc = data(await tx.get(db.doc(ROOT + 'numericPilot_cohort_' + cohortId)));
+    // Anything still PENDING for this client with another plan/revision is replaced: an old intent is never reused for a new plan (T1137).
+    const stale = typeof db.collection === 'function' ? await tx.get(db.collection(INTENTS).where('clientId', '==', activation.clientId).where('status', '==', 'PENDING')) : null;
     if (existing) {
       assert.ok(existing.coachId === coachId && existing.planContentHash === live.planContentHash && existing.pidsHash === activation.pidsHash &&
         existing.cohortId === cohortId, 'INTENT_IDENTITY_CONFLICT');
       return { status: existing.status === 'CONSUMED' ? 'ALREADY_CONSUMED' : 'ALREADY_RECORDED', intentId };
     }
+    if (stale) stale.docs.forEach((d) => { if (d.id !== intentId) tx.update(d.ref, { status: 'SUPERSEDED', supersededBy: intentId, supersededAt: new Date(now).toISOString() }); });
     tx.create(ref, {
       schema: 'vdsen-activation-intent-v1', intentId, status: 'PENDING', revoked: false, attempts: 0,
+      validatedAt: new Date(now).toISOString(),
+      stopEpochAtRecord: Number.isSafeInteger(control && control.stopEpoch) ? control.stopEpoch : null,
+      cohortGenerationAtRecord: Number.isSafeInteger(cohortDoc && cohortDoc.fenceGeneration) ? cohortDoc.fenceGeneration : null,
       coachId, requesterUid: coachId, clientId: activation.clientId, planId: activation.planId, planRevision: live.planRevision,
       planContentHash: live.planContentHash, pidsHash: activation.pidsHash, cohortId, runtimeSha: runtime.sha, deploymentId: runtime.deploymentId,
       recordedAt: new Date(now).toISOString(), expiresAt: new Date(Math.min(now + ttlMs, Date.parse(policy.expiresAt))).toISOString(),
@@ -113,13 +121,17 @@ async function consumeActivationIntent({ db, clientId, runtime, clock = Date.now
     const [intentSnap, stopSnap, runtimeSnap, policySnap] = await Promise.all([
       tx.get(ref), tx.get(db.doc(ROOT + 'autoCohortRenewalControl')), tx.get(db.doc(ROOT + 'numericOperationalRuntime')), tx.get(db.doc(POLICY + coachId)),
     ]);
+    const cohortLive = intentSnap.exists ? data(await tx.get(db.doc(ROOT + 'numericPilot_cohort_' + intentSnap.data().cohortId))) : null;
     const intent = data(intentSnap);
     if (!intent) return { status: 'NO_INTENT', reason: 'NO_INTENT_FOR_CURRENT_PLAN_REVISION' };
     if (intent.status === 'CONSUMED') return { status: 'ALREADY_CONSUMED', intentId, operationId: intent.operationId || null };
+    if (intent.status === 'SUPERSEDED') return { status: 'REJECTED', reason: 'INTENT_SUPERSEDED' };
     if (intent.revoked === true || intent.status === 'REVOKED') return { status: 'REJECTED', reason: 'INTENT_REVOKED' };
     if (!(now < Date.parse(intent.expiresAt))) return { status: 'REJECTED', reason: 'INTENT_EXPIRED' };
     if (intent.attempts >= MAX_ATTEMPTS) return { status: 'REJECTED', reason: 'INTENT_ATTEMPTS_EXHAUSTED' };
     if (intent.runtimeSha !== runtime.sha || intent.deploymentId !== runtime.deploymentId) return { status: 'REJECTED', reason: 'INTENT_RUNTIME_CHANGED' };
+    if (Number.isSafeInteger(intent.cohortGenerationAtRecord) && Number.isSafeInteger(cohortLive && cohortLive.fenceGeneration) && cohortLive.fenceGeneration < intent.cohortGenerationAtRecord) return { status: 'REJECTED', reason: 'COHORT_GENERATION_REGRESSED' };
+    if (Number.isSafeInteger(intent.stopEpochAtRecord) && Number.isSafeInteger(data(stopSnap) && data(stopSnap).stopEpoch) && data(stopSnap).stopEpoch < intent.stopEpochAtRecord) return { status: 'REJECTED', reason: 'STOP_EPOCH_REGRESSED' };
     const rt = data(runtimeSnap);
     if (!rt || rt.enabled !== true || rt.runtimeSha !== runtime.sha || rt.deploymentId !== runtime.deploymentId) return { status: 'REJECTED', reason: 'RUNTIME_NOT_APPROVED' };
     if (!stopOpen(data(stopSnap), now, intent.cohortId, runtime)) return { status: 'NOT_NOW', reason: 'STOP_ACTIVE_OR_OUT_OF_RELEASE_SCOPE' };
@@ -161,4 +173,32 @@ async function consumeActivationIntent({ db, clientId, runtime, clock = Date.now
   }
 }
 
-module.exports = { recordActivationIntent, revokeActivationIntent, consumeActivationIntent, intentIdOf, INTENTS, MAX_ATTEMPTS };
+// T1137: the nine states an intent can be in, derived (never stored as a second source of truth).
+function intentState({ intent, now, live, stopOpenNow, integrationActive } = {}) {
+  if (!intent) return null;
+  if (intent.revoked === true || intent.status === 'REVOKED') return 'REVOKED';
+  if (intent.status === 'SUPERSEDED') return 'SUPERSEDED';
+  if (intent.status === 'CONSUMED') return integrationActive === false ? 'EXPIRED' : 'ACTIVE';
+  if (Number.isFinite(now) && !(now < Date.parse(intent.expiresAt))) return 'EXPIRED';
+  if (live && (live.planRevision !== intent.planRevision || live.planContentHash !== intent.planContentHash)) return 'SUPERSEDED';
+  if (intent.attempts >= MAX_ATTEMPTS) return 'BLOCKED';
+  if (!intent.validatedAt) return 'INTENT_REGISTERED';
+  if (stopOpenNow === true) return 'ELIGIBLE';
+  if (stopOpenNow === false) return 'WAITING_FOR_AUTHORITY';
+  return 'INTENT_VALIDATED';
+}
+
+// T1139: what the server does when authority opens — consume every still-valid pending intent, one at a time, bounded. "Not now" outcomes keep the intent.
+async function consumePendingIntents({ db, runtime, clock = Date.now, limit = 25 }) {
+  assert.ok(Number.isSafeInteger(limit) && limit > 0 && limit <= 100, 'INTENT_REQUEST_INVALID');
+  const snap = await db.collection(INTENTS).where('status', '==', 'PENDING').limit(limit).get();
+  const out = [];
+  for (const d of snap.docs) {
+    const clientId = d.data().clientId;
+    try { const r = await consumeActivationIntent({ db, clientId, runtime, clock }); out.push({ intentId: d.id, status: r.status, reason: r.reason || null }); }
+    catch (e) { out.push({ intentId: d.id, status: 'FAILED', reason: String(e && e.message || e).split('\n')[0].slice(0, 80) }); }
+  }
+  return { status: 'DONE', results: out };
+}
+
+module.exports = { recordActivationIntent, revokeActivationIntent, consumeActivationIntent, consumePendingIntents, intentState, intentIdOf, INTENTS, MAX_ATTEMPTS };

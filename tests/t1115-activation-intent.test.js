@@ -20,8 +20,10 @@ function world() {
   const put = (path, value) => { st.docs[path] = structuredClone(value); st.ver[path] = { seconds: 1797600000 + (++st.n), nanoseconds: 1 }; };
   const snap = (p) => ({ exists: st.docs[p] !== undefined, data: () => structuredClone(st.docs[p]), updateTime: st.ver[p] });
   const ref = (p) => ({ path: p, get: async () => snap(p) });
-  const tx = { get: async (r) => snap(r.path), create: (r, v) => { assert.equal(st.docs[r.path], undefined, 'ALREADY_EXISTS'); put(r.path, v); }, update: (r, v) => put(r.path, { ...st.docs[r.path], ...v }), set: (r, v) => put(r.path, v) };
-  const db = { doc: ref, runTransaction: async (fn) => fn(tx) };
+  const query = (prefix, filters, n) => ({ where: (f, op, v) => query(prefix, filters.concat([[f, v]]), n), limit: (k) => query(prefix, filters, k),
+    run: async () => ({ docs: Object.keys(st.docs).filter((p) => p.startsWith(prefix) && filters.every(([f, v]) => st.docs[p][f] === v)).slice(0, n || 1e9).map((p) => ({ id: p.slice(prefix.length), ref: ref(p), data: () => structuredClone(st.docs[p]) })) }), get() { return this.run(); } });
+  const tx = { get: async (r) => (r.run ? r.run() : snap(r.path)), create: (r, v) => { assert.equal(st.docs[r.path], undefined, 'ALREADY_EXISTS'); put(r.path, v); }, update: (r, v) => put(r.path, { ...st.docs[r.path], ...v }), set: (r, v) => put(r.path, v) };
+  const db = { doc: ref, collection: (path) => query(path.replace(/\/?$/, '/'), [], null), runTransaction: async (fn) => fn(tx) };
   put('clients/' + CLIENT, { coachId: COACH, status: 'active', activePlanId: PLAN });
   put('plans/' + PLAN, plan());
   put(RC + 'numericPilot/operationalPolicies/' + COACH, { schema: 'vdsen-operational-policy-v1', status: 'APPROVED', revoked: false, coachId: COACH, approvedBy: 'owner-x',
@@ -111,7 +113,7 @@ test('editing the plan after the intent supersedes it: the new revision has no i
   assert.deepEqual(await consume(w), { status: 'NO_INTENT', reason: 'NO_INTENT_FOR_CURRENT_PLAN_REVISION' });
   const second = await rec(w);
   assert.notEqual(second.intentId, first.intentId, 'a different revision is a different intent');
-  assert.equal(w.st.docs[I.INTENTS + first.intentId].status, 'PENDING', 'the stale one stays unusable: it can never match the live revision again');
+  assert.equal(w.st.docs[I.INTENTS + first.intentId].status, 'SUPERSEDED', 'T1137: the stale one is explicitly SUPERSEDED, and it can never match the live revision again');
 });
 
 test('attempts are bounded and a consumed intent is never run twice', async () => {
@@ -130,11 +132,109 @@ test('attempts are bounded and a consumed intent is never run twice', async () =
   assert.deepEqual(await consume(w), { status: 'ALREADY_CONSUMED', intentId, operationId: 'v2-activation-x' });
 });
 
-test('the module is not wired: no executor verb, workflow, route or scheduler references it', () => {
+test('T1163 the new authority modules are required ONLY by the staging-gated routes: no executor verb, workflow, scheduler, Coach/Client page or production route loads them', () => {
   const fs = require('node:fs'), path = require('node:path');
   const roots = ['api', 'scripts', '.github', 'vdsen-coach.html', 'vdsen-cliente.html', 'vercel.json'];
   const hits = [];
-  const walk = (p) => { if (!fs.existsSync(p)) return; const s = fs.statSync(p); if (s.isDirectory()) { if (!/node_modules|\.git$/.test(p)) fs.readdirSync(p).forEach((f) => walk(path.join(p, f))); } else if (/\.(js|cjs|html|yml|json)$/.test(p) && !p.endsWith('activation-intent.cjs') && !p.endsWith('evidence-catchup.cjs') && /activation-intent|activationIntent|evidence-catchup|catchUpCohortEvidence/.test(fs.readFileSync(p, 'utf8'))) hits.push(p); };
+  const walk = (p) => { if (!fs.existsSync(p)) return; const s = fs.statSync(p); if (s.isDirectory()) { if (!/node_modules|\.git$/.test(p)) fs.readdirSync(p).forEach((f) => walk(path.join(p, f))); }
+    else if (/\.(js|cjs|html|yml|json)$/.test(p) && !/[\\/]scripts[\\/]pilot[\\/](activation-intent|evidence-catchup)\.cjs$/.test(p) && /require\([^)]*(activation-intent|evidence-catchup)/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative('.', p).replace(/\\/g, '/')); };
   roots.forEach(walk);
-  assert.deepEqual(hits, [], 'inert until an independent authorization connects it');
+  assert.deepEqual(hits, ['api/_stagingAuthorityRoutes.js']);
+  const trigger = fs.readFileSync('api/autonomous-progression-trigger.js', 'utf8');
+  assert.match(trigger, /stagingGate\.enabled && operationalAuthority/, 'constructed only when the gate is open');
+  assert.match(trigger, /deps\.stagingAuthority\.enabled !== true\) return send\(404/, 'closed gate answers 404');
+});
+
+test('T1137 a new plan revision supersedes the old pending intent; the old one can never activate the new plan', async () => {
+  const w = world(); const rec = () => I.recordActivationIntent({ db: w.db, verifyIdToken: verify, idToken: 'coach-tok', coachId: COACH, cohortId: COHORT, activation: w.activation(), runtime: RUNTIME, clock: w.clock });
+  const first = await rec();
+  w.put('plans/' + PLAN, { ...plan(8) }); // the Coach edited the plan: new revision and hash
+  const second = await rec();
+  assert.notEqual(first.intentId, second.intentId);
+  assert.equal(w.st.docs[INT + first.intentId].status, 'SUPERSEDED');
+  assert.equal(w.st.docs[INT + second.intentId].status, 'PENDING');
+  assert.equal(I.intentState({ intent: w.st.docs[INT + first.intentId], now: w.st.now }), 'SUPERSEDED');
+  assert.equal(I.intentState({ intent: w.st.docs[INT + second.intentId], now: w.st.now }), 'INTENT_VALIDATED');
+});
+test('T1137 the nine derived states', () => {
+  const base = { status: 'PENDING', revoked: false, attempts: 0, validatedAt: 'x', expiresAt: '2026-12-20T00:00:00.000Z', planRevision: 'r1', planContentHash: 'h1' };
+  const now = Date.parse('2026-12-19T00:00:00.000Z'), S = (over, ctx) => I.intentState({ intent: { ...base, ...over }, now, ...ctx });
+  assert.equal(S({ validatedAt: undefined }), 'INTENT_REGISTERED');
+  assert.equal(S({}), 'INTENT_VALIDATED');
+  assert.equal(S({}, { stopOpenNow: false }), 'WAITING_FOR_AUTHORITY');
+  assert.equal(S({}, { stopOpenNow: true }), 'ELIGIBLE');
+  assert.equal(S({ status: 'CONSUMED' }, { integrationActive: true }), 'ACTIVE');
+  assert.equal(S({ status: 'REVOKED', revoked: true }), 'REVOKED');
+  assert.equal(S({ expiresAt: '2026-12-18T00:00:00.000Z' }), 'EXPIRED');
+  assert.equal(S({}, { live: { planRevision: 'r2', planContentHash: 'h1' } }), 'SUPERSEDED');
+  assert.equal(S({ attempts: 3 }), 'BLOCKED');
+  assert.equal(I.intentState({}), null);
+});
+test('T1139 pending intents are consumed in bulk only when authority is open; "not now" keeps them', async () => {
+  const w = world(); const rec = await I.recordActivationIntent({ db: w.db, verifyIdToken: verify, idToken: 'coach-tok', coachId: COACH, cohortId: COHORT, activation: w.activation(), runtime: RUNTIME, clock: w.clock });
+  const closed = await I.consumePendingIntents({ db: w.db, runtime: RUNTIME, clock: w.clock });
+  assert.deepEqual(closed.results.map((r) => [r.intentId, r.status]), [[rec.intentId, 'NOT_NOW']]);
+  assert.equal(w.st.docs[INT + rec.intentId].status, 'PENDING', 'a "not now" does not burn the intent');
+  assert.equal(w.st.docs[INT + rec.intentId].attempts, 0);
+});
+
+// ── T1137–T1140: the staging-gated routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+const R = require('../api/_stagingAuthorityRoutes.js');
+const resOf = () => { const r = { code: null, body: null, status(c) { r.code = c; return r; }, json(b) { r.body = b; return r; } }; return r; };
+const reqOf = (token, body) => ({ method: 'POST', query: { action: 'activation-intent' }, headers: token ? { authorization: 'Bearer ' + token } : {}, body });
+test('T1163 the gate opens only for the staging project WITH the flag; production configuration can never open it', () => {
+  const g = (env, appProjectId) => R.stagingAuthorityGate({ env, appProjectId }).enabled;
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'true' }, 'vdsen-ecosistema-staging'), true);
+  assert.equal(g({}, 'vdsen-ecosistema-staging'), false, 'flag off');
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'true' }, 'vdsen-ecosistema'), false, 'production project, flag on');
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'true' }, undefined), false);
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'true' }, 'demo-other'), false);
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'true', FIREBASE_PROJECT_ID: 'vdsen-ecosistema' }, 'vdsen-ecosistema-staging'), false, 'env says production');
+  assert.equal(g({ VDSEN_STAGING_AUTHORITY_ROUTES: 'yes' }, 'vdsen-ecosistema-staging'), false);
+});
+test('T1137 closed gate: the route is indistinguishable from absent (404) and does nothing', async () => {
+  const w = world(); const routes = R.createStagingAuthorityRoutes({ db: w.db, verifyIdToken: verify, runtime: RUNTIME, clock: w.clock, gate: { enabled: false } });
+  const res = resOf(); await routes.handleIntent(reqOf('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation() }), res);
+  assert.equal(res.code, 404); assert.equal(Object.keys(w.st.docs).some((p) => p.startsWith(INT)), false);
+  assert.equal(await routes.beforeSweep(), null);
+});
+test('T1138 open gate: Coach records, the athlete account cannot, the body cannot name another actor, revocation is the owner\'s', async () => {
+  const w = world(); const verifyBoth = async (t) => (t === 'athlete-tok' ? { uid: CLIENT } : verify(t));
+  const routes = R.createStagingAuthorityRoutes({ db: w.db, verifyIdToken: verifyBoth, runtime: RUNTIME, clock: w.clock, gate: { enabled: true } });
+  const call = async (token, body) => { const res = resOf(); await routes.handleIntent(reqOf(token, body), res); return res; };
+  assert.equal((await call(null, { op: 'record' })).code, 401);
+  assert.equal((await call('bad', { op: 'record' })).code, 401);
+  const asAthlete = await call('athlete-tok', { op: 'record', cohortId: COHORT, activation: w.activation(), coachId: COACH });
+  assert.equal(asAthlete.code, 409, 'a client account cannot grant authority, even naming the Coach in the body');
+  assert.equal(Object.keys(w.st.docs).some((p) => p.startsWith(INT)), false);
+  const ok = await call('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation(), coachId: 'someone-else' });
+  assert.equal(ok.code, 200); assert.equal(ok.body.status, 'RECORDED');
+  assert.equal(w.st.docs[INT + ok.body.intentId].coachId, COACH, 'actor is the verified uid');
+  assert.equal((await call('athlete-tok', { op: 'revoke', intentId: ok.body.intentId })).code, 409);
+  assert.equal(w.st.docs[INT + ok.body.intentId].status, 'PENDING');
+  assert.equal((await call('coach-tok', { op: 'revoke', intentId: ok.body.intentId })).body.status, 'REVOKED');
+  assert.equal((await call('coach-tok', { op: 'nonsense' })).code, 400);
+});
+test('T1139 beforeSweep consumes pending intents (counts only) and a revoked/stale one is never activated', async () => {
+  const w = world(); const routes = R.createStagingAuthorityRoutes({ db: w.db, verifyIdToken: verify, runtime: RUNTIME, clock: w.clock, gate: { enabled: true } });
+  const res = resOf(); await routes.handleIntent(reqOf('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation() }), res);
+  assert.deepEqual(await routes.beforeSweep(), { intents: 1, activated: 0 }, 'STOP is active: nothing activates, the intent is kept');
+  assert.equal(w.st.docs[INT + res.body.intentId].status, 'PENDING');
+  const rv = resOf(); await routes.handleIntent(reqOf('coach-tok', { op: 'revoke', intentId: res.body.intentId }), rv);
+  assert.deepEqual(await routes.beforeSweep(), { intents: 0, activated: 0 }, 'revoked intents are not even candidates');
+});
+
+test('T1137 through the real trigger handler: no staging authority → 404 for the intent route; with it → routed; the sweep path stays authenticated by the cron secret', async () => {
+  const trigger = require('../api/autonomous-progression-trigger.js');
+  const w = world(); const log = () => {};
+  const closed = trigger.makeHandler({ db: w.db, verifyIdToken: verify, log, clock: w.clock });
+  let res = resOf(); await closed(reqOf('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation() }), res);
+  assert.equal(res.code, 404);
+  const routes = R.createStagingAuthorityRoutes({ db: w.db, verifyIdToken: verify, runtime: RUNTIME, clock: w.clock, gate: { enabled: true } });
+  const open = trigger.makeHandler({ db: w.db, verifyIdToken: verify, log, clock: w.clock, cronSecret: 'secret-xyz', stagingAuthority: routes });
+  res = resOf(); await open(reqOf('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation() }), res);
+  assert.equal(res.code, 200); assert.equal(res.body.status, 'RECORDED');
+  const sweepRes = resOf(); await open({ method: 'GET', query: {}, headers: { authorization: 'Bearer wrong' } }, sweepRes);
+  assert.equal(sweepRes.code, 401, 'beforeSweep never runs without the cron secret');
+  assert.equal(w.st.docs[INT + res.body.intentId].attempts, 0);
 });

@@ -224,9 +224,11 @@ function makeHandler(deps) {
       catch (_) { return res.status(502).json({ firestore: 'READ_FAILED' }); }
     }
     try {
+      // T1139 (staging only; deps.beforeSweep is null elsewhere): consume still-valid activation intents first, so evidence is evaluated in the same pass.
+      var pre = typeof deps.beforeSweep === 'function' ? await deps.beforeSweep() : null;
       var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
         operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, clock: deps.clock });
-      return res.status(out.status === 'DISARMED' ? 202 : 200).json({ status: out.status, processed: out.processed });
+      return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}));
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
     }
