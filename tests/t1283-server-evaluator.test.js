@@ -1,12 +1,13 @@
 'use strict';
 // T1283–T1287: the server evaluator is the client's own engine; these tests pin that, its refusal to invent evidence and its parity with the client.
-const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const test = require('node:test'), { mock } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const core = require(path.join(root, 'assets/progression-engine-core.js'));
 const gen = require(path.join(root, 'scripts/engine/build-engine-core.cjs'));
 const L = require(path.join(root, 'scripts/engine/extract-lib.cjs'));
 const evaluator = require(path.join(root, 'api/_evidenceEvaluator.js'));
 const shadow = require(path.join(root, 'assets/progression-auto-apply-shadow.js'));
+mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-20T12:00:00.000Z') });   // every time in this file is injected; the wall clock is frozen so nothing can depend on it
 const NOW = '2026-12-20T12:00:00.000Z';
 
 function plan(nEx = 2, { reps = 10, rir = 2, sets = 3, weeks = 6, rirByWeek } = {}) {

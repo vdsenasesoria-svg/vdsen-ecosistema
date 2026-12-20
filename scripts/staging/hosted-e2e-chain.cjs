@@ -175,6 +175,21 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     step('SYSTEM', 'server holds series + closure + post-session in root and meso', ev.rootSets === 6 && ev.mesoSets === 6 && ev.done === 1 && ev.post === 1, JSON.stringify(ev));
     if (VARIANT === 'noprogrec') step('SYSTEM', 'CASE B reached: the page persisted NO progrec (injected engine failure)', ev.progrecRoot === 0 && ev.progrecMeso === 0, JSON.stringify(ev));
     else step('SYSTEM', 'the page persisted its own progrec before closing', ev.progrecMeso >= 1, JSON.stringify(ev));
+    if (VARIANT === 'natural') {
+      // T1285-T1287 on the hosted evidence: the SAME persisted evidence evaluated by the server evaluator must equal what the browser computed (calculatedAt aside).
+      const evd = require('../../api/_evidenceEvaluator.js');
+      const browserRec = meso.data.entries.progrec_1_0;
+      const noProg = Object.fromEntries(Object.entries(meso.data.entries).filter(([x]) => !/^progrec_/.test(x)));
+      const planDoc = (await admin.get('plans/' + planId)).data;
+      // the SAME catalog the browser reads: the Coach's exercises (the Coach import may have created entries)
+      const coachEx = (await admin.list('exercises', 300)).filter((x) => x.data && x.data.coachId === coach.uid).map((x) => ({ id: x.name.split('/').pop(), data: x.data }));
+      evidence.parityCatalogEntries = coachEx.length;
+      const d = evd.deriveMissingProgrecs({ plan: planDoc, planId, uid: athlete.uid, entries: noProg, exerciseUnits: meso.data.exerciseUnits || {}, coachExercises: coachEx, now: new Date().toISOString() });
+      const strip = (r) => { const x = JSON.parse(JSON.stringify(r)); delete x.calculatedAt; delete x.source; delete x.evaluator; if (x.engineState) { delete x.engineState.generatedAt; delete x.engineState.updatedAt; } return x; };
+      const same = d.entries.progrec_1_0 && canon(strip(d.entries.progrec_1_0)) === canon(strip(browserRec));
+      evidence.parity = { derived: !!d.entries.progrec_1_0, identical: !!same, browserRecs: (browserRec.recommendations || []).map((r) => [r.action, r.newLoad, r.newReps]), serverRecs: d.entries.progrec_1_0 && d.entries.progrec_1_0.recommendations.map((r) => [r.action, r.newLoad, r.newReps]) };
+      step('SYSTEM', 'PARITY on hosted evidence: server evaluator == browser progrec (same actions, loads, reps, reasons)', same, JSON.stringify(evidence.parity).slice(0, 300));
+    }
 
     // ---- 25-30. the SERVER decides alone
     const getMeso = async () => (await admin.get('logs/' + athlete.uid + '/mesos/' + planId)).data;
