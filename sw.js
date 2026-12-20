@@ -10,7 +10,6 @@ const PRECACHE = [
   '/vdsen-cliente.html',
   '/cliente',
   '/manifest.json',
-  '/assets/vdsen-env.js',
   '/assets/vdsen-logo-official.jpg',
   '/assets/exercise-visual-catalog.js',
   '/assets/sra-context.js',
@@ -21,11 +20,8 @@ const PRECACHE = [
   '/assets/exercises/pending-license.svg',
   '/assets/ux/vdsen-tokens.css',
   '/assets/ux/vdsen-components.css',
-  '/assets/ux/vdsen-product-ux.css',
   '/assets/ux/vdsen-rest-timer.js',
-  '/assets/ux/vdsen-training-ergonomics.js',
-  '/assets/ux/vdsen-workout-flow.js',
-  '/assets/ux/vdsen-nutrition-checkin.js'
+  '/assets/ux/vdsen-training-ergonomics.js'
 ];
 
 self.addEventListener('install', e => {
