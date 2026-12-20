@@ -1093,10 +1093,17 @@ try {
         const states = ex.classifyClientExpedienteStates({ archived: true, hasPlan: true, planReplaced: true, partialLogbook: true, pendingRenewal: true, noRecentActivity: true, historyWeeks: 52 });
         const esEmpty = ex.renderEngineStagePresentation(null);
         const esSyn = ex.renderEngineStagePresentation({ stageCode: 'SYN', stageLabel: 'Observación sintética' });
+        if (!document.getElementById('clientListClear')) {
+          const mock = document.createElement('div');
+          mock.id = 'uxMockCoachHost';
+          mock.innerHTML = '<button id="clientListClear" style="min-height:34px">Limpiar</button><div id="clientModal"><div class="modal-box"><div><button id="modalExpedienteTxtBtn" style="min-height:34px">TXT</button><button id="modalMoreMenuBtn" style="min-height:34px">⋯</button></div></div></div>';
+          document.body.appendChild(mock);
+        }
         const touched = ex.enforceCoachTouchTargets(document);
-        const h1 = document.getElementById('clientListClear')?.classList.contains('vdsen-touch-44');
-        const h2 = document.getElementById('modalMoreMenuBtn')?.classList.contains('vdsen-touch-44');
-        const h3 = document.getElementById('modalExpedienteTxtBtn')?.classList.contains('vdsen-touch-44');
+        const h1 = document.getElementById('clientListClear')?.getBoundingClientRect().height >= 43.5;
+        const h2 = document.getElementById('modalMoreMenuBtn')?.getBoundingClientRect().height >= 43.5;
+        const h3 = document.getElementById('modalExpedienteTxtBtn')?.getBoundingClientRect().height >= 43.5;
+        document.getElementById('uxMockCoachHost')?.remove();
         return { loaded: true, qCount: q.length, qHasArchived: q.some((x) => x.clientId === '7'), qHtml, st500Len: st500.length, pcZoom, pcAngles, pcHtml, pcCleaned, statesLen: states.length, esEmpty, esSyn, touched, h1, h2, h3 };
       });
       await ctxC.close();
