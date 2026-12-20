@@ -97,8 +97,7 @@ function patchHtml(html, ports, css) {
   else throw new Error('tailwind patch anchor missing');
   rep('import { getAuth, signOut,', 'import { getAuth, connectAuthEmulator, signOut,');
   rep('import { getFirestore, doc,', 'import { getFirestore, connectFirestoreEmulator, doc,');
-  rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
-  rep('authDomain: "vdsen-ecosistema.firebaseapp.com"', 'authDomain: "' + PROJECT + '.firebaseapp.com"');
+  rep(require('./lib/e2e-demo-env.cjs').ENV_TAG, require('./lib/e2e-demo-env.cjs').demoEnvTag(PROJECT));
   rep('const db = getFirestore(app);', 'const db = getFirestore(app);\n  if (!/^demo-/.test(firebaseConfig.projectId)) throw new Error("E2E guard: not a demo project");\n  connectAuthEmulator(auth, "http://127.0.0.1:' + ports.auth + '", { disableWarnings: true });\n  connectFirestoreEmulator(db, "127.0.0.1", ' + ports.fs + ');');
   return h;
 }

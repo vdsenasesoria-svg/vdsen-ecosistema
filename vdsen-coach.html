@@ -856,6 +856,7 @@
     <button type="button" onclick="createClientModal()" aria-label="Nuevo cliente" title="Nuevo cliente" style="min-width:36px;min-height:36px;border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--accent);border-radius:2px;font-size:18px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">+</button>
   </div>
 </div>
+<script src="/assets/vdsen-env.js"></script>
 <script>
   console.log('%c VDSEN Coach 3.0 · Motor v3.3 ', 'background:#0A0A0A;color:#C6FF00;font-weight:bold;padding:4px 8px;border:1px solid #C6FF00');
   if (window.innerWidth <= 768) {
@@ -2471,15 +2472,7 @@
   import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
-  const firebaseConfig = {
-    apiKey: "AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI",
-    authDomain: "vdsen-ecosistema.firebaseapp.com",
-    projectId: "vdsen-ecosistema",
-    storageBucket: "vdsen-ecosistema.firebasestorage.app",
-    messagingSenderId: "1066774387899",
-    appId: "1:1066774387899:web:77e7f3570636b71bf61d9e",
-    measurementId: "G-6BQ2MYDKQV"
-  };
+  const firebaseConfig = window.VDSEN_ENV.firebase; // T1239: decided by the build (assets/vdsen-env.js); no literal project here
   
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -2588,7 +2581,7 @@
   function _getClientAppUrl() {
     const base = (typeof location !== 'undefined' && location.origin && location.origin.indexOf('http') === 0)
       ? location.origin
-      : 'https://vdsen-ecosistema.vercel.app';
+      : window.VDSEN_ENV.fallbackBaseUrl;
     return base + '/cliente';
   }
 
@@ -16531,9 +16524,21 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const _segSum = (_detailLogsData && _detailLogsData.data && (_detailLogsData.data.seguimientoSummary || (_detailLogsData.data.entries && _detailLogsData.data.entries.seguimientoSummary))) || null;
     const _segPendingInit = _segSum && Number((_segSum.pendingReviewCount != null ? _segSum.pendingReviewCount : _segSum.pendingCount) || 0) > 0;
 
+    // T1258: expediente state badges (assets/ux/vdsen-coach-expediente-ux.js). Presentation only: derived from fields already loaded for this record; nothing is written.
+    let _expBadgesHtml = '';
+    try {
+      const EX = window.VDSEN_COACH_EXPEDIENTE_UX;
+      if (EX && typeof EX.classifyClientExpedienteStates === 'function') {
+        const tone = { ok: 'border-color:rgba(68,187,136,.5);color:#44BB88', warn: 'border-color:rgba(224,160,32,.55);color:#E0A020', info: 'border-color:var(--border-strong);color:var(--text-primary)', muted: 'border-color:var(--border);color:var(--text-muted)' };
+        _expBadgesHtml = '<div id="clientExpedienteBadges" class="flex gap-2 flex-wrap mb-2" role="list" aria-label="Estado del expediente">' + EX.classifyClientExpedienteStates({
+          archived: c.archived === true, hasPlan: !!c.activePlanId, activePlanId: c.activePlanId || null
+        }).map(b => '<span role="listitem" data-expediente-state="' + _escH(b.code) + '" style="font-size:11px;font-weight:700;letter-spacing:.6px;padding:3px 9px;border:1px solid;border-radius:999px;' + (tone[b.tone] || tone.info) + '">' + _escH(b.label) + '</span>').join('') + '</div>';
+      }
+    } catch (_) { _expBadgesHtml = ''; }
     body.innerHTML = `
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
         <div class="flex items-center gap-2 flex-wrap">
+          ${_expBadgesHtml}
           <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
           <button id="clientIntegrationRecoverBtn" type="button" class="btn-secondary hidden" hidden style="min-height:32px;padding:4px 10px;font-size:11px">Recuperar integración</button>
         </div>
@@ -28153,7 +28158,38 @@ El esfuerzo no es negociable.
           }).join('')}</div>`
         : '';
 
+      // T1255: the ranked priority queue (assets/ux/vdsen-coach-priorities.js) is now consumed by the real home. READ-ONLY view: it never changes a plan,
+      // a membership, a commercial state or the motor; every row opens the same client detail the blocks below already open.
+      let prioHtml = '';
+      try {
+        const PQ = window.VDSEN_COACH_PRIORITIES;
+        if (PQ && typeof PQ.buildPriorityQueue === 'function') {
+          const prioInput = cards.map(x => ({
+            id: x.c.id, displayName: x.c.displayName || x.c.nombre || x.c.email || 'Cliente', archived: x.c.archived === true,
+            hasPlan: !!x.c.activePlanId, activePlanId: x.c.activePlanId || null,
+            renewalDueSoon: !!x.mesoRenew, hasPendingReview: x.segPending > 0,
+            lastLogAtMs: (x.hasActivity && typeof x.daysSince === 'number' && isFinite(x.daysSince)) ? (now - x.daysSince * DAY) : 0
+          }));
+          const queue = PQ.buildPriorityQueue(prioInput, now);
+          const shown = queue.slice(0, 8);
+          prioHtml = `<div class="card p-4 mb-3" id="dashPriorityQueue" data-prio-total="${queue.length}" style="border-left:3px solid var(--accent)">
+            <div style="font-size:11px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:var(--platinum);margin-bottom:8px">Prioridades del día (${queue.length})</div>
+            ${PQ.renderPriorityQueueHtml(shown)}
+            ${queue.length > shown.length ? `<div style="font-size:12px;color:var(--text-muted);margin-top:8px">+${queue.length - shown.length} más · <button type="button" class="btn-secondary" style="min-height:32px;font-size:11px" onclick="showSection('pendientes')">Ver pendientes</button></div>` : ''}
+          </div>`;
+        }
+      } catch (prioErr) { prioHtml = ''; }
+      cont.onclick = (ev) => {
+        const b = ev.target && ev.target.closest ? ev.target.closest('[data-prio-open]') : null;
+        if (!b) return;
+        const kind = b.getAttribute('data-prio-kind'), cid = b.getAttribute('data-prio-open');
+        const opts = kind === 'plan_pendiente' ? { tab: 'plan', openImport: 'json' } : (kind === 'renovacion_proxima' || kind === 'renovacion_vencida') ? { tab: 'plan', openRenewal: true }
+          : kind === 'revision_pendiente' ? { tab: 'seguimiento' } : { tab: 'monitor' };
+        showClientDetail(cid, opts);
+      };
+
       cont.innerHTML = `
+        ${prioHtml}
         <div class="vdsen-kpi-grid">
           <div class="vdsen-kpi-card">
             <div class="vdsen-kpi-val">${cards.length}</div>
@@ -28951,7 +28987,7 @@ El esfuerzo no es negociable.
 
   // ══════════ FICHA EN BLANCO PÚBLICA (prospectos) ══════════
   function _fichaLinkUrl(){
-    const base = (location.origin && location.origin.indexOf('http')===0) ? location.origin : 'https://vdsen-ecosistema.vercel.app';
+    const base = (location.origin && location.origin.indexOf('http')===0) ? location.origin : window.VDSEN_ENV.fallbackBaseUrl;
     return base.replace(/\/$/,'') + '/ficha?c=' + (currentCoach ? currentCoach.uid : '');
   }
   function copyFichaLink(){

@@ -218,10 +218,10 @@ test('T1138 open gate: Coach records, the athlete account cannot, the body canno
 test('T1139 beforeSweep consumes pending intents (counts only) and a revoked/stale one is never activated', async () => {
   const w = world(); const routes = R.createStagingAuthorityRoutes({ db: w.db, verifyIdToken: verify, runtime: RUNTIME, clock: w.clock, gate: { enabled: true } });
   const res = resOf(); await routes.handleIntent(reqOf('coach-tok', { op: 'record', cohortId: COHORT, activation: w.activation() }), res);
-  assert.deepEqual(await routes.beforeSweep(), { intents: 1, activated: 0 }, 'STOP is active: nothing activates, the intent is kept');
+  assert.deepEqual(await routes.beforeSweep(), { intents: 1, activated: 0, reasons: { STOP_ACTIVE_OR_OUT_OF_RELEASE_SCOPE: 1 } }, 'STOP is active: nothing activates, the intent is kept (with its reason code)');
   assert.equal(w.st.docs[INT + res.body.intentId].status, 'PENDING');
   const rv = resOf(); await routes.handleIntent(reqOf('coach-tok', { op: 'revoke', intentId: res.body.intentId }), rv);
-  assert.deepEqual(await routes.beforeSweep(), { intents: 0, activated: 0 }, 'revoked intents are not even candidates');
+  assert.deepEqual(await routes.beforeSweep(), { intents: 0, activated: 0, reasons: {} }, 'revoked intents are not even candidates');
 });
 
 test('T1137 through the real trigger handler: no staging authority → 404 for the intent route; with it → routed; the sweep path stays authenticated by the cron secret', async () => {

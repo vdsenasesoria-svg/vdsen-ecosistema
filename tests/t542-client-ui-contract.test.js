@@ -28,13 +28,13 @@ test('T542.3 navigation icons are inline SVG (currentColor), never emoji', () =>
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(header), 'no emoji in the header');
   assert.ok(/<symbol id="i-target"/.test(html) && /<symbol id="i-dumbbell"/.test(html));
 });
-test('T542.4 production Firebase config is unchanged and staging never appears in the client', () => {
-  assert.ok(html.includes('projectId: "vdsen-ecosistema"'));
-  assert.ok(html.includes('appId: "1:1066774387899:web:77e7f3570636b71bf61d9e"'));
-  assert.ok(html.includes('authDomain: "vdsen-ecosistema.firebaseapp.com"'));
-  assert.ok(!/staging/i.test(html.slice(html.indexOf('const firebaseConfig'), html.indexOf('const firebaseConfig') + 400)));
+test('T542.4 production Firebase config is unchanged (now decided by assets/vdsen-env.js) and staging never appears in the client page', () => {
+  const env = fs.readFileSync(path.join(root, 'assets/vdsen-env.js'), 'utf8');
+  assert.ok(env.includes('"projectId":"vdsen-ecosistema"') && env.includes('"appId":"1:1066774387899:web:77e7f3570636b71bf61d9e"') && env.includes('"authDomain":"vdsen-ecosistema.firebaseapp.com"'));
+  assert.ok(env.includes('"env":"production"') && !env.includes('vdsen-ecosistema-staging","') );
+  assert.ok(html.includes('window.VDSEN_ENV.firebase') && !/apiKey\s*:/.test(html));
   assert.ok(!html.includes('firebase-staging') && !html.includes('vdsen-ecosistema-staging'));
-  assert.equal((html.match(/const firebaseConfig = \{/g) || []).length, 1);
+  assert.equal((html.match(/const firebaseConfig = /g) || []).length, 1);
 });
 test('T542.5 NUMERIC_APPLY_ENABLED is still false and the client lifecycle gate is intact', () => {
   assert.ok(/var NUMERIC_APPLY_ENABLED = false;/.test(fs.readFileSync(path.join(root, 'assets/progression-effective-prescription.js'), 'utf8')));

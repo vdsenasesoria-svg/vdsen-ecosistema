@@ -185,7 +185,7 @@ function transformHtml(html, enableUpload) {
     const re = new RegExp('https://www\\.gstatic\\.com/firebasejs/[^/\'"]+/firebase-' + mod + '\\.js', 'g');
     out = out.replace(re, `/__emu__/firebase-${mod}.js`);
   }
-  const cfgRe = /const firebaseConfig = \{[\s\S]*?\};/;
+  const cfgRe = /const firebaseConfig = (?:\{[\s\S]*?\}|window\.VDSEN_ENV\.firebase);/;
   assert.ok(cfgRe.test(out), 'firebaseConfig anchor missing');
   out = out.replace(cfgRe, `const firebaseConfig = {
   apiKey: "demo-e2e-key", authDomain: "${PROJECT}.firebaseapp.com", projectId: "${PROJECT}",

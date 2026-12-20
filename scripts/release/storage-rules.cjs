@@ -55,10 +55,10 @@ function loadManifest(root = '.') {
 // The bucket is never invented: it must be the single production bucket the shipped apps already use.
 function discoverBucket(root, project) {
   const found = new Set();
-  for (const file of ['vdsen-cliente.html', 'vdsen-coach.html']) {
-    const text = fs.readFileSync(path.join(root, file), 'utf8');
-    for (const m of text.matchAll(/storageBucket["']?\s*:\s*["']([^"']+)["']/g)) if (m[1].startsWith(project + '.')) found.add(m[1]);
-  }
+  // T1239: the apps no longer carry a literal config; the production bucket lives in the single environment catalog (and its generated env file).
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'config', 'environments.json'), 'utf8'));
+  const fb = catalog.production && catalog.production.firebase;
+  if (fb && typeof fb.storageBucket === 'string' && fb.projectId === project && fb.storageBucket.startsWith(project + '.')) found.add(fb.storageBucket);
   assert.equal(found.size, 1, 'expected exactly one production storageBucket in the apps, found ' + found.size);
   return [...found][0];
 }

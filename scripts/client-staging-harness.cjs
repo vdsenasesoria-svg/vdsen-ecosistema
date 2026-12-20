@@ -17,14 +17,17 @@ function stagingConfig() {
   return cfg;
 }
 
-const CFG_BLOCK = /const firebaseConfig = \{[\s\S]*?\};/;
+// T1239: the page no longer carries a literal Firebase config; it reads window.VDSEN_ENV from assets/vdsen-env.js, which the BUILD decides.
+// This disposable copy inlines the STAGING env file in place of that script tag (same bytes the staging build would generate), so local
+// harness runs and the hosted staging build share one mechanism. The production file is never edited.
+const ENV_TAG = '<script src="/assets/vdsen-env.js"></script>';
 function buildStagingHtml(prodHtml) {
-  const cfg = stagingConfig();
-  const m = prodHtml.match(new RegExp(CFG_BLOCK.source, 'g')) || [];
-  if (m.length !== 1 || !/projectId:\s*"vdsen-ecosistema"/.test(m[0])) throw new Error('REFUSING: expected exactly one production firebaseConfig block to swap');
-  const block = 'const firebaseConfig = ' + JSON.stringify({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, storageBucket: cfg.storageBucket, messagingSenderId: cfg.messagingSenderId, appId: cfg.appId }) + ';';
-  const out = prodHtml.replace(CFG_BLOCK, () => block);
-  if (/projectId:\s*"vdsen-ecosistema"/.test(out) || !out.includes(cfg.projectId)) throw new Error('REFUSING: staging swap incomplete');
+  stagingConfig(); // refuses anything that is not the staging alias
+  const E = require('./build/vdsen-env.cjs');
+  if (prodHtml.split(ENV_TAG).length !== 2) throw new Error('REFUSING: expected exactly one env script tag to swap');
+  if (/\bapiKey\s*:/.test(prodHtml)) throw new Error('REFUSING: page still carries a literal Firebase config');
+  const out = prodHtml.replace(ENV_TAG, () => '<script>' + E.renderEnvFile('staging') + '</script>');
+  if (!out.includes('"projectId":"vdsen-ecosistema-staging"') || out.includes('1066774387899')) throw new Error('REFUSING: staging swap incomplete');
   return out;
 }
 

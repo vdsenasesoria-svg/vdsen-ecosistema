@@ -116,8 +116,7 @@ function patchHtml(html, ports, css) {
   else throw new Error('tailwind patch anchor missing');
   rep('import { getAuth, signOut,', 'import { getAuth, connectAuthEmulator, signOut,');
   rep('import { initializeFirestore, persistentLocalCache, getFirestore, doc,', 'import { initializeFirestore, persistentLocalCache, getFirestore, connectFirestoreEmulator, doc,');
-  rep('projectId: "vdsen-ecosistema"', 'projectId: "' + PROJECT + '"');
-  rep('authDomain: "vdsen-ecosistema.firebaseapp.com"', 'authDomain: "' + PROJECT + '.firebaseapp.com"');
+  rep(require('./lib/e2e-demo-env.cjs').ENV_TAG, require('./lib/e2e-demo-env.cjs').demoEnvTag(PROJECT));
   rep('  let db;\n  try {\n    db = initializeFirestore(app, { localCache: persistentLocalCache() });\n  } catch (_fsCacheErr) {\n    db = getFirestore(app);\n  }',
     '  let db;\n  try {\n    db = initializeFirestore(app, { localCache: persistentLocalCache() });\n  } catch (_fsCacheErr) {\n    db = getFirestore(app);\n  }\n  if (!/^demo-/.test(firebaseConfig.projectId)) throw new Error("E2E guard");\n  connectAuthEmulator(auth, "http://127.0.0.1:' + ports.auth + '", { disableWarnings: true });\n  connectFirestoreEmulator(db, "127.0.0.1", ' + ports.fs + ');');
   return h;

@@ -96,11 +96,11 @@ test('WhatsApp messages use dynamic _getClientAppUrl() instead of hardcoded prod
   assert.equal(COACH.includes('https://vdsen-ecosistema.vercel.app/cliente'), false, 'No hardcoded production /cliente link in WhatsApp messages');
 
   const urlFn = extractFn(COACH, 'function _getClientAppUrl()');
-  const sb1 = { location: { origin: 'https://vdsen-preview.vercel.app' } };
+  const sb1 = { location: { origin: 'https://vdsen-preview.vercel.app' }, window: { VDSEN_ENV: { fallbackBaseUrl: 'https://vdsen-ecosistema.vercel.app' } } };
   vm.createContext(sb1);
   assert.equal(vm.runInContext(urlFn + '; _getClientAppUrl()', sb1), 'https://vdsen-preview.vercel.app/cliente');
 
-  const sb2 = { location: { origin: 'file://' } };
+  const sb2 = { location: { origin: 'file://' }, window: { VDSEN_ENV: { fallbackBaseUrl: 'https://vdsen-ecosistema.vercel.app' } } }; // T1239: the fallback comes from the build-selected environment (production here)
   vm.createContext(sb2);
   assert.equal(vm.runInContext(urlFn + '; _getClientAppUrl()', sb2), 'https://vdsen-ecosistema.vercel.app/cliente');
 });

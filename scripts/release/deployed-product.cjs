@@ -95,6 +95,7 @@ const SERVED = [
   'assets/ux/vdsen-coach-priorities.js',
   'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-coach-expediente-ux.js',
+  'assets/vdsen-env.js',
 ];
 
 // Paths the CANDIDATE intends to serve but that are NOT yet in production.
@@ -134,6 +135,7 @@ const CANDIDATE_ONLY = [
   'assets/ux/vdsen-coach-priorities.js',
   'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-coach-expediente-ux.js',
+  'assets/vdsen-env.js',
 ];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));

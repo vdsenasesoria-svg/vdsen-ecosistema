@@ -1,0 +1,26 @@
+{
+  "_comment": "Public web SDK configs only (Firebase web config is not a secret). The build selects exactly one entry; see scripts/build/vdsen-env.cjs.",
+  "production": {
+    "firebase": {
+      "apiKey": "AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI",
+      "authDomain": "vdsen-ecosistema.firebaseapp.com",
+      "projectId": "vdsen-ecosistema",
+      "storageBucket": "vdsen-ecosistema.firebasestorage.app",
+      "messagingSenderId": "1066774387899",
+      "appId": "1:1066774387899:web:77e7f3570636b71bf61d9e",
+      "measurementId": "G-6BQ2MYDKQV"
+    },
+    "fallbackBaseUrl": "https://vdsen-ecosistema.vercel.app"
+  },
+  "staging": {
+    "firebase": {
+      "apiKey": "AIzaSyA7bbJTgQonl98ympqW0d6DhiwA7GmUYdA",
+      "authDomain": "vdsen-ecosistema-staging.firebaseapp.com",
+      "projectId": "vdsen-ecosistema-staging",
+      "storageBucket": "vdsen-ecosistema-staging.firebasestorage.app",
+      "messagingSenderId": "436059785391",
+      "appId": "1:436059785391:web:3dcbe6ae6cf80abc092c5a"
+    },
+    "fallbackBaseUrl": "https://vdsen-ecosistema-staging-t573.vercel.app"
+  }
+}
