@@ -54,6 +54,7 @@ const SUITES = [
   { name: 'numeric transaction races', file: path.join('tests', 't699-transaction-races-emulator.cjs') },
   { name: 'T795 T788 rules candidate', file: path.join('tests', 't795-t788-rules-emulator.cjs') },
   { name: 'T817 full cycle closure', file: path.join('tests', 't817-full-cycle-emulator.cjs') },
+  { name: 'T1216 chained synthetic cycle', file: path.join('tests', 't1216-chained-cycle-emulator.cjs') },
   { name: 'T842 autonomous shadow E2E', file: path.join('tests', 't842-autonomous-e2e-emulator.cjs') },
   { name: 'T848 window fences recovery', file: path.join('tests', 't848-window-fences-emulator.cjs') },
   { name: 'T864 controlled numeric apply E2E', file: path.join('tests', 't864-numeric-apply-emulator.cjs') },
