@@ -46,6 +46,7 @@ function createStagingAuthorityRoutes({ db, verifyIdToken, runtime, clock = Date
       try {
         if (body.op === 'issue') return res.status(200).json(await P.issuePermit({ db, coachId: identity.uid, cohortId: body.cohortId, request: body.request, runtime, clock }));
         if (body.op === 'revoke') return res.status(200).json(await P.revokePermit({ db, coachId: identity.uid, clientId: String(body.clientId || ''), clock }));
+        if (body.op === 'status') return res.status(200).json(await P.supervisionStatus({ db, coachId: identity.uid, clientId: String(body.clientId || ''), clock }));
         return res.status(400).json({ error: 'OP_INVALID' });
       } catch (e) { return res.status(409).json({ error: 'PERMIT_REJECTED', code: failure(e) }); }
     },

@@ -23687,6 +23687,8 @@ El esfuerzo no es negociable.
         }
       } catch(e) { console.warn('Dry-run application audit unavailable:', e); }
       html += _renderShadowAutoFeed(autoSummary, _dryRuns);
+      html += '<div id="coachSupervisionBox" data-client="' + _escH(clientId) + '" class="text-xs mb-3" style="color:#9aa"></div>';
+      setTimeout(function() { _loadSupervisionBox(clientId); }, 0);
     } else {
       _shadowMonitorContext = null;
     }
@@ -24996,6 +24998,28 @@ El esfuerzo no es negociable.
     }
     return '<span style="display:block;font-size:10px;color:#666">' + pvBadge + 'Simulación (dry-run): ' + _escH(text) + '</span>'
       + (eqLine ? '<span style="display:block;font-size:10px;color:#666">' + _escH(eqLine) + '</span>' : '');
+  }
+  // T1367: read-only supervision line (engine STOP state + the individual numeric permit of THIS client). The browser never writes here; the server answers only in the isolated
+  // staging environment (elsewhere the route does not exist and the box stays empty).
+  var _SUP_PERMIT = { ABSENT: 'sin permiso numérico individual', ACTIVE: 'ACTIVO', USED: 'USADO (aplicación consumida)', REVOKED: 'REVOCADO', EXPIRED: 'VENCIDO', NOT_STARTED: 'aún no vigente' };
+  async function _loadSupervisionBox(clientId) {
+    try {
+      var user = auth && auth.currentUser; if (!user || typeof user.getIdToken !== 'function') return;
+      var token = await user.getIdToken();
+      var r = await fetch('/api/autonomous-progression-trigger?action=individual-permit', { method: 'POST', cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'status', clientId: clientId }) });
+      var el = document.getElementById('coachSupervisionBox');
+      if (!r.ok || !el || el.getAttribute('data-client') !== clientId) return;
+      var d = await r.json(), p = d && d.permit || {}, e = d && d.engine || {};
+      var lines = ['Motor: ' + (e.stopped ? 'DETENIDO (STOP' + (Number.isInteger(e.stopEpoch) ? ', época ' + e.stopEpoch : '') + ')' : 'AUTORIZADO') + ' · el navegador no puede cambiarlo'];
+      lines.push('Permiso individual: ' + (_SUP_PERMIT[p.state] || _escH(String(p.state || '—'))));
+      if (p.state && p.state !== 'ABSENT') {
+        lines.push('Ejercicios: ' + ((p.pids || []).length) + ' · tipos: ' + ((p.adjustmentTypes || []).join(', ') || '—') + (p.limits && p.limits.maxLoadPct ? ' · máx. carga ' + p.limits.maxLoadPct + ' %' : '')
+          + ' · aplicaciones ' + (p.appliedCount || 0) + '/' + (p.maxApplications || 1) + (p.requireRepresentable ? ' · carga representable exigida' : ''));
+        lines.push('Exposición objetivo: ' + (p.targetExposure ? 'Sem ' + p.targetExposure.week + ' · Día ' + (p.targetExposure.dayIndex + 1) : '—') + ' · vence ' + _fmtAt(p.expiresAt) + (p.revokedAt ? ' · revocado ' + _fmtAt(p.revokedAt) : ''));
+      }
+      el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + '</section>';
+    } catch (_e) { /* supervision is informational: never blocks the panel */ }
   }
   function _renderShadowAutoFeed(summary, dryRuns) {
     var items = Array.isArray(summary.items) ? summary.items : [];

@@ -71,3 +71,17 @@ test('T1340.8 an issued permit contains no undefined value (it is stored as is) 
   const p = permit(); const hasUndefined = (o) => o && typeof o === 'object' && Object.values(o).some((v) => v === undefined || hasUndefined(v));
   assert.equal(hasUndefined(p), false); assert.deepEqual(JSON.parse(JSON.stringify(p)), p);
 });
+
+test('T1373.1 a bounded range of target weeks: inside is allowed, outside denied, never open-ended, never both forms, still one decision key once', () => {
+  const rb = () => Object.assign(base(), { targetExposure: undefined, targetRange: { fromWeek: 2, toWeek: 4 }, maxApplications: 3 });
+  const p = P.buildPermit(rb());
+  assert.equal(p.targetExposure, undefined);
+  for (const w of [2, 3, 4]) assert.equal(P.verifyPermit(p, ctxFor({ target: { week: w, dayIndex: 1 }, key: 'k' + w })).ok, true, 'week ' + w);
+  for (const w of [1, 5]) assert.equal(P.verifyPermit(p, ctxFor({ target: { week: w, dayIndex: 0 } })).reason, 'TARGET_EXPOSURE_MISMATCH', 'week ' + w);
+  assert.throws(() => P.buildPermit(Object.assign(rb(), { targetRange: { fromWeek: 2, toWeek: 9 } })), /TARGET_RANGE/);
+  assert.throws(() => P.buildPermit(Object.assign(rb(), { targetRange: { fromWeek: 4, toWeek: 2 } })), /TARGET_RANGE/);
+  assert.throws(() => P.buildPermit(Object.assign(rb(), { targetExposure: { week: 2, dayIndex: 0 } })), /TARGET_RANGE/);
+  let q = p; for (const w of [2, 3, 4]) { assert.equal(P.verifyPermit(q, ctxFor({ target: { week: w, dayIndex: 0 }, key: 'k' + w })).ok, true); q = Object.assign({}, q, P.consume(q, 'k' + w, '2026-12-20T12:00:00.000Z')); }
+  assert.equal(P.verifyPermit(q, ctxFor({ target: { week: 4, dayIndex: 0 }, key: 'k9' })).reason, 'MAX_APPLICATIONS_REACHED');
+  assert.equal(P.verifyPermit(q, ctxFor({ target: { week: 3, dayIndex: 0 }, key: 'k3' })).reason, 'ALREADY_APPLIED');
+});

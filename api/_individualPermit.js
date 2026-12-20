@@ -15,13 +15,15 @@ const posInt = (v) => Number.isSafeInteger(v) && v > 0;
 
 // Shape of a permit the owner issues. Everything that identifies WHAT may be written is a field; nothing is inferred.
 function buildPermit(input) {
+  if (input.targetRange && input.targetExposure) throw new Error('PERMIT_INVALID:TARGET_RANGE');   // one form only
   const p = {
     schema: SCHEMA, policyVersion: POLICY_VERSION, status: 'APPROVED', revoked: false,
     ownerId: input.ownerId, clientId: input.clientId, planId: input.planId, planRevision: input.planRevision, planContentHash: input.planContentHash,
     pids: [...new Set(input.pids || [])].sort(), adjustmentTypes: [...new Set(input.adjustmentTypes || [])].sort(),
     limits: Object.fromEntries(['maxLoadPct', 'maxLoadAbs', 'maxRepsDelta', 'maxRestDeltaSeconds'].filter((k) => input.limits && input.limits[k] !== undefined).map((k) => [k, input.limits[k]])),   // no undefined: it must be storable as is
     requireRepresentable: input.requireRepresentable !== false, maxApplications: input.maxApplications,
-    targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex },
+    // ONE exposure, or (T1373) a bounded RANGE of weeks (any day) for a limited run of applications; never both, never open-ended.
+    ...(input.targetRange ? { targetRange: { fromWeek: input.targetRange.fromWeek, toWeek: input.targetRange.toWeek } } : { targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex } }),
     startsAt: input.startsAt, expiresAt: input.expiresAt, runtime: { sha: input.runtime && input.runtime.sha, deploymentId: input.runtime && input.runtime.deploymentId },
     generation: input.generation, stopEpoch: input.stopEpoch, appliedKeys: [], appliedCount: 0,
   };
@@ -41,7 +43,10 @@ function structuralProblem(p) {
   if (p.adjustmentTypes.includes('REPS') && !(Number.isSafeInteger(p.limits && p.limits.maxRepsDelta) && p.limits.maxRepsDelta > 0 && p.limits.maxRepsDelta <= 3)) return 'LIMIT_REPS';
   if (p.adjustmentTypes.includes('REST') && !(Number.isFinite(p.limits && p.limits.maxRestDeltaSeconds) && p.limits.maxRestDeltaSeconds > 0 && p.limits.maxRestDeltaSeconds <= 60)) return 'LIMIT_REST';
   if (!posInt(p.maxApplications) || p.maxApplications > 5) return 'MAX_APPLICATIONS';
-  if (!p.targetExposure || !Number.isSafeInteger(p.targetExposure.week) || p.targetExposure.week < 1 || !Number.isSafeInteger(p.targetExposure.dayIndex) || p.targetExposure.dayIndex < 0) return 'TARGET_EXPOSURE';
+  if (p.targetRange !== undefined) {
+    const r = p.targetRange;
+    if (p.targetExposure !== undefined || !r || !Number.isSafeInteger(r.fromWeek) || !Number.isSafeInteger(r.toWeek) || r.fromWeek < 1 || r.toWeek < r.fromWeek || r.toWeek - r.fromWeek > 5) return 'TARGET_RANGE';
+  } else if (!p.targetExposure || !Number.isSafeInteger(p.targetExposure.week) || p.targetExposure.week < 1 || !Number.isSafeInteger(p.targetExposure.dayIndex) || p.targetExposure.dayIndex < 0) return 'TARGET_EXPOSURE';
   const a = isoMs(p.startsAt), b = isoMs(p.expiresAt);
   if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a || b - a > 14 * 86400000) return 'VALIDITY';
   if (!p.runtime || typeof p.runtime.sha !== 'string' || !p.runtime.sha || typeof p.runtime.deploymentId !== 'string' || !p.runtime.deploymentId) return 'RUNTIME';
@@ -66,7 +71,9 @@ function verifyPermit(permit, ctx) {
   if (permit.planContentHash !== ctx.planContentHash) return deny('PLAN_HASH_MISMATCH');
   if (!permit.pids.includes(ctx.pid)) return deny('PID_NOT_AUTHORIZED');
   if (!permit.adjustmentTypes.includes(ctx.dimension)) return deny('ADJUSTMENT_TYPE_NOT_AUTHORIZED');
-  if (!ctx.target || ctx.target.week !== permit.targetExposure.week || ctx.target.dayIndex !== permit.targetExposure.dayIndex) return deny('TARGET_EXPOSURE_MISMATCH');
+  if (permit.targetRange) {
+    if (!ctx.target || !Number.isSafeInteger(ctx.target.week) || ctx.target.week < permit.targetRange.fromWeek || ctx.target.week > permit.targetRange.toWeek) return deny('TARGET_EXPOSURE_MISMATCH');
+  } else if (!ctx.target || ctx.target.week !== permit.targetExposure.week || ctx.target.dayIndex !== permit.targetExposure.dayIndex) return deny('TARGET_EXPOSURE_MISMATCH');
   if (!permit.runtime || permit.runtime.sha !== (ctx.runtime && ctx.runtime.sha) || permit.runtime.deploymentId !== (ctx.runtime && ctx.runtime.deploymentId)) return deny('RUNTIME_MISMATCH');
   if (permit.generation !== ctx.generation) return deny('GENERATION_MISMATCH');
   if (permit.stopEpoch !== ctx.stopEpoch) return deny('STOP_EPOCH_MISMATCH');
@@ -116,7 +123,7 @@ async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Da
     const pids = (request.pids || []); if (!pids.length || pids.some((p) => !livePids.has(p))) fail('PID_NOT_IN_PLAN');
     const permit = buildPermit({
       ownerId: coachId, clientId: request.clientId, planId: client.activePlanId, planRevision: numeric.snapshotVersion(planSnap), planContentHash: numeric.computeTrainingPrescriptionHash(plan),
-      pids, adjustmentTypes: request.adjustmentTypes, limits: request.limits, requireRepresentable: request.requireRepresentable, maxApplications: request.maxApplications, targetExposure: request.targetExposure,
+      pids, adjustmentTypes: request.adjustmentTypes, limits: request.limits, requireRepresentable: request.requireRepresentable, maxApplications: request.maxApplications, targetExposure: request.targetExposure, targetRange: request.targetRange,
       startsAt: request.startsAt, expiresAt: request.expiresAt, runtime: { sha: runtime && runtime.sha, deploymentId: runtime && runtime.deploymentId }, generation: co.fenceGeneration, stopEpoch: ctl.stopEpoch });
     const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(request.clientId));
     const prior = await tx.get(ref), old = prior.exists ? prior.data() : null;
@@ -137,3 +144,22 @@ async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
   });
 }
 module.exports.issuePermit = issuePermit; module.exports.revokePermit = revokePermit;
+
+// T1367: read-only supervision summary for the Coach (never a write). Enumerated states and counts only; the permit's own bindings are shown, nothing is inferred.
+async function supervisionStatus({ db, coachId, clientId, clock = Date.now }) {
+  const clientSnap = await db.collection('clients').doc(clientId).get();
+  if (!clientSnap.exists || (clientSnap.data() || {}).coachId !== coachId) throw new Error('NOT_YOUR_CLIENT');
+  const snap = await db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(clientId)).get();
+  const ctl = await db.collection('releaseControl').doc('autoCohortRenewalControl').get(), c = ctl.exists ? ctl.data() : null;
+  const engine = { stopped: !(c && c.enabled === true && c.stopped === false), stopEpoch: c && Number.isSafeInteger(c.stopEpoch) ? c.stopEpoch : null };
+  if (!snap.exists) return { permit: { state: 'ABSENT' }, engine };
+  const p = snap.data(), now = clock();
+  let state = 'ACTIVE';
+  if (p.revoked === true) state = 'REVOKED';
+  else if (Date.parse(p.expiresAt) <= now) state = 'EXPIRED';
+  else if (Date.parse(p.startsAt) > now) state = 'NOT_STARTED';
+  else if ((p.appliedCount || 0) >= (p.maxApplications || 1)) state = 'USED';
+  return { permit: { state, pids: p.pids, adjustmentTypes: p.adjustmentTypes, limits: p.limits, targetExposure: p.targetExposure || null, targetRange: p.targetRange || null, requireRepresentable: p.requireRepresentable,
+    appliedCount: p.appliedCount || 0, maxApplications: p.maxApplications, startsAt: p.startsAt, expiresAt: p.expiresAt, revokedAt: p.revokedAt || null }, engine };
+}
+module.exports.supervisionStatus = supervisionStatus;

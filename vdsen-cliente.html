@@ -11116,7 +11116,9 @@ async function completeSet(key, di, ei, si, unit) {
   // the workout until its write is accepted. This keeps a failed write
   // retryable without leaving a phantom completed set in memory.
   if (_saveLogsTimer) { clearTimeout(_saveLogsTimer); _saveLogsTimer = null; }
-  var _setSaved = await _doSaveLogs();
+  // T1364: the wait for a set save is BOUNDED (see _awaitSaveBounded): past the limit the set is held on the device and the real outcome is handled when it arrives.
+  var _savePromise = _doSaveLogs();
+  var _setSaved = typeof _awaitSaveBounded === 'function' ? await _awaitSaveBounded(_savePromise) : await _savePromise;
   if (_setSaved === false) {
     if (_hadSetLog) LOGS[key] = _previousSetLog;
     else delete LOGS[key];
@@ -13333,7 +13335,23 @@ function _showSaveOk() {
 // promise of setDoc() only settles once the SERVER confirms. Waiting for it blocked the whole session offline (the button stayed on "GUARDANDO…" forever). A write that is
 // not confirmed within the grace window (immediately when the device reports no connection) is treated as ACCEPTED LOCALLY: the athlete continues, a sticky badge says it is
 // pending, and the real outcome is still handled when the promise settles (confirmed -> badge off; rejected -> visible error, the data stays in LOGS and in the local backup).
-var _WRITE_GRACE_MS = 5000, _syncPending = 0, _authSessionGen = 0;
+var _WRITE_GRACE_MS = 5000, _SAVE_WATCHDOG_MS = 15000, _syncPending = 0, _authSessionGen = 0;
+// T1364: every write already settles within its own grace window, but nothing may keep a set button on "GUARDANDO…" indefinitely (stalled main thread, SDK retry loop).
+// Past _SAVE_WATCHDOG_MS the set is treated as held on the device (it is in LOGS and in the on-device backup) and a sticky badge says it is still being confirmed. The real
+// outcome is handled when it arrives: confirmed -> badge off; refused -> visible error with tap-to-retry. It is never reported as saved on the server.
+function _awaitSaveBounded(savePromise) {
+  var timer = null, slow = false;
+  var limit = new Promise(function(res) { timer = setTimeout(function() { slow = true; res(true); }, _SAVE_WATCHDOG_MS); });
+  return Promise.race([savePromise, limit]).then(function(ok) {
+    if (timer) clearTimeout(timer);
+    if (slow) {
+      _syncPending++; _renderSyncBadge();
+      var done = function(res) { _syncPending = Math.max(0, _syncPending - 1); _renderSyncBadge(); if (res === false) { try { _showSaveErrBadge('⚠ No se pudo confirmar un registro'); } catch (e) { /* no-op */ } } };
+      savePromise.then(done, function() { done(false); });
+    }
+    return ok;
+  });
+}
 function _renderSyncBadge() {
   var el = document.getElementById('syncPendingBadge');
   if (_syncPending <= 0) { if (el) el.style.display = 'none'; return; }
@@ -13342,7 +13360,7 @@ function _renderSyncBadge() {
     el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:9000;max-width:calc(100vw - 24px);box-sizing:border-box;padding:8px 12px;background:var(--card,#141414);border:1px solid var(--gold,#c8a54a);color:var(--tx,#f4f4f0);font-size:12px;font-weight:700;line-height:1.35;text-align:center';
     document.body.appendChild(el);
   }
-  el.textContent = '⏳ Sin conexión: tu registro está guardado en este dispositivo y se enviará solo al volver internet.';
+  el.textContent = (typeof navigator !== 'undefined' && navigator.onLine === false) ? '⏳ Sin conexión: tu registro está guardado en este dispositivo y se enviará solo al volver internet.' : '⏳ Conexión lenta: tu registro está guardado en este dispositivo y se sigue enviando.';
   el.style.display = 'block';
 }
 function _showSaveErrBadge(msg) {

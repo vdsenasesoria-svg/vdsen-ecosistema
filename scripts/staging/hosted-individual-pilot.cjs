@@ -67,6 +67,7 @@ const SCEN = {
   replaced:       { permit: { requireRepresentable: false }, replacePlan: true, expectApplied: 0, note: 'owner edits the plan after issuing the permit' },
   equipfine:      { permit: { requireRepresentable: true }, equip: { kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }, expectApplied: 1, note: 'declared 2.5 kg grid: the applied load is physically representable' },
   equipdiscrete:  { permit: { requireRepresentable: true }, equip: { kind: 'AVAILABLE_LOADS', loads: [60, 80, 100, 120], unit: 'KG' }, expectApplied: 0, denial: 'LOAD_NOT_REPRESENTABLE', note: 'declared discrete loads 60/80/100/120: the move is not representable, so nothing is written' },
+  chain3:         { permit: { requireRepresentable: true, range: { fromWeek: 2, toWeek: 4 }, maxApplications: 3 }, equip: { kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }, expectApplied: 3, chain: true, note: 'three chained cycles of one athlete: log, evaluate, apply, train the target, log again; no Coach act between cycles' },
   stop:           { permit: { requireRepresentable: false }, stopBefore: true, expectApplied: 0, note: 'STOP engaged after issuing the permit' },
 };
 
@@ -118,8 +119,8 @@ const SCEN = {
     let permitStatus = 'NONE';
     if (sc0.permit) {
       const now = Date.now(), p = sc0.permit;
-      const request = { clientId: ath.A.uid, pids: [onePid], adjustmentTypes: ['LOAD'], limits: Object.assign({ maxLoadPct: 5 }, p.limits || {}), requireRepresentable: p.requireRepresentable !== false, maxApplications: 1,
-        targetExposure: p.targetExposure || { week: 2, dayIndex: 0 }, startsAt: new Date(now - (p.past ? 3600000 : 60000)).toISOString().replace(/\.\d+Z$/, '.000Z'), expiresAt: new Date(now + (p.past ? -1800000 : 3 * 3600000)).toISOString().replace(/\.\d+Z$/, '.000Z') };
+      const request = { clientId: ath.A.uid, pids: [onePid], adjustmentTypes: ['LOAD'], limits: Object.assign({ maxLoadPct: 5 }, p.limits || {}), requireRepresentable: p.requireRepresentable !== false, maxApplications: p.maxApplications || 1,
+        ...(p.range ? { targetRange: p.range } : { targetExposure: p.targetExposure || { week: 2, dayIndex: 0 } }), startsAt: new Date(now - (p.past ? 3600000 : 60000)).toISOString().replace(/\.\d+Z$/, '.000Z'), expiresAt: new Date(now + (p.past ? -1800000 : 3 * 3600000)).toISOString().replace(/\.\d+Z$/, '.000Z') };
       const r = await http('POST', '/api/autonomous-progression-trigger?action=individual-permit', { token: await coach.token(), body: { op: 'issue', cohortId: COHORT, request } });
       permitStatus = r.status + ' ' + JSON.stringify(r.body).slice(0, 100);
       step('SYSTEM', 'owner issues the individual permit for A (server binds plan revision/hash, runtime, generation, STOP epoch)', r.status === 200 && r.body.status === 'ISSUED', permitStatus);
@@ -149,6 +150,35 @@ const SCEN = {
     step('SCRIPT', 'the five athletes log the IDENTICAL session (same evidence)', true, '');
     const mesoOf = async (n) => (await admin.get('logs/' + ath[n].uid + '/mesos/' + plans[n])).data || {};
     let lastSweep = null;
+    if (sc0.chain) {
+      // T1373: three chained cycles. Between them the ONLY inputs are the athlete's own logs; every evaluation here is started by this script's call to the sweep endpoint
+      // (a manually started sweep with the staging secret): that is NOT real automatic scheduling, and the report must say so.
+      const cycles = []; let loadA = 100;
+      for (let k = 1; k <= 3; k++) {
+        if (k > 1) {
+          for (const n of NAMES) {
+            const e = {}, base = Date.now() - 20000; let off = 0;
+            for (const [key, val] of Object.entries(sc.entriesThroughW2)) {
+              if (!/^log_1_0_/.test(key)) continue;
+              const v = JSON.parse(JSON.stringify(val)); if (/^log_1_0_0_/.test(key)) v.carga = String(n === 'A' ? loadA : 100); v.ts = base + (off += 50);
+              e[key.replace('log_1_0_', 'log_' + k + '_0_')] = v;
+            }
+            e['postsession_' + k + '_0'] = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: base + (off += 50) }); e['done_' + k + '_0'] = { ts: base + (off += 50) };
+            for (const path of [['logs', ath[n].uid], ['logs', ath[n].uid, 'mesos', plans[n]]]) await setDoc(doc(ath[n].db, ...path), { planId: plans[n], currentWeek: k, entries: e }, { merge: true });
+            await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + k + '_0_0'), { planId: plans[n], week: k, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + k + '_0_0_s0', at: serverTimestamp() });
+          }
+        }
+        let hit = null, sweeps = 0;
+        for (let i = 0; i < 7 && !hit; i++) { lastSweep = await sweep(); sweeps++; await sleep(1500); const ov = Object.values((await mesoOf('A')).nextExposureOverlays || {}); hit = ov.find((o) => o.target && o.target.week === k + 1 && /^(APPLIED|CONSUMED)$/.test(o.status)) || null; }
+        cycles.push({ cycle: k, sweepsNeeded: sweeps, from: hit && hit.previousValue, to: hit && hit.appliedValue, target: hit && hit.target, status: hit && hit.status, roundingReason: hit && hit.roundingReason });
+        step('SYSTEM', 'cycle ' + k + ': a decision for week ' + (k + 1) + ' was applied on its own (no Coach act, no plan reactivation)', !!hit, JSON.stringify(cycles[k - 1]));
+        if (!hit) break; loadA = hit.appliedValue;
+      }
+      evidence.cycles = cycles;
+      step('SYSTEM', 'the applied load grew cycle after cycle on the declared 2.5 kg grid', cycles.length === 3 && cycles.every((c, i) => c.to > c.from && (i === 0 || c.from === cycles[i - 1].to) && Math.abs(c.to / 2.5 - Math.round(c.to / 2.5)) < 1e-9), JSON.stringify(cycles.map((c) => c.from + '->' + c.to)));
+      for (let i = 0; i < 3; i++) await Promise.all([sweep(), sweep()]);
+      lastSweep = await sweep();
+    } else
     for (let i = 0; i < 5; i++) { lastSweep = await sweep(); await sleep(1800); const mA = await mesoOf('A'); if (states(mA).some((x) => /APPLIED|CONSUMED/.test(x)) && sc0.expectApplied) break; }
     evidence.sweep = lastSweep && lastSweep.body;
     const m = {}; for (const n of NAMES) m[n] = await mesoOf(n);
