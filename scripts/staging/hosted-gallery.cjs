@@ -18,7 +18,7 @@ const FX = require('../../tests/fixtures/t583-real-client-capture.json');
 const catalog = require('../../config/environments.json');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
-const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, KEEP = process.argv.includes('--keep'), MIN = 20;
+const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, KEEP = process.argv.includes('--keep'), MIN = 20, WITHOUT_UX = process.argv.includes('--without-ux');
 const SHARE = process.env.VDSEN_STAGING_SHARE || '';
 const CHROME = process.env.PLAYWRIGHT_CHROME || (process.env.LOCALAPPDATA + '\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe');
 if (!BASE || !OUT) { console.error('usage: --base <url> --out <dir>'); process.exit(2); }
@@ -55,8 +55,10 @@ const NUTRITION = { calorias: 2400, proteina: 180, carbos: 260, grasas: 70, text
     const plan = FX.scenarios.A.plan;
     const planJson = JSON.stringify({ schema: 'vdsen-plan-v2', entrenamiento: { weeks: plan.weeks || 4, daysPerWeek: plan.days.length, days: plan.days } });
     browser = await chromium.launch({ executablePath: CHROME });
-    const mkCtx = async (vp, mobile) => { const c = await browser.newContext({ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: !!mobile, hasTouch: !!mobile }); await c.addInitScript(() => { try { localStorage.setItem('vdsen_welcome_seen', '1'); } catch (e) { /* ignore */ } }); return c; };
-    const take = async (rec, page, spec) => { try { const v = await rec.shot(page, spec); evidence.views.push({ name: v.name, app: v.app, viewport: v.viewport, tab: v.tab, view: v.view, sha256: v.sha256 }); console.log('PASS view ' + spec.name); } catch (e) { evidence.failures.push(String(e.message).slice(0, 220)); console.log('FAIL view ' + spec.name + ' ' + String(e.message).slice(0, 160)); } };
+    const mkCtx = async (vp, mobile) => { const c = await browser.newContext({ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: !!mobile, hasTouch: !!mobile }); await c.addInitScript(() => { try { localStorage.setItem('vdsen_welcome_seen', '1'); } catch (e) { /* ignore */ } });
+      // --without-ux: the same screens WITHOUT the three consumed modules (their consumers are guarded, so this is exactly the previous behaviour) = the "before" of the before/after pair
+      if (WITHOUT_UX) await c.route(/assets\/ux\/(vdsen-coach-priorities|vdsen-nutrition-checkin|vdsen-coach-expediente-ux)\.js/, (r) => r.abort()); return c; };
+    const take = async (rec, page, spec) => { try { const v = await rec.shot(page, spec); evidence.views.push({ name: v.name, app: v.app, viewport: v.viewport, tab: v.tab, view: v.view, sha256: v.sha256 }); console.log('PASS view ' + spec.name); } catch (e) { try { fs.mkdirSync(path.join(OUT, 'failed'), { recursive: true }); await page.screenshot({ path: path.join(OUT, 'failed', spec.name + '.png') }); } catch (e2) { /* ignore */ } evidence.failures.push(String(e.message).slice(0, 220)); console.log('FAIL view ' + spec.name + ' ' + String(e.message).slice(0, 160)); } };
     const recs = [];
 
     // ---------------- COACH desktop
@@ -72,9 +74,9 @@ const NUTRITION = { calorias: 2400, proteina: 180, carbos: 260, grasas: 70, text
     await cp.click('text=GUARDAR Y ACTIVAR PLAN'); await cp.waitForTimeout(9000);
     const cl = await admin.get('clients/' + A.uid); planId = cl.data.activePlanId; if (!planId) throw new Error('IMPORT_THROUGH_UI_FAILED');
     await take(cr, cp, { name: 'coach-d-02-expediente-plan-activo', view: 'expediente/plan activo', tab: 'PLAN ACTIVO', viewport: cvp, route: '/vdsen-coach.html', userText: aName, allText: ['Plan vigente', 'Plan activo'], selectors: ['#clientExpedienteBadges'], visible: ['#clientExpedienteBadges'] });
-    for (const [tabLabel, nm] of [['Seguimiento', '03-expediente-seguimiento'], ['Entrenamientos', '04-expediente-entrenamientos'], ['Expediente', '05-expediente-datos']]) {
-      await cp.locator('[role=tab], button, a, div').filter({ hasText: new RegExp('^' + tabLabel + '$', 'i') }).first().click({ timeout: 8000 }).catch(() => null); await cp.waitForTimeout(1200);
-      await take(cr, cp, { name: 'coach-d-' + nm, view: 'expediente/' + tabLabel.toLowerCase(), tab: tabLabel.toUpperCase(), viewport: cvp, route: '/vdsen-coach.html', userText: aName, allText: [tabLabel], selectors: ['#clientExpedienteBadges'] });
+    for (const [tabId, tabLabel, nm] of [['ctab_seguimiento', 'Seguimiento', '03-expediente-seguimiento'], ['ctab_monitor', 'Entrenamientos', '04-expediente-entrenamientos'], ['ctab_ficha', 'Expediente', '05-expediente-datos']]) {
+      await cp.click('#' + tabId); await cp.waitForTimeout(1800);
+      await take(cr, cp, { name: 'coach-d-' + nm, view: 'expediente/' + tabLabel.toLowerCase(), tab: tabLabel.toUpperCase(), viewport: cvp, route: '/vdsen-coach.html', userText: aName, allText: [tabLabel], selectors: ['#clientExpedienteBadges'], visible: ['#' + tabId] });
     }
     await cp.keyboard.press('Escape'); await cp.click('button[aria-label*="errar"], text=✕ >> nth=0').catch(() => null); await cp.waitForTimeout(600);
     for (const [nav, nm, txt] of [['Inicio', '06-inicio-con-plan', 'Prioridades del día'], ['Clientes', '07-clientes', 'Expediente'], ['Pendientes', '08-pendientes', 'Pendientes'], ['Más', '09-mas', '']]) {
@@ -91,9 +93,9 @@ const NUTRITION = { calorias: 2400, proteina: 180, carbos: 260, grasas: 70, text
     await cm.waitForSelector('text=COACH 3.0, text=Inicio', { timeout: 30000 }).catch(() => null); await cm.waitForTimeout(3500); cmr.consoleErrors.length = 0;
     const mvp = { w: 390, h: 844 };
     await take(cmr, cm, { name: 'coach-m-01-inicio', view: 'inicio móvil', viewport: mvp, route: '/vdsen-coach.html', userOnScreen: false, allText: ['Prioridades del día'], selectors: ['#dashPriorityQueue'] });
-    await cm.locator('button, a, div').filter({ hasText: /^\s*Clientes\s*$/ }).first().click({ timeout: 8000 }).catch(() => null); await cm.waitForTimeout(1500);
+    await cm.evaluate(() => window.showSection('clientes')); await cm.waitForTimeout(2000);
     await take(cmr, cm, { name: 'coach-m-02-clientes', view: 'clientes móvil', viewport: mvp, route: '/vdsen-coach.html', userText: aName, allText: ['Expediente'] });
-    await cm.locator('text=Expediente →').first().click({ timeout: 8000 }).catch(() => null); await cm.waitForTimeout(2500);
+    await cm.evaluate((id) => window.showClientDetail(id, { tab: 'ficha' }), A.uid); await cm.waitForTimeout(3000);
     await take(cmr, cm, { name: 'coach-m-03-expediente', view: 'expediente móvil', viewport: mvp, route: '/vdsen-coach.html', userText: aName, allText: ['Plan vigente'], selectors: ['#clientExpedienteBadges'] });
     await cmx.close();
 
@@ -118,8 +120,15 @@ const NUTRITION = { calorias: 2400, proteina: 180, carbos: 260, grasas: 70, text
     await ap.click('text=FINALIZAR SESIÓN'); await ap.waitForSelector('#eimd1', { timeout: 15000 });
     await take(ar, ap, { name: 'client-m-a-08-post-sesion', view: 'post-sesión', tab: 'ENTRENO', viewport: mvp, route: '/vdsen-cliente.html', allText: ['GUARDAR Y CALCULAR PROGRESIÓN'], visible: ['#psRpe'] });
     await ap.click('#eimd1'); await ap.click('#artNoBtn'); await ap.click('text=GUARDAR Y CALCULAR PROGRESIÓN'); await ap.waitForTimeout(4500);
+    await ap.waitForSelector('#sessRecap', { timeout: 15000 }); await ap.waitForTimeout(800);
+    await take(ar, ap, { name: 'client-m-a-09-resumen-captura', view: 'resumen de sesión (modo captura)', tab: 'ENTRENO', viewport: mvp, route: '/vdsen-cliente.html', userOnScreen: false, allText: ['SEM 1', '6 series'], visible: ['#sessRecap'] });
+    await ap.click('#sessRecap'); await ap.waitForTimeout(700);
+    await take(ar, ap, { name: 'client-m-a-10-resumen-acciones', view: 'resumen de sesión (acciones)', tab: 'ENTRENO', viewport: mvp, route: '/vdsen-cliente.html', userOnScreen: false, allText: ['INICIO', 'CAPTURA'], visible: ['#sessRecap .rc-home'] });
+    await ap.click('#sessRecap .rc-home'); await ap.waitForTimeout(1200);
+    const overlays = await ap.evaluate(() => [...document.querySelectorAll('[id*="verlay"],[id*="odal"],[role=dialog]')].filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').map((e) => e.id + ':' + (e.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 60)));
+    evidence.overlaysAfterPostSession = overlays; await ap.screenshot({ path: path.join(OUT, 'debug-after-post-session.png') });
     await ap.click('#nb3'); await ap.waitForTimeout(1500);
-    await take(ar, ap, { name: 'client-m-a-09-checkin-semana2-comparativa', view: 'check-in con comparativa', tab: 'CHECK-IN', viewport: mvp, route: '/vdsen-cliente.html', allText: ['CHECK-IN SEM 2'], visible: ['#tabCheckin'] });
+    await take(ar, ap, { name: 'client-m-a-11-checkin-semana2-comparativa', view: 'check-in con comparativa', tab: 'CHECK-IN', viewport: mvp, route: '/vdsen-cliente.html', allText: ['CHECK-IN SEM 2'], visible: ['#tabCheckin'] });
     // device cache audit: nothing private may sit in the service worker caches after an authenticated session
     const cacheAudit = await ap.evaluate(async () => { const out = []; for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) out.push(r.url); } return out; });
     evidence.cacheAudit = { entries: cacheAudit.length, privateLooking: cacheAudit.filter((u) => /\/api\/|firebasestorage|identitytoolkit|securetoken|firestore\.googleapis|token=/.test(u)).length };

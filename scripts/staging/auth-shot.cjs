@@ -7,11 +7,17 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const KNOWN_NOISE = [/^404 \/api\/autonomous-progression-trigger\?check=plan-activation-status/];
 const LOGIN_MARKERS = ['#liEmail', '#liPass', '#loginEmail', '#loginPass', '#loginBtn', '.login-btn'];
 
 // The signed-in identity as the page itself persisted it (Firebase Auth keeps the user in IndexedDB). Only the e-mail is read, to compare it with the expected synthetic user.
 async function sessionEmail(page) {
   return page.evaluate(() => new Promise((resolve) => {
+    const fromStorage = () => {
+      try { for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) { const k = st.key(i); if (/^firebase:authUser:/.test(k)) { const v = JSON.parse(st.getItem(k)); if (v && v.email) return v.email; } } } catch (e) { /* ignore */ }
+      return null;
+    };
+    const s0 = fromStorage(); if (s0) return resolve(s0);
     try {
       const open = indexedDB.open('firebaseLocalStorageDb');
       open.onerror = () => resolve(null);
@@ -29,13 +35,20 @@ async function sessionEmail(page) {
 class ShotRecorder {
   constructor({ dir, app, expectedUser }) {
     this.dir = dir; this.app = app; this.expectedUser = expectedUser; // expectedUser: { displayName, email }
-    this.manifest = []; this.hashes = new Map(); this.consoleErrors = []; this.failedRequests = [];
+    this.manifest = []; this.hashes = new Map(); this.consoleErrors = []; this.failedRequests = []; this.knownNoise = []; this.lastFailedFull = '';
     fs.mkdirSync(dir, { recursive: true });
   }
   attach(page) {
     page.on('pageerror', (e) => this.consoleErrors.push('PAGEERROR ' + String(e.message).slice(0, 160)));
-    page.on('console', (m) => { if (m.type() === 'error') this.consoleErrors.push('CONSOLE ' + m.text().slice(0, 160)); });
-    page.on('response', (r) => { if (r.status() >= 400) this.failedRequests.push(r.status() + ' ' + r.url().replace(/\?.*$/, '').slice(0, 160)); });
+    page.on('console', (m) => {
+      if (m.type() !== 'error') return;
+      const loc = (m.location && m.location()) || {}; const full = this.lastFailedFull || '';
+      // Classified, reported (never hidden): the browser logs a console error for ANY 404. The Coach status poll for a client that has no
+      // activation operation yet answers 404 OPERATION_NOT_FOUND by design; it is listed in knownNoise and still counted in the summary.
+      if (/^Failed to load resource/.test(m.text()) && KNOWN_NOISE.some((re) => re.test(full)) && (!loc.url || KNOWN_NOISE.some((re) => re.test('404 ' + loc.url.replace(/^https?:\/\/[^/]+/, ''))))) { this.knownNoise.push(full.slice(0, 160)); return; }
+      this.consoleErrors.push('CONSOLE ' + m.text().slice(0, 160));
+    });
+    page.on('response', (r) => { if (r.status() >= 400) { this.lastFailedFull = r.status() + ' ' + r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 200); this.failedRequests.push(r.status() + ' ' + r.url().replace(/\?.*$/, '').slice(0, 160)); } });
   }
   // spec: { name, view, tab, route, anyText:[...], allText:[...], selectors:[...], viewport, userText }
   async shot(page, spec) {
@@ -45,7 +58,7 @@ class ShotRecorder {
       path: location.pathname, title: document.title, text: document.body.innerText || '',
       loginVisible: markers.some((m) => { const e = document.querySelector(m); return !!(e && e.offsetParent !== null); }),
       selectors: selectors.map((s) => !!document.querySelector(s)),
-      visible: visible.map((s) => { const e = document.querySelector(s); return !!(e && e.offsetParent !== null && e.getBoundingClientRect().height > 20); }),
+      visible: visible.map((s) => { const e = document.querySelector(s); return !!(e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().height > 20); }),
       banner: /ENTORNO DE PRUEBAS/.test(document.body.innerText || ''), env: (window.VDSEN_ENV || {}).env || null,
       project: ((window.VDSEN_ENV || {}).firebase || {}).projectId || null,
     }), { markers: LOGIN_MARKERS, selectors: spec.selectors || [], visible: spec.visible || [] });
@@ -55,7 +68,7 @@ class ShotRecorder {
     verdict.checks.route = spec.route ? state.path.endsWith(spec.route) : true; if (!verdict.checks.route) fail('WRONG_ROUTE ' + state.path);
     const txt = state.text.toLowerCase();
     const email = await sessionEmail(page);
-    verdict.checks.sessionIdentity = !!email && email === this.expectedUser.email; if (!verdict.checks.sessionIdentity) fail('SESSION_IDENTITY_MISMATCH');
+    verdict.checks.sessionIdentity = !!email && String(email).toLowerCase() === String(this.expectedUser.email).toLowerCase(); if (!verdict.checks.sessionIdentity) fail('SESSION_IDENTITY_MISMATCH');
     const user = spec.userOnScreen === false ? '' : (spec.userText || this.expectedUser.displayName || '').toLowerCase();
     verdict.checks.expectedUser = user ? txt.includes(user) : true; if (!verdict.checks.expectedUser) fail('EXPECTED_USER_ABSENT');
     if (spec.absentText) { verdict.checks.absentText = spec.absentText.every((t) => !txt.includes(String(t).toLowerCase())); if (!verdict.checks.absentText) fail('FOREIGN_DATA_VISIBLE'); }
@@ -74,7 +87,7 @@ class ShotRecorder {
   }
   summary() {
     return { app: this.app, total: this.manifest.length, pass: this.manifest.filter((m) => m.verdict === 'PASS').length, fail: this.manifest.filter((m) => m.verdict === 'FAIL').length,
-      consoleErrors: this.consoleErrors.slice(0, 20), failedRequests: [...new Set(this.failedRequests)].slice(0, 20) };
+      consoleErrors: this.consoleErrors.slice(0, 20), knownNoise: [...new Set(this.knownNoise)].slice(0, 5), knownNoiseCount: this.knownNoise.length, failedRequests: [...new Set(this.failedRequests)].slice(0, 20) };
   }
 }
 module.exports = { ShotRecorder, LOGIN_MARKERS, sessionEmail };

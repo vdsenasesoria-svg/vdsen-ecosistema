@@ -22,7 +22,7 @@
     "unit:tests/t537-write-boundary.test.js::T537.3 the athlete app has NO canonical writer: no record creation, no queue, no overlay/summary payload; only the receipt path writes into the lifecycle area"
   ],
   "new_regression_ids": [
-    "unit:tests/coach-3-polish.test.js::WhatsApp messages use dynamic _getClientAppUrl() instead of hardcoded production URL",
+    "unit:tests/t127h-show-client-detail-stale-guard.test.js::tests\\t127h-show-client-detail-stale-guard.test.js",
     "unit:tests/t849b-wif-and-existing-exposure.test.js::T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false",
     "unit:tests/t890-operational-shadow.test.js::T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON",
     "unit:tests/t890-operational-shadow.test.js::a slow shadow read cannot make a valid legacy operation cross its expiry before materialization",
@@ -52,11 +52,11 @@
   ],
   "recommendation": "Remove fixed exact identities through a reviewed baseline commit",
   "raw_results": {
-    "PASS": 3373,
+    "PASS": 3380,
     "FAIL": 21,
     "CANCELLED": 0,
     "SKIP": 1
   },
-  "package_sha": "66579531072c851d8498990ed46ed38afc545f0d",
+  "package_sha": "159a7ac2a7cbcd072d9dc4c87dc43fc13c1502c6",
   "github_run_id": null
 }

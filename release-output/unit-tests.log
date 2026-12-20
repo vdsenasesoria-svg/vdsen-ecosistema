@@ -107,7 +107,7 @@ VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"Coach head prese
 VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"Coach head removes duplicate Inter font and lazy-loads jsPDF + PDF.js on demand","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"Firestore initializes persistentLocalCache with safe fallback","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"_askConfirm avoids raw HTML injection, supports Escape, replaces legacy confirms, and preserves T145-H activation confirm","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"WhatsApp messages use dynamic _getClientAppUrl() instead of hardcoded production URL","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"WhatsApp messages use dynamic _getClientAppUrl() instead of hardcoded production URL","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/coach-3-polish.test.js","name":"Exercise catalog exposes 1-tap photo filter (Sin foto / Con foto) and safety gates stay intact","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/coach-3-simplification.test.js","name":"Coach 3.0 primary navigation has exactly 4 sections in desktop sidebar and mobile bottom nav","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/coach-3-simplification.test.js","name":"Coach 3.0 design palette, sticky mobile header, and protected modal menu are wired cleanly","status":"PASS"}
@@ -653,13 +653,20 @@ VDSEN_TEST_EVENT {"file":"tests/t1239-environment-isolation.test.js","name":"T12
 VDSEN_TEST_EVENT {"file":"tests/t123_rest_timer_plan_switch.test.js","name":"tests\\t123_rest_timer_plan_switch.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t123h-save-training-stale-guard.test.js","name":"tests\\t123h-save-training-stale-guard.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t124_refresh_logs_plan_guard.test.js","name":"tests\\t124_refresh_logs_plan_guard.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1255: the Coach home consumes the priority queue and it is read-only","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1255: priority queue behaviour the home relies on (severity order, archived skipped, no automatic status change)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1255: a row opens the same client detail the existing blocks open (no new destination)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1256: the client nutrition cards use the client-facing title sanitizer; macros and foods are untouched","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1257: the client check-in tab shows previous vs current week and never saves or recalculates","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1258: the Coach expediente shows state badges derived from already-loaded fields, presentation only","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1255-ux-consumption.test.js","name":"T1255-T1258: the consumed modules are loaded by the pages that consume them","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t125_plan_last_updated_reset.test.js","name":"tests\\t125_plan_last_updated_reset.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t125_postsession_false_success.test.js","name":"tests\\t125_postsession_false_success.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t126_nutrilog_false_success.test.js","name":"tests\\t126_nutrilog_false_success.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t126c-postsession-guard-lifecycle.test.js","name":"tests\\t126c-postsession-guard-lifecycle.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t126h-apply-template-error-recovery.test.js","name":"tests\\t126h-apply-template-error-recovery.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t127c-loadplan-concurrent-seq-guard.test.js","name":"tests\\t127c-loadplan-concurrent-seq-guard.test.js","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t127h-show-client-detail-stale-guard.test.js","name":"tests\\t127h-show-client-detail-stale-guard.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t127h-show-client-detail-stale-guard.test.js","name":"tests\\t127h-show-client-detail-stale-guard.test.js","status":"FAIL"}
 VDSEN_TEST_EVENT {"file":"tests/t129-session-isolation.test.js","name":"tests\\t129-session-isolation.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t130-storage-key-audit.test.js","name":"tests\\t130-storage-key-audit.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t132-unsafe-html-rendering.test.js","name":"tests\\t132-unsafe-html-rendering.test.js","status":"PASS"}
