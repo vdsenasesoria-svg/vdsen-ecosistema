@@ -43,6 +43,7 @@ const step = (actor, name, ok, detail) => { n++; ledger.push({ n, actor, name, o
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((y) => [y, x[y]])) : x));
 let cookie = '';
+const saveMs = [], sweepMs = [];
 async function http(method, route, { token, body, secret } = {}) {
   const url = BASE + route + (cookie || !SHARE ? '' : (route.includes('?') ? '&' : '?') + '_vercel_share=' + SHARE);
   const headers = { 'content-type': 'application/json' };
@@ -55,7 +56,7 @@ async function http(method, route, { token, body, secret } = {}) {
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch (_) { /* keep null */ }
   return { status: r.status, body: json };
 }
-const sweep = () => http('GET', '/api/autonomous-progression-trigger', { secret: SECRET });
+const sweep = async () => { const t = Date.now(); const r = await http('GET', '/api/autonomous-progression-trigger', { secret: SECRET }); sweepMs.push(Date.now() - t); return r; };
 
 const apps = [];
 async function mkUser(label) {
@@ -77,7 +78,8 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     const load = loads[Math.min(i, loads.length - 1)];
     await mp.fill('input[id^="carga_"] >> nth=0', String(load)); await mp.fill('input[id^="reps_"] >> nth=0', '10');
     await mp.click('button[id^="rir_btn_"][id$="_' + rir + '"] >> nth=0'); await mp.fill('input[id^="ics_"] >> nth=0', '9');
-    await mp.click('.set-save-primary >> nth=0', { timeout: 12000 }); await mp.waitForTimeout(1200);
+    const t0 = Date.now(); await mp.click('.set-save-primary >> nth=0', { timeout: 12000 });
+    await mp.waitForFunction(() => !document.querySelector('.set-save-primary[aria-busy="true"]'), null, { timeout: 30000 }).catch(() => null); saveMs.push(Date.now() - t0); await mp.waitForTimeout(1200);
     if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }
     seen.push({ i, load, prescribed });
   }
@@ -267,6 +269,8 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
   } finally {
     try { if (browser) await browser.close(); } catch (e) { /* ignore */ }
+    const pct = (a, q) => { const x = a.slice().sort((m, k) => m - k); return x.length ? x[Math.min(x.length - 1, Math.floor(q * x.length))] : null; };
+    evidence.timings = { saveSeriesMs: { n: saveMs.length, median: pct(saveMs, 0.5), p90: pct(saveMs, 0.9), max: Math.max(0, ...saveMs) }, sweepMs: { n: sweepMs.length, median: pct(sweepMs, 0.5), p90: pct(sweepMs, 0.9), max: Math.max(0, ...sweepMs) } };
     evidence.ledger = ledger; evidence.finishedAt = new Date().toISOString();
     const removed = [];
     try {
