@@ -27,7 +27,7 @@ const catalog = require('../../config/environments.json');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
 const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, BRANCH = args.branch || 'main';
-const COHORT = BRANCH === 'rollback' ? 'cohort-02' : 'cohort-01';
+const COHORT = BRANCH === 'rollback' ? 'cohort-02' : BRANCH === 'w3-operator-gone' ? 'cohort-03' : BRANCH === 'w3-no-integration' ? 'cohort-04' : 'cohort-01';
 const SECRET = process.env.VDSEN_STAGING_CRON_SECRET, SHARE = process.env.VDSEN_STAGING_SHARE;
 const RUNTIME = { sha: process.env.VDSEN_STAGING_RUNTIME_SHA, deploymentId: process.env.VDSEN_STAGING_DEPLOYMENT_ID };
 const FIREBASE = catalog.staging.firebase;
@@ -98,9 +98,60 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     await setDoc(doc(athlete.db, 'logs', athlete.uid), blank);
     await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), blank);
     // 4. synthetic authority (STOP engaged) and the activation intent registered through the HOSTED route under the Coach session
-    const s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: athlete.uid, planId, cohortId: COHORT, runtime: RUNTIME, pids, tag });
+    const s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: athlete.uid, planId, cohortId: COHORT, runtime: RUNTIME, pids, tag, windowMinutes: BRANCH.startsWith('w3-') ? 4 : 100 });
     touched = s.touched; evidence.window = s.win; evidence.windowOperationId = s.windowOperationId;
     levels.add('SYNTHETIC_AUTHORITY_SEEDED_BY_OWNER_STAGING_IDENTITY');
+
+    if (BRANCH.startsWith('w3-')) {
+      // T1254: the failed W3 window of 19 December, reproduced on the HOSTED staging with the REAL lifecycle scripts (activation-deadline-stop / close-window-stop)
+      // reading and writing the real staging Firestore through the REST adapter. No production window, no production identity.
+      const rdb = require('../lib/firestore-rest-db.cjs'); const docOf = (pth) => { const parts = pth.split('/'); let r = rdb.restDb.collection(parts[0]); for (let i = 1; i < parts.length; i++) r = i % 2 ? r.doc(parts[i]) : r.collection(parts[i]); return r; };
+      const db = { doc: docOf, collection: (n) => rdb.restDb.collection(n), runTransaction: (fn) => rdb.restDb.runTransaction(fn) };
+      const meso = async () => (await admin.get('logs/' + athlete.uid + '/mesos/' + planId)).data;
+      const train = async (w, weeks) => { const e = JSON.parse(JSON.stringify(w)); await setDoc(doc(athlete.db, 'logs', athlete.uid), { planId, currentWeek: weeks, entries: e }, { merge: true }); await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), { planId, currentWeek: weeks, entries: e }, { merge: true }); };
+      const decisions = async () => Object.keys(((await meso()) || {}).progressionApplications || {}).length;
+      await seed.releaseStop(admin, { cohortId: COHORT, windowOperationId: s.windowOperationId, win: s.win, stopEpoch: s.stopEpoch, runtime: RUNTIME });
+      if (BRANCH === 'w3-no-integration') {
+        // TEST 1: STOP released, integration absent (no intent, no activation), the activation deadline passes, the window is closed by itself, nothing decides afterwards
+        const dl = new Date(Math.ceil((Date.now() + 25000) / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        await train(sc.entriesThroughW2, 2);
+        const r0 = await sweep();
+        step(3, 'STOP released but integration absent: the hosted sweep activates and decides nothing', r0.status === 200 && r0.body.processed === 0 && (await decisions()) === 0, JSON.stringify(r0.body));
+        const { activationDeadlineStop } = require('../pilot/activation-deadline-stop.cjs');
+        const out = await activationDeadlineStop({ db, deadlineIso: dl, expect: { windowOperationId: s.windowOperationId, cohortId: COHORT }, sleep: (ms) => sleep(Math.min(ms, 2000)) });
+        evidence.deadlineOutcome = out;
+        step(4, 'the activation deadline is exhausted and the window is closed automatically', out.outcome === 'CLOSED_NO_ACTIVATION_VERIFIED', JSON.stringify(out));
+        const ctl = (await admin.get('releaseControl/autoCohortRenewalControl')).data;
+        step(5, 'STOP is persisted', ctl.stopped === true && ctl.enabled === false && ctl.stopReason === 'ACTIVATION_DEADLINE_MISSED', ctl.stopReason + ' epoch=' + ctl.stopEpoch);
+        await train(sc.entriesThroughW3, 3); await setDoc(doc(athlete.db, 'logs', athlete.uid, 'starts', planId + '_3_0_0'), { planId, week: 3, dayIndex: 0, exerciseIndex: 0, setKey: 'log_3_0_0_s0', at: serverTimestamp() });
+        const r1 = await sweep(); await sleep(1500);
+        step(6, 'later sessions produce no decision', r1.body.processed === 0 && (await decisions()) === 0, JSON.stringify(r1.body));
+        levels.add('PASS W3 TEST 1 (hosted staging + real activation-deadline-stop)');
+      } else {
+        // TEST 3: the operator disappears. The integration is active, the athlete trains, the browser is closed, no further request arrives; the window expires by time alone
+        // and the independent closer persists STOP.
+        const act = { clientId: athlete.uid, planId, planRevision: rev, planContentHash: hash, pidsHash: C.computePidsHash(pids) };
+        const rec3 = await http('POST', '/api/autonomous-progression-trigger?action=activation-intent', { token: await coach.token(), body: { op: 'record', cohortId: COHORT, activation: act } });
+        const a3 = await sweep();
+        const c3 = (await admin.get('releaseControl/numericPilot_cohort_' + COHORT)).data;
+        step(3, 'pre-registered intent: the server activates by itself once authority is open', rec3.status === 200 && a3.body.intents && a3.body.intents.activated === 1 && c3.enabled === true, JSON.stringify(a3.body));
+        await train(sc.entriesThroughW2, 2); await setDoc(doc(athlete.db, 'logs', athlete.uid, 'starts', planId + '_2_0_0'), { planId, week: 2, dayIndex: 0, exerciseIndex: 0, setKey: 'log_2_0_0_s0', at: serverTimestamp() });
+        for (let i = 0; i < 3 && (await decisions()) === 0; i++) { await sweep(); await sleep(1500); }
+        step(4, 'inside the window the server evaluates from persisted evidence with no client request', (await decisions()) > 0, 'decisions=' + (await decisions()));
+        const before = await decisions();
+        // the operator is gone and the browser is closed: only time passes
+        const end = Date.parse(s.win.expiresAt); while (Date.now() < end + 2000) await sleep(2000);
+        await train(sc.entriesThroughW3, 3);
+        const r2 = await sweep(); await sleep(1500);
+        step(5, 'after expiry the server decides nothing even though the STOP document still says released', r2.body.processed === 0 && (await decisions()) === before && (await admin.get('releaseControl/autoCohortRenewalControl')).data.stopped === false, JSON.stringify(r2.body));
+        const { closeWindowStop } = require('../pilot/close-window-stop.cjs');
+        const out = await closeWindowStop({ db, sleep: (ms) => sleep(Math.min(ms, 1000)), expect: { windowOperationId: s.windowOperationId, cohortId: COHORT } });
+        evidence.closeOutcome = out;
+        step(6, 'the independent closer persists STOP without the operator', out.outcome === 'CLOSED_VERIFIED', JSON.stringify(out));
+        levels.add('PASS W3 TEST 3 (hosted staging + real close-window-stop)');
+      }
+      return;
+    }
     const activation = { clientId: athlete.uid, planId, planRevision: rev, planContentHash: hash, pidsHash: C.computePidsHash(pids) };
     const rec = await http('POST', '/api/autonomous-progression-trigger?action=activation-intent', { token: await coach.token(), body: { op: 'record', cohortId: COHORT, activation } });
     evidence.intent = rec.body; step(3, 'activation intent recorded through the hosted route (STOP engaged)', rec.status === 200 && rec.body.status === 'RECORDED', rec.status + ' ' + JSON.stringify(rec.body));
