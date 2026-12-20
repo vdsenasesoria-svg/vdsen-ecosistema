@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startUxServer } from './server.mjs';
 import { seedAllToEmulator, getFirestoreDocRaw } from './seed-emulator.mjs';
-import { RENEWAL_TOKENS } from './fixtures.mjs';
+import { RENEWAL_TOKENS, buildAllFixtures } from './fixtures.mjs';
 import {
   ARTIFACTS_DIR,
   AXE_PATH,
@@ -1054,7 +1054,7 @@ try {
 
       const ctxC = await createUxContext(browser, { origin: srv.origin, viewport: { width: 1280, height: 800 } });
       const pCo = await ctxC.newPage();
-      await pCo.addInitScript((f) => { window.__VDSEN_UX_FIXTURES__ = f; }, fixtures);
+      await pCo.addInitScript((f) => { window.__VDSEN_UX_FIXTURES__ = f; }, buildAllFixtures());
       await pCo.goto(`${srv.origin}/vdsen-coach.html`, { waitUntil: 'domcontentloaded' });
       await pCo.waitForTimeout(700);
       await pCo.addStyleTag({ url: `${srv.origin}/assets/ux/vdsen-product-ux.css` });
