@@ -27,6 +27,8 @@ test('T541.3 release gate does not collapse the blocked API staging runtime into
   const g = read('docs/PRODUCTION_RELEASE_GATE.md');
   for (const t of ['API_STAGING_RUNTIME = NOT_CONFIGURED', 'BLOCKED_BY_STAGING_ADMIN_CREDENTIALS', 'NO DESPLEGADO', 'NON_BLOCKING_PENDING', 'NUMERIC_APPLY_ENABLED']) assert.ok(g.includes(t), t);
   assert.ok(/\| API ENTITLEMENT REAL STAGING \| BLOCKED \|/.test(g));
-  assert.ok(read('vdsen-coach.html').includes('projectId: "vdsen-ecosistema"') && read('vdsen-cliente.html').includes('projectId: "vdsen-ecosistema"'), 'production app config unchanged');
+  { const cat = JSON.parse(read('config/environments.json')); assert.equal(cat.production.firebase.projectId, 'vdsen-ecosistema', 'production app config unchanged');
+    assert.ok(read('assets/vdsen-env.js').includes('"projectId":"vdsen-ecosistema"') && read('assets/vdsen-env.js').includes('"env":"production"'), 'committed env file is the production one');
+    assert.ok(read('vdsen-coach.html').includes('VDSEN_ENV.firebase') && read('vdsen-cliente.html').includes('VDSEN_ENV.firebase'), 'apps read the build-selected config'); }
   const p = read('docs/STAGING_PARITY.md'); assert.ok(/Desajustes de seguridad: 0/.test(p) && /NOT_TESTABLE/.test(p));
 });
