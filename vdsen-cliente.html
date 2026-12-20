@@ -14890,11 +14890,14 @@ function parsearYRenderComidas(texto) {
     }
 
     // Extract meal number and name for better title display
-    var tituloMatch = cm.titulo.match(/^(COMIDA\s*\d+|DESAYUNO|ALMUERZO|CENA|PRE.?ENTRENO|POST.?ENTRENO|SNACK|COLACI[OÓ]N\s*\d*)\s*[—–:\-]?\s*(.*)/i);
-    var tituloNum = tituloMatch ? tituloMatch[1].toUpperCase() : cm.titulo;
+    // T1256: client-facing title without the internal "GAP n" suffix (assets/ux/vdsen-nutrition-checkin.js). Display only: macros, foods and plan are untouched.
+    var _safeTitulo = (window.VDSEN_NUTRITION_CHECKIN && typeof window.VDSEN_NUTRITION_CHECKIN.sanitizeClientFacingNutritionTitle === 'function')
+      ? (window.VDSEN_NUTRITION_CHECKIN.sanitizeClientFacingNutritionTitle(cm.titulo) || cm.titulo) : cm.titulo;
+    var tituloMatch = _safeTitulo.match(/^(COMIDA\s*\d+|DESAYUNO|ALMUERZO|CENA|PRE.?ENTRENO|POST.?ENTRENO|SNACK|COLACI[OÓ]N\s*\d*)\s*[—–:\-]?\s*(.*)/i);
+    var tituloNum = tituloMatch ? tituloMatch[1].toUpperCase() : _safeTitulo;
     var tituloNombre = tituloMatch && tituloMatch[2] ? tituloMatch[2] : '';
     // Extract time if present: (7:00am) or (7:00 am)
-    var timeMatch = (tituloNombre || cm.titulo).match(/\((\d{1,2}[:\.]?\d{0,2}\s*(?:am|pm|hrs?)?)\)/i);
+    var timeMatch = (tituloNombre || _safeTitulo).match(/\((\d{1,2}[:\.]?\d{0,2}\s*(?:am|pm|hrs?)?)\)/i);
     var timeStr = timeMatch ? timeMatch[1] : '';
     if (timeMatch) tituloNombre = tituloNombre.replace(timeMatch[0], '').trim();
 
@@ -15995,6 +15998,22 @@ function _buildMiSeguimientoSection() {
 }
 window._buildMiSeguimientoSection = _buildMiSeguimientoSection;
 
+// T1257: previous-vs-current week comparison for the check-in tab (assets/ux/vdsen-nutrition-checkin.js). Read-only; nothing here is saved or recalculated.
+function _buildCheckinComparisonCard(sem, cur) {
+  try {
+    var NC = window.VDSEN_NUTRITION_CHECKIN;
+    if (!NC || typeof NC.buildCheckinComparison !== 'function' || !(sem > 1)) return '';
+    var prev = LOGS['ci_sem_' + (sem - 1)];
+    if (!prev || typeof prev !== 'object') return '';
+    var rows = NC.buildCheckinComparison(prev, cur || {});
+    return '<div id="ciComparisonCard" style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
+      + '<div class="sec-kicker">SEM ' + (sem - 1) + ' VS SEM ' + sem + '</div>'
+      + '<div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px 10px;font-size:12px;margin-top:8px">'
+      + '<div style="color:var(--mt);font-size:10px;letter-spacing:1px">CAMPO</div><div style="color:var(--mt);font-size:10px;letter-spacing:1px">SEM ' + (sem - 1) + '</div><div style="color:var(--mt);font-size:10px;letter-spacing:1px">SEM ' + sem + '</div>'
+      + rows.map(function (r) { return '<div>' + _escHTml(r.label) + '</div><div>' + _escHTml(r.previous) + '</div><div>' + _escHTml(r.current) + '</div>'; }).join('')
+      + '</div></div>';
+  } catch (e) { return ''; }
+}
 function renderCheckin() {
   var cont = document.getElementById('tabCheckin');
   if (!cont || !PLAN) return;
@@ -16088,6 +16107,7 @@ function renderCheckin() {
     +   '<button onclick="guardarCI()">GUARDAR CHECK-IN</button>'
     + '</div>'
     + _buildMiSeguimientoSection()
+    + _buildCheckinComparisonCard(sem, d)
     + '<div class="sec-kicker">CHECK-IN SEM ' + sem + '</div>'
     + '<div style="font-size:11px;font-weight:700;letter-spacing:1px;color:var(--mt);margin-bottom:12px">SEMANA ' + CURRENT_WEEK + ' DE ' + getTotalWeeks() + '</div>'
 
