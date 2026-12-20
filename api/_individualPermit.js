@@ -19,7 +19,7 @@ function buildPermit(input) {
     schema: SCHEMA, policyVersion: POLICY_VERSION, status: 'APPROVED', revoked: false,
     ownerId: input.ownerId, clientId: input.clientId, planId: input.planId, planRevision: input.planRevision, planContentHash: input.planContentHash,
     pids: [...new Set(input.pids || [])].sort(), adjustmentTypes: [...new Set(input.adjustmentTypes || [])].sort(),
-    limits: { maxLoadPct: input.limits && input.limits.maxLoadPct, maxLoadAbs: input.limits && input.limits.maxLoadAbs, maxRepsDelta: input.limits && input.limits.maxRepsDelta, maxRestDeltaSeconds: input.limits && input.limits.maxRestDeltaSeconds },
+    limits: Object.fromEntries(['maxLoadPct', 'maxLoadAbs', 'maxRepsDelta', 'maxRestDeltaSeconds'].filter((k) => input.limits && input.limits[k] !== undefined).map((k) => [k, input.limits[k]])),   // no undefined: it must be storable as is
     requireRepresentable: input.requireRepresentable !== false, maxApplications: input.maxApplications,
     targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex },
     startsAt: input.startsAt, expiresAt: input.expiresAt, runtime: { sha: input.runtime && input.runtime.sha, deploymentId: input.runtime && input.runtime.deploymentId },

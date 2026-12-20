@@ -66,3 +66,8 @@ test('T1340.7 a permit cannot be built without every binding, or with unreasonab
     assert.throws(() => P.buildPermit(Object.assign(base(), { [f]: v })), /PERMIT_INVALID/, f);
   }
 });
+
+test('T1340.8 an issued permit contains no undefined value (it is stored as is) and survives a JSON round trip', () => {
+  const p = permit(); const hasUndefined = (o) => o && typeof o === 'object' && Object.values(o).some((v) => v === undefined || hasUndefined(v));
+  assert.equal(hasUndefined(p), false); assert.deepEqual(JSON.parse(JSON.stringify(p)), p);
+});
