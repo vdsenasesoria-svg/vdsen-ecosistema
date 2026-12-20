@@ -41,7 +41,7 @@ function replayRecommendation(plan, pid, planId, clientId, week, dayIndex, load,
 function simulate(profileName, weeks, seed, experiment) {
   const profile = PROFILES[profileName], random = randomFor(seed);
   const days = experiment?.days || [0, 2], observe = experiment?.observe;
-  if (!profile || !(HORIZONS.includes(weeks) || experiment && weeks === 24) || !Number.isSafeInteger(seed) ||
+  if (!profile || !(HORIZONS.includes(weeks) || experiment && (weeks === 24 || weeks === 52)) || !Number.isSafeInteger(seed) ||
     !Array.isArray(days) || !days.length || days.some((d, i) => !Number.isInteger(d) || d < 0 || d > 6 ||
       i > 0 && d <= days[i - 1])) throw new TypeError('SIMULATION_INPUT');
   const { pid, plan, prescription, planId, clientId } = fixture(days, weeks);

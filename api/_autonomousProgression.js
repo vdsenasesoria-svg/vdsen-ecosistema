@@ -13,6 +13,7 @@ var visualCatalog = require('../assets/exercise-visual-catalog.js');
 // require it is absent from the deployed function and applyPending throws MODULE_NOT_FOUND (hosted-only; see _functionBundleTrace.test.js).
 var effective = require('../assets/progression-effective-prescription.js');
 var eligibility = require('./_clientEligibility.js');
+var evidenceEvaluator = require('./_evidenceEvaluator.js');
 var numericPilot = require('./_numericPilotContract.js');
 var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
@@ -210,6 +211,11 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true';
   var legacyWindow = numericMode && !isRehearsal ? numericPilot.runtimeAuthorization(process.env, Date.now(), clientId) : null;
   if (!isRehearsal && !isAuthority && numericMode && (!legacyWindow || clientId !== legacyWindow.uid || requestedPlanId !== legacyWindow.planId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
+  var prefetchedCoachExercises = null;
+  if (opts.serverEvaluation === true) {
+    var preClient = _data(await db.collection('clients').doc(clientId).get());
+    prefetchedCoachExercises = await evidenceEvaluator.loadCoachExercises(db, preClient && preClient.coachId);
+  }
   return _runTx(db, async function(tx) {
     var clientRef = db.collection('clients').doc(clientId);
     var clientSnap = await tx.get(clientRef), client = _data(clientSnap);
@@ -272,6 +278,14 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     var authority = shadow.selectLogAuthority(meso, root, requestedPlanId);
     if (!authority) return { status: 'SOURCE_INVALID' };
     var cleanEntries = eligibility.sanitizeClientEntries(authority.entries || {}, plan, requestedPlanId);
+    // T1283 (staging-gated by the caller): sessions CLOSED with confirmed evidence but without a browser progrec are evaluated here, in memory, by the client's own engine.
+    var derivedMeta = null, derivedKeys = {};
+    if (opts.serverEvaluation === true) {
+      var ev = evidenceEvaluator.deriveMissingProgrecs({ plan: plan, planId: requestedPlanId, uid: clientId, entries: cleanEntries,
+        exerciseUnits: (authority && authority.exerciseUnits) || null, coachExercises: prefetchedCoachExercises, now: _now(clock) });
+      derivedMeta = ev.outcomes; derivedKeys = ev.entries;
+      cleanEntries = Object.assign({}, cleanEntries, ev.entries);
+    }
 
     // Enforce full client eligibility evaluation when requested (sweep and individual trigger)
     if (opts.enforceActiveEligibility === true) {
@@ -371,7 +385,8 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     }) : null;
     out.created.forEach(function(key) {
       var record = out.records[key];
-      out.records[key] = Object.assign({}, record, cause, { confirmation: confirmation, sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
+      var fromServer = derivedKeys['progrec_' + record.source.week + '_' + record.source.dayIndex];
+      out.records[key] = Object.assign({}, record, cause, fromServer ? { evidenceSource: evidenceEvaluator.SOURCE, evaluator: fromServer.evaluator } : null, { confirmation: confirmation, sraTrace: sra.buildContext({ clientId: clientId, prescriptionExerciseId: record.prescriptionExerciseId,
         planDoc: plan, entries: cleanEntries, recommendation: record.action || 'MONITOR', sessionMonitoring: sessionMonitoring }) });
     });
     var summary = shadow.summarize(out.records, requestedPlanId);
@@ -385,7 +400,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       tx.set(refs.meso, { planId: requestedPlanId, progressionApplications: out.records, progressionApplicationSummary: summary }, { merge: true });
       tx.set(refs.root, { progressionApplicationSummary: summary }, { merge: true });
     }
-    return { status: out.changed ? 'MATERIALIZED' : 'NO_CHANGE', created: out.created, summary: summary, coachId: client.coachId || null };
+    return { status: out.changed ? 'MATERIALIZED' : 'NO_CHANGE', created: out.created, summary: summary, coachId: client.coachId || null, evaluation: derivedMeta };
   });
 }
 
