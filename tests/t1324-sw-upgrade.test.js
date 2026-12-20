@@ -37,3 +37,10 @@ test('T1324.3 the pre-cache list contains no per-user or API path', () => {
   const list = /const PRECACHE = \[([\s\S]*?)\];/.exec(SRC)[1];
   assert.doesNotMatch(list, /\/api\/|token=|uid=|photo|logs|clients/i);
 });
+
+test('T1324.4 every pre-cached path exists in this build (one missing file makes cache.addAll reject and the NEW worker never installs, leaving the old one in control)', () => {
+  const list = [...(/const PRECACHE = \[([\s\S]*?)\];/.exec(SRC)[1]).matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const routes = new Set(['/cliente']);   // rewrites in vercel.json, not files
+  const missing = list.filter((p) => !routes.has(p) && !fs.existsSync(path.join(__dirname, '..', p.replace(/^\//, ''))));
+  assert.deepEqual(missing, []);
+});
