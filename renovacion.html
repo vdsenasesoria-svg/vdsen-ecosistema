@@ -60,17 +60,13 @@ input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px soli
   </section>
 </main>
 
+<script src="/assets/vdsen-env.js"></script>
 <script src="/assets/renewals.js"></script>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getFirestore, doc, getDoc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
-const app = initializeApp({
-  apiKey: 'AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI',
-  authDomain: 'vdsen-ecosistema.firebaseapp.com',
-  projectId: 'vdsen-ecosistema',
-  appId: '1:1066774387899:web:77e7f3570636b71bf61d9e'
-});
+const app = initializeApp(window.VDSEN_ENV.firebase); // T1239: decided by the build (assets/vdsen-env.js)
 // Memory cache only: nothing of the form stays on a shared device.
 const db = getFirestore(app);
 const R = window.VDSENRenewals;

@@ -856,6 +856,7 @@
     <button type="button" onclick="createClientModal()" aria-label="Nuevo cliente" title="Nuevo cliente" style="min-width:36px;min-height:36px;border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--accent);border-radius:2px;font-size:18px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">+</button>
   </div>
 </div>
+<script src="/assets/vdsen-env.js"></script>
 <script>
   console.log('%c VDSEN Coach 3.0 · Motor v3.3 ', 'background:#0A0A0A;color:#C6FF00;font-weight:bold;padding:4px 8px;border:1px solid #C6FF00');
   if (window.innerWidth <= 768) {
@@ -2471,15 +2472,7 @@
   import { getStorage, ref as storageRef, uploadBytes, getBlob, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
   
   // ========== CONFIGURACIÓN FIREBASE (REEMPLAZAR CON DATOS REALES) ==========
-  const firebaseConfig = {
-    apiKey: "AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI",
-    authDomain: "vdsen-ecosistema.firebaseapp.com",
-    projectId: "vdsen-ecosistema",
-    storageBucket: "vdsen-ecosistema.firebasestorage.app",
-    messagingSenderId: "1066774387899",
-    appId: "1:1066774387899:web:77e7f3570636b71bf61d9e",
-    measurementId: "G-6BQ2MYDKQV"
-  };
+  const firebaseConfig = window.VDSEN_ENV.firebase; // T1239: decided by the build (assets/vdsen-env.js); no literal project here
   
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -2588,7 +2581,7 @@
   function _getClientAppUrl() {
     const base = (typeof location !== 'undefined' && location.origin && location.origin.indexOf('http') === 0)
       ? location.origin
-      : 'https://vdsen-ecosistema.vercel.app';
+      : window.VDSEN_ENV.fallbackBaseUrl;
     return base + '/cliente';
   }
 
@@ -28951,7 +28944,7 @@ El esfuerzo no es negociable.
 
   // ══════════ FICHA EN BLANCO PÚBLICA (prospectos) ══════════
   function _fichaLinkUrl(){
-    const base = (location.origin && location.origin.indexOf('http')===0) ? location.origin : 'https://vdsen-ecosistema.vercel.app';
+    const base = (location.origin && location.origin.indexOf('http')===0) ? location.origin : window.VDSEN_ENV.fallbackBaseUrl;
     return base.replace(/\/$/,'') + '/ficha?c=' + (currentCoach ? currentCoach.uid : '');
   }
   function copyFichaLink(){

@@ -10,6 +10,7 @@ const PRECACHE = [
   '/vdsen-cliente.html',
   '/cliente',
   '/manifest.json',
+  '/assets/vdsen-env.js',
   '/assets/vdsen-logo-official.jpg',
   '/assets/exercise-visual-catalog.js',
   '/assets/sra-context.js',

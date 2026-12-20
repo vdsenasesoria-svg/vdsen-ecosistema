@@ -19,12 +19,14 @@ test('T540.2 firebase.json declares rules, indexes and Auth (Email/Password only
   assert.deepEqual(fb.auth, { providers: { emailPassword: true } });
   for (const f of [fb.firestore.rules, fb.firestore.indexes]) assert.ok(fs.existsSync(path.join(root, f)), f);
 });
-test('T540.3 the staging SDK config is separate, points only to staging, and no app source loads it', () => {
-  const c = j('config/firebase-staging.config.json'), rc = j('.firebaserc');
+test('T540.3 the staging SDK config is separate; pages carry no literal config and the committed env file is production', () => {
+  const c = j('config/firebase-staging.config.json'), rc = j('.firebaserc'), envs = j('config/environments.json');
   assert.equal(c.projectId, rc.projects.staging); assert.match(c.authDomain, /staging/);
-  for (const f of ['vdsen-coach.html', 'vdsen-cliente.html', 'ficha-publica.html', 'sw.js']) {
+  assert.deepEqual(envs.staging.firebase.projectId, c.projectId); assert.equal(envs.staging.firebase.appId, c.appId);
+  for (const f of ['vdsen-coach.html', 'vdsen-cliente.html', 'ficha-publica.html', 'renovacion.html', 'sw.js']) {
     const s = fs.readFileSync(path.join(root, f), 'utf8');
-    assert.ok(!s.includes(c.projectId) && !s.includes('firebase-staging'), f + ' still targets production only');
+    assert.ok(!s.includes(c.projectId) && !s.includes('firebase-staging'), f + ' must not carry the staging project');
   }
-  assert.ok(fs.readFileSync(path.join(root, 'vdsen-coach.html'), 'utf8').includes('projectId: "vdsen-ecosistema"'));
+  const env = fs.readFileSync(path.join(root, 'assets/vdsen-env.js'), 'utf8');
+  assert.ok(env.includes('"env":"production"') && env.includes('"projectId":"vdsen-ecosistema"'));
 });

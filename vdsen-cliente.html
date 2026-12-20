@@ -15,6 +15,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=Inter:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <!-- jsPDF se carga bajo demanda en _ensureClientJsPDF() para no bloquear el arranque -->
 <!-- Service Worker (offline support) -->
+<script src="/assets/vdsen-env.js"></script>
 <script>
 // Runtime identity for support and the service-worker URL.  It is deliberately
 // separate from the product version: a deployed Preview can report exactly
@@ -66,14 +67,7 @@ import { initializeFirestore, persistentLocalCache, doc, getDoc, getDocFromServe
 // ══════════════════════════════════════════════════
 //  🔧 REEMPLAZA CON TU CONFIG DE FIREBASE
 // ══════════════════════════════════════════════════
-const firebaseConfig = {
-  apiKey: "AIzaSyBlOmyQEDjjpCxkm7UBqnMJDyqV3NLnCNI",
-  authDomain: "vdsen-ecosistema.firebaseapp.com",
-  projectId: "vdsen-ecosistema",
-  storageBucket: "vdsen-ecosistema.firebasestorage.app",
-  messagingSenderId: "1066774387899",
-  appId: "1:1066774387899:web:77e7f3570636b71bf61d9e"
-};
+const firebaseConfig = window.VDSEN_ENV.firebase; // T1239: decided by the build (assets/vdsen-env.js); no literal project here
 // ══════════════════════════════════════════════════
 
 const app = initializeApp(firebaseConfig);
