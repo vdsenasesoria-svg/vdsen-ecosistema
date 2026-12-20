@@ -7,6 +7,9 @@
 //   4. Plan-change drift detection (detectPlanChangeDrift) & fail-closed commercial boundary (25 active)
 //   5. Targeted single-cohort renewal (renewDriftedCohort) without interrupting unaffected cohorts
 const test = require('node:test');
+// T1202: the fixtures carry absolute expiry dates (and the verifiers read the wall clock), so this file passed only until
+// its fixture expiry and then failed on every base. The clock is controlled; boundaries are pinned by their own tests.
+test.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-26T00:00:00Z') });
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
