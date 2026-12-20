@@ -133,8 +133,7 @@ function patchClientHtml(html, ports) {
   replace('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js', '/sdk/firestore.js');
   replace('getAuth, signInWithEmailAndPassword,', 'getAuth, connectAuthEmulator, signInWithEmailAndPassword,');
   replace('initializeFirestore, persistentLocalCache, doc,', 'initializeFirestore, connectFirestoreEmulator, persistentLocalCache, doc,');
-  replace('projectId: "vdsen-ecosistema"', `projectId: "${PROJECT}"`);
-  replace('authDomain: "vdsen-ecosistema.firebaseapp.com"', `authDomain: "${PROJECT}.firebaseapp.com"`);
+  replace(require('./lib/e2e-demo-env.cjs').ENV_TAG, require('./lib/e2e-demo-env.cjs').demoEnvTag(PROJECT));
   replace('const db = initializeFirestore(app, { localCache: persistentLocalCache() });',
     `const db = initializeFirestore(app, { localCache: persistentLocalCache() });\n` +
     `if (firebaseConfig.projectId !== '${PROJECT}') throw new Error('E2E guard: non-demo project');\n` +
