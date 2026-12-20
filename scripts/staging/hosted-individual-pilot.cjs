@@ -104,6 +104,9 @@ const SCEN = {
     const rec = await http('POST', '/api/autonomous-progression-trigger?action=activation-intent', { token: await coach.token(), body: { op: 'record', cohortId: COHORT, activation: await actFor('A') } });
     step('SYSTEM', 'activation intent recorded for A', rec.status === 200 && rec.body.status === 'RECORDED', rec.status + ' ' + JSON.stringify(rec.body).slice(0, 100));
 
+    await seed.releaseStop(admin, { cohortId: COHORT, windowOperationId: s.windowOperationId, win: s.win, stopEpoch: s.stopEpoch, runtime: RUNTIME });
+    let act = await sweep(); evidence.activation = act.body;
+    // the owner issues the permit over the generation and STOP epoch that are now live (it binds both)
     let permitStatus = 'NONE';
     if (sc0.permit) {
       const now = Date.now(), p = sc0.permit;
@@ -123,8 +126,6 @@ const SCEN = {
       changed.days[0].exercises[0].sets[0].restSeconds = (changed.days[0].exercises[0].sets[0].restSeconds || 90) + 15;
       await setDoc(doc(coach.db, 'plans', plans.A), changed); step('SCRIPT', 'owner edits A\'s plan after issuing the permit (new content hash)', true, '');
     }
-    await seed.releaseStop(admin, { cohortId: COHORT, windowOperationId: s.windowOperationId, win: s.win, stopEpoch: s.stopEpoch, runtime: RUNTIME });
-    let act = await sweep(); evidence.activation = act.body;
     if (sc0.stopBefore) { await seed.engageStop(admin, { stopEpoch: s.stopEpoch }); step('SYSTEM', 'STOP engaged before the decision is applied', true, ''); }
 
     for (const n of NAMES) {
