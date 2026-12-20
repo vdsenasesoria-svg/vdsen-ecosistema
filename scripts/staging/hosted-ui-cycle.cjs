@@ -61,7 +61,7 @@ const stripSw = async (ctx) => ctx.addInitScript(() => { try { localStorage.setI
     // ---------- COACH (desktop)
     const cctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }); await stripSw(cctx);
     const cp = await cctx.newPage();
-    const cshots = new ShotRecorder({ dir: path.join(OUT, 'shots-coach-' + tag), app: 'coach', expectedUser: { displayName: coachName } }); cshots.attach(cp);
+    const cshots = new ShotRecorder({ dir: path.join(OUT, 'shots-coach-' + tag), app: 'coach', expectedUser: { displayName: coachName, email: coach.email } }); cshots.attach(cp);
     await cp.goto(BASE + '/vdsen-coach.html' + q, { waitUntil: 'load' });
     await cp.fill('#loginEmail', coach.email); await cp.fill('#loginPass', coach.pw); await cp.click('#loginBtn');
     await cp.waitForSelector('text=Importar JSON', { timeout: 30000 });
@@ -90,7 +90,7 @@ const stripSw = async (ctx) => ctx.addInitScript(() => { try { localStorage.setI
     // ---------- CLIENT (mobile)
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 }); await stripSw(mctx);
     const mp = await mctx.newPage();
-    const mshots = new ShotRecorder({ dir: path.join(OUT, 'shots-client-' + tag), app: 'client', expectedUser: { displayName: athName } }); mshots.attach(mp);
+    const mshots = new ShotRecorder({ dir: path.join(OUT, 'shots-client-' + tag), app: 'client', expectedUser: { displayName: athName, email: athlete.email } }); mshots.attach(mp);
     await mp.goto(BASE + '/vdsen-cliente.html' + q, { waitUntil: 'load' });
     await mp.fill('#liEmail', athlete.email); await mp.fill('#liPass', athlete.pw); await mp.click('.login-btn');
     await mp.waitForSelector('#nb0', { state: 'visible', timeout: 30000 }); await mp.waitForTimeout(3500);
