@@ -45,7 +45,7 @@ function transformHtml(html) {
     out = out.replace(re, STUB_BASE + '/firebase-' + mod + '.js');
   }
   // 2) replace the real firebaseConfig with a clearly synthetic one
-  const cfgRe = /const firebaseConfig = \{[\s\S]*?\};/;
+  const cfgRe = /const firebaseConfig = (?:\{[\s\S]*?\}|window\.VDSEN_ENV\.firebase);/;
   if (!cfgRe.test(out)) throw new Error('harness: firebaseConfig anchor missing');
   out = out.replace(cfgRe, `const firebaseConfig = {
   apiKey: "HARNESS-NO-NETWORK", authDomain: "harness.invalid", projectId: "harness-local",

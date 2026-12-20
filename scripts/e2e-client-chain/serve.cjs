@@ -73,7 +73,7 @@ const sdkCache = new Map(); // Immutable, version-pinned SDK code only; never ca
 const handler = trigger.makeHandler({ db, verifyIdToken: (t) => auth.verifyIdToken(t), enabled: process.env.E2E_ENABLED !== '0', numericApplyEnabled: process.env.E2E_NUMERIC !== '0' });
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.woff2': 'font/woff2' };
 const MOD = new RegExp('<script type="module">([\\s\\S]*?)<' + '/script>');
-const CFG = /const firebaseConfig = \{[\s\S]*?\};/;
+const CFG = /const firebaseConfig = (?:\{[\s\S]*?\}|window\.VDSEN_ENV\.firebase);/;   // T1239: the page takes its config from the build-decided VDSEN_ENV; the E2E swaps it for the demo project in memory
 // Counting shim of the Firestore SDK (window.__fsc): reads, listeners, writes. Opt-in with E2E_COUNT_FS=1 (performance measurements only).
 const FS_SHIM = [
   "import * as real from 'http://localhost:" + PORT + "/gs/firebase-firestore.js';",
