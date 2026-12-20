@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// T1249–T1252: ONE chained synthetic cycle on the HOSTED staging environment (real Firebase staging project: Auth, Firestore + rules; real hosted Vercel
+// T1249â€“T1252: ONE chained synthetic cycle on the HOSTED staging environment (real Firebase staging project: Auth, Firestore + rules; real hosted Vercel
 // functions with federated Admin identity). Nothing is mocked: the client/Coach actions run under the real Firestore rules with real Auth tokens;
 // the server steps are real HTTP calls to the deployed function; the only direct writes are the synthetic AUTHORITY documents that the protected
 // channel produces in production (authority-seed.cjs, owner's short-lived staging identity), and they are reported as such.
@@ -36,8 +36,10 @@ const pw = () => crypto.randomBytes(12).toString('base64url') + 'aA1!';
 const results = [], evidence = { branch: BRANCH, tag, runtime: RUNTIME, startedAt: new Date().toISOString() }, levels = new Set();
 let cookie = '';
 
-function step(n, name, pass, note) { results.push({ n, name, pass: !!pass, note: note || '' }); console.log((pass ? 'PASS ' : 'FAIL ') + n + ' ' + name + (note ? ' — ' + note : '')); if (!pass) throw new Error('STEP_FAILED ' + n + ' ' + name + ' ' + (note || '')); }
+function step(n, name, pass, note) { results.push({ n, name, pass: !!pass, note: note || '' }); console.log((pass ? 'PASS ' : 'FAIL ') + n + ' ' + name + (note ? ' â€” ' + note : '')); if (!pass) throw new Error('STEP_FAILED ' + n + ' ' + name + ' ' + (note || '')); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// canonical JSON (sorted keys): Firestore maps carry no order, so equality must not depend on it
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((y) => [y, x[y]])) : x));
 
 async function http(method, route, { token, body, secret } = {}) {
   const url = BASE + route + (cookie ? '' : (route.includes('?') ? '&' : '?') + '_vercel_share=' + SHARE);
@@ -91,6 +93,10 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     evidence.planId = planId; evidence.planRevision = rev; evidence.planContentHash = hash; evidence.pids = pids;
     step(2, 'identity and revision captured from the stored plan', !!rev && !!hash, 'revision ' + rev);
 
+    // The athlete's logbook is initialised at plan assignment (week 1, empty), in root and meso, as the real flow leaves it before an activation.
+    const blank = { planId, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+    await setDoc(doc(athlete.db, 'logs', athlete.uid), blank);
+    await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), blank);
     // 4. synthetic authority (STOP engaged) and the activation intent registered through the HOSTED route under the Coach session
     const s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: athlete.uid, planId, cohortId: COHORT, runtime: RUNTIME, pids, tag });
     touched = s.touched; evidence.window = s.win; evidence.windowOperationId = s.windowOperationId;
@@ -117,21 +123,20 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     const cohortAfter = await admin.get('releaseControl/numericPilot_cohort_' + COHORT);
     const consumedIntent = await admin.get('releaseControl/numericPilot/activationIntents/' + rec.body.intentId);
     step(7, 'authority opens and the server activates the intent without a second click', act.status === 200 && consumedIntent.data.status === 'CONSUMED' && cohortAfter.data.enabled === true,
-      act.status + ' ' + JSON.stringify(act.body) + ' intent=' + (consumedIntent.data && consumedIntent.data.status) + ' cohortEnabled=' + (cohortAfter.data && cohortAfter.data.enabled));
+      act.status + ' ' + JSON.stringify(act.body) + ' intent=' + (consumedIntent.data && consumedIntent.data.status) + ' cohortEnabled=' + (cohortAfter.data && cohortAfter.data.enabled) + ' lastError=' + (consumedIntent.data && consumedIntent.data.lastError));
     evidence.activation = { operationId: consumedIntent.data.operationId, status: consumedIntent.data.activationStatus };
 
-    // 9-12. the athlete trains (real rules): history of weeks 1-2, then the session of the window with its server-time start marker and closure
+    // 9-12. the athlete trains (real rules): weeks 1-2 with closure and post-session data, each exposure stamped by a server-time start marker.
+    // (Compressed timeline: the evidence of two weeks is written in one run; the markers carry the real server time of this run.)
     const asDb = athlete.db;
     const w2 = JSON.parse(JSON.stringify(sc.entriesThroughW2));
-    await setDoc(doc(asDb, 'logs', athlete.uid), { planId, entries: w2 });
-    await setDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId), { planId, entries: w2 });
-    await setDoc(doc(asDb, 'logs', athlete.uid, 'starts', planId + '_1_0_0'), { planId, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: serverTimestamp() });
-    const w3 = JSON.parse(JSON.stringify(sc.entriesThroughW3));
-    await setDoc(doc(asDb, 'logs', athlete.uid, 'starts', planId + '_3_0_0'), { planId, week: 3, dayIndex: 0, exerciseIndex: 0, setKey: 'log_3_0_0_s0', at: serverTimestamp() });
-    await setDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId), { planId, entries: w3, currentWeek: 3 }, { merge: true });
-    await setDoc(doc(asDb, 'logs', athlete.uid), { planId, entries: w3, currentWeek: 3 }, { merge: true });
+    const lastWeek = (e) => e;
+    await setDoc(doc(asDb, 'logs', athlete.uid), { planId, currentWeek: 2, entries: lastWeek(w2), exerciseHistory: {}, exerciseUnits: {} });
+    await setDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId), { planId, currentWeek: 2, entries: w2, exerciseHistory: {}, exerciseUnits: {} });
+    // the rules require the set to be persisted as done BEFORE its server-time start marker is accepted
+    for (const w of [1, 2]) await setDoc(doc(asDb, 'logs', athlete.uid, 'starts', planId + '_' + w + '_0_0'), { planId, week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
     const persisted = (await getDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId))).data();
-    step(8, 'series, closure and start marker persisted in root and meso under real rules', Object.keys(persisted.entries).some((k) => /^log_3_0_0_s\d$/.test(k)) && Object.keys(persisted.entries).some((k) => /^done_3_0$/.test(k)), Object.keys(persisted.entries).length + ' entries');
+    step(8, 'series, closure and start markers persisted in root and meso under real rules', Object.keys(persisted.entries).some((k) => /^log_2_0_0_s\d$/.test(k)) && Object.keys(persisted.entries).some((k) => /^done_2_0$/.test(k)), Object.keys(persisted.entries).length + ' entries');
 
     // 13-16. the browser is gone: only the server acts. Evaluate, materialize, apply
     const meso = async () => (await admin.get('logs/' + athlete.uid + '/mesos/' + planId)).data;
@@ -144,34 +149,50 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     evidence.recordKey = recordKey; evidence.causeRef = record.causeRef || null; evidence.state = record.state; evidence.pid = record.prescriptionExerciseId;
     step(10, 'the decision carries the PID of the executed exercise', record.prescriptionExerciseId && pids.includes(record.prescriptionExerciseId), record.prescriptionExerciseId);
     step(11, 'the decision is applied only inside the staging authority', record.state === 'APPLIED', record.state);
-    const overlay = Object.values(m.nextExposureOverlays || {}).find((o) => o && o.recordKey === recordKey) || Object.values(m.nextExposureOverlays || {})[0];
+    const overlay = (m.nextExposureOverlays || {})[record.lifecycle && record.lifecycle.overlayKey] || null; // the overlay bound to THIS decision by identity
     evidence.overlay = overlay ? { dimension: overlay.dimension, previousValue: overlay.previousValue, appliedValue: overlay.appliedValue, key: overlay.key } : null;
     step(12, 'a concrete synthetic overlay exists and its magnitude is bounded', overlay && Number.isFinite(Number(overlay.appliedValue)) && (overlay.dimension !== 'LOAD' || !(Number(overlay.previousValue) > 0) || (Number(overlay.appliedValue) / Number(overlay.previousValue) <= 1.2 && Number(overlay.appliedValue) / Number(overlay.previousValue) >= 0.8)), JSON.stringify(evidence.overlay));
     levels.add('PASS HOSTED STAGING (server phases)');
 
     // 17-18. the client reopens (reads under rules) and the next exposure resolves to the adjusted target
     const reread = (await getDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId))).data();
-    const resolved = effective.resolveEffective({ clientId: athlete.uid, planId, activePlanId: planId, pid: record.prescriptionExerciseId, executionExerciseId: record.prescriptionExerciseId, week: 3, dayIndex: 0,
-      records: reread.progressionApplications, overlays: reread.nextExposureOverlays, interventions: [], plan, entries: reread.entries, baseSets: plan.days[0].exercises[0].sets, unit: 'kg', canonicalOverlayRead: true });
+    const ne = record.nextExposure || {}, nextDay = plan.days.find((d) => d.dayIndex === ne.dayIndex) || plan.days[0];
+    const nextEx = nextDay.exercises.find((e) => e.prescriptionExerciseId === record.prescriptionExerciseId) || nextDay.exercises[0];
+    evidence.nextExposure = { week: ne.week, dayIndex: ne.dayIndex };
+    const resolved = effective.resolveEffective({ clientId: athlete.uid, planId, activePlanId: planId, pid: record.prescriptionExerciseId, executionExerciseId: record.executionExerciseId || record.prescriptionExerciseId, week: ne.week, dayIndex: ne.dayIndex,
+      records: reread.progressionApplications, overlays: reread.nextExposureOverlays, interventions: [], plan, entries: reread.entries, baseSets: nextEx.sets, unit: 'kg', canonicalOverlayRead: true });
     evidence.resolvedProvenance = resolved.provenance;
     step(13, 'the reopened client resolves the adjusted next exposure', ['CANONICAL_OVERLAY', 'CARRIED_OVERLAY'].includes(resolved.provenance), resolved.provenance);
     const stored = (await getDoc(doc(coach.db, 'plans', planId))).data();
-    step(14, 'the Coach prescription is untouched', JSON.stringify(stored.days) === JSON.stringify(plan.days));
+    step(14, 'the Coach prescription is untouched (content hash identical to the one captured at import)', C.computeTrainingPrescriptionHash(stored) === hash, 'hash ' + hash.slice(0, 12));
 
     if (BRANCH === 'main') {
-      // 19-21. consume once, replay changes nothing
-      const refs = null; void refs;
-      await setDoc(doc(asDb, 'logs', athlete.uid, 'starts', planId + '_3_1_0'), { planId, week: 3, dayIndex: 1, exerciseIndex: 0, setKey: 'log_3_1_0_s0', at: serverTimestamp() }).catch(() => null);
-      await admin.set('logs/' + athlete.uid + '/mesos/' + planId + '__receipt-probe', {}).catch(() => null); await admin.delete('logs/' + athlete.uid + '/mesos/' + planId + '__receipt-probe');
-      const receiptWrite = await setDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId), { consumptionReceipts: { [recordKey]: { recordKey, overlayKey: overlay.key, dimension: overlay.dimension, appliedValue: overlay.appliedValue, provenance: 'CANONICAL_OVERLAY', ackAt: new Date().toISOString() } } }, { merge: true }).then(() => 'client').catch(() => null);
-      if (!receiptWrite) await admin.set('logs/' + athlete.uid + '/mesos/' + planId, { ...(await meso()), consumptionReceipts: { [recordKey]: { recordKey, overlayKey: overlay.key, dimension: overlay.dimension, appliedValue: overlay.appliedValue, provenance: 'CANONICAL_OVERLAY', ackAt: new Date().toISOString() } } });
-      evidence.receiptWrittenBy = receiptWrite || 'owner-staging-identity (client rules refused the receipt shape)';
+      // 19-21. the athlete executes the NEXT exposure (week 3), the app acknowledges what it showed (append-only receipt through the REAL consumer library
+      // under the athlete's own rules), and the server consumes the decision exactly once.
+      const target = overlay.target || ne;
+      const w3 = JSON.parse(JSON.stringify(sc.entriesThroughW3));
+      await setDoc(doc(asDb, 'logs', athlete.uid, 'mesos', planId), { planId, currentWeek: target.week, entries: w3 }, { merge: true });
+      await setDoc(doc(asDb, 'logs', athlete.uid), { planId, currentWeek: target.week, entries: w3 }, { merge: true });
+      await setDoc(doc(asDb, 'logs', athlete.uid, 'starts', planId + '_' + target.week + '_' + target.dayIndex + '_0'), { planId, week: target.week, dayIndex: target.dayIndex, exerciseIndex: 0, setKey: 'log_' + target.week + '_' + target.dayIndex + '_0_s0', at: serverTimestamp() });
+      const arefs = { meso: doc(asDb, 'logs', athlete.uid, 'mesos', planId), root: doc(asDb, 'logs', athlete.uid), plan: doc(asDb, 'plans', planId), client: doc(asDb, 'clients', athlete.uid) };
+      const ack = await runTransaction(asDb, (tx) => consumer.recordConsumptionReceiptTransaction(tx, arefs, { clientId: athlete.uid, recordKey, now: new Date().toISOString(),
+        shown: { provenance: 'CANONICAL_OVERLAY', overlayKey: overlay.key, appliedValue: overlay.appliedValue, dimension: overlay.dimension } }, { canonicalOverlayRead: true }));
+      evidence.receipt = { written: ack.written === true, reason: ack.reason || null };
+      step(14.5, 'the athlete app appends its acknowledgement receipt under the athlete rules', ack.written === true || ack.idempotent === true, JSON.stringify(ack).slice(0, 160));
       for (let i = 0; i < 3; i++) { await sweep(); await sleep(1200); }
       const consumed = await meso(); const crec = consumed.progressionApplications[recordKey];
       step(15, 'the SAME decision identity reaches CONSUMED', crec && crec.state === 'CONSUMED', crec && crec.state);
-      const snap = JSON.stringify(consumed.progressionApplications);
-      await Promise.all([sweep(), sweep(), sweep()]); await sleep(1500);
-      step(16, 'concurrent replays change nothing (idempotency)', JSON.stringify((await meso()).progressionApplications) === snap);
+      // the lifecycle settles (a consumed exposure may legitimately yield ONE successor decision); only then are replays compared
+      let settled = canon((await meso()).progressionApplications);
+      for (let i = 0; i < 6; i++) { await sweep(); await sleep(1500); const now = canon((await meso()).progressionApplications); if (now === settled) break; settled = now; }
+      await Promise.all([sweep(), sweep(), sweep()]); await sleep(2000); await sweep(); await sleep(1500);
+      const afterReplay = canon((await meso()).progressionApplications);
+      const changed = settled === afterReplay ? [] : Object.keys(JSON.parse(afterReplay)).filter((k) => canon(JSON.parse(afterReplay)[k]) !== canon(JSON.parse(settled)[k]));
+      const paths = (a, b, pre = '') => (a && b && typeof a === 'object' && typeof b === 'object') ? [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => paths(a[k], b[k], pre + '.' + k)) : (JSON.stringify(a) === JSON.stringify(b) ? [] : [pre.slice(0, 70)]);
+      const diffPaths = settled === afterReplay ? [] : paths(JSON.parse(settled), JSON.parse(afterReplay)).slice(0, 8).map((x) => x.replace(/v1_[0-9a-f]{8}[0-9a-f]*/g, (m) => m.slice(0, 10)));
+      evidence.replayDiff = diffPaths;
+      step(16, 'concurrent replays change nothing (idempotency)', settled === afterReplay, 'changed=' + changed.map((k) => k.slice(0, 10)).join(',') + ' paths=' + diffPaths.join(' | '));
+      evidence.decisionCountAfterConsume = Object.keys(JSON.parse(afterReplay)).length;
       levels.add('PASS IDEMPOTENCY');
       // 22-23. revoke the authority: a later session produces no further adjustment
       const countBefore = Object.keys((await meso()).progressionApplications).length;
@@ -201,7 +222,8 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     try { await seed.engageStop(admin, { stopEpoch: ((await admin.get('releaseControl/autoCohortRenewalControl')).data || {}).stopEpoch || 2 }); await admin.set('releaseControl/numericPilot_cohort_' + COHORT, { enabled: false }); await admin.set('releaseControl/autonomousProgression_cohort_' + COHORT, { enabled: false }); } catch (e) { console.error('FINAL_STOP_ERROR', String(e.message).slice(0, 100)); }
     try {
       if (athlete && planId) {
-        for (const p of ['logs/' + athlete.uid + '/starts/' + planId + '_1_0_0', 'logs/' + athlete.uid + '/starts/' + planId + '_3_0_0', 'logs/' + athlete.uid + '/starts/' + planId + '_3_1_0', 'logs/' + athlete.uid + '/mesos/' + planId, 'logs/' + athlete.uid, 'clients/' + athlete.uid, 'plans/' + planId]) if (await admin.delete(p)) removed.push(p);
+        for (const st of await admin.list('logs/' + athlete.uid + '/starts')) if (await admin.delete(st.name)) removed.push(st.name);
+        for (const p of ['logs/' + athlete.uid + '/mesos/' + planId, 'logs/' + athlete.uid, 'clients/' + athlete.uid, 'plans/' + planId]) if (await admin.delete(p)) removed.push(p);
         const intents = await admin.list('releaseControl/numericPilot/activationIntents'); for (const i of intents) if (i.data.clientId === athlete.uid) { await admin.delete(i.name); removed.push(i.name); }
       }
       if (coach) { await admin.delete('coaches/' + coach.uid); removed.push('coaches/' + coach.uid); await admin.delete('releaseControl/numericPilot/operationalPolicies/' + coach.uid); }

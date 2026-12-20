@@ -41,7 +41,7 @@ function createStagingAuthorityRoutes({ db, verifyIdToken, runtime, clock = Date
         const r = await Intent().consumePendingIntents({ db, runtime, clock });
         // Counts and enumerated reason codes only (never a uid, plan or path): enough to tell WHY an intent is still waiting.
         const reasons = {};
-        for (const x of r.results) { const code = /^[A-Z0-9_]{3,60}$/.test(String(x.reason || x.status)) ? String(x.reason || x.status) : 'OTHER'; reasons[code] = (reasons[code] || 0) + 1; }
+        for (const x of r.results) { const code = /^[A-Z0-9_:]{3,80}$/.test(String(x.reason || x.status)) ? String(x.reason || x.status) : 'OTHER'; reasons[code] = (reasons[code] || 0) + 1; }
         return { intents: r.results.length, activated: r.results.filter((x) => x.status === 'ACTIVATED').length, reasons };
       }
       catch (e) { return { intents: 0, error: failure(e) }; }
