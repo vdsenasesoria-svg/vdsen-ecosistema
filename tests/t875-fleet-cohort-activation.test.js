@@ -31,7 +31,10 @@ function makePlan(uid, planId, pidCount, opts = {}) {
   }, opts);
 }
 
-test('recovery preserves the roster, PIDs and existing expiry; only pilot plan drift is admissible', () => {
+// T1202: the fixture expiry is an absolute date and the recovery verifier reads the wall clock
+// (WINDOW_EXPIRED). The test must therefore control the clock instead of racing it: it passed
+// until 2026-12-20T00:00Z and then failed on any base, unrelated to the code under test.
+function buildRecoveryFixture() {
   const clients = Array.from({length:25}, (_, i) => ({
     _id: i === 24 ? COACH : 'client_' + String(i).padStart(2, '0'),
     coachId:COACH, status:'activo', activePlanId:'plan_' + i,
@@ -56,10 +59,28 @@ test('recovery preserves the roster, PIDs and existing expiry; only pilot plan d
   };
   const validate = (candidate = manifest, expires = EXPIRES) =>
     cohortOps.validateRecoveryScope(candidate, co, fences, SHA, expires, NOW);
+  return { manifest, co, fences, windows, validate };
+}
+
+test('recovery preserves the roster, PIDs and existing expiry; only pilot plan drift is admissible', (t) => {
+  t.mock.timers.enable({ apis:['Date'], now:NOW });
+  const { manifest, windows, validate } = buildRecoveryFixture();
   assert.doesNotThrow(() => validate());
   assert.throws(() => validate({...manifest, eligibleCount:26}), /RECOVERY_ROSTER_COUNT_CHANGED/);
   assert.throws(() => validate(manifest, STARTS), /RECOVERY_EXPIRY_CHANGED/);
   windows[COACH].pidsHash = 'changed-hash';
+  assert.throws(() => validate(), /RECOVERY_AUTHORIZATION_DRIFT/);
+});
+
+
+test('recovery expiry boundary is real: valid until the exact expiry, rejected at and after it (T1202)', (t) => {
+  const { validate } = buildRecoveryFixture();
+  const exp = Date.parse(EXPIRES);
+  t.mock.timers.enable({ apis:['Date'], now:exp - 1 });
+  assert.doesNotThrow(() => validate());
+  t.mock.timers.setTime(exp);
+  assert.throws(() => validate(), /RECOVERY_AUTHORIZATION_DRIFT/);
+  t.mock.timers.setTime(exp + 86400000);
   assert.throws(() => validate(), /RECOVERY_AUTHORIZATION_DRIFT/);
 });
 
