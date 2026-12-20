@@ -619,7 +619,7 @@ VDSEN_TEST_EVENT {"file":"tests/t1183-pr-d-coach-scale.test.js","name":"T1183-T1
 VDSEN_TEST_EVENT {"file":"tests/t118c-logout-user-null-guard.test.js","name":"tests\\t118c-logout-user-null-guard.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t118h-save-nutrition-supp-stale-guard.test.js","name":"tests\\t118h-save-nutrition-supp-stale-guard.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t119h-plan-lifecycle-integrity.test.js","name":"tests\\t119h-plan-lifecycle-integrity.test.js","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t1202-clock-bomb-guard.test.js","name":"T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1202-clock-bomb-guard.test.js","name":"T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock","status":"FAIL"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.1 every local script/stylesheet an app page references exists and is in the served surface","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.2 the service worker precache is atomic: every entry exists and is served","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.3 the Client page works offline: every local asset of the Client shell is precached","status":"PASS"}
@@ -677,6 +677,7 @@ VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.7 
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.8 the evaluator is reachable ONLY through the staging gate: production configuration can never turn it on","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.9 the same evidence yields the SAME decision identity on every pass (calculatedAt comes from the evidence, not from the clock)","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.10 a session the server already decided is never decided twice (late browser progrec / corrected set)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.11 a session is evaluated with what existed when it closed: later sessions cannot change an earlier evaluation","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"A series + closure + post-session + browser progrec: the browser recommendation is used, the evaluator stays out","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"B series + closure + post-session, NO progrec: the server recovers it (explicit provenance)","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"C series without closure: no decision, ever (an unfinished session is not completed by inference)","status":"PASS"}
@@ -691,12 +692,51 @@ VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"K browser
 VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"L the browser recommendation arrives after the server recovered the evidence (still PENDING): it supersedes it once, no duplicate","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t129-session-isolation.test.js","name":"tests\\t129-session-isolation.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t130-storage-key-audit.test.js","name":"tests\\t130-storage-key-audit.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.1 sweep: every resolved load is on the real grid and moves the right way; unrepresentable moves are reported, never faked","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.2 a deload (DOWN) never becomes an increment, on any grid","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.3 a +2.5% request on a coarse grid does not jump a whole step by rounding: nearest picks the real neighbour or reports no realizable move","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.4 units are never mixed: a KG load with LB metadata (and the reverse) is UNIT_MISMATCH","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.5 beyond the equipment limits: OUT_OF_RANGE (never clamped silently)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1304-rounding-matrix.test.js","name":"T1304.6 no equipment data: the advisory target is the policy value on a generic grain, flagged ADVISORY_GENERIC (never an equipment claim); a deload is never advised upward","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t132-unsafe-html-rendering.test.js","name":"tests\\t132-unsafe-html-rendering.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1324-sw-upgrade.test.js","name":"T1324.1 upgrading from the previous worker deletes EVERY old cache (private API responses and tokenized photos included) and keeps only the new build","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1324-sw-upgrade.test.js","name":"T1324.2 the worker never reads or writes the app's own storage: pending series and drafts live outside it","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1324-sw-upgrade.test.js","name":"T1324.3 the pre-cache list contains no per-user or API path","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1324-sw-upgrade.test.js","name":"T1324.4 every pre-cached path exists in this build (one missing file makes cache.addAll reject and the NEW worker never installs, leaving the old one in control)","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t133-cross-actor-render-safety.test.js","name":"tests\\t133-cross-actor-render-safety.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.1 PARITY under hostile input (1500 sessions): RIR absent/out of range/text, invalid or decimal reps, decimal and zero loads, KG/LB, missing fields — identical to the client, or both refuse","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.2 no usable timestamp => no evaluation at all: neither the clock nor \"everything available\" may stand in for the evidence time","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.3 a historical session never sees later sessions, even entries WITHOUT a timestamp (positional cut independent of time)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.4 contradictory timestamps (post-session older than the sets) and key order do not change the decision identity","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.5 a browser recommendation earns priority only if it is complete and not older than the session evidence","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.6 the input digest covers everything that can legitimately change the decision; the session digest stays stable","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1337-evaluator-adversarial.test.js","name":"T1337.7 substitution and unknown equipment never crash the evaluator and never mix identities","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.1 A, with a matching permit, is allowed one application","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.2 B, C, D, E (same cohort, same PIDs, same plan content) hold no permit and receive nothing; A's permit is useless for them","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.3 every binding denies when it changes (closed by default)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.4 magnitude limits: percentage, absolute, representability, direction-agnostic, unknown values","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.5 one application only: the same key and any further key are refused after consumption (idempotent, not reusable)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.6 changing A's plan (revision or content) invalidates the permit; revoking stops further use","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.7 a permit cannot be built without every binding, or with unreasonable authority","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1340-individual-permit.test.js","name":"T1340.8 an issued permit contains no undefined value (it is stored as is) and survives a JSON round trip","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.1 the hosted 80->84 example on synthetic equipment: what is physically representable, and what the policy lets through","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.2 the four magnitudes stay apart and the errors are reported","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.3 no inventory, invalid inventory, wrong unit and wrong basis never apply; alternatives only when permitted","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.4 above the equipment maximum and below its minimum: not representable, never clamped silently","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.5 dumbbells (per dumbbell, irregular list), bodyweight added load, assistance (progress = less assistance)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.6 contract validation: profile with a mismatched key, missing date, invalid basis","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.7 basis conversion is explicit and refuses what it cannot compute","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1349-magnitude-analysis.test.js","name":"T1349.8 property: applied never exceeds the policy limit, never moves the wrong way, and is always on the declared grid","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t134c-getexposures-duplicate-pid.test.js","name":"tests\\t134c-getexposures-duplicate-pid.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t134h-manual-plan-backup-before-overwrite.test.js","name":"tests\\t134h-manual-plan-backup-before-overwrite.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1353-oscillation-lab.test.js","name":"T1353.1 classification partitions every direction change (cross + reversal) and reversals partition into deload/safety/noise","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1353-oscillation-lab.test.js","name":"T1353.2 the lab reproduces the simulator's own oscillation counter exactly (same stream, finer classes)","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t135c-progression-null-avgrir.test.js","name":"tests\\t135c-progression-null-avgrir.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t135h-duplicate-plan-backup-target.test.js","name":"tests\\t135h-duplicate-plan-backup-target.test.js","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1364-bounded-save-wait.test.js","name":"T1364.1 a save that settles in time is returned untouched and leaves no badge","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1364-bounded-save-wait.test.js","name":"T1364.2 a save that does not settle is released at the limit as \"held\": sticky badge on, then off when it confirms","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1364-bounded-save-wait.test.js","name":"T1364.3 a held save that is later refused shows a retryable error, never a success","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1364-bounded-save-wait.test.js","name":"T1364.4 the set-save flow goes through the bounded wait and the badge text tells slow from offline","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t136h-save-imported-plan-return-contract.test.js","name":"tests\\t136h-save-imported-plan-return-contract.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t137h-applytemplate-undefined-ci.test.js","name":"tests\\t137h-applytemplate-undefined-ci.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t138h-template-apply-backup-before-overwrite.test.js","name":"tests\\t138h-template-apply-backup-before-overwrite.test.js","status":"PASS"}

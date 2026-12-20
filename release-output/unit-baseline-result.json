@@ -2,7 +2,7 @@
   "category": "unit",
   "gate": "FAIL",
   "TEST_BASELINE_MATCH": "NO",
-  "NEW_REGRESSIONS": 1,
+  "NEW_REGRESSIONS": 2,
   "KNOWN_FAILURES_REMAINING": 0,
   "FIXED_BASELINE_FAILURES": 13,
   "known_failure_ids": [],
@@ -22,16 +22,17 @@
     "unit:tests/t537-write-boundary.test.js::T537.3 the athlete app has NO canonical writer: no record creation, no queue, no overlay/summary payload; only the receipt path writes into the lifecycle area"
   ],
   "new_regression_ids": [
+    "unit:tests/t1202-clock-bomb-guard.test.js::T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock",
     "unit:tests/t894-public-log-redaction.test.js::step shell redacts errors and keeps the exit status:SKIPPED"
   ],
   "critical_failure_ids": [],
   "recommendation": "Remove fixed exact identities through a reviewed baseline commit",
   "raw_results": {
-    "PASS": 3423,
-    "FAIL": 0,
+    "PASS": 3462,
+    "FAIL": 1,
     "CANCELLED": 0,
     "SKIP": 1
   },
-  "package_sha": "c52dfab2d72eeba3d6f33a03ccee265dc5b90831",
+  "package_sha": "dda546294ce9ea5704201925c7cf8ee2403e6998",
   "github_run_id": null
 }
