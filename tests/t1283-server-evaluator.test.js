@@ -150,3 +150,28 @@ test('T1283.8 the evaluator is reachable ONLY through the staging gate: producti
   const mat = fs.readFileSync(path.join(root, 'api/_autonomousProgression.js'), 'utf8');
   assert.match(mat, /opts\.serverEvaluation === true/);
 });
+
+test('T1283.9 the same evidence yields the SAME decision identity on every pass (calculatedAt comes from the evidence, not from the clock)', () => {
+  const p = plan(), logs = closed(p, { rir: '4' });
+  const at = (now) => evaluator.deriveMissingProgrecs({ plan: p, planId: 'p', uid: 'u', entries: logs, now }).entries.progrec_1_0.calculatedAt;
+  assert.equal(at('2026-12-20T12:00:00.000Z'), at('2026-12-25T09:30:00.000Z'));
+  assert.equal(at('2026-12-20T12:00:00.000Z'), new Date(3).toISOString());   // closed() stamps ts 1, 2 and 3: the latest is the post-session
+});
+
+test('T1283.10 a session the server already decided is never decided twice (late browser progrec / corrected set)', () => {
+  const p = Object.assign({ updatedAt: '2026-12-01T00:00:00.000Z', clientId: 'u' }, plan()), logs = closed(p, { rir: '4' });
+  const base = (entries, records) => ({ clientId: 'u', planId: 'plan-1', activePlanId: 'plan-1', plan: p, interventions: [], entries, records: records || {}, overlays: {}, structural: true, at: NOW, isStarted: () => false });
+  const d = evaluator.deriveMissingProgrecs({ plan: p, planId: 'plan-1', uid: 'u', entries: logs, now: NOW });
+  const first = shadow.materializeRecords(base(Object.assign({}, logs, d.entries)));
+  assert.ok(first.created.length >= 1);
+  const tagged = {}; Object.entries(first.records).forEach(([k, r]) => { tagged[k] = Object.assign({}, r, { evidenceSource: 'SERVER_EVALUATOR' }); });
+  const again = shadow.materializeRecords(base(Object.assign({}, logs, d.entries), tagged));
+  assert.deepEqual(again.created, [], 'replay: no new key');
+  const decided = {}; Object.entries(tagged).forEach(([k, r]) => { decided[k] = Object.assign({}, r, { state: 'APPLIED' }); });
+  const late = Object.assign({}, d.entries.progrec_1_0, { calculatedAt: '2026-12-22T00:00:00.000Z' });   // browser recommendation arriving later, different calculatedAt
+  const afterLate = shadow.materializeRecords(base(Object.assign({}, logs, { progrec_1_0: late }), decided));
+  assert.deepEqual(afterLate.created, [], 'a decided session does not open a second decision');
+  const undecidedBrowser = {}; Object.entries(first.records).forEach(([k, r]) => { undecidedBrowser[k] = Object.assign({}, r, { state: 'APPLIED' }); });   // browser-origin record: legacy behavior unchanged
+  const legacy = shadow.materializeRecords(base(Object.assign({}, logs, { progrec_1_0: late }), undecidedBrowser));
+  assert.ok(legacy.created.length >= 1, 'records without the server marker keep the previous behavior');
+});

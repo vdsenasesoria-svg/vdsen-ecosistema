@@ -361,6 +361,14 @@
           if (prior.state === STATES.PENDING && candidate.state === STATES.STALE) stale(candidate.key, candidate.reasonCode);
           return;
         }
+        // T1283: a session the SERVER already decided (the evidence recovered without a browser recommendation) is decided once. A later recommendation for the same
+        // session, from the browser or from a corrected set, never opens a second decision after the first left PENDING (applied, consumed, reverted, rejected, overridden).
+        var candExec0 = candidate.executionExerciseId || candidate.prescriptionExerciseId;
+        if (Object.keys(records).some(function(key) {
+          var o = records[key];
+          return o && o.evidenceSource === 'SERVER_EVALUATOR' && o.planId === input.planId && o.state !== STATES.PENDING && o.state !== STATES.STALE &&
+            (o.executionExerciseId || o.prescriptionExerciseId) === candExec0 && o.source && o.source.week === week && o.source.dayIndex === dayIndex;
+        })) return;
         Object.keys(records).forEach(function(key) {
           var old = records[key];
           var oldExec = old && (old.executionExerciseId || old.prescriptionExerciseId);
