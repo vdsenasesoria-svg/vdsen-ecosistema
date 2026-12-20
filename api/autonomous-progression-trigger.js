@@ -207,7 +207,7 @@ function makeHandler(deps) {
     if (req.method === 'GET') return sweepLib.makeHandler({ db: deps.db, cronSecret: deps.cronSecret, enabled: deps.enabled === true,
       beforeSweep: deps.stagingAuthority && deps.stagingAuthority.enabled === true ? function() { return deps.stagingAuthority.beforeSweep(); } : null,
       numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
-      operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, clock: deps.clock })(req, res);
+      operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true, clock: deps.clock })(req, res);
     var trace = { requestId: randomUUID(), authentication: 'NOT_CHECKED' };
     var send = function(code, body) { return reply(res, code, body, trace, deps); };
     if (req.method !== 'POST') return send(405, { error: 'METHOD_NOT_ALLOWED' });
@@ -359,7 +359,7 @@ function makeHandler(deps) {
       var out = await executor.processProgression({ db: deps.db, clientId: uid, planId: planId,
         enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, enforceActiveEligibility: true, clock: deps.clock,
         operationalShadow: deps.operationalShadow, operationalRehearsal: deps.operationalRehearsal,
-        operationalAuthority: deps.operationalAuthority,
+        operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true,
         causeRef: trace.requestId,
         onStageFailure: function(stage) { trace.failureStage = stage; } });
       trace.outcome = out.status;
@@ -405,6 +405,7 @@ async function defaultHandler(req, res) {
     ? stagingRoutesLib.createStagingAuthorityRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken, runtime: operationalAuthority.runtime, gate: stagingGate }) : null;
   return makeHandler({ db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     stagingAuthority: stagingAuthority,
+    serverEvaluation: stagingGate.enabled === true,   // T1283: the server-side evaluator exists ONLY where the staging gate (flag + staging project) is open
     operationalExecutorClient: operationalExecutorClient,
     pilotWindow: process.env.VDSEN_PILOT_WINDOW,
     numericPilotWindow: process.env.VDSEN_NUMERIC_PILOT_WINDOW,

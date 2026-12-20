@@ -189,7 +189,7 @@ async function runSweep(input) {
         enforceActiveEligibility: true,
         starts: target.starts,
         operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal,
-        operationalAuthority: input.operationalAuthority
+        operationalAuthority: input.operationalAuthority, serverEvaluation: input.serverEvaluation === true
       });
       resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
     } catch (_) {
@@ -227,7 +227,7 @@ function makeHandler(deps) {
       // T1139 (staging only; deps.beforeSweep is null elsewhere): consume still-valid activation intents first, so evidence is evaluated in the same pass.
       var pre = typeof deps.beforeSweep === 'function' ? await deps.beforeSweep() : null;
       var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
-        operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, clock: deps.clock });
+        operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true, clock: deps.clock });
       return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}));
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
