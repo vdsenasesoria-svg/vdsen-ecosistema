@@ -24,12 +24,23 @@ function evidenceTime(entries, week, day) {
 }
 
 // What the browser knew when it closed the session: nothing recorded after that instant (later sessions, later check-ins) may influence the evaluation of an earlier one.
-function asOf(entries, atIso) {
+const SESSION_KEY = /^(?:log_(\d+)_(\d+)_\d+_s\d+|done_(\d+)_(\d+)|postsession_(\d+)_(\d+)|progrec_(\d+)_(\d+))$/;
+function sessionOf(key) {
+  const m = SESSION_KEY.exec(key); if (!m) return null;
+  for (let i = 1; i < m.length; i += 2) if (m[i] !== undefined) return { week: Number(m[i]), dayIndex: Number(m[i + 1]) };
+  return null;
+}
+// T1337: a session is evaluated only with what existed up to ITS position in the plan AND up to its evidence time. The positional cut does not depend on timestamps
+// (an entry of a later session without a usable `ts` can never leak into an earlier evaluation); the time cut removes later check-ins and corrections.
+function asOf(entries, atIso, position) {
   const cut = Date.parse(atIso);
-  if (!Number.isFinite(cut)) return entries;
+  if (!Number.isFinite(cut)) return null;
   const out = {};
   Object.keys(entries).forEach((k) => {
-    const e = entries[k]; let t = e && Number(e.ts);
+    const e = entries[k];
+    const where = sessionOf(k);
+    if (position && where && (where.week > position.week || (where.week === position.week && where.dayIndex > position.dayIndex))) return;
+    let t = e && Number(e.ts);
     if (!Number.isFinite(t) && e && e.calculatedAt) t = Date.parse(e.calculatedAt);
     if (!Number.isFinite(t) || t <= cut) out[k] = e;
   });
@@ -41,6 +52,28 @@ function digestOf(entries, week, day) {
   return crypto.createHash('sha256').update(JSON.stringify(keep.map((k) => [k, entries[k]]))).digest('hex').slice(0, 24);
 }
 
+// Everything that can legitimately change a decision, not only the session's own keys: earlier history visible to it, the unit map, the coach catalog, the plan prescription and the engine.
+function inputDigestOf(visible, exerciseUnits, coachExercises, plan) {
+  const h = crypto.createHash('sha256');
+  h.update(JSON.stringify(Object.keys(visible).sort().map((k) => [k, visible[k]])));
+  h.update(JSON.stringify(exerciseUnits || null));
+  h.update(JSON.stringify((coachExercises || []).map((x) => [x.id, x.data]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))));
+  h.update(JSON.stringify(plan && plan.days || null));
+  h.update(String(core.version));
+  return h.digest('hex').slice(0, 24);
+}
+
+// A browser recommendation is trusted only if it was computed from the session's complete evidence: it must be shaped like one and must not predate the
+// last persisted entry of the session (a progrec calculated before the last set or the post-session answers was built on incomplete evidence).
+function browserIntegrity(parent, evidenceAt) {
+  if (!parent || typeof parent !== 'object' || Array.isArray(parent)) return 'BROWSER_PROGREC_SHAPE';
+  if (!Array.isArray(parent.recommendations)) return 'BROWSER_PROGREC_SHAPE';
+  const t = Date.parse(parent.calculatedAt);
+  if (!Number.isFinite(t)) return 'BROWSER_PROGREC_TIME_MISSING';
+  if (evidenceAt && t < Date.parse(evidenceAt)) return 'BROWSER_PROGREC_BEFORE_EVIDENCE';
+  return null;
+}
+
 // entries: sanitized client entries; plan: the plans/{id} document; returns { entries: {progrec_W_D: parent}, outcomes: [{week, dayIndex, status, reason}] }
 function deriveMissingProgrecs({ plan, planId, uid, entries, exerciseUnits, coachExercises, now }) {
   entries = entries || {};
@@ -49,14 +82,21 @@ function deriveMissingProgrecs({ plan, planId, uid, entries, exerciseUnits, coac
     .sort((a, b) => a.week - b.week || a.dayIndex - b.dayIndex);
   for (const s of closed) {
     const key = 'progrec_' + s.week + '_' + s.dayIndex;
-    if (entries[key]) { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'BROWSER_PROGREC_PRESENT' }); continue; }
-    // calculatedAt is a property of the EVIDENCE (the latest persisted timestamp of this session), never of the clock of the pass: the same evidence gives the same key on every sweep
-    const at = evidenceTime(entries, s.week, s.dayIndex) || now;
+    // calculatedAt is a property of the EVIDENCE (the latest persisted timestamp of this session), never of the clock of the pass: the same evidence gives the same key on every sweep.
+    // T1337: without a usable timestamp there is no honest evidence time: the session is NOT evaluated (neither the clock nor "everything we have" may stand in for it).
+    const at = evidenceTime(entries, s.week, s.dayIndex);
+    if (entries[key]) {
+      const bad = browserIntegrity(entries[key], at);
+      if (!bad) { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'BROWSER_PROGREC_PRESENT' }); continue; }
+      outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'BROWSER_PROGREC_REJECTED', reason: bad });
+    }
+    if (!at) { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'INSUFFICIENT_EVIDENCE', reason: 'EVIDENCE_TIME_MISSING' }); continue; }
+    const visible = asOf(entries, at, { week: s.week, dayIndex: s.dayIndex });
     let r;
-    try { r = core.evaluateSession({ planData: plan, planId, uid, week: s.week, dayIndex: s.dayIndex, logs: evidenceTime(entries, s.week, s.dayIndex) ? asOf(entries, at) : entries, exerciseUnits, coachExercises, now: at }); }
+    try { r = core.evaluateSession({ planData: plan, planId, uid, week: s.week, dayIndex: s.dayIndex, logs: visible, exerciseUnits, coachExercises, now: at }); }
     catch (e) { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'EVALUATION_ERROR', reason: String(e && e.message || e).split('\n')[0].slice(0, 60) }); continue; }
     if (r.status !== 'EVALUATED') { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: r.status, reason: r.reason, evidence: r.evidence }); continue; }
-    const parent = Object.assign({}, r.progrec, { source: SOURCE, evaluator: { core: core.version, engineVersion: r.engineVersion || null, evidenceDigest: digestOf(entries, s.week, s.dayIndex), postsessionPartial: r.evidence.postPartial === true } });
+    const parent = Object.assign({}, r.progrec, { source: SOURCE, evaluator: { core: core.version, engineVersion: r.engineVersion || null, evidenceDigest: digestOf(entries, s.week, s.dayIndex), inputDigest: inputDigestOf(visible, exerciseUnits, coachExercises, plan), postsessionPartial: r.evidence.postPartial === true } });
     derived[key] = parent;
     outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'DERIVED', recommendations: (r.progrec.recommendations || []).length });
   }
