@@ -205,6 +205,7 @@ async function runSweep(input) {
 
   var outcomes = {};
   Object.keys(appliedReasons).forEach(function(k) { (appliedReasons[k] || []).forEach(function(x) { if (/^[A-Z0-9_]{3,80}$/.test(String(x))) outcomes[x] = (outcomes[x] || 0) + 1; }); });
+  results.forEach(function(r) { if (/^[A-Z0-9_]{3,80}$/.test(String(r.status))) outcomes['STATUS_' + r.status] = (outcomes['STATUS_' + r.status] || 0) + 1; });
   return { status: 'SWEPT', processed: results.length, results: results, outcomes: outcomes };
 }
 

@@ -129,7 +129,9 @@ const SCEN = {
 
     for (const n of NAMES) {
       const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|ci_sem)_1(_|$)/.test(k)));
-      e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: sc.entriesThroughW2.log_1_0_0_s0.ts + 600000 });   // the athlete's real post-session answers, filed after the sets   // ONLY week 1: the decision targets week 2, which has not started
+      e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: 0 });   // the athlete's real post-session answers, filed after the sets
+      const base = Date.now() - 20000; let off = 0;   // real, current instants (fixture instants are months old and the client is new): sets first, then the closing answers
+      Object.keys(e).filter((k) => /^log_/.test(k)).sort().forEach((k) => { e[k].ts = base + (off += 50); }); e.postsession_1_0.ts = base + (off += 50);   // ONLY week 1: the decision targets week 2, which has not started
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'mesos', plans[n]), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       for (const w of [1]) await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + w + '_0_0'), { planId: plans[n], week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
@@ -141,6 +143,7 @@ const SCEN = {
     evidence.sweep = lastSweep && lastSweep.body;
     const m = {}; for (const n of NAMES) m[n] = await mesoOf(n);
     const permitDoc = sc0.permit ? ((await admin.get('releaseControl/numericPilot/individualPermits/' + require('../../api/_individualPermit.js').permitId(ath.A.uid))).data || null) : null;
+    evidence.mesoA = { keys: Object.keys(m.A), entries: Object.keys(m.A.entries || {}), summary: m.A.progressionApplicationSummary || null, currentWeek: m.A.currentWeek };
     evidence.states = Object.fromEntries(NAMES.map((n) => [n, states(m[n])])); evidence.overlays = Object.fromEntries(NAMES.map((n) => [n, Object.keys(m[n].nextExposureOverlays || {}).length]));
     evidence.permit = permitDoc && { appliedCount: permitDoc.appliedCount, revoked: permitDoc.revoked, appliedKeys: (permitDoc.appliedKeys || []).length };
     const applied = (n) => states(m[n]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
