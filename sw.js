@@ -10,6 +10,7 @@ const PRECACHE = [
   '/vdsen-cliente.html',
   '/cliente',
   '/manifest.json',
+  '/assets/vdsen-env.js',
   '/assets/vdsen-logo-official.jpg',
   '/assets/exercise-visual-catalog.js',
   '/assets/sra-context.js',
@@ -20,8 +21,11 @@ const PRECACHE = [
   '/assets/exercises/pending-license.svg',
   '/assets/ux/vdsen-tokens.css',
   '/assets/ux/vdsen-components.css',
+  '/assets/ux/vdsen-product-ux.css',
   '/assets/ux/vdsen-rest-timer.js',
-  '/assets/ux/vdsen-training-ergonomics.js'
+  '/assets/ux/vdsen-training-ergonomics.js',
+  '/assets/ux/vdsen-workout-flow.js',
+  '/assets/ux/vdsen-nutrition-checkin.js'
 ];
 
 self.addEventListener('install', e => {
@@ -79,6 +83,12 @@ self.addEventListener('fetch', e => {
     );
     return;
   }
+
+  // T1212/T1231: private or per-user responses are never stored on the device cache. Anything that is not a plain same-origin static
+  // asset (API routes, requests carrying credentials, cross-origin responses such as Storage photos with tokens) goes straight to the
+  // network: the cache survives logout and could otherwise show one account's data to the next account on the same device.
+  const isSameOrigin = url.origin === self.location.origin;
+  if (!isSameOrigin || url.pathname.startsWith('/api/') || req.headers.has('authorization')) return;
 
   // HTML propio → network-first, fallback a cache
   e.respondWith(
