@@ -1,5 +1,7 @@
 'use strict';
 const test = require('node:test');
+// T1202: fixtures carry an absolute expiry (2027-01-04); the clock is controlled so the file does not start failing on that date.
+test.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T00:00:00Z') });
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
