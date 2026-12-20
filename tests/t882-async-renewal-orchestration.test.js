@@ -1,5 +1,8 @@
 'use strict';
 const test = require('node:test');
+// T1202: the fixtures carry absolute expiry dates (and the verifiers read the wall clock), so this file passed only until
+// its fixture expiry and then failed on every base. The clock is controlled; boundaries are pinned by their own tests.
+test.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-26T12:00:00Z') });
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
