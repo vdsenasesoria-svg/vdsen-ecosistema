@@ -15,6 +15,7 @@ var effective = require('../assets/progression-effective-prescription.js');
 var eligibility = require('./_clientEligibility.js');
 var evidenceEvaluator = require('./_evidenceEvaluator.js');
 var numericPilot = require('./_numericPilotContract.js');
+var individualPermit = require('./_individualPermit.js');
 var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
@@ -409,6 +410,8 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
   if (lane && lane.invalid) return [];
   var isRehearsal = Boolean(lane && lane.mode === 'rehearsal');
   var isAuthority = Boolean(lane && lane.mode === 'authority');
+  // T1340: where the staging gate is open an individual permit is REQUIRED in addition to every other authority (never instead of one).
+  var requireIndividualPermit = Boolean(rehearsalOrOpts && rehearsalOrOpts.individualPermit === true);
   // A direct call must not bypass the independently authorized numeric lane.
   var authorizedWindow = (isRehearsal || isAuthority) ? null : numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
   if (!isRehearsal && !isAuthority && (!authorizedWindow || clientId !== authorizedWindow.uid || planId !== authorizedWindow.planId)) return [];
@@ -524,6 +527,26 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         // a unit mismatch) is NOT a reason to withhold the progression: the athlete gets an advisory target and records the load they really use.
         if (!equipmentResolution || equipmentResolution.resolutionState !== 'RESOLVED') equipmentResolution = equipment.resolveAdvisoryLoad({ magnitude: precord.magnitude });
       }
+      var permitRef = null, permitDoc = null;
+      if (requireIndividualPermit) {
+        // T1340: every binding is re-read INSIDE this transaction; anything absent or different writes nothing. The reads precede the first write of the transaction.
+        permitRef = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(individualPermit.permitId(clientId));
+        permitDoc = _data(await tx.get(permitRef));
+        var controlDoc = _data(await tx.get(db.collection('releaseControl').doc('autoCohortRenewalControl')));
+        var cand = precord && precord.magnitude && (precord.magnitude.candidates || []).find(function(c) { return c && c.dimension; });
+        var pdim = cand ? cand.dimension : null, pprev = cand ? cand.previousValue : NaN, papplied = NaN, repr = false;
+        if (pdim === 'LOAD') {
+          papplied = equipmentResolution && Number.isFinite(equipmentResolution.realizableLoad) ? equipmentResolution.realizableLoad : NaN;
+          repr = !!equipmentResolution && equipmentResolution.resolutionState === 'RESOLVED';
+        } else if (cand) papplied = cand.finalCandidate;
+        var verdict = individualPermit.verifyPermit(permitDoc, {
+          nowMs: Date.parse(_now(clock)), ownerId: client.coachId, clientId: clientId, planId: planId, planRevision: numericPilot.snapshotVersion(planSnap),
+          planContentHash: numericPilot.computeTrainingPrescriptionHash(planDoc), pid: precord && precord.prescriptionExerciseId, dimension: pdim,
+          target: precord && precord.nextExposure ? { week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex } : null,
+          runtime: lane && lane.runtime, generation: opDoc && opDoc.fenceGeneration, stopEpoch: controlDoc && controlDoc.stopEpoch, key: key,
+          previous: pprev, applied: papplied, representable: repr });
+        if (!verdict.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + verdict.reason };
+      }
       // The consumer was written against the web SDK, where `snap.exists` is a
       // function; Admin snapshots expose a boolean. Adapt rather than touch the module.
       var webTx = _webTx(tx);
@@ -531,6 +554,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         clientId: clientId, planId: planId, equipmentResolution: equipmentResolution
       } }, { isCurrent: function() { return true; }, trustedServerNumericApply: true });
       if (appRes && appRes.written === true) {
+        if (permitRef) tx.set(permitRef, individualPermit.consume(permitDoc, key, _now(clock)), { merge: true });
         var appliedKeys = Array.isArray(opDoc.appliedRecordKeys) ? opDoc.appliedRecordKeys.slice() : [];
         if (appliedKeys.indexOf(key) < 0) appliedKeys.push(key);
         var hist = Array.isArray(opDoc.history) ? opDoc.history.slice() : [];
@@ -802,7 +826,7 @@ async function runProgression(input) {
     var hasPending = !(m.summary && m.summary.counts && m.summary.counts.PENDING === 0);
     stage = PROGRESSION_STAGES.APPLICATION;
     var laneOpts = input.operationalRehearsal || input.operationalAuthority
-      ? { operationalRehearsal: input.operationalRehearsal, operationalAuthority: input.operationalAuthority }
+      ? { operationalRehearsal: input.operationalRehearsal, operationalAuthority: input.operationalAuthority, individualPermit: input.individualPermit === true }
       : null;
     var applied = hasPending ? await applyPending(input.db, input.clientId, input.planId, input.clock, laneOpts) : [];
     var hasApplied = !(m.summary && m.summary.counts && m.summary.counts.APPLIED === 0) || applied.some(function(a) { return a && a.written; });

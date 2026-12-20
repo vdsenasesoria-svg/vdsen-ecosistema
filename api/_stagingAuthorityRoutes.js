@@ -34,6 +34,21 @@ function createStagingAuthorityRoutes({ db, verifyIdToken, runtime, clock = Date
         return res.status(400).json({ error: 'OP_INVALID' });
       } catch (e) { return res.status(409).json({ error: 'INTENT_REJECTED', code: failure(e) }); }
     },
+    // POST { op: 'issue' | 'revoke', cohortId, request | clientId }  Authorization: Bearer <Coach ID token>.  T1340: the individual numeric permit (an extra requirement; see _individualPermit.js).
+    async handlePermit(req, res) {
+      if (!enabled) return res.status(404).json({ error: 'NOT_FOUND' });
+      const header = req.headers && req.headers.authorization, m = typeof header === 'string' && /^Bearer\s+(\S+)$/.exec(header.trim());
+      if (!m) return res.status(401).json({ error: 'AUTH_MISSING' });
+      let identity;
+      try { identity = await verifyIdToken(m[1]); } catch (_) { return res.status(401).json({ error: 'AUTH_INVALID' }); }
+      if (!identity || typeof identity.uid !== 'string') return res.status(401).json({ error: 'AUTH_INVALID' });
+      const body = req.body && typeof req.body === 'object' ? req.body : {}, P = require('./_individualPermit.js');
+      try {
+        if (body.op === 'issue') return res.status(200).json(await P.issuePermit({ db, coachId: identity.uid, cohortId: body.cohortId, request: body.request, runtime, clock }));
+        if (body.op === 'revoke') return res.status(200).json(await P.revokePermit({ db, coachId: identity.uid, clientId: String(body.clientId || ''), clock }));
+        return res.status(400).json({ error: 'OP_INVALID' });
+      } catch (e) { return res.status(409).json({ error: 'PERMIT_REJECTED', code: failure(e) }); }
+    },
     // Runs inside the already-authenticated scheduled sweep (cron secret), before it evaluates evidence. Counts only.
     async beforeSweep() {
       if (!enabled) return null;

@@ -1,0 +1,139 @@
+'use strict';
+// T1340–T1344: INDIVIDUAL numeric permit. An additional, independently verifiable requirement ON TOP of every existing gate (cohort window, release, canary, STOP,
+// runtime). It never replaces or relaxes one of them: a cohort may evaluate and observe all of its members, but a numeric adjustment is written for a client only
+// if that client also holds a permit whose every binding matches the live state at the instant of the write. Staging-gated by the callers.
+const crypto = require('node:crypto');
+
+const SCHEMA = 'vdsen-individual-permit-v1';
+const POLICY_VERSION = 1;
+const DIMENSIONS = ['LOAD', 'REPS', 'REST', 'SETS'];
+const PREFIX = 'releaseControl/numericPilot/individualPermits/';
+
+const permitId = (clientId) => 'ip_' + crypto.createHash('sha256').update('individual-permit|' + String(clientId)).digest('hex').slice(0, 32);
+const isoMs = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) ? Date.parse(v) : NaN);
+const posInt = (v) => Number.isSafeInteger(v) && v > 0;
+
+// Shape of a permit the owner issues. Everything that identifies WHAT may be written is a field; nothing is inferred.
+function buildPermit(input) {
+  const p = {
+    schema: SCHEMA, policyVersion: POLICY_VERSION, status: 'APPROVED', revoked: false,
+    ownerId: input.ownerId, clientId: input.clientId, planId: input.planId, planRevision: input.planRevision, planContentHash: input.planContentHash,
+    pids: [...new Set(input.pids || [])].sort(), adjustmentTypes: [...new Set(input.adjustmentTypes || [])].sort(),
+    limits: { maxLoadPct: input.limits && input.limits.maxLoadPct, maxLoadAbs: input.limits && input.limits.maxLoadAbs, maxRepsDelta: input.limits && input.limits.maxRepsDelta, maxRestDeltaSeconds: input.limits && input.limits.maxRestDeltaSeconds },
+    requireRepresentable: input.requireRepresentable !== false, maxApplications: input.maxApplications,
+    targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex },
+    startsAt: input.startsAt, expiresAt: input.expiresAt, runtime: { sha: input.runtime && input.runtime.sha, deploymentId: input.runtime && input.runtime.deploymentId },
+    generation: input.generation, stopEpoch: input.stopEpoch, appliedKeys: [], appliedCount: 0,
+  };
+  const bad = structuralProblem(p);
+  if (bad) throw new Error('PERMIT_INVALID:' + bad);
+  return p;
+}
+
+function structuralProblem(p) {
+  if (!p || p.schema !== SCHEMA) return 'SCHEMA';
+  if (p.policyVersion !== POLICY_VERSION) return 'POLICY_VERSION';
+  for (const f of ['ownerId', 'clientId', 'planId', 'planRevision', 'planContentHash']) if (typeof p[f] !== 'string' || !p[f]) return 'FIELD_' + f;
+  if (!Array.isArray(p.pids) || !p.pids.length || p.pids.some((x) => typeof x !== 'string' || !x)) return 'PIDS';
+  if (!Array.isArray(p.adjustmentTypes) || !p.adjustmentTypes.length || p.adjustmentTypes.some((t) => !DIMENSIONS.includes(t))) return 'ADJUSTMENT_TYPES';
+  if (p.adjustmentTypes.includes('LOAD') && !(Number.isFinite(p.limits && p.limits.maxLoadPct) && p.limits.maxLoadPct > 0 && p.limits.maxLoadPct <= 20)) return 'LIMIT_LOAD_PCT';
+  if (p.adjustmentTypes.includes('LOAD') && !(p.limits.maxLoadAbs === undefined || (Number.isFinite(p.limits.maxLoadAbs) && p.limits.maxLoadAbs > 0))) return 'LIMIT_LOAD_ABS';
+  if (p.adjustmentTypes.includes('REPS') && !(Number.isSafeInteger(p.limits && p.limits.maxRepsDelta) && p.limits.maxRepsDelta > 0 && p.limits.maxRepsDelta <= 3)) return 'LIMIT_REPS';
+  if (p.adjustmentTypes.includes('REST') && !(Number.isFinite(p.limits && p.limits.maxRestDeltaSeconds) && p.limits.maxRestDeltaSeconds > 0 && p.limits.maxRestDeltaSeconds <= 60)) return 'LIMIT_REST';
+  if (!posInt(p.maxApplications) || p.maxApplications > 5) return 'MAX_APPLICATIONS';
+  if (!p.targetExposure || !Number.isSafeInteger(p.targetExposure.week) || p.targetExposure.week < 1 || !Number.isSafeInteger(p.targetExposure.dayIndex) || p.targetExposure.dayIndex < 0) return 'TARGET_EXPOSURE';
+  const a = isoMs(p.startsAt), b = isoMs(p.expiresAt);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a || b - a > 14 * 86400000) return 'VALIDITY';
+  if (!p.runtime || typeof p.runtime.sha !== 'string' || !p.runtime.sha || typeof p.runtime.deploymentId !== 'string' || !p.runtime.deploymentId) return 'RUNTIME';
+  if (!posInt(p.generation) || !Number.isSafeInteger(p.stopEpoch) || p.stopEpoch < 0) return 'GENERATION_OR_EPOCH';
+  return null;
+}
+
+// ctx = the live state read INSIDE the writing transaction. Returns { ok, reason } with the FIRST failing binding (closed by default: anything missing denies).
+function verifyPermit(permit, ctx) {
+  const deny = (reason) => ({ ok: false, reason });
+  if (!permit) return deny('PERMIT_ABSENT');
+  const bad = structuralProblem(permit);
+  if (bad) return deny('PERMIT_MALFORMED_' + bad);
+  if (permit.status !== 'APPROVED' || permit.revoked !== false) return deny('PERMIT_REVOKED');
+  if (!ctx || !Number.isFinite(ctx.nowMs)) return deny('CLOCK_UNAVAILABLE');
+  if (ctx.nowMs < isoMs(permit.startsAt)) return deny('PERMIT_NOT_STARTED');
+  if (ctx.nowMs >= isoMs(permit.expiresAt)) return deny('PERMIT_EXPIRED');
+  if (permit.ownerId !== ctx.ownerId) return deny('OWNER_MISMATCH');
+  if (permit.clientId !== ctx.clientId) return deny('CLIENT_MISMATCH');
+  if (permit.planId !== ctx.planId) return deny('PLAN_MISMATCH');
+  if (permit.planRevision !== ctx.planRevision) return deny('PLAN_REVISION_MISMATCH');
+  if (permit.planContentHash !== ctx.planContentHash) return deny('PLAN_HASH_MISMATCH');
+  if (!permit.pids.includes(ctx.pid)) return deny('PID_NOT_AUTHORIZED');
+  if (!permit.adjustmentTypes.includes(ctx.dimension)) return deny('ADJUSTMENT_TYPE_NOT_AUTHORIZED');
+  if (!ctx.target || ctx.target.week !== permit.targetExposure.week || ctx.target.dayIndex !== permit.targetExposure.dayIndex) return deny('TARGET_EXPOSURE_MISMATCH');
+  if (!permit.runtime || permit.runtime.sha !== (ctx.runtime && ctx.runtime.sha) || permit.runtime.deploymentId !== (ctx.runtime && ctx.runtime.deploymentId)) return deny('RUNTIME_MISMATCH');
+  if (permit.generation !== ctx.generation) return deny('GENERATION_MISMATCH');
+  if (permit.stopEpoch !== ctx.stopEpoch) return deny('STOP_EPOCH_MISMATCH');
+  if (permit.appliedKeys.includes(ctx.key)) return deny('ALREADY_APPLIED');
+  if (permit.appliedCount >= permit.maxApplications) return deny('MAX_APPLICATIONS_REACHED');
+  const prev = ctx.previous, next = ctx.applied;
+  if (!Number.isFinite(prev) || !Number.isFinite(next)) return deny('MAGNITUDE_UNKNOWN');
+  if (next === prev) return deny('NO_CHANGE');
+  if (ctx.dimension === 'LOAD') {
+    if (prev <= 0) return deny('LOAD_BASE_INVALID');
+    if (Math.abs(next - prev) / prev * 100 > permit.limits.maxLoadPct + 1e-9) return deny('LOAD_PCT_LIMIT');
+    if (permit.limits.maxLoadAbs !== undefined && Math.abs(next - prev) > permit.limits.maxLoadAbs + 1e-9) return deny('LOAD_ABS_LIMIT');
+    if (permit.requireRepresentable && ctx.representable !== true) return deny('LOAD_NOT_REPRESENTABLE');
+  } else if (ctx.dimension === 'REPS') {
+    if (Math.abs(next - prev) > permit.limits.maxRepsDelta) return deny('REPS_LIMIT');
+  } else if (ctx.dimension === 'REST') {
+    if (Math.abs(next - prev) > permit.limits.maxRestDeltaSeconds) return deny('REST_LIMIT');
+  }
+  return { ok: true, reason: null };
+}
+
+// The fields the same transaction writes back so the permit can never be used twice for one key or beyond its count.
+function consume(permit, key, nowIso) {
+  return { appliedKeys: [...permit.appliedKeys, key], appliedCount: permit.appliedCount + 1, lastAppliedAt: nowIso };
+}
+
+module.exports = { SCHEMA, POLICY_VERSION, PREFIX, permitId, buildPermit, verifyPermit, consume, structuralProblem };
+
+// ---- issuing and revoking (staging route; the actor is ALWAYS the verified Coach uid, and every identity/binding value is read from the live documents, never from the body) ----
+async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Date.now }) {
+  const numeric = require('./_numericPilotContract.js');
+  const fail = (code) => { throw new Error(code); };
+  if (!/^cohort-\d{2}$/.test(String(cohortId || ''))) fail('COHORT_INVALID');
+  if (!request || typeof request.clientId !== 'string' || !request.clientId) fail('CLIENT_REQUIRED');
+  const clientRef = db.collection('clients').doc(request.clientId);
+  return db.runTransaction(async (tx) => {
+    const clientSnap = await tx.get(clientRef), client = clientSnap.exists ? clientSnap.data() : null;
+    if (!client || client.coachId !== coachId) fail('NOT_YOUR_CLIENT');
+    const coach = await tx.get(db.collection('coaches').doc(coachId)); if (!coach.exists || (coach.data() || {}).role !== 'coach') fail('NOT_A_COACH');
+    const planRef = db.collection('plans').doc(String(client.activePlanId || '_')), planSnap = await tx.get(planRef), plan = planSnap.exists ? planSnap.data() : null;
+    if (!plan || plan.clientId !== request.clientId || plan.coachId !== coachId) fail('PLAN_NOT_ACTIVE');
+    const control = await tx.get(db.collection('releaseControl').doc('autoCohortRenewalControl')), ctl = control.exists ? control.data() : null;
+    const cohort = await tx.get(db.collection('releaseControl').doc('numericPilot_cohort_' + cohortId)), co = cohort.exists ? cohort.data() : null;
+    if (!ctl || !Number.isSafeInteger(ctl.stopEpoch)) fail('STOP_EPOCH_UNKNOWN');
+    if (!co || !Number.isSafeInteger(co.fenceGeneration)) fail('GENERATION_UNKNOWN');
+    const livePids = new Set(); ((plan.days) || []).forEach((d) => (d.exercises || []).forEach((e) => { if (e.prescriptionExerciseId) livePids.add(e.prescriptionExerciseId); }));
+    const pids = (request.pids || []); if (!pids.length || pids.some((p) => !livePids.has(p))) fail('PID_NOT_IN_PLAN');
+    const permit = buildPermit({
+      ownerId: coachId, clientId: request.clientId, planId: client.activePlanId, planRevision: numeric.snapshotVersion(planSnap), planContentHash: numeric.computeTrainingPrescriptionHash(plan),
+      pids, adjustmentTypes: request.adjustmentTypes, limits: request.limits, requireRepresentable: request.requireRepresentable, maxApplications: request.maxApplications, targetExposure: request.targetExposure,
+      startsAt: request.startsAt, expiresAt: request.expiresAt, runtime: { sha: runtime && runtime.sha, deploymentId: runtime && runtime.deploymentId }, generation: co.fenceGeneration, stopEpoch: ctl.stopEpoch });
+    const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(request.clientId));
+    const prior = await tx.get(ref), old = prior.exists ? prior.data() : null;
+    if (old && old.revoked === false && Date.parse(old.expiresAt) > clock() && old.appliedCount < old.maxApplications) fail('PERMIT_ALREADY_ACTIVE');
+    permit.issuedAt = new Date(clock()).toISOString(); permit.cohortId = cohortId;
+    tx.set(ref, permit);
+    return { status: 'ISSUED', permitId: permitId(request.clientId) };
+  });
+}
+
+async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
+  const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(clientId));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref); if (!snap.exists) throw new Error('PERMIT_ABSENT');
+    if (snap.data().ownerId !== coachId) throw new Error('NOT_YOUR_PERMIT');
+    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: new Date(clock()).toISOString() }, { merge: true });
+    return { status: 'REVOKED' };
+  });
+}
+module.exports.issuePermit = issuePermit; module.exports.revokePermit = revokePermit;
