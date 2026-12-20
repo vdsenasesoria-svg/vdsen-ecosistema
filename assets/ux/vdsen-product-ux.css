@@ -1,0 +1,93 @@
+/* VDSEN T1167-T1193 Product Experience Layer
+ * Preserves VDSEN identity (#0A0A0A, #F4F4F0, #C6FF00, metallic red alerts) without touching Wave 6 core CSS budget.
+ */
+#clientModal .modal-box > div:first-child button,
+#clientListClear,
+#viewClientes button[onclick*="_diagnoseClientList"],
+#evaluacion > div:first-child button.btn-secondary,
+.vdsen-client-row-action,
+.vdsen-touch-44 {
+  min-height: 44px !important;
+  min-width: 44px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.vdsen-chip { min-height: 44px; display: inline-flex; align-items: center; }
+
+.ux-gym-dock {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; margin: 8px 0 10px; background: var(--ux-plate);
+  border: 1px solid var(--ux-rule-strong); border-left: 3px solid var(--ux-accent); border-radius: var(--ux-radius-1);
+}
+.ux-gym-dock-meta { font-size: 12px; color: var(--ux-ink); font-variant-numeric: tabular-nums; }
+.ux-gym-dock-sub { font-size: 11px; color: var(--ux-muted); }
+.ux-gym-dock-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ux-gym-btn {
+  min-height: 44px; padding: 8px 12px; border-radius: var(--ux-radius-1); font-size: 12px; font-weight: 700;
+  cursor: pointer; border: 1px solid var(--ux-rule-strong); background: var(--ux-surface); color: var(--ux-ink);
+}
+.ux-gym-btn--accent { background: var(--ux-accent-fill); color: var(--ux-on-accent); border-color: var(--ux-accent-fill); }
+.ux-rx-vs-exec {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 6px;
+  padding: 8px 10px; margin: 6px 0 8px; background: var(--ux-surface);
+  border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-1); font-size: 12px;
+}
+.ux-rx-col-label { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--ux-muted); }
+.ux-rx-col-val { font-weight: 700; color: var(--ux-ink); font-variant-numeric: tabular-nums; }
+.ux-comp-strip {
+  padding: 8px 10px; margin: 6px 0; background: var(--ux-plate);
+  border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-1); font-size: 12px; color: var(--ux-muted);
+}
+.ux-comp-strip strong { color: var(--ux-ink); font-variant-numeric: tabular-nums; }
+.ux-sub-clarity {
+  padding: 8px 10px; margin: 6px 0; background: rgba(198,255,0,.06);
+  border: 1px solid rgba(198,255,0,.35); border-radius: var(--ux-radius-1); font-size: 12px; color: var(--ux-ink);
+}
+.ux-close-summary {
+  padding: 12px; margin: 10px 0; background: var(--ux-plate);
+  border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-2);
+}
+.ux-close-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; }
+.ux-close-stat { padding: 8px; background: var(--ux-surface); border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-1); }
+
+.ux-meal-alt-box {
+  margin-top: 6px; padding: 8px 10px; background: var(--ux-plate);
+  border-left: 2px solid var(--ux-accent); border-radius: var(--ux-radius-1); font-size: 12px;
+}
+.ux-checkin-diff {
+  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px; margin-bottom: 10px; background: var(--ux-plate);
+  border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-1); font-size: 12px;
+}
+
+.ux-prio-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ux-prio-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; background: var(--ux-plate); border: 1px solid var(--ux-rule);
+  border-left: 3px solid var(--ux-muted); border-radius: var(--ux-radius-1);
+}
+.ux-prio-item[data-severity="high"] { border-left-color: var(--ux-danger); }
+.ux-prio-item[data-severity="medium"] { border-left-color: var(--ux-warn); }
+.ux-prio-item[data-severity="info"] { border-left-color: var(--ux-info); }
+.ux-prio-tag {
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;
+  padding: 2px 6px; border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-1);
+}
+
+.ux-pc-wrap { background: var(--ux-surface); border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-2); padding: 12px; }
+.ux-pc-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.ux-pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.ux-pc-pane { background: var(--ux-plate); border: 1px solid var(--ux-rule); border-radius: var(--ux-radius-1); padding: 8px; }
+.ux-pc-stage {
+  position: relative; overflow: hidden; height: 280px; background: #0A0A0A;
+  border: 1px solid var(--ux-rule); display: flex; align-items: center; justify-content: center;
+}
+.ux-pc-stage img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform 80ms linear; user-select: none; }
+.ux-pc-guide {
+  position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(to right, rgba(198,255,0,.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(198,255,0,.22) 1px, transparent 1px);
+  background-size: 33.33% 33.33%;
+}
+.ux-pc-wrap.is-fullscreen { position: fixed; inset: 10px; z-index: 9999; overflow: auto; }
