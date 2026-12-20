@@ -65,6 +65,8 @@ const SCEN = {
   wrongtarget:    { permit: { requireRepresentable: false, targetExposure: { week: 3, dayIndex: 0 } }, expectApplied: 0, denial: 'TARGET_EXPOSURE_MISMATCH', note: 'permit is for another exposure' },
   revoked:        { permit: { requireRepresentable: false }, revokeBefore: true, expectApplied: 0, denial: 'PERMIT_REVOKED', note: 'owner revokes before the decision is applied' },
   replaced:       { permit: { requireRepresentable: false }, replacePlan: true, expectApplied: 0, note: 'owner edits the plan after issuing the permit' },
+  equipfine:      { permit: { requireRepresentable: true }, equip: { kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }, expectApplied: 1, note: 'declared 2.5 kg grid: the applied load is physically representable' },
+  equipdiscrete:  { permit: { requireRepresentable: true }, equip: { kind: 'AVAILABLE_LOADS', loads: [60, 80, 100, 120], unit: 'KG' }, expectApplied: 0, denial: 'LOAD_NOT_REPRESENTABLE', note: 'declared discrete loads 60/80/100/120: the move is not representable, so nothing is written' },
   stop:           { permit: { requireRepresentable: false }, stopBefore: true, expectApplied: 0, note: 'STOP engaged after issuing the permit' },
 };
 
@@ -77,9 +79,14 @@ const SCEN = {
   const states = (m) => Object.values((m && m.progressionApplications) || {}).map((r) => r.state + (r.dimension ? ':' + r.dimension : ''));
   try {
     coach = await actor('coach'); for (const n of NAMES) ath[n] = await actor('ath' + n);
-    await admin.set('coaches/' + coach.uid, { role: 'coach', displayName: 'Coach T1370', email: coach.email, createdAt: new Date().toISOString() });
+    const EXID = 'sf-sd-impulse-chest-press-plate-loaded', EQID = 'sf-sd-eq-impulse-chest-press-plate-loaded';
+    const ecx = require('../../assets/equipment-context.js'), eqr = require('../../assets/progression-equipment-resolver.js');
+    const coachDoc = { role: 'coach', displayName: 'Coach T1370', email: coach.email, createdAt: new Date().toISOString() };
+    if (sc0.equip) { const meta = ecx.stampProvenance(eqr.normalizeLoadIncrementInput(sc0.equip), { scope: 'SHARED', now: new Date().toISOString() }); coachDoc.equipmentIncrements = { shared: { [EQID]: meta }, gyms: {} }; evidence.equipment = meta; }
+    await admin.set('coaches/' + coach.uid, coachDoc);
     const mk = async (a, label) => {
       const id = 'syn-plan-' + label + '-' + tag, plan = Object.assign(JSON.parse(JSON.stringify(sc.plan)), { clientId: a.uid, coachId: coach.uid, status: 'active', schema: 'vdsen-plan-v2', generatedBy: 't1370' });
+      if (sc0.equip) plan.days[0].exercises[0].exerciseId = EXID;
       await setDoc(doc(coach.db, 'clients', a.uid), { coachId: coach.uid, displayName: 'Atleta ' + label, nombre: 'Atleta ' + label, email: a.email, role: 'client', status: 'active', activePlanId: id, createdAt: new Date().toISOString() });
       await setDoc(doc(coach.db, 'plans', id), plan);
       const blank = { planId: id, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
@@ -95,6 +102,7 @@ const SCEN = {
     s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: ath.A.uid, planId: plans.A, cohortId: COHORT, runtime: RUNTIME, pids: pidsAll, tag, windowMinutes: 100,
       windowMembers: ['B', 'C', 'D', 'E'].map((n) => ({ clientId: ath[n].uid, planId: plans[n] })) });
     touched = s.touched;
+    if (coachDoc.equipmentIncrements) { const cur = (await admin.get('coaches/' + coach.uid)).data || {}; await admin.set('coaches/' + coach.uid, Object.assign({}, cur, { equipmentIncrements: coachDoc.equipmentIncrements, displayName: coachDoc.displayName, email: coachDoc.email })); }   // the seed replaces the coach doc: keep what it wrote and add the inventory
     const cohortDoc = (await admin.get('releaseControl/numericPilot_cohort_' + COHORT)).data;
     step('SCRIPT', 'cohort of five: every member has a (closed) window — the cohort is covered exactly, nobody is special-cased', Object.keys(cohortDoc.windows || {}).length === 5, 'windows=' + Object.keys(cohortDoc.windows || {}).length);
 
@@ -146,6 +154,8 @@ const SCEN = {
     const m = {}; for (const n of NAMES) m[n] = await mesoOf(n);
     const permitDoc = sc0.permit ? ((await admin.get('releaseControl/numericPilot/individualPermits/' + require('../../api/_individualPermit.js').permitId(ath.A.uid))).data || null) : null;
     evidence.mesoA = { keys: Object.keys(m.A), entries: Object.keys(m.A.entries || {}), summary: m.A.progressionApplicationSummary || null, currentWeek: m.A.currentWeek };
+    evidence.overlayA = m.A.nextExposureOverlays || null;
+    evidence.recordsA = Object.values(m.A.progressionApplications || {}).map((r) => ({ state: r.state, dimension: r.dimension, magnitude: r.magnitude && { direction: r.magnitude.direction, candidates: (r.magnitude.candidates || []).map((c) => ({ dimension: c.dimension, previousValue: c.previousValue, rawCandidate: c.rawCandidate, finalCandidate: c.finalCandidate })) }, eq: r.equipmentResolution && { state: r.equipmentResolution.resolutionState, reasons: r.equipmentResolution.reasons, realizable: r.equipmentResolution.realizableLoad } }));
     evidence.states = Object.fromEntries(NAMES.map((n) => [n, states(m[n])])); evidence.overlays = Object.fromEntries(NAMES.map((n) => [n, Object.keys(m[n].nextExposureOverlays || {}).length]));
     evidence.permit = permitDoc && { appliedCount: permitDoc.appliedCount, revoked: permitDoc.revoked, appliedKeys: (permitDoc.appliedKeys || []).length };
     const applied = (n) => states(m[n]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
