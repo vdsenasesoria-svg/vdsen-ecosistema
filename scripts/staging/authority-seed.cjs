@@ -19,7 +19,7 @@ async function planSnapshot(admin, planId) {
 }
 
 // The closed cohort (as after renewal) already bound to the TEMPORARY window, STOP still engaged. Returns what later steps need.
-async function seedClosedCohort({ admin, coachId, clientId, planId, cohortId = 'cohort-01', runtime, now = Date.now(), windowMinutes = 100, pids, stopEpoch = 2, generation = 11, tag }) {
+async function seedClosedCohort({ admin, coachId, clientId, planId, cohortId = 'cohort-01', runtime, now = Date.now(), windowMinutes = 100, pids, stopEpoch = 2, generation = 11, tag, memberIds = [] }) {
   const touched = [];
   const put = async (path, data) => { await admin.set(path, data); touched.push(path); };
   const snap = await planSnapshot(admin, planId);
@@ -32,12 +32,12 @@ async function seedClosedCohort({ admin, coachId, clientId, planId, cohortId = '
   const identity = { bindingVersion: 2, cohortId, operationId: windowOperationId, fenceGeneration: generation + 1 };
   const inventory = proposeInventory({ ...identity, coachId }, [clientId]);
   const fence = { ...identity, enabled: false, startsAt: win.startsAt, expiresAt: win.expiresAt };
-  const rel = { ...fence, schema: 'vdsen-autonomous-release-v1', clientIds: [clientId] };
+  const rel = { ...fence, schema: 'vdsen-autonomous-release-v1', clientIds: [clientId, ...memberIds] };
   await put(RC + 'numericPilot_cohort_' + cohortId, { ...rel, schema: C.COHORT_SCHEMA_V2, mode: 'NUMERIC_APPLY', runtimeSha: runtime.sha,
     operationalSource: { schema: 'vdsen-operational-source-v1', readerVersion: 1 }, windows, windowInventory: { ...inventory, schema: 'vdsen-window-inventory-v1' } });
   await put(RC + 'autonomousProgression_cohort_' + cohortId, rel);
   for (let i = 1; i <= 10; i++) { const id = 'cohort-' + String(i).padStart(2, '0'); if (id === cohortId) continue; await put(RC + 'numericPilot_cohort_' + id, { enabled: false }); await put(RC + 'autonomousProgression_cohort_' + id, { enabled: false }); }
-  await admin.set('coaches/' + coachId, { role: 'coach', autoApplyCanary: { enabled: false, clientIds: [clientId], prescriptionExerciseIds: pids,
+  await admin.set('coaches/' + coachId, { role: 'coach', autoApplyCanary: { enabled: false, clientIds: [clientId, ...memberIds], prescriptionExerciseIds: pids,
     cohorts: { [cohortId]: { ...rel, prescriptionExerciseIds: pids } } } }).then(() => touched.push('coaches/' + coachId));
   await put(PILOT + 'operations/' + windowOperationId, { ...identity, schema: 'vdsen-numeric-operations-ledger-v1', coachUid: coachId, runtimeSha: runtime.sha, status: 'RESERVED',
     renewalStatus: 'RENEWED_VERIFIED', coverageStatus: 'EXACT', exactCoverageVerified: true, coverageWindowsDigest: inventory.digest,

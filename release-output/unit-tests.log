@@ -677,6 +677,18 @@ VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.7 
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.8 the evaluator is reachable ONLY through the staging gate: production configuration can never turn it on","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.9 the same evidence yields the SAME decision identity on every pass (calculatedAt comes from the evidence, not from the clock)","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1283-server-evaluator.test.js","name":"T1283.10 a session the server already decided is never decided twice (late browser progrec / corrected set)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"A series + closure + post-session + browser progrec: the browser recommendation is used, the evaluator stays out","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"B series + closure + post-session, NO progrec: the server recovers it (explicit provenance)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"C series without closure: no decision, ever (an unfinished session is not completed by inference)","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"D series only on the device (nothing reached the server): nothing to decide","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"E closure without post-session: explicit insufficiency, no decision","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"F post-session arrives late: nothing before, one decision after, the same decision identity on every later pass","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"G a set is corrected after the server decided: a PENDING decision is replaced once; an APPLIED one is never decided again","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"H browser closed during the last write: the unsaved set is simply absent; nothing is invented for it","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"I connection lost at the finish (series saved, closure and post-session never arrived): same as C","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"J two devices complete the same session: the merged evidence yields ONE decision identity","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"K browser and server evaluate at the same time: whichever lands first decides; the second never opens another decision","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t1288-recovery-matrix.test.js","name":"L the browser recommendation arrives after the server recovered the evidence (still PENDING): it supersedes it once, no duplicate","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t129-session-isolation.test.js","name":"tests\\t129-session-isolation.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t130-storage-key-audit.test.js","name":"tests\\t130-storage-key-audit.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t132-unsafe-html-rendering.test.js","name":"tests\\t132-unsafe-html-rendering.test.js","status":"PASS"}
