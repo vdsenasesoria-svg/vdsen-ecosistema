@@ -16536,9 +16536,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }
     } catch (_) { _expBadgesHtml = ''; }
     body.innerHTML = `
-      ${_expBadgesHtml}
       <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
         <div class="flex items-center gap-2 flex-wrap">
+          ${_expBadgesHtml}
           <p id="clientIntegrationState" role="status" aria-live="polite" class="text-sm text-[#888]"></p>
           <button id="clientIntegrationRecoverBtn" type="button" class="btn-secondary hidden" hidden style="min-height:32px;padding:4px 10px;font-size:11px">Recuperar integración</button>
         </div>
