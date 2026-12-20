@@ -85,3 +85,10 @@ test('T1373.1 a bounded range of target weeks: inside is allowed, outside denied
   assert.equal(P.verifyPermit(q, ctxFor({ target: { week: 4, dayIndex: 0 }, key: 'k9' })).reason, 'MAX_APPLICATIONS_REACHED');
   assert.equal(P.verifyPermit(q, ctxFor({ target: { week: 3, dayIndex: 0 }, key: 'k3' })).reason, 'ALREADY_APPLIED');
 });
+
+test('T1423.1 a partially performed exercise is never evidence for a numeric change; a complete one is', () => {
+  assert.equal(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 4, loggedSets: 1 } })).reason, 'EVIDENCE_PARTIAL');
+  assert.equal(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 4, loggedSets: 3 } })).reason, 'EVIDENCE_PARTIAL');
+  assert.deepEqual(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 4, loggedSets: 4 } })), { ok: true, reason: null });
+  assert.deepEqual(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 3, loggedSets: 5 } })), { ok: true, reason: null }, 'extra sets are not partial');
+});
