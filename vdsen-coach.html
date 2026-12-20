@@ -25018,7 +25018,20 @@ El esfuerzo no es negociable.
           + ' · aplicaciones ' + (p.appliedCount || 0) + '/' + (p.maxApplications || 1) + (p.requireRepresentable ? ' · carga representable exigida' : ''));
         lines.push('Exposición objetivo: ' + (p.targetExposure ? 'Sem ' + p.targetExposure.week + ' · Día ' + (p.targetExposure.dayIndex + 1) : '—') + ' · vence ' + _fmtAt(p.expiresAt) + (p.revokedAt ? ' · revocado ' + _fmtAt(p.revokedAt) : ''));
       }
-      el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + '</section>';
+      var revokeBtn = p.state === 'ACTIVE' ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">Revocar permiso</button>' : '';
+      el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + revokeBtn + '</section>';
+      var rb = el.querySelector('[data-permit-revoke]');
+      if (rb) rb.onclick = async function() {
+        // T1431: protected revocation (staging route only). Explicit confirmation; the SERVER revokes and writes the audit trail; the browser only asks.
+        if (!window.confirm('¿Revocar el permiso numérico individual de este cliente? Ninguna aplicación pendiente se ejecutará con ese permiso.')) return;
+        rb.disabled = true;
+        try {
+          var t2 = await user.getIdToken();
+          var rr = await fetch('/api/autonomous-progression-trigger?action=individual-permit', { method: 'POST', cache: 'no-store', headers: { Authorization: 'Bearer ' + t2, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'revoke', clientId: clientId }) });
+          showToast(rr.ok ? 'Permiso revocado' : 'No se pudo revocar (' + rr.status + ')');
+        } catch (_e2) { showToast('No se pudo revocar'); }
+        _loadSupervisionBox(clientId);
+      };
     } catch (_e) { /* supervision is informational: never blocks the panel */ }
   }
   function _renderShadowAutoFeed(summary, dryRuns) {

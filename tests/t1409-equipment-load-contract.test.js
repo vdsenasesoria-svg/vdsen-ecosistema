@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const LC = require('../assets/equipment-load-contract.js');
 
-const NOW = '2026-12-20T12:00:00.000Z';
+const NOW = '2025-06-01T12:00:00.000Z';
 const inv = () => LC.emptyInventory();
 
 test('T1409.1 no information -> unconfirmed, LOAD blocked with an explanation (nothing is invented)', () => {
