@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+'use strict';
+// T1391–T1398 — HOSTED AUTONOMY on the isolated staging: after the initial event (the athlete's session is closed with confirmed evidence) the harness NEVER starts a sweep.
+// Phases: ARRANGE (synthetic data, activation, permit — this part may start sweeps with the temporary staging secret) → EVENT (the athlete closes the session; the secret is removed
+// from the process and the sweep function is poisoned) → OBSERVE (read-only polling of Firestore through the Admin REST API until the processing that someone else started shows up).
+// Who else can start processing: the platform scheduler configured in vercel.json (Vercel cron, GET with `Authorization: Bearer $CRON_SECRET`), or the athlete's own client POST.
+// This script does neither after the event, and it never prints the secret.
+// Usage: node scripts/staging/hosted-autonomy.cjs --base <staging alias> --out <dir> [--cohort cohort-11] [--wait-min 95]
+// Env:   VDSEN_STAGING_CRON_SECRET (arrange phase only), VDSEN_STAGING_SHARE, VDSEN_STAGING_RUNTIME_SHA, VDSEN_STAGING_DEPLOYMENT_ID, NODE_PATH (firebase 10.12)
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { initializeApp, deleteApp } = require('firebase/app');
+const { getAuth, createUserWithEmailAndPassword, deleteUser } = require('firebase/auth');
+const fsdk = require('firebase/firestore');
+const { getFirestore, doc, serverTimestamp } = fsdk;
+const setDoc = (ref, data, opts) => fsdk.setDoc(ref, data, opts).catch((e) => { throw new Error('WRITE_DENIED ' + ref.path + ': ' + String(e && e.code || e && e.message || e).slice(0, 80)); });
+const C = require('../../api/_numericPilotContract.js');
+const permitLib = require('../../api/_individualPermit.js');
+const { preflight } = require('./preflight.cjs');
+const { createAdmin, timestampOf } = require('./admin-rest.cjs');
+const seed = require('./authority-seed.cjs');
+const FX = require('../../tests/fixtures/t583-real-client-capture.json');
+const catalog = require('../../config/environments.json');
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
+const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, COHORT = args.cohort || 'cohort-10', WAIT_MIN = Number(args['wait-min'] || 95);
+let SECRET = process.env.VDSEN_STAGING_CRON_SECRET; const SHARE = process.env.VDSEN_STAGING_SHARE || '';
+const RUNTIME = { sha: process.env.VDSEN_STAGING_RUNTIME_SHA, deploymentId: process.env.VDSEN_STAGING_DEPLOYMENT_ID };
+if (!/vdsen-ecosistema-staging/.test(BASE) || !OUT || !SECRET || !RUNTIME.sha) { console.error('REFUSING / usage'); process.exit(2); }
+fs.mkdirSync(OUT, { recursive: true });
+const tag = Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+const ledger = [], evidence = { tag, startedAt: new Date().toISOString(), runtime: RUNTIME, kind: 'AUTONOMY_HOSTED' };
+let n = 0, cookie = '', sweepsAfterEvent = 0, eventAt = null;
+const step = (actor, name, ok, detail) => { n++; ledger.push({ n, actor, name, ok: !!ok, detail: String(detail || '').slice(0, 300), at: new Date().toISOString() }); console.log((ok ? 'PASS ' : 'FAIL ') + n + ' [' + actor + '] ' + name + (detail ? ' - ' + String(detail).slice(0, 200) : '')); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function http(method, route, { token, body, secret } = {}) {
+  const url = BASE + route + (cookie || !SHARE ? '' : (route.includes('?') ? '&' : '?') + '_vercel_share=' + SHARE);
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers.authorization = 'Bearer ' + token; else if (secret) headers.authorization = 'Bearer ' + secret;
+  if (cookie) headers.cookie = cookie;
+  const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+  const set = r.headers.getSetCookie ? r.headers.getSetCookie() : []; const jwt = set.map((c) => c.split(';')[0]).filter((c) => c.startsWith('_vercel_jwt='));
+  if (jwt.length) cookie = jwt[0];
+  if ((r.status === 307 || r.status === 302) && cookie) return http(method, route, { token, body, secret });
+  const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch (_) { /* keep null */ }
+  return { status: r.status, body: json };
+}
+let sweep = async () => { const r = await http('GET', '/api/autonomous-progression-trigger', { secret: SECRET }); return r; };
+const apps = [];
+async function actor(label) {
+  const app = initializeApp({ ...catalog.staging.firebase }, label + '-' + tag); apps.push(app);
+  const auth = getAuth(app), email = label + '.' + tag + '@staging-t1398.invalid', password = crypto.randomBytes(12).toString('base64url') + 'aA1!';
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  return { label, uid: cred.user.uid, email, user: cred.user, db: getFirestore(app), token: () => cred.user.getIdToken(true) };
+}
+const inChunks = async (items, size, fn) => { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn)); };
+const NAMES = ['A', 'B', 'C', 'D', 'E'], REST = NAMES.slice(1);
+const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('WATCHDOG'); process.exit(3); }, (WAIT_MIN + 25) * 60 * 1000);
+
+(async () => {
+  const pf = preflight({ env: process.env, baseUrl: BASE, gcloudProject: 'vdsen-ecosistema-staging' });
+  step('SCRIPT', 'preflight: staging only', pf.ok, pf.ok ? '' : JSON.stringify(pf.blockers || pf));
+  const admin = createAdmin(), sc = FX.scenarios.A;
+  let coach, ath = {}, plans = {}, touched = [], s, hashes = {};
+  const states = (m) => Object.values((m && m.progressionApplications) || {}).map((r) => r.state + (r.dimension ? ':' + r.dimension : ''));
+  const mesoOf = async (k) => (await admin.get('logs/' + ath[k].uid + '/mesos/' + plans[k])).data || {};
+  try {
+    // ───────────── ARRANGE (may start sweeps: activation only) ─────────────
+    coach = await actor('coach'); await inChunks(NAMES, 10, async (k) => { ath[k] = await actor('ath' + k); });
+    const EXID = 'sf-sd-impulse-chest-press-plate-loaded', EQID = 'sf-sd-eq-impulse-chest-press-plate-loaded';
+    const ecx = require('../../assets/equipment-context.js'), eqr = require('../../assets/progression-equipment-resolver.js');
+    const meta = ecx.stampProvenance(eqr.normalizeLoadIncrementInput({ kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }), { scope: 'SHARED', now: new Date().toISOString() });
+    const coachDoc = { role: 'coach', displayName: 'Coach T1398', email: coach.email, createdAt: new Date().toISOString(), equipmentIncrements: { shared: { [EQID]: meta }, gyms: {} } };
+    await admin.set('coaches/' + coach.uid, coachDoc);
+    const mk = async (a, label) => {
+      const id = 'syn-plan-' + label + '-' + tag, plan = Object.assign(JSON.parse(JSON.stringify(sc.plan)), { clientId: a.uid, coachId: coach.uid, status: 'active', schema: 'vdsen-plan-v2', generatedBy: 't1398' });
+      plan.days[0].exercises[0].exerciseId = EXID;
+      await setDoc(doc(coach.db, 'clients', a.uid), { coachId: coach.uid, displayName: 'Atleta ' + label, nombre: 'Atleta ' + label, email: a.email, role: 'client', status: 'active', activePlanId: id, createdAt: new Date().toISOString() });
+      await setDoc(doc(coach.db, 'plans', id), plan);
+      const blank = { planId: id, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
+      await setDoc(doc(a.db, 'logs', a.uid), blank); await setDoc(doc(a.db, 'logs', a.uid, 'mesos', id), blank);
+      return id;
+    };
+    await inChunks(NAMES, 10, async (k) => { plans[k] = await mk(ath[k], k); });
+    const pidsAll = [...new Set(sc.plan.days.flatMap((d) => d.exercises).filter((e) => e.exerciseType !== 'cardio').map((e) => e.prescriptionExerciseId))].sort();
+    const onePid = sc.entriesThroughW2.log_1_0_0_s0.prescriptionExerciseId;
+    await inChunks(NAMES, 10, async (k) => { hashes[k] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[k])).data); });
+    s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: ath.A.uid, planId: plans.A, cohortId: COHORT, runtime: RUNTIME, pids: pidsAll, tag, windowMinutes: WAIT_MIN + 90,
+      windowMembers: REST.map((k) => ({ clientId: ath[k].uid, planId: plans[k] })) });
+    touched = s.touched;
+    { const cur = (await admin.get('coaches/' + coach.uid)).data || {}; await admin.set('coaches/' + coach.uid, Object.assign({}, cur, { equipmentIncrements: coachDoc.equipmentIncrements, displayName: coachDoc.displayName, email: coach.email })); }
+    const actFor = async (k) => { const l = await admin.get('plans/' + plans[k]); return { clientId: ath[k].uid, planId: plans[k], planRevision: C.snapshotVersion({ exists: true, updateTime: timestampOf(l.updateTime) }), planContentHash: hashes[k], pidsHash: C.computePidsHash(pidsAll) }; };
+    const rec = await http('POST', '/api/autonomous-progression-trigger?action=activation-intent', { token: await coach.token(), body: { op: 'record', cohortId: COHORT, activation: await actFor('A') } });
+    step('SYSTEM', 'activation intent recorded for A only', rec.status === 200 && rec.body.status === 'RECORDED', rec.status + ' ' + JSON.stringify(rec.body).slice(0, 100));
+    await seed.releaseStop(admin, { cohortId: COHORT, windowOperationId: s.windowOperationId, win: s.win, stopEpoch: s.stopEpoch, runtime: RUNTIME });
+    const act = await sweep(); evidence.activation = act.body;
+    step('SYSTEM', 'activation sweep (ARRANGE phase, staging secret)', act.status === 200 && act.body && act.body.intents && act.body.intents.activated === 1, JSON.stringify(act.body).slice(0, 160));
+    const now = Date.now();
+    const request = { clientId: ath.A.uid, pids: [onePid], adjustmentTypes: ['LOAD'], limits: { maxLoadPct: 5 }, requireRepresentable: true, maxApplications: 1, targetExposure: { week: 2, dayIndex: 0 },
+      startsAt: new Date(now - 60000).toISOString().replace(/\.\d+Z$/, '.000Z'), expiresAt: new Date(now + 3 * 3600000).toISOString().replace(/\.\d+Z$/, '.000Z') };
+    const pr = await http('POST', '/api/autonomous-progression-trigger?action=individual-permit', { token: await coach.token(), body: { op: 'issue', cohortId: COHORT, request } });
+    step('SYSTEM', 'owner issues the individual permit for A (one exercise, one exposure, one application)', pr.status === 200 && pr.body.status === 'ISSUED', pr.status + ' ' + JSON.stringify(pr.body).slice(0, 100));
+    if (ledger.some((x) => !x.ok)) throw new Error('ARRANGE_FAILED');   // never start the observation with a failed preparation
+    // ───────────── EVENT: the secret leaves the process; the sweep is poisoned ─────────────
+    SECRET = null; delete process.env.VDSEN_STAGING_CRON_SECRET;
+    sweep = async () => { sweepsAfterEvent++; throw new Error('AUTONOMY_HARNESS_SWEEP_FORBIDDEN'); };
+    step('SCRIPT', 'secret removed from the process; any later sweep call would throw', SECRET === null && !process.env.VDSEN_STAGING_CRON_SECRET, '');
+    await inChunks(NAMES, 10, async (k) => {
+      const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([key]) => /^(log|done|ci_sem)_1(_|$)/.test(key)));
+      e.done_1_0 = { ts: 0 }; e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: 0 });
+      const base = Date.now() - 20000; let off = 0;
+      Object.keys(e).filter((key) => /^log_/.test(key)).sort().forEach((key) => { e[key].ts = base + (off += 50); }); e.postsession_1_0.ts = base + (off += 50); e.done_1_0.ts = base + (off += 50);
+      await setDoc(doc(ath[k].db, 'logs', ath[k].uid), { planId: plans[k], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
+      await setDoc(doc(ath[k].db, 'logs', ath[k].uid, 'mesos', plans[k]), { planId: plans[k], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
+      await setDoc(doc(ath[k].db, 'logs', ath[k].uid, 'starts', plans[k] + '_1_0_0'), { planId: plans[k], week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: serverTimestamp() });
+    });
+    eventAt = Date.now(); evidence.eventAt = new Date(eventAt).toISOString();
+    step('EVENT', 'the five athletes close their session (done_1_0 + post-session, confirmed in Firestore). From now on this harness only READS.', true, evidence.eventAt);
+    const m0 = await mesoOf('A'); step('SYSTEM', 'immediately after the event nothing has been decided yet (no overlay, no record)', Object.keys(m0.nextExposureOverlays || {}).length === 0 && states(m0).length === 0, JSON.stringify(states(m0)));
+    // ───────────── OBSERVE (read-only) ─────────────
+    let hit = null;
+    for (let i = 0; i < WAIT_MIN * 2 && !hit; i++) {
+      await sleep(30000);
+      const m = await mesoOf('A'); hit = Object.values(m.nextExposureOverlays || {}).find((o) => o.target && o.target.week === 2 && /^(APPLIED|CONSUMED)$/.test(o.status)) || null;
+      if (i % 10 === 0) console.log('… waiting ' + Math.round((Date.now() - eventAt) / 60000) + ' min; states=' + JSON.stringify(states(m)));
+    }
+    evidence.processedAt = hit ? new Date().toISOString() : null; evidence.latencyMinutes = hit ? Math.round((Date.now() - eventAt) / 6000) / 10 : null;
+    evidence.overlayA = hit && { from: hit.previousValue, to: hit.appliedValue, status: hit.status, roundingReason: hit.roundingReason, appliedAt: hit.appliedAt || null, causeRef: hit.causeRef || null };
+    step('SYSTEM', 'A: the decision was processed and applied WITHOUT any call from this harness (scheduler/other initiator)', !!hit && sweepsAfterEvent === 0, JSON.stringify(evidence.overlayA) + ' latencyMin=' + evidence.latencyMinutes);
+    const m = {}; for (const k of NAMES) m[k] = await mesoOf(k);
+    evidence.states = Object.fromEntries(NAMES.map((k) => [k, states(m[k])])); evidence.overlays = Object.fromEntries(NAMES.map((k) => [k, Object.keys(m[k].nextExposureOverlays || {}).length]));
+    const applied = (k) => states(m[k]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
+    step('SYSTEM', 'B–E: zero applications and zero overlays (observation without authority)', REST.every((k) => applied(k) === 0 && evidence.overlays[k] === 0), JSON.stringify(evidence.states));
+    const pd = (await admin.get('releaseControl/numericPilot/individualPermits/' + permitLib.permitId(ath.A.uid))).data || {};
+    step('SYSTEM', 'the permit was consumed exactly once', pd.appliedCount === 1, JSON.stringify({ appliedCount: pd.appliedCount, keys: (pd.appliedKeys || []).length }));
+    const planOk = {}; await inChunks(NAMES, 10, async (k) => { planOk[k] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[k])).data) === hashes[k]; });
+    step('SCRIPT', 'no plan content hash changed', NAMES.every((k) => planOk[k]), '');
+    evidence.sweepsStartedByHarnessAfterEvent = sweepsAfterEvent;
+    evidence.levels = [hit && sweepsAfterEvent === 0 ? 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)' : 'NO PASS'];
+  } catch (e) {
+    console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
+  } finally {
+    const removed = [];
+    try {
+      const ctl = await admin.get('releaseControl/autoCohortRenewalControl'); await seed.engageStop(admin, { stopEpoch: ((ctl.data || {}).stopEpoch || 2) });
+      await admin.set('releaseControl/numericPilot_cohort_' + COHORT, { enabled: false }); await admin.set('releaseControl/autonomousProgression_cohort_' + COHORT, { enabled: false });
+      await inChunks(NAMES.filter((k) => ath[k]), 8, async (k) => {
+        const planId = plans[k];
+        if (planId) for (const st of await admin.list('logs/' + ath[k].uid + '/starts')) if (await admin.delete(st.name)) removed.push('start');
+        for (const p of [planId && 'logs/' + ath[k].uid + '/mesos/' + planId, 'logs/' + ath[k].uid, 'clients/' + ath[k].uid, planId && 'plans/' + planId, 'releaseControl/numericPilot/individualPermits/' + permitLib.permitId(ath[k].uid)].filter(Boolean)) if (await admin.delete(p)) removed.push(p.split('/')[0]);
+        for (const i of await admin.list('releaseControl/numericPilot/activationIntents')) if (i.data.clientId === ath[k].uid) { await admin.delete(i.name); removed.push('intent'); }
+      });
+      if (coach) { await admin.delete('coaches/' + coach.uid); await admin.delete('releaseControl/numericPilot/operationalPolicies/' + coach.uid); }
+      await admin.delete('releaseControl/numericPilot/cohortWindows/' + COHORT);
+      for (const p of touched.filter((x) => /operations|windowEnvelopes/.test(x))) await admin.delete(p);
+      await inChunks([...Object.values(ath), coach].filter(Boolean), 10, (a) => deleteUser(a.user).catch(() => null));
+      evidence.cleanup = { removed: removed.length };
+    } catch (e) { evidence.cleanupError = String(e.message).slice(0, 160); }
+    evidence.ledger = ledger; evidence.finishedAt = new Date().toISOString();
+    fs.writeFileSync(path.join(OUT, 'hosted-autonomy-' + tag + '.json'), JSON.stringify(evidence, null, 2));
+    console.log('DONE ' + JSON.stringify(evidence.levels || evidence.failure)); clearInterval(watchdog);
+    apps.forEach((a) => deleteApp(a).catch(() => null)); process.exit(process.exitCode || 0);
+  }
+})();
