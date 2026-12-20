@@ -128,10 +128,10 @@ const SCEN = {
     if (sc0.stopBefore) { await seed.engageStop(admin, { stopEpoch: s.stopEpoch }); step('SYSTEM', 'STOP engaged before the decision is applied', true, ''); }
 
     for (const n of NAMES) {
-      const e = JSON.parse(JSON.stringify(sc.entriesThroughW2));
-      await setDoc(doc(ath[n].db, 'logs', ath[n].uid), { planId: plans[n], currentWeek: 2, entries: e, exerciseHistory: {}, exerciseUnits: {} });
-      await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'mesos', plans[n]), { planId: plans[n], currentWeek: 2, entries: e, exerciseHistory: {}, exerciseUnits: {} });
-      for (const w of [1, 2]) await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + w + '_0_0'), { planId: plans[n], week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
+      const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|postsession|ci_sem)_1(_|$)/.test(k)));   // ONLY week 1: the decision targets week 2, which has not started
+      await setDoc(doc(ath[n].db, 'logs', ath[n].uid), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
+      await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'mesos', plans[n]), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
+      for (const w of [1]) await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + w + '_0_0'), { planId: plans[n], week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
     }
     step('SCRIPT', 'the five athletes log the IDENTICAL session (same evidence)', true, '');
     const mesoOf = async (n) => (await admin.get('logs/' + ath[n].uid + '/mesos/' + plans[n])).data || {};

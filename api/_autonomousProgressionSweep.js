@@ -159,7 +159,7 @@ async function runSweep(input) {
   var eligible = evaluations.filter(function(e) { return e.eligible === true; });
   var excluded = evaluations.filter(function(e) { return e.eligible !== true; });
 
-  var resultsMap = {};
+  var resultsMap = {}, appliedReasons = {};
   // Record excluded clients (zero progression transactions / zero writes)
   excluded.forEach(function(e) {
     var outStatus = (e.reason === 'PLAN_SUSPENDED_OR_REVOKED' || e.reason === 'NEEDS_PLAN_PREP')
@@ -191,7 +191,8 @@ async function runSweep(input) {
         operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal,
         operationalAuthority: input.operationalAuthority, serverEvaluation: input.serverEvaluation === true, individualPermit: input.individualPermit === true
       });
-      resultsMap[target.clientId] = { clientId: target.clientId, status: out.status, applied: (out.applied || []).map(function(a) { return a && a.written ? 'WRITTEN' : (a && a.reason) || 'NONE'; }) };
+      resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
+      appliedReasons[target.clientId] = (out.applied || []).map(function(a) { return a && a.written ? 'WRITTEN' : (a && a.reason) || 'NONE'; });
     } catch (_) {
       resultsMap[target.clientId] = { clientId: target.clientId, status: 'ERROR' };
     }
@@ -203,7 +204,7 @@ async function runSweep(input) {
   }
 
   var outcomes = {};
-  results.forEach(function(r) { (r.applied || []).forEach(function(x) { if (/^[A-Z0-9_]{3,80}$/.test(String(x))) outcomes[x] = (outcomes[x] || 0) + 1; }); });
+  Object.keys(appliedReasons).forEach(function(k) { (appliedReasons[k] || []).forEach(function(x) { if (/^[A-Z0-9_]{3,80}$/.test(String(x))) outcomes[x] = (outcomes[x] || 0) + 1; }); });
   return { status: 'SWEPT', processed: results.length, results: results, outcomes: outcomes };
 }
 
