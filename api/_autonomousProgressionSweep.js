@@ -69,6 +69,7 @@ async function operationalAuthorityTargets(db, authority, clock) {
   }, { readOnly: true });
 }
 
+var SWEEP_CONCURRENCY = 3;
 async function runSweep(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
@@ -159,7 +160,7 @@ async function runSweep(input) {
   var eligible = evaluations.filter(function(e) { return e.eligible === true; });
   var excluded = evaluations.filter(function(e) { return e.eligible !== true; });
 
-  var resultsMap = {};
+  var resultsMap = {}, appliedReasons = {};
   // Record excluded clients (zero progression transactions / zero writes)
   excluded.forEach(function(e) {
     var outStatus = (e.reason === 'PLAN_SUSPENDED_OR_REVOKED' || e.reason === 'NEEDS_PLAN_PREP')
@@ -180,8 +181,9 @@ async function runSweep(input) {
   });
 
   var toProcess = eligible.slice(0, eligibility.RELEASE_MAX_CLIENTS);
-  for (var j = 0; j < toProcess.length; j++) {
-    var target = toProcess[j];
+  // T1374: clients are independent (each transaction reads and writes only that client's documents plus the shared ledger, which is itself transactional), and a client with nothing
+  // new still costs ~2 s of round trips. A small bounded concurrency keeps the wall time of a sweep at roughly a third without changing any decision. Order of results is by target.
+  async function processOne(target) {
     try {
       var out = await executor.processProgression({
         db: input.db, clientId: target.clientId, planId: target.client.activePlanId,
@@ -189,20 +191,28 @@ async function runSweep(input) {
         enforceActiveEligibility: true,
         starts: target.starts,
         operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal,
-        operationalAuthority: input.operationalAuthority, serverEvaluation: input.serverEvaluation === true
+        operationalAuthority: input.operationalAuthority, serverEvaluation: input.serverEvaluation === true, individualPermit: input.individualPermit === true
       });
       resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
+      appliedReasons[target.clientId] = (out.applied || []).map(function(a) { return a && a.written ? 'WRITTEN' : (a && a.reason) || 'NONE'; });
     } catch (_) {
       resultsMap[target.clientId] = { clientId: target.clientId, status: 'ERROR' };
     }
   }
+  var concurrency = Math.max(1, Math.min(5, Number.isInteger(input.concurrency) ? input.concurrency : SWEEP_CONCURRENCY)), cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, toProcess.length) }, async function() {
+    while (cursor < toProcess.length) { var mine = toProcess[cursor++]; await processOne(mine); }
+  }));
 
   // Preserve stable response format mapped to target order
   for (var k = 0; k < targets.length; k++) {
     results.push(resultsMap[targets[k]] || { clientId: targets[k], status: 'ERROR' });
   }
 
-  return { status: 'SWEPT', processed: results.length, results: results };
+  var outcomes = {};
+  Object.keys(appliedReasons).forEach(function(k) { (appliedReasons[k] || []).forEach(function(x) { if (/^[A-Z0-9_]{3,80}$/.test(String(x))) outcomes[x] = (outcomes[x] || 0) + 1; }); });
+  results.forEach(function(r) { if (/^[A-Z0-9_]{3,80}$/.test(String(r.status))) outcomes['STATUS_' + r.status] = (outcomes['STATUS_' + r.status] || 0) + 1; });
+  return { status: 'SWEPT', processed: results.length, results: results, outcomes: outcomes };
 }
 
 function _secretOk(header, secret) {
@@ -227,8 +237,8 @@ function makeHandler(deps) {
       // T1139 (staging only; deps.beforeSweep is null elsewhere): consume still-valid activation intents first, so evidence is evaluated in the same pass.
       var pre = typeof deps.beforeSweep === 'function' ? await deps.beforeSweep() : null;
       var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
-        operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true, clock: deps.clock });
-      return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}));
+        operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true, individualPermit: deps.individualPermit === true, clock: deps.clock });
+      return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}, deps.serverEvaluation === true && out.outcomes ? { outcomes: out.outcomes } : {}));
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
     }

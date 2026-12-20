@@ -11,6 +11,9 @@ const POLL_MS = 30 * 1000;
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const released = (s) => !!s && s.enabled === true && s.stopped === false;
 const closedDoc = (s) => !!s && s.stopped === true && s.enabled === false;
+const CONTENTION_ATTEMPTS = 8;
+const SPREAD_MS = 1500;
+const POLL_SLICE_MS = 250;
 const SAFE = new Set(['ACTIVATION_CONFIRMED', 'CLOSED_NO_ACTIVATION_VERIFIED', 'ALREADY_STOPPED', 'NOT_RELEASED', 'WINDOW_ALREADY_LAPSED']);
 
 async function readDoc(db, path) {
@@ -27,7 +30,7 @@ function parseDeadline(deadlineIso) {
 
 // Waits for the deadline (credential-free in the workflow: this also polls so a window closed or replaced meanwhile ends the wait),
 // then closes the window only if the integration is still not effectively active. `expect` is mandatory: { windowOperationId, cohortId }.
-async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaitMs = MAX_WAIT_MS }) {
+async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxWaitMs = MAX_WAIT_MS, random = Math.random, maxAttempts = CONTENTION_ATTEMPTS }) {
   if (!expect || !ID.test(expect.windowOperationId || '') || !/^cohort-\d{2}$/.test(expect.cohortId || '')) throw new Error('ACTIVATION_DEADLINE_WINDOW_REQUIRED');
   const deadline = parseDeadline(deadlineIso);
   if (deadline - now() > maxWaitMs) return { outcome: 'DEADLINE_TOO_FAR' };
@@ -53,6 +56,10 @@ async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now,
   // T1156: two lane processes (a retry while the first still waits) contend for the same document; the loser used to die with a 409 lock timeout. Contention is
   // retried a few times and, if the other process already closed it, that is the verified outcome.
   const contention = (e) => /409|lock timeout|ABORTED|contention/i.test(String(e && e.message || e));
+  // Processes launched for the same window wake at the same instant; spreading their first write lets the first one close it and the rest verify it
+  // with a plain read instead of contending for the document.
+  await sleep(Math.floor(random() * SPREAD_MS));
+  { const early = await readDoc(db, CONTROL); if (closedDoc(early)) return { outcome: 'ALREADY_STOPPED', stopEpoch: early.stopEpoch ?? null }; }
   let wrote = false;
   for (let attempt = 1; ; attempt++) {
     try { wrote = await closeOnce(); break; }
@@ -60,8 +67,16 @@ async function activationDeadlineStop({ db, deadlineIso, expect, now = Date.now,
       if (!contention(e)) throw e;
       const seen = await readDoc(db, CONTROL);
       if (closedDoc(seen)) return { outcome: 'ALREADY_STOPPED', stopEpoch: seen.stopEpoch ?? null };
-      if (attempt >= 5) throw e;
-      await sleep(250 * attempt);
+      if (attempt >= maxAttempts) throw e;
+      // T1332: two (or ten) processes that read the same documents and then write hold each other's lock: every attempt of every contender ends in a lock timeout.
+      // A contender that waits does NOT hold a transaction, so the wait is long, random and growing (full jitter, up to 8 s) and is spent polling for the winner's STOP
+      // with plain reads. One of them re-enters alone, commits, and the rest find the verified STOP. The write is unchanged and still decided inside the transaction.
+      const waitMs = Math.floor(random() * Math.min(8000, 1000 * 2 ** (attempt - 1))) + 20;
+      for (let waited = 0; waited < waitMs; waited += POLL_SLICE_MS) {
+        await sleep(Math.min(POLL_SLICE_MS, waitMs - waited));
+        const polled = await readDoc(db, CONTROL);
+        if (closedDoc(polled)) return { outcome: 'ALREADY_STOPPED', stopEpoch: polled.stopEpoch ?? null };
+      }
     }
   }
   async function closeOnce() { return db.runTransaction(async (tx) => {

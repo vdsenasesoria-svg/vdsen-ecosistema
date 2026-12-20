@@ -93,3 +93,44 @@ test('T1156 survives its launcher: started detached and the parent never reads i
   while (Date.now() - t0 < 15000) { doc = (await ctl.get()).data(); if (doc.stopped === true) break; await new Promise((r) => setTimeout(r, 200)); }
   assert.equal(doc.stopped, true); assert.equal(doc.stopReason, 'ACTIVATION_DEADLINE_MISSED');
 });
+
+// T1332: the failure seen after the T1156 merge was a lock-upgrade deadlock between simultaneous lane processes (every attempt of every contender ended in a
+// 409 lock timeout and no STOP epoch was consumed). Same invariants, more contenders, retries launched late, and a contender killed mid-wait.
+const settle = (rs) => { const names = rs.map((x) => (x.report ? x.report.outcome : 'NO_REPORT:' + x.code)); return { names, closed: names.filter((n) => n === 'CLOSED_NO_ACTIVATION_VERIFIED').length }; };
+for (const n of [3, 8]) {
+  test('T1332 ' + n + ' lane processes at once: one transition, one epoch, every process ends cleanly and idempotently', async () => {
+    await ctl.set(released(OP, 30, 3600000)); await n3.set({ enabled: false, operationId: OP, windows: { m1: { enabled: false } } });
+    const deadline = 2500, rs = await Promise.all(Array.from({ length: n }, () => lane(laneEnv(OP, deadline))));
+    const { names, closed } = settle(rs);
+    assert.deepEqual(rs.map((x) => x.code), Array(n).fill(0), names.join(',') + ' ' + rs.filter((x) => x.code).map((x) => x.out.slice(-200)).join('|'));
+    assert.equal(closed, 1, names.join(','));
+    assert.ok(names.every((x) => ['CLOSED_NO_ACTIVATION_VERIFIED', 'ALREADY_STOPPED'].includes(x)), names.join(','));
+    const after = (await ctl.get()).data(); assert.equal(after.stopEpoch, 31); assert.equal(after.stopped, true);
+  });
+}
+
+test('T1332 a delayed retry that arrives after the close changes nothing, and a later window is left alone', async () => {
+  await ctl.set(released(OP, 30, 3600000)); await n3.set({ enabled: false, operationId: OP, windows: { m1: { enabled: false } } });
+  const first = lane(laneEnv(OP, 1200)); await new Promise((r) => setTimeout(r, 2500));
+  const late = await lane(laneEnv(OP, 300)); await first;
+  assert.equal(late.report.outcome, 'ALREADY_STOPPED'); assert.equal((await ctl.get()).data().stopEpoch, 31);
+  await ctl.set(released(OP2, 40, 3600000));
+  const next = await lane(laneEnv(OP, 500));
+  assert.equal(next.report.outcome, 'RELEASE_CHANGED'); const doc = (await ctl.get()).data();
+  assert.equal(doc.stopped, false); assert.equal(doc.stopEpoch, 40, 'the later window\'s epoch is untouched');
+});
+
+test('T1332 a contender killed while waiting leaves nothing behind: the survivor still closes once', async () => {
+  await ctl.set(released(OP, 30, 3600000)); await n3.set({ enabled: false, operationId: OP, windows: { m1: { enabled: false } } });
+  const env = laneEnv(OP, 2000), doomed = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'pilot', 'numeric-cohort-ops.cjs'), 'activation-deadline-stop'], { env, stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 600)); doomed.kill('SIGKILL');
+  const survivor = await lane(laneEnv(OP, 1500));
+  assert.equal(survivor.code, 0, survivor.out.slice(-300)); assert.equal(survivor.report.outcome, 'CLOSED_NO_ACTIVATION_VERIFIED');
+  assert.equal((await ctl.get()).data().stopEpoch, 31);
+});
+
+test('T1332 a STOP already persisted (previous run) is never advanced again', async () => {
+  await ctl.set({ ...released(OP, 30, 3600000), enabled: false, stopped: true, stopEpoch: 31, stopReason: 'ACTIVATION_DEADLINE_MISSED' });
+  const rs = await Promise.all([lane(laneEnv(OP, 400)), lane(laneEnv(OP, 400)), lane(laneEnv(OP, 400))]);
+  assert.deepEqual(rs.map((x) => x.report.outcome), ['ALREADY_STOPPED', 'ALREADY_STOPPED', 'ALREADY_STOPPED']); assert.equal((await ctl.get()).data().stopEpoch, 31);
+});

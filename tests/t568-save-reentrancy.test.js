@@ -63,7 +63,7 @@ test('T568-2 a second tap while saving is refused', () => {
 });
 
 test('T568-3 the guard runs before the async write, not after', () => {
-  const ai = SRC.indexOf('await _doSaveLogs()');
+  const ai = SRC.indexOf('var _savePromise = _doSaveLogs()');   // T1364: the set save is started here and awaited through the bounded wait; the order against the guard is what matters
   const gi = SRC.indexOf('if (_saveBtn && _saveBtn.disabled) return;');
   assert.ok(ai > -1 && gi > -1, 'ambos existen');
   assert.ok(gi < ai, 'el guard precede al await: si no, el segundo toque ya entro');
