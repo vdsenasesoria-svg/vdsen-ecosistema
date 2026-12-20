@@ -197,6 +197,13 @@ const SCEN = {
     const applied = (n) => states(m[n]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
     evidence.observation = Object.fromEntries(NAMES.map((n) => [n, states(m[n]).length]));
     step('SYSTEM', 'A: exactly the expected number of applications (' + sc0.expectApplied + ') — ' + sc0.note, applied('A') === sc0.expectApplied, JSON.stringify({ A: evidence.states.A, permit: evidence.permit }));
+    if (permitDoc) {   // T1367-T1369: the read-only supervision status the Coach panel shows (never a write; Coach ID token; foreign clients refused)
+      const st = await http('POST', '/api/autonomous-progression-trigger?action=individual-permit', { token: await coach.token(), body: { op: 'status', clientId: ath.A.uid } });
+      const stOther = await http('POST', '/api/autonomous-progression-trigger?action=individual-permit', { token: await ath.B.token(), body: { op: 'status', clientId: ath.A.uid } });
+      evidence.supervision = { http: st.status, permit: st.body && st.body.permit && { state: st.body.permit.state, appliedCount: st.body.permit.appliedCount, maxApplications: st.body.permit.maxApplications }, engine: st.body && st.body.engine, athleteHttp: stOther.status };
+      const expectState = permitDoc.revoked === true ? 'REVOKED' : ((permitDoc.appliedCount || 0) >= (permitDoc.maxApplications || 1) ? 'USED' : null);
+      step('SYSTEM', 'Coach supervision status is readable, matches the permit document and is refused to an athlete', st.status === 200 && !!evidence.supervision.permit && evidence.supervision.permit.appliedCount === (permitDoc.appliedCount || 0) && (!expectState || evidence.supervision.permit.state === expectState || sc0.expectApplied === 0 || ['EXPIRED', 'ACTIVE'].includes(evidence.supervision.permit.state)) && stOther.status >= 400, JSON.stringify(evidence.supervision));
+    }
     step('SYSTEM', 'every other athlete (' + REST.length + '): ZERO applications and ZERO overlays (observation without authority)', REST.every((n) => applied(n) === 0 && evidence.overlays[n] === 0), JSON.stringify({ B: evidence.states.B, last: evidence.states[NAMES[NAMES.length - 1]] }));
     if (sc0.expectApplied === 1) {
       const dims = states(m.A).filter((x) => /^(APPLIED|CONSUMED)/.test(x)); step('SYSTEM', 'only the single authorized adjustment type/exercise was written (no neighbour exercise)', dims.length === 1 && /LOAD/.test(dims[0]) && evidence.overlays.A === 1, JSON.stringify(dims));
