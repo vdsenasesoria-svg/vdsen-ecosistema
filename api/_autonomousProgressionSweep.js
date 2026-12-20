@@ -69,6 +69,7 @@ async function operationalAuthorityTargets(db, authority, clock) {
   }, { readOnly: true });
 }
 
+var SWEEP_CONCURRENCY = 3;
 async function runSweep(input) {
   input = input || {};
   if (!input.enabled) return { status: 'DISARMED', processed: 0 };
@@ -180,8 +181,9 @@ async function runSweep(input) {
   });
 
   var toProcess = eligible.slice(0, eligibility.RELEASE_MAX_CLIENTS);
-  for (var j = 0; j < toProcess.length; j++) {
-    var target = toProcess[j];
+  // T1374: clients are independent (each transaction reads and writes only that client's documents plus the shared ledger, which is itself transactional), and a client with nothing
+  // new still costs ~2 s of round trips. A small bounded concurrency keeps the wall time of a sweep at roughly a third without changing any decision. Order of results is by target.
+  async function processOne(target) {
     try {
       var out = await executor.processProgression({
         db: input.db, clientId: target.clientId, planId: target.client.activePlanId,
@@ -197,6 +199,10 @@ async function runSweep(input) {
       resultsMap[target.clientId] = { clientId: target.clientId, status: 'ERROR' };
     }
   }
+  var concurrency = Math.max(1, Math.min(5, Number.isInteger(input.concurrency) ? input.concurrency : SWEEP_CONCURRENCY)), cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, toProcess.length) }, async function() {
+    while (cursor < toProcess.length) { var mine = toProcess[cursor++]; await processOne(mine); }
+  }));
 
   // Preserve stable response format mapped to target order
   for (var k = 0; k < targets.length; k++) {

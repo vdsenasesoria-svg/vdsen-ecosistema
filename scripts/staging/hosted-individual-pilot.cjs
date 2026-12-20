@@ -43,7 +43,8 @@ async function http(method, route, { token, body, secret } = {}) {
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch (_) { /* keep null */ }
   return { status: r.status, body: json };
 }
-const sweep = () => http('GET', '/api/autonomous-progression-trigger', { secret: SECRET });
+const sweepMsLog = [];
+const sweep = async () => { const t = Date.now(); const r = await http('GET', '/api/autonomous-progression-trigger', { secret: SECRET }); sweepMsLog.push(Date.now() - t); return r; };
 const apps = [];
 async function actor(label) {
   const app = initializeApp({ ...catalog.staging.firebase }, label + '-' + tag); apps.push(app);
@@ -51,10 +52,13 @@ async function actor(label) {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   return { label, uid: cred.user.uid, email, user: cred.user, db: getFirestore(app), token: () => cred.user.getIdToken(true) };
 }
-const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('WATCHDOG'); process.exit(3); }, 9 * 60 * 1000);
 
 
-const NAMES = ['A', 'B', 'C', 'D', 'E'];
+const NCLIENTS = Math.max(5, Math.min(100, Number(args.clients || 5)));
+const NAMES = ['A', 'B', 'C', 'D', 'E', ...Array.from({ length: NCLIENTS - 5 }, (_, i) => 'c' + (i + 6))];   // T1374: 25 / 50 / 100 synthetic athletes in ONE cohort
+const REST = NAMES.slice(1);
+const inChunks = async (items, size, fn) => { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn)); };
+const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('WATCHDOG'); process.exit(3); }, (9 + NCLIENTS * 0.2) * 60 * 1000);
 // scenario -> how the permit for A is issued / what happens after. `expect` says what the system must do by itself.
 const SCEN = {
   load:           { permit: { requireRepresentable: false }, expectApplied: 1, note: 'one exercise, one application, advisory target allowed by the owner' },
@@ -79,7 +83,7 @@ const SCEN = {
   let coach, ath = {}, plans = {}, touched = [], s, hashes = {};
   const states = (m) => Object.values((m && m.progressionApplications) || {}).map((r) => r.state + (r.dimension ? ':' + r.dimension : ''));
   try {
-    coach = await actor('coach'); for (const n of NAMES) ath[n] = await actor('ath' + n);
+    coach = await actor('coach'); await inChunks(NAMES, 10, async (n) => { ath[n] = await actor('ath' + n); });
     const EXID = 'sf-sd-impulse-chest-press-plate-loaded', EQID = 'sf-sd-eq-impulse-chest-press-plate-loaded';
     const ecx = require('../../assets/equipment-context.js'), eqr = require('../../assets/progression-equipment-resolver.js');
     const coachDoc = { role: 'coach', displayName: 'Coach T1370', email: coach.email, createdAt: new Date().toISOString() };
@@ -94,18 +98,18 @@ const SCEN = {
       await setDoc(doc(a.db, 'logs', a.uid), blank); await setDoc(doc(a.db, 'logs', a.uid, 'mesos', id), blank);
       return id;
     };
-    for (const n of NAMES) plans[n] = await mk(ath[n], n);
+    await inChunks(NAMES, 10, async (n) => { plans[n] = await mk(ath[n], n); });
     const pidsAll = [...new Set(sc.plan.days.flatMap((d) => d.exercises).filter((e) => e.exerciseType !== 'cardio').map((e) => e.prescriptionExerciseId))].sort();
     const onePid = sc.entriesThroughW2.log_1_0_0_s0.prescriptionExerciseId;   // the exercise whose session evidence carries the 4-RIR margin
-    for (const n of NAMES) hashes[n] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[n])).data);
+    await inChunks(NAMES, 10, async (n) => { hashes[n] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[n])).data); });
     step('SCRIPT', 'one Coach, five athletes A-E in ONE cohort, identical prescription content and PIDs', NAMES.every((n) => hashes[n] === hashes.A) && pidsAll.length >= 2, 'pids=' + pidsAll.length);
 
     s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: ath.A.uid, planId: plans.A, cohortId: COHORT, runtime: RUNTIME, pids: pidsAll, tag, windowMinutes: 100,
-      windowMembers: ['B', 'C', 'D', 'E'].map((n) => ({ clientId: ath[n].uid, planId: plans[n] })) });
+      windowMembers: REST.map((n) => ({ clientId: ath[n].uid, planId: plans[n] })) });
     touched = s.touched;
     if (coachDoc.equipmentIncrements) { const cur = (await admin.get('coaches/' + coach.uid)).data || {}; await admin.set('coaches/' + coach.uid, Object.assign({}, cur, { equipmentIncrements: coachDoc.equipmentIncrements, displayName: coachDoc.displayName, email: coachDoc.email })); }   // the seed replaces the coach doc: keep what it wrote and add the inventory
     const cohortDoc = (await admin.get('releaseControl/numericPilot_cohort_' + COHORT)).data;
-    step('SCRIPT', 'cohort of five: every member has a (closed) window — the cohort is covered exactly, nobody is special-cased', Object.keys(cohortDoc.windows || {}).length === 5, 'windows=' + Object.keys(cohortDoc.windows || {}).length);
+    step('SCRIPT', 'cohort of ' + NAMES.length + ': every member has a (closed) window — the cohort is covered exactly, nobody is special-cased', Object.keys(cohortDoc.windows || {}).length === NAMES.length, 'windows=' + Object.keys(cohortDoc.windows || {}).length);
 
     const actFor = async (n) => { const l = await admin.get('plans/' + plans[n]); return { clientId: ath[n].uid, planId: plans[n], planRevision: C.snapshotVersion({ exists: true, updateTime: timestampOf(l.updateTime) }), planContentHash: hashes[n], pidsHash: C.computePidsHash(pidsAll) }; };
     const post = (token, body) => http('POST', '/api/autonomous-progression-trigger?action=' + body.action, { token, body });
@@ -137,7 +141,7 @@ const SCEN = {
     }
     if (sc0.stopBefore) { await seed.engageStop(admin, { stopEpoch: s.stopEpoch }); step('SYSTEM', 'STOP engaged before the decision is applied', true, ''); }
 
-    for (const n of NAMES) {
+    await inChunks(NAMES, 10, async (n) => {
       const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|ci_sem)_1(_|$)/.test(k)));
       e.done_1_0 = { ts: 0 };   // the real client writes the closing marker as an object stamped with the closing instant
       e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: 0 });   // the athlete's real post-session answers, filed after the sets
@@ -146,8 +150,8 @@ const SCEN = {
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'mesos', plans[n]), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       for (const w of [1]) await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + w + '_0_0'), { planId: plans[n], week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
-    }
-    step('SCRIPT', 'the five athletes log the IDENTICAL session (same evidence)', true, '');
+    });
+    step('SCRIPT', 'the ' + NAMES.length + ' athletes log the IDENTICAL session (same evidence)', true, '');
     const mesoOf = async (n) => (await admin.get('logs/' + ath[n].uid + '/mesos/' + plans[n])).data || {};
     let lastSweep = null;
     if (sc0.chain) {
@@ -180,7 +184,9 @@ const SCEN = {
       lastSweep = await sweep();
     } else
     for (let i = 0; i < 5; i++) { lastSweep = await sweep(); await sleep(1800); const mA = await mesoOf('A'); if (states(mA).some((x) => /APPLIED|CONSUMED/.test(x)) && sc0.expectApplied) break; }
+    evidence.firstEvalSweepMs = sweepMsLog.slice(1, 2)[0] || null;
     evidence.sweep = lastSweep && lastSweep.body;
+    { const seq = []; for (let i = 0; i < 3; i++) { const t0 = Date.now(); await sweep(); seq.push(Date.now() - t0); } evidence.steadySequentialSweepMs = seq; }
     const m = {}; for (const n of NAMES) m[n] = await mesoOf(n);
     const permitDoc = sc0.permit ? ((await admin.get('releaseControl/numericPilot/individualPermits/' + require('../../api/_individualPermit.js').permitId(ath.A.uid))).data || null) : null;
     evidence.mesoA = { keys: Object.keys(m.A), entries: Object.keys(m.A.entries || {}), summary: m.A.progressionApplicationSummary || null, currentWeek: m.A.currentWeek };
@@ -191,7 +197,7 @@ const SCEN = {
     const applied = (n) => states(m[n]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
     evidence.observation = Object.fromEntries(NAMES.map((n) => [n, states(m[n]).length]));
     step('SYSTEM', 'A: exactly the expected number of applications (' + sc0.expectApplied + ') — ' + sc0.note, applied('A') === sc0.expectApplied, JSON.stringify({ A: evidence.states.A, permit: evidence.permit }));
-    step('SYSTEM', 'B, C, D, E: ZERO applications and ZERO overlays (observation without authority)', ['B', 'C', 'D', 'E'].every((n) => applied(n) === 0 && evidence.overlays[n] === 0), JSON.stringify({ B: evidence.states.B, E: evidence.states.E }));
+    step('SYSTEM', 'every other athlete (' + REST.length + '): ZERO applications and ZERO overlays (observation without authority)', REST.every((n) => applied(n) === 0 && evidence.overlays[n] === 0), JSON.stringify({ B: evidence.states.B, last: evidence.states[NAMES[NAMES.length - 1]] }));
     if (sc0.expectApplied === 1) {
       const dims = states(m.A).filter((x) => /^(APPLIED|CONSUMED)/.test(x)); step('SYSTEM', 'only the single authorized adjustment type/exercise was written (no neighbour exercise)', dims.length === 1 && /LOAD/.test(dims[0]) && evidence.overlays.A === 1, JSON.stringify(dims));
       step('SYSTEM', 'the permit was consumed exactly once in the same transaction', evidence.permit && evidence.permit.appliedCount === 1 && evidence.permit.appliedKeys === 1, JSON.stringify(evidence.permit));
@@ -203,7 +209,8 @@ const SCEN = {
       evidence.denialExpected = sc0.denial; evidence.denialSeenInResponse = reasonSeen.includes(sc0.denial);
       console.log('INFO denial expected ' + sc0.denial + ' present in sweep response: ' + evidence.denialSeenInResponse);
     }
-    for (const n of NAMES) { const pl = (await admin.get('plans/' + plans[n])).data; if (!(sc0.replacePlan && n === 'A')) step('SCRIPT', 'plan ' + n + ' content hash unchanged by the engine', C.computeTrainingPrescriptionHash(pl) === hashes[n], ''); }
+    const planOk = {}; await inChunks(NAMES, 10, async (n) => { planOk[n] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[n])).data) === hashes[n]; });
+    step('SCRIPT', 'the engine changed no plan content hash (' + NAMES.length + ' plans checked' + (sc0.replacePlan ? ', A excluded: edited on purpose' : '') + ')', NAMES.every((n) => planOk[n] || (sc0.replacePlan && n === 'A')), '');
     evidence.levels = ['PASS INDIVIDUAL PERMIT ' + SCENARIO + ' (hosted staging, cohort of five)'];
   } catch (e) {
     console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
@@ -212,19 +219,19 @@ const SCEN = {
     try {
       const ctl = await admin.get('releaseControl/autoCohortRenewalControl'); await seed.engageStop(admin, { stopEpoch: ((ctl.data || {}).stopEpoch || 2) });
       await admin.set('releaseControl/numericPilot_cohort_' + COHORT, { enabled: false }); await admin.set('releaseControl/autonomousProgression_cohort_' + COHORT, { enabled: false });
-      for (const n of NAMES) if (ath[n]) {
+      await inChunks(NAMES.filter((n) => ath[n]), 8, async (n) => {
         const planId = plans[n];
         if (planId) for (const st of await admin.list('logs/' + ath[n].uid + '/starts')) if (await admin.delete(st.name)) removed.push('start');
         for (const p of [planId && 'logs/' + ath[n].uid + '/mesos/' + planId, 'logs/' + ath[n].uid, 'clients/' + ath[n].uid, planId && 'plans/' + planId, 'releaseControl/numericPilot/individualPermits/' + require('../../api/_individualPermit.js').permitId(ath[n].uid)].filter(Boolean)) if (await admin.delete(p)) removed.push(p.split('/')[0]);
         for (const i of await admin.list('releaseControl/numericPilot/activationIntents')) if (i.data.clientId === ath[n].uid) { await admin.delete(i.name); removed.push('intent'); }
-      }
+      });
       if (coach) { await admin.delete('coaches/' + coach.uid); await admin.delete('releaseControl/numericPilot/operationalPolicies/' + coach.uid); }
       await admin.delete('releaseControl/numericPilot/cohortWindows/' + COHORT);
       for (const p of touched.filter((x) => /operations|windowEnvelopes/.test(x))) await admin.delete(p);
-      for (const a of [...Object.values(ath), coach]) if (a) await deleteUser(a.user).catch(() => null);
+      await inChunks([...Object.values(ath), coach].filter(Boolean), 10, (a) => deleteUser(a.user).catch(() => null));
       evidence.cleanup = { removed: removed.length };
     } catch (e) { evidence.cleanupError = String(e.message).slice(0, 160); }
-    evidence.ledger = ledger; evidence.finishedAt = new Date().toISOString(); evidence.scenario = SCENARIO;
+    evidence.sweepMs = sweepMsLog.slice(); evidence.clients = NAMES.length; evidence.ledger = ledger; evidence.finishedAt = new Date().toISOString(); evidence.scenario = SCENARIO;
     fs.writeFileSync(path.join(OUT, 'hosted-individual-pilot-' + SCENARIO + '-' + tag + '.json'), JSON.stringify(evidence, null, 2));
     console.log('DONE ' + JSON.stringify(evidence.levels || evidence.failure)); clearInterval(watchdog);
     apps.forEach((a) => deleteApp(a).catch(() => null)); process.exit(process.exitCode || 0);
