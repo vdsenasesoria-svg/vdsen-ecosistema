@@ -23,6 +23,19 @@ function evidenceTime(entries, week, day) {
   return max > 0 ? new Date(max).toISOString() : null;
 }
 
+// What the browser knew when it closed the session: nothing recorded after that instant (later sessions, later check-ins) may influence the evaluation of an earlier one.
+function asOf(entries, atIso) {
+  const cut = Date.parse(atIso);
+  if (!Number.isFinite(cut)) return entries;
+  const out = {};
+  Object.keys(entries).forEach((k) => {
+    const e = entries[k]; let t = e && Number(e.ts);
+    if (!Number.isFinite(t) && e && e.calculatedAt) t = Date.parse(e.calculatedAt);
+    if (!Number.isFinite(t) || t <= cut) out[k] = e;
+  });
+  return out;
+}
+
 function digestOf(entries, week, day) {
   const keep = Object.keys(entries).filter((k) => new RegExp('^(log_' + week + '_' + day + '_\\d+_s\\d+|done_' + week + '_' + day + '|postsession_' + week + '_' + day + ')$').test(k)).sort();
   return crypto.createHash('sha256').update(JSON.stringify(keep.map((k) => [k, entries[k]]))).digest('hex').slice(0, 24);
@@ -40,7 +53,7 @@ function deriveMissingProgrecs({ plan, planId, uid, entries, exerciseUnits, coac
     // calculatedAt is a property of the EVIDENCE (the latest persisted timestamp of this session), never of the clock of the pass: the same evidence gives the same key on every sweep
     const at = evidenceTime(entries, s.week, s.dayIndex) || now;
     let r;
-    try { r = core.evaluateSession({ planData: plan, planId, uid, week: s.week, dayIndex: s.dayIndex, logs: entries, exerciseUnits, coachExercises, now: at }); }
+    try { r = core.evaluateSession({ planData: plan, planId, uid, week: s.week, dayIndex: s.dayIndex, logs: evidenceTime(entries, s.week, s.dayIndex) ? asOf(entries, at) : entries, exerciseUnits, coachExercises, now: at }); }
     catch (e) { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: 'EVALUATION_ERROR', reason: String(e && e.message || e).split('\n')[0].slice(0, 60) }); continue; }
     if (r.status !== 'EVALUATED') { outcomes.push({ week: s.week, dayIndex: s.dayIndex, status: r.status, reason: r.reason, evidence: r.evidence }); continue; }
     const parent = Object.assign({}, r.progrec, { source: SOURCE, evaluator: { core: core.version, engineVersion: r.engineVersion || null, evidenceDigest: digestOf(entries, s.week, s.dayIndex), postsessionPartial: r.evidence.postPartial === true } });

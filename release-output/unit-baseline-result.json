@@ -2,7 +2,7 @@
   "category": "unit",
   "gate": "FAIL",
   "TEST_BASELINE_MATCH": "NO",
-  "NEW_REGRESSIONS": 22,
+  "NEW_REGRESSIONS": 1,
   "KNOWN_FAILURES_REMAINING": 0,
   "FIXED_BASELINE_FAILURES": 13,
   "known_failure_ids": [],
@@ -22,41 +22,16 @@
     "unit:tests/t537-write-boundary.test.js::T537.3 the athlete app has NO canonical writer: no record creation, no queue, no overlay/summary payload; only the receipt path writes into the lifecycle area"
   ],
   "new_regression_ids": [
-    "unit:tests/t1202-clock-bomb-guard.test.js::T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock",
-    "unit:tests/t849b-wif-and-existing-exposure.test.js::T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false",
-    "unit:tests/t890-operational-shadow.test.js::T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON",
-    "unit:tests/t890-operational-shadow.test.js::a slow shadow read cannot make a valid legacy operation cross its expiry before materialization",
-    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its release fence",
-    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its Coach fence",
-    "unit:tests/t890-protected-operational-authority.test.js::makeHandler ignores forged req.body.operationalAuthority and fails closed when STOP or runtime mismatches",
-    "unit:tests/t894-public-log-redaction.test.js::step shell redacts errors and keeps the exit status:SKIPPED",
-    "unit:tests/t909-temporal-matrix.test.js::TM00 inside its window a new recommendation is written, once",
-    "unit:tests/t909-temporal-matrix.test.js::TM01 at the opening writes",
-    "unit:tests/t909-temporal-matrix.test.js::TM01 one millisecond before the commit guard writes",
-    "unit:tests/t909-temporal-matrix.test.js::TM01 inside the commit guard writes nothing",
-    "unit:tests/t909-temporal-matrix.test.js::TM01 one millisecond before the end writes nothing",
-    "unit:tests/t909-temporal-matrix.test.js::TM02 a request that starts inside and reaches its writes past the end commits nothing",
-    "unit:tests/t909-temporal-matrix.test.js::TM03 a retry forced by contention after the end reads the clock again and writes nothing",
-    "unit:tests/t909-temporal-matrix.test.js::TM04 STOP engaged while the request is in flight leaves no write",
-    "unit:tests/t909-temporal-matrix.test.js::TM04 a later STOP epoch without its window while the request is in flight leaves no write",
-    "unit:tests/t909-temporal-matrix.test.js::TM04 a new cohort generation while the request is in flight leaves no write",
-    "unit:tests/t909-temporal-matrix.test.js::TM04 another approved runtime while the request is in flight leaves no write",
-    "unit:tests/t909-temporal-matrix.test.js::TM04 the window revoked for the athlete while the request is in flight leaves no write",
-    "unit:tests/t909-temporal-matrix.test.js::TM05 what was committed stays, and a lost answer is recovered without a second write",
-    "unit:tests/t909-temporal-matrix.test.js::TM07 a temporary window needs a release bound to that very window"
+    "unit:tests/t894-public-log-redaction.test.js::step shell redacts errors and keeps the exit status:SKIPPED"
   ],
-  "critical_failure_ids": [
-    "unit:tests/t849b-wif-and-existing-exposure.test.js::T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false",
-    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its release fence",
-    "unit:tests/t909-temporal-matrix.test.js::TM07 a temporary window needs a release bound to that very window"
-  ],
+  "critical_failure_ids": [],
   "recommendation": "Remove fixed exact identities through a reviewed baseline commit",
   "raw_results": {
-    "PASS": 3390,
-    "FAIL": 21,
+    "PASS": 3411,
+    "FAIL": 0,
     "CANCELLED": 0,
     "SKIP": 1
   },
-  "package_sha": "f45166c2e1c32fae16c2bc84683aec9b53a0d363",
+  "package_sha": "19fd7ec3dd90d1ed0d8833f663eeb54c91bce4b9",
   "github_run_id": null
 }

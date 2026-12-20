@@ -197,7 +197,7 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     for (let i = 0; i < 5 && !Object.values(m.progressionApplications || {}).some((r) => r.state === 'APPLIED'); i++) { const r = await sweep(); passes.push(r.body); await sleep(1800); m = await getMeso(); }
     evidence.passes = passes.map((p) => ({ status: p && p.status, processed: p && p.processed }));
     const recs = Object.entries(m.progressionApplications || {});
-    const decided = recs.map(([key, r]) => ({ key: key.slice(0, 14), state: r.state, pid: r.prescriptionExerciseId, action: r.recommendation && r.recommendation.action, evidenceSource: r.evidenceSource || 'BROWSER_PROGREC', dimension: r.magnitude && r.magnitude.dimension, week: r.source && r.source.week }));
+    const decided = recs.map(([key, r]) => ({ key: key.slice(0, 14), state: r.state, pid: r.prescriptionExerciseId, action: r.recommendation && r.recommendation.action, evidenceSource: r.evidenceSource || 'BROWSER_PROGREC', dimension: r.magnitude && r.magnitude.dimension, week: r.source && r.source.week, rule: r.magnitude && r.magnitude.ruleId, eligible: r.magnitude && r.magnitude.eligible, reasons: r.magnitude && r.magnitude.reasonCodes, blockers: r.magnitude && r.magnitude.activationBlockers, reasonCode: r.reasonCode || null }));
     evidence.decisions1 = decided;
     step('SYSTEM', 'with the browser closed the server produced decisions from persisted evidence (' + recs.length + ')', recs.length >= 1, JSON.stringify(decided.slice(0, 4)));
     if (VARIANT === 'noprogrec') step('SYSTEM', 'decisions come from the SERVER_EVALUATOR (no browser progrec existed)', recs.every(([, r]) => r.evidenceSource === 'SERVER_EVALUATOR'), JSON.stringify(decided.map((d) => d.evidenceSource)));
@@ -247,7 +247,7 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     await Promise.all([sweep(), sweep(), sweep()]); await sleep(2500);
     const afterReplay = canon((await getMeso()).progressionApplications);
     step('SYSTEM', 'concurrent replays change nothing (no duplicate application, no history loss)', afterReplay === settled, 'decisions=' + Object.keys(JSON.parse(afterReplay)).length);
-    const final = await getMeso(); const states = Object.values(final.progressionApplications || {}).map((r) => ({ state: r.state, src: r.evidenceSource || 'BROWSER', week: r.source && r.source.week }));
+    const final = await getMeso(); const states = Object.values(final.progressionApplications || {}).map((r) => ({ state: r.state, src: r.evidenceSource || 'BROWSER', week: r.source && r.source.week, dim: r.magnitude && r.magnitude.dimension, rule: r.magnitude && r.magnitude.ruleId, reasonCode: r.reasonCode || null, reasons: r.magnitude && r.magnitude.reasonCodes }));
     evidence.decisionsFinal = states; evidence.entriesKept = Object.keys(final.entries || {}).filter((x) => /^log_1_/.test(x)).length;
     step('SCRIPT', 'week-1 history intact (6 sets) and full decision history listed', evidence.entriesKept === 6, JSON.stringify(states));
     evidence.week2Decision = states.filter((x) => x.week === 2).length;

@@ -176,3 +176,13 @@ test('T1283.10 a session the server already decided is never decided twice (late
   const legacy = shadow.materializeRecords(base(Object.assign({}, logs, { progrec_1_0: late }), undecidedBrowser));
   assert.ok(legacy.created.length >= 1, 'records without the server marker keep the previous behavior');
 });
+
+test('T1283.11 a session is evaluated with what existed when it closed: later sessions cannot change an earlier evaluation', () => {
+  const p = plan(), base = Date.parse('2026-12-10T10:00:00.000Z');
+  const stamp = (o, t) => { Object.values(o).forEach((v, i) => { if (v && typeof v === 'object') v.ts = t + i; }); return o; };
+  const w1 = stamp(closed(p, { week: 1, rir: '4' }), base);
+  const w2 = stamp(closed(p, { week: 2, rir: '1', carga: '70' }), base + 7 * 86400000);
+  const solo = evaluator.deriveMissingProgrecs({ plan: p, planId: 'p', uid: 'u', entries: w1, now: NOW }).entries.progrec_1_0;
+  const both = evaluator.deriveMissingProgrecs({ plan: p, planId: 'p', uid: 'u', entries: Object.assign({}, w1, w2), now: NOW }).entries.progrec_1_0;
+  assert.deepEqual(both.recommendations, solo.recommendations); assert.deepEqual(both.engineState, solo.engineState); assert.equal(both.calculatedAt, solo.calculatedAt);
+});

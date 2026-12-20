@@ -619,7 +619,7 @@ VDSEN_TEST_EVENT {"file":"tests/t1183-pr-d-coach-scale.test.js","name":"T1183-T1
 VDSEN_TEST_EVENT {"file":"tests/t118c-logout-user-null-guard.test.js","name":"tests\\t118c-logout-user-null-guard.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t118h-save-nutrition-supp-stale-guard.test.js","name":"tests\\t118h-save-nutrition-supp-stale-guard.test.js","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t119h-plan-lifecycle-integrity.test.js","name":"tests\\t119h-plan-lifecycle-integrity.test.js","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t1202-clock-bomb-guard.test.js","name":"T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t1202-clock-bomb-guard.test.js","name":"T1202 every test file with a future absolute date controls the clock or was verified under a shifted wall clock","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.1 every local script/stylesheet an app page references exists and is in the served surface","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.2 the service worker precache is atomic: every entry exists and is served","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t1212-asset-reference-contract.test.js","name":"T1212.3 the Client page works offline: every local asset of the Client shell is precached","status":"PASS"}
@@ -2677,7 +2677,7 @@ VDSEN_TEST_EVENT {"file":"tests/t848-a4b-window-recovery.test.js","name":"T848.4
 VDSEN_TEST_EVENT {"file":"tests/t848-a4b-window-recovery.test.js","name":"T848.5 STOP remains independent of AYRTON_WINDOW_RELEASE_ENABLED=false and succeeds without runtime probe","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t849b-wif-and-existing-exposure.test.js","name":"T849B.1 vdsen-ayrton-window.yml uses dedicated GCP_PILOT_WINDOW_WIF_PROVIDER and GCP_PILOT_WINDOW_SERVICE_ACCOUNT without altering contracts or adding keys","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t849b-wif-and-existing-exposure.test.js","name":"T849B.2 Authenticated reload in vdsen-cliente.html schedules deferred trigger when persisted progrec_* exists without re-saving sets","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t849b-wif-and-existing-exposure.test.js","name":"T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t849b-wif-and-existing-exposure.test.js","name":"T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t854-safe-off-anchor-recovery.test.js","name":"T854.1 Nueva ancla autenticada (run 46331280748, ZIP digest c14b0970...) -> PASS","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t854-safe-off-anchor-recovery.test.js","name":"T854.2 Digest incorrecto (incluyendo 83606e4b...) -> FAIL","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t854-safe-off-anchor-recovery.test.js","name":"T854.3 Deployment inexistente o distinto -> FAIL","status":"PASS"}
@@ -2936,10 +2936,10 @@ VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"operati
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"dynamic source veto is independent of telemetry and fences the hinted legacy cohort even if its record was removed","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"authenticated trigger compares in a read-only transaction with numeric switches OFF and publishes only enum diagnostics","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"shadow read failure preserves the effective result and sanitizes dependency details","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a slow shadow read cannot make a valid legacy operation cross its expiry before materialization","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a marked cohort with missing numeric membership blocks the legacy fallback through its release fence","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a marked cohort with missing numeric membership blocks the legacy fallback through its Coach fence","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a slow shadow read cannot make a valid legacy operation cross its expiry before materialization","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a marked cohort with missing numeric membership blocks the legacy fallback through its release fence","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a marked cohort with missing numeric membership blocks the legacy fallback through its Coach fence","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"a marker with no remaining membership evidence blocks legacy, while an unrelated bounded cohort does not","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-shadow.test.js","name":"an unfinished shadow read is bounded after the effective operation","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-operational-writer.test.js","name":"operational writer requires explicit enablement, Firebase identity and independent scoped approval","status":"PASS"}
@@ -2974,7 +2974,7 @@ VDSEN_TEST_EVENT {"file":"tests/t890-prearm-evidence.test.js","name":"detects mi
 VDSEN_TEST_EVENT {"file":"tests/t890-prearm-evidence.test.js","name":"activation is not proof of authorization","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-prearm-evidence.test.js","name":"valid but stale authorization differs from incomplete evidence","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-authority.test.js","name":"operationalAuthorityOptions defaults to null and validates runtime SHA and deployment ID","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-authority.test.js","name":"makeHandler ignores forged req.body.operationalAuthority and fails closed when STOP or runtime mismatches","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-authority.test.js","name":"makeHandler ignores forged req.body.operationalAuthority and fails closed when STOP or runtime mismatches","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-authority.test.js","name":"readOperationalAuthority and sweep fail closed on STOP, readerVersion mismatch, and runtime mismatch","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-migration.test.js","name":"protected operational migration actions enforce strict fail-closed workflow guards","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t890-protected-operational-migration.test.js","name":"workflow YAML exposes the 5 protected migration actions in vdsen-production concurrency","status":"PASS"}
@@ -3283,24 +3283,24 @@ VDSEN_TEST_EVENT {"file":"tests/t909-limiter-acceptance.test.js","name":"LA03 a 
 VDSEN_TEST_EVENT {"file":"tests/t909-limiter-acceptance.test.js","name":"LA04 parallel attempts on one phone are bounded before the counter is asked","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-limiter-acceptance.test.js","name":"LA05 the limit of Firebase Auth is passed on, and any other provider fault is not read as a wrong password","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-limiter-acceptance.test.js","name":"LA06 the athlete is told the phone could not be verified, not that the password is wrong","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM00 inside its window a new recommendation is written, once","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM00 inside its window a new recommendation is written, once","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 before the opening writes nothing","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 at the opening writes","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 one millisecond before the commit guard writes","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 inside the commit guard writes nothing","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 one millisecond before the end writes nothing","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 at the opening writes","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 one millisecond before the commit guard writes","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 inside the commit guard writes nothing","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 one millisecond before the end writes nothing","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 at the exact end writes nothing","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM01 after the end writes nothing","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM02 a request that starts inside and reaches its writes past the end commits nothing","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM03 a retry forced by contention after the end reads the clock again and writes nothing","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 STOP engaged while the request is in flight leaves no write","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 a later STOP epoch without its window while the request is in flight leaves no write","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 a new cohort generation while the request is in flight leaves no write","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 another approved runtime while the request is in flight leaves no write","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 the window revoked for the athlete while the request is in flight leaves no write","status":"FAIL"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM05 what was committed stays, and a lost answer is recovered without a second write","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM02 a request that starts inside and reaches its writes past the end commits nothing","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM03 a retry forced by contention after the end reads the clock again and writes nothing","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 STOP engaged while the request is in flight leaves no write","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 a later STOP epoch without its window while the request is in flight leaves no write","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 a new cohort generation while the request is in flight leaves no write","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 another approved runtime while the request is in flight leaves no write","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM04 the window revoked for the athlete while the request is in flight leaves no write","status":"PASS"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM05 what was committed stays, and a lost answer is recovered without a second write","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM06 a restarted executor answers the same: nothing but the stored control and the clock","status":"PASS"}
-VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM07 a temporary window needs a release bound to that very window","status":"FAIL"}
+VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM07 a temporary window needs a release bound to that very window","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t909-temporal-matrix.test.js","name":"TM08 naming no cohort never widens a bound release","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t910-ledger-rollback.test.js","name":"RB01 without a witness a restored older history is accepted: the gap the witness closes","status":"PASS"}
 VDSEN_TEST_EVENT {"file":"tests/t910-ledger-rollback.test.js","name":"RB02 with a witness the restored history is refused and nothing is appended","status":"PASS"}
