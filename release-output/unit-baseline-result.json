@@ -1,0 +1,62 @@
+{
+  "category": "unit",
+  "gate": "FAIL",
+  "TEST_BASELINE_MATCH": "NO",
+  "NEW_REGRESSIONS": 22,
+  "KNOWN_FAILURES_REMAINING": 0,
+  "FIXED_BASELINE_FAILURES": 13,
+  "known_failure_ids": [],
+  "fixed_baseline_failure_ids": [
+    "unit:tests/t501-equipment-inventory.test.js::T501.5 docs/EQUIPMENT_INCREMENT_INVENTORY.md is generated and current",
+    "unit:tests/t510-equipment-readiness-queue.test.js::T510.5 the activation-readiness report is generated, ranked by usage and current",
+    "unit:tests/t514-shadow-replay.test.js::T514.4 the report document is generated and current; fixtures never touch the shipped catalog",
+    "unit:tests/t516-pre-activation-audit.test.js::T516.9 the activation guard has 19 checks and the pre-activation documents are current",
+    "unit:tests/t521-science-sources.test.js::T521.6 analysis only: nothing in the app or canonical modules references the simulator; the report is current",
+    "unit:tests/t522-activation-docs.test.js::T522.1 both documents are generated and current",
+    "unit:tests/t525-equipment-data-required.test.js::T525.1 generated files are current",
+    "unit:tests/t525-equipment-data-required.test.js::T525.3 template has BLANK value cells only (no invented numbers)",
+    "unit:tests/t527-lifecycle-final-audit.test.js::T527.5 lifecycle audit doc lists every missing transition; generated docs are current",
+    "unit:tests/t535-final-lifecycle-audit.test.js::T535.4 the blank bulk template imports (all-or-nothing) into a config the lifecycle accepts; only the configured equipment becomes eligible",
+    "unit:tests/t535-final-lifecycle-audit.test.js::T535.6 the generated readiness documents state the lifecycle readiness derived from live facts, and the flag/data blockers",
+    "unit:tests/t535-final-lifecycle-audit.test.js::T535.7 the minimal data request names exactly the fields for Mancuernas and Barra olímpica and prefills nothing",
+    "unit:tests/t537-write-boundary.test.js::T537.3 the athlete app has NO canonical writer: no record creation, no queue, no overlay/summary payload; only the receipt path writes into the lifecycle area"
+  ],
+  "new_regression_ids": [
+    "unit:tests/coach-3-polish.test.js::WhatsApp messages use dynamic _getClientAppUrl() instead of hardcoded production URL",
+    "unit:tests/t849b-wif-and-existing-exposure.test.js::T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false",
+    "unit:tests/t890-operational-shadow.test.js::T599 synthetic trigger preserves legacy routing and the real source veto with shadow OFF and ON",
+    "unit:tests/t890-operational-shadow.test.js::a slow shadow read cannot make a valid legacy operation cross its expiry before materialization",
+    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its release fence",
+    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its Coach fence",
+    "unit:tests/t890-protected-operational-authority.test.js::makeHandler ignores forged req.body.operationalAuthority and fails closed when STOP or runtime mismatches",
+    "unit:tests/t894-public-log-redaction.test.js::step shell redacts errors and keeps the exit status:SKIPPED",
+    "unit:tests/t909-temporal-matrix.test.js::TM00 inside its window a new recommendation is written, once",
+    "unit:tests/t909-temporal-matrix.test.js::TM01 at the opening writes",
+    "unit:tests/t909-temporal-matrix.test.js::TM01 one millisecond before the commit guard writes",
+    "unit:tests/t909-temporal-matrix.test.js::TM01 inside the commit guard writes nothing",
+    "unit:tests/t909-temporal-matrix.test.js::TM01 one millisecond before the end writes nothing",
+    "unit:tests/t909-temporal-matrix.test.js::TM02 a request that starts inside and reaches its writes past the end commits nothing",
+    "unit:tests/t909-temporal-matrix.test.js::TM03 a retry forced by contention after the end reads the clock again and writes nothing",
+    "unit:tests/t909-temporal-matrix.test.js::TM04 STOP engaged while the request is in flight leaves no write",
+    "unit:tests/t909-temporal-matrix.test.js::TM04 a later STOP epoch without its window while the request is in flight leaves no write",
+    "unit:tests/t909-temporal-matrix.test.js::TM04 a new cohort generation while the request is in flight leaves no write",
+    "unit:tests/t909-temporal-matrix.test.js::TM04 another approved runtime while the request is in flight leaves no write",
+    "unit:tests/t909-temporal-matrix.test.js::TM04 the window revoked for the athlete while the request is in flight leaves no write",
+    "unit:tests/t909-temporal-matrix.test.js::TM05 what was committed stays, and a lost answer is recovered without a second write",
+    "unit:tests/t909-temporal-matrix.test.js::TM07 a temporary window needs a release bound to that very window"
+  ],
+  "critical_failure_ids": [
+    "unit:tests/t849b-wif-and-existing-exposure.test.js::T849B.3 Existing 4-set exposure distinguishes: trigger OK, NO_CHANGE idempotency, INSUFFICIENT_EVIDENCE (AUTO 0 != failure), and SHADOW candidate created with NUMERIC_APPLY_ENABLED=false",
+    "unit:tests/t890-operational-shadow.test.js::a marked cohort with missing numeric membership blocks the legacy fallback through its release fence",
+    "unit:tests/t909-temporal-matrix.test.js::TM07 a temporary window needs a release bound to that very window"
+  ],
+  "recommendation": "Remove fixed exact identities through a reviewed baseline commit",
+  "raw_results": {
+    "PASS": 3373,
+    "FAIL": 21,
+    "CANCELLED": 0,
+    "SKIP": 1
+  },
+  "package_sha": "66579531072c851d8498990ed46ed38afc545f0d",
+  "github_run_id": null
+}
