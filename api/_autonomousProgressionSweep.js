@@ -191,7 +191,7 @@ async function runSweep(input) {
         operationalShadow: input.operationalShadow, operationalRehearsal: input.operationalRehearsal,
         operationalAuthority: input.operationalAuthority, serverEvaluation: input.serverEvaluation === true, individualPermit: input.individualPermit === true
       });
-      resultsMap[target.clientId] = { clientId: target.clientId, status: out.status };
+      resultsMap[target.clientId] = { clientId: target.clientId, status: out.status, applied: (out.applied || []).map(function(a) { return a && a.written ? 'WRITTEN' : (a && a.reason) || 'NONE'; }) };
     } catch (_) {
       resultsMap[target.clientId] = { clientId: target.clientId, status: 'ERROR' };
     }
@@ -202,7 +202,9 @@ async function runSweep(input) {
     results.push(resultsMap[targets[k]] || { clientId: targets[k], status: 'ERROR' });
   }
 
-  return { status: 'SWEPT', processed: results.length, results: results };
+  var outcomes = {};
+  results.forEach(function(r) { (r.applied || []).forEach(function(x) { if (/^[A-Z0-9_]{3,80}$/.test(String(x))) outcomes[x] = (outcomes[x] || 0) + 1; }); });
+  return { status: 'SWEPT', processed: results.length, results: results, outcomes: outcomes };
 }
 
 function _secretOk(header, secret) {
@@ -228,7 +230,7 @@ function makeHandler(deps) {
       var pre = typeof deps.beforeSweep === 'function' ? await deps.beforeSweep() : null;
       var out = await runSweep({ db: deps.db, enabled: deps.enabled === true, numericApplyEnabled: deps.numericApplyEnabled === true, operationalShadow: deps.operationalShadow,
         operationalRehearsal: deps.operationalRehearsal, operationalAuthority: deps.operationalAuthority, serverEvaluation: deps.serverEvaluation === true, individualPermit: deps.individualPermit === true, clock: deps.clock });
-      return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}));
+      return res.status(out.status === 'DISARMED' ? 202 : 200).json(Object.assign({ status: out.status, processed: out.processed }, pre ? { intents: pre } : {}, deps.serverEvaluation === true && out.outcomes ? { outcomes: out.outcomes } : {}));
     } catch (_) {
       return res.status(500).json({ error: 'SWEEP_FAILED' });
     }
