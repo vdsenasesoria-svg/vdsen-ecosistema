@@ -12873,9 +12873,10 @@ async function _doSaveLogs() {
     if (errEl) errEl.style.display = 'none';
     // Indicador breve de guardado exitoso
     var _hasSavedEntries = Object.keys(_safeEntries).length > 0;
+    var _closesSession = Object.keys((_dE && _dE.set) || {}).some(function(k) { return /^(done|postsession)_\d+_\d+$/.test(k); });
     if (_rootWrite && _rootWrite.state === 'queued') {   // T596: held on the device; the server-side follow-ups wait for the real confirmation
       _renderSyncBadge();
-      _rootWrite.done.then(function() { try { _maybeConsumeOverlays(_uidAtStart); } catch(_ce2) {} if (_hasSavedEntries) { try { _scheduleTrustedProgression(_uidAtStart, _payload.planId); } catch(_pe2) {} } }, function() { /* reported by _deferredWriteFailed */ });
+      _rootWrite.done.then(function() { try { _maybeConsumeOverlays(_uidAtStart); } catch(_ce2) {} if (_hasSavedEntries) { try { _scheduleTrustedProgression(_uidAtStart, _payload.planId, false, _closesSession); } catch(_pe2) {} } }, function() { /* reported by _deferredWriteFailed */ });
       return true;
     }
     _showSaveOk();
@@ -12883,7 +12884,7 @@ async function _doSaveLogs() {
     // The trusted executor is notified only after Firestore confirms the
     // pending write. It receives no evidence payload and re-reads the
     // canonical documents itself; a disabled endpoint is an intentional no-op.
-    if (_hasSavedEntries) { try { _scheduleTrustedProgression(_uidAtStart, _payload.planId); } catch(_pe) {} }
+    if (_hasSavedEntries) { try { _scheduleTrustedProgression(_uidAtStart, _payload.planId, false, _closesSession); } catch(_pe) {} }
     return true;
   } catch(e) {
     if (!USER || USER.uid !== _uidAtStart) return false;
@@ -12916,11 +12917,15 @@ window.getVdsenProgressionDiagnostics = function() {
   if (!USER || _trustedProgressionDiagnosticOwner !== USER.uid + ':' + ACTIVE_PLAN_ID) return [];
   return _trustedProgressionDiagnostics.map(function(event) { return Object.assign({}, event); });
 };
-function _scheduleTrustedProgression(uid, planId, recovering) {
+function _scheduleTrustedProgression(uid, planId, recovering, sessionClosed) {
   if (!uid || !planId || !USER || USER.uid !== uid || ACTIVE_PLAN_ID !== planId || !FB || typeof FB.waitForPendingWrites !== 'function') return;
   var key = uid + ':' + planId;
   var intent = _trustedProgressionIntent(uid, planId, !recovering);
   if (!intent) return;
+  // T1145: while the server has just said "no authority yet", do not ask again for every saved set. The evidence is already in Firestore (this request is only a trigger);
+  // the intent is kept, and one request is made when the wait ends (or the server sweep evaluates it first).
+  // A save that CLOSES a session (done_/postsession_ in this save's own delta) is the one event that must always reach the server: authority may have opened since the denial.
+  if (!sessionClosed && _authorityWaiting(uid, planId)) return;
   // T599-R (D-08): a request that arrives while one is in flight is not dropped (the in-flight call may have read the evidence BEFORE a consumption receipt was written);
   // it is remembered and one more call runs when the current one ends.
   if (_trustedProgressionPending[key]) { _trustedProgressionPending[key] = 'again'; return; }
@@ -12963,6 +12968,7 @@ function _scheduleTrustedProgression(uid, planId, recovering) {
           ];
           if (allowed.indexOf(status) < 0) { record('RESPONSE_INVALID', http, id); return null; }
           terminal = true; retry = false;
+          if (status === 'DISARMED' || status === 'OUT_OF_ALLOWLIST' || status === 'OUT_OF_CANARY' || status === 'OUT_OF_NUMERIC_PILOT') _waitForAuthority(uid, planId);
           record(status === 'NO_CHANGE' || status === 'MATERIALIZED' ? 'OK' : 'ENGINE_BLOCKED', http, id, status);
           if (status === 'NO_CHANGE' || status === 'MATERIALIZED') _refreshTrustedProgression(uid, planId);
         }).catch(function() { record('RESPONSE_INVALID', http, id); });
@@ -13002,9 +13008,14 @@ function _trustedProgressionIntent(uid, planId, create) {
   if (create) { v = { version: 1, revision: Date.now().toString(36) + Math.random().toString(36).slice(2), attempts: 0, at: Date.now(), nextAt: 0 }; _storeTrustedProgressionIntent(uid, planId, v); }
   return v;
 }
+// T1145: WAITING_FOR_AUTHORITY back-off. Not a terminal discard of the evidence: it only spaces the (redundant) trigger requests. Bounded, per account/plan, no token or data stored.
+var _AUTHORITY_WAIT_MS = 5 * 60 * 1000, _authorityWaitUntil = Object.create(null);
+function _authorityWaiting(uid, planId) { var until = _authorityWaitUntil[uid + ':' + planId]; return typeof until === 'number' && Date.now() < until; }
+function _waitForAuthority(uid, planId) { _authorityWaitUntil[uid + ':' + planId] = Date.now() + _AUTHORITY_WAIT_MS; }
 function _recoverTrustedProgression(force) {
   if (_trustedProgressionRetryTimer) { clearTimeout(_trustedProgressionRetryTimer); _trustedProgressionRetryTimer = null; }
   if (!USER || !ACTIVE_PLAN_ID || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  if (_authorityWaiting(USER.uid, ACTIVE_PLAN_ID)) return;
   var uid = USER.uid, planId = ACTIVE_PLAN_ID, v = _trustedProgressionIntent(uid, planId, false);
   if (!v || (!force && v.attempts >= 6) || _trustedProgressionPending[uid + ':' + planId]) return;
   if (force) { v.attempts = 0; v.nextAt = 0; _storeTrustedProgressionIntent(uid, planId, v); }

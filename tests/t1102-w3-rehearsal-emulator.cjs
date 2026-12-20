@@ -226,10 +226,21 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     // ── 6. materialización HISTÓRICA: recomendaciones de sesiones anteriores a la ventana ─────────────────────────────────────────────
     // T1119: ya sin petición del cliente: el servidor evalúa la evidencia YA persistida en cuanto la autoridad está abierta (navegador cerrado / sesión previa).
     const CatchUp = require('../scripts/pilot/evidence-catchup.cjs');
-    const sweep = await CatchUp.catchUpCohortEvidence({ db, cohortId, runtime, causeRef: CAUSE_HIST });
-    assert.equal(sweep.status, 'DONE', JSON.stringify(sweep));
-    const m1 = { status: sweep.members[athlete].status, created: sweep.members[athlete].created };
-    assert.equal(m1.status, 'MATERIALIZED', JSON.stringify(sweep));
+    // T1143: THREE passes at once — this process and two separate OS processes — must create each decision exactly once.
+    const { spawn } = require('node:child_process');
+    const CAUSE_C1 = '11111111-2222-4333-8444-555555555561', CAUSE_C2 = '11111111-2222-4333-8444-555555555562';
+    const child = causeRef => new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, [require('node:path').join(__dirname, 'helpers', 'catchup-child.cjs'), JSON.stringify({ projectId: projectId + '-t1102-w3', cohortId, runtime, causeRef })], { env: process.env });
+      let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
+      p.on('close', code => { const m = /CHILD_RESULT (.*)/.exec(out); code === 0 && m ? resolve(JSON.parse(m[1])) : reject(new Error('child failed: ' + out.slice(0, 300))); });
+    });
+    const runs = await Promise.all([CatchUp.catchUpCohortEvidence({ db, cohortId, runtime, causeRef: CAUSE_HIST }), child(CAUSE_C1), child(CAUSE_C2)]);
+    for (const r of runs) assert.equal(r.status, 'DONE', JSON.stringify(r));
+    const sweep = runs[0];
+    const totalCreated = runs.reduce((n, r) => n + r.members[athlete].created, 0);
+    const m1 = { status: 'MATERIALIZED', created: totalCreated };
+    assert.ok(totalCreated > 0, JSON.stringify(runs.map(r => r.members[athlete])));
+    assert.ok(runs.every(r => r.members[athlete].evidence && r.members[athlete].evidence.RECOMMENDATION_AVAILABLE > 0), 'cada pasada informa del estado de la evidencia persistida');
     for (const uid of members.slice(1)) assert.notEqual(sweep.members[uid].status, 'MATERIALIZED', 'miembros sin evidencia: nada que evaluar (' + uid + ')');
     const afterHist = await meso();
     const H = Object.keys(afterHist.progressionApplications);
@@ -259,7 +270,8 @@ test('T1102 ensayo general W3: cohorte de 5 miembros — ventana, activación, s
     for (const k of H) assert.deepEqual(afterSession.progressionApplications[k].events.slice(0, afterHist.progressionApplications[k].events.length), afterHist.progressionApplications[k].events, 'historial de eventos intacto');
     assert.equal(afterSession.nextExposureOverlays, undefined);
     assert.ok(Object.keys(afterSession.entries).length >= Object.keys(B0.entries).length, 'el entrenamiento solo agrega');
-    assert.ok(H.every(k => afterHist.progressionApplications[k].causeRef === CAUSE_HIST), 'traza causal: los históricos citan la petición que los creó');
+    assert.equal(H.length, totalCreated, 'exactamente una vez: la suma de lo creado por los tres procesos es lo que existe');
+    assert.ok(H.every(k => [CAUSE_HIST, CAUSE_C1, CAUSE_C2].includes(afterHist.progressionApplications[k].causeRef)), 'traza causal: los históricos citan la petición del proceso que los creó');
     assert.ok(N.every(k => afterSession.progressionApplications[k].causeRef === CAUSE_SESSION), 'traza causal: los de la sesión citan SU petición, distinta de la anterior');
     assert.notEqual(CAUSE_HIST, CAUSE_SESSION);
     t.diagnostic('histórico=' + H.length + ' nuevos de la sesión=' + N.length);
