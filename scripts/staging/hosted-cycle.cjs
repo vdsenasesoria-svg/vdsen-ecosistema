@@ -27,7 +27,7 @@ const catalog = require('../../config/environments.json');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
 const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, BRANCH = args.branch || 'main';
-const COHORT = BRANCH === 'rollback' ? 'cohort-02' : BRANCH === 'w3-operator-gone' ? 'cohort-03' : BRANCH === 'w3-no-integration' ? 'cohort-04' : 'cohort-01';
+const COHORT = BRANCH === 'rollback' ? 'cohort-02' : BRANCH === 'w3-operator-gone' ? 'cohort-03' : BRANCH === 'w3-no-integration' ? 'cohort-04' : BRANCH === 'recovery-b' ? 'cohort-05' : BRANCH === 'recovery-c' ? 'cohort-06' : BRANCH === 'recovery-d' ? 'cohort-07' : 'cohort-01';
 const SECRET = process.env.VDSEN_STAGING_CRON_SECRET, SHARE = process.env.VDSEN_STAGING_SHARE;
 const RUNTIME = { sha: process.env.VDSEN_STAGING_RUNTIME_SHA, deploymentId: process.env.VDSEN_STAGING_DEPLOYMENT_ID };
 const FIREBASE = catalog.staging.firebase;
@@ -98,10 +98,42 @@ setTimeout(() => { console.error('WATCHDOG_TIMEOUT'); process.exit(3); }, 8 * 60
     await setDoc(doc(athlete.db, 'logs', athlete.uid), blank);
     await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), blank);
     // 4. synthetic authority (STOP engaged) and the activation intent registered through the HOSTED route under the Coach session
-    const s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: athlete.uid, planId, cohortId: COHORT, runtime: RUNTIME, pids, tag, windowMinutes: BRANCH.startsWith('w3-') ? 4 : 100 });
+    const s = await seed.seedClosedCohort({ admin, coachId: coach.uid, clientId: athlete.uid, planId, cohortId: COHORT, runtime: RUNTIME, pids, tag, windowMinutes: BRANCH === 'w3-no-integration' || BRANCH === 'w3-operator-gone' ? 4 : 100 });
     touched = s.touched; evidence.window = s.win; evidence.windowOperationId = s.windowOperationId;
     levels.add('SYNTHETIC_AUTHORITY_SEEDED_BY_OWNER_STAGING_IDENTITY');
 
+    if (BRANCH.startsWith('recovery-')) {
+      // T1253: browserless recovery. The integration is active and authority is open; only the SERVER acts, with exactly the evidence each case leaves on it.
+      //   A = series + closure + post-session + progrec (the hosted cycle, branch main)   B = series + closure, no progrec   C = series without closure   D = series only on the device
+      const rdb2 = null; void rdb2;
+      const act = { clientId: athlete.uid, planId, planRevision: rev, planContentHash: hash, pidsHash: C.computePidsHash(pids) };
+      const rec4 = await http('POST', '/api/autonomous-progression-trigger?action=activation-intent', { token: await coach.token(), body: { op: 'record', cohortId: COHORT, activation: act } });
+      await seed.releaseStop(admin, { cohortId: COHORT, windowOperationId: s.windowOperationId, win: s.win, stopEpoch: s.stopEpoch, runtime: RUNTIME });
+      const a4 = await sweep();
+      step(3, 'intent activated by the server once authority is open', rec4.status === 200 && a4.body.intents && a4.body.intents.activated === 1, JSON.stringify(a4.body));
+      const e = JSON.parse(JSON.stringify(sc.entriesThroughW2));
+      const drop = (re) => Object.keys(e).forEach((k) => { if (re.test(k)) delete e[k]; });
+      const variant = BRANCH.slice(-1);
+      if (variant === 'b') drop(/^progrec_/);
+      if (variant === 'c') { drop(/^progrec_/); drop(/^done_/); drop(/^postsession_/); }
+      const keep = variant === 'd' ? {} : e;
+      if (variant !== 'd') {
+        await setDoc(doc(athlete.db, 'logs', athlete.uid), { planId, currentWeek: 2, entries: keep, exerciseHistory: {}, exerciseUnits: {} });
+        await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), { planId, currentWeek: 2, entries: keep, exerciseHistory: {}, exerciseUnits: {} });
+        for (const w of [1, 2]) await setDoc(doc(athlete.db, 'logs', athlete.uid, 'starts', planId + '_' + w + '_0_0'), { planId, week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
+      }
+      const kinds = (o) => ({ log: Object.keys(o).filter((k) => /^log_/.test(k)).length, done: Object.keys(o).filter((k) => /^done_/.test(k)).length, post: Object.keys(o).filter((k) => /^postsession_/.test(k)).length, progrec: Object.keys(o).filter((k) => /^progrec_/.test(k)).length });
+      evidence.evidenceOnServer = kinds(keep);
+      const ms = async () => (await admin.get('logs/' + athlete.uid + '/mesos/' + planId)).data;
+      let m4 = await ms(), n4 = 0;
+      for (let i = 0; i < 4; i++) { await sweep(); await sleep(1500); m4 = await ms(); n4 = Object.keys(m4.progressionApplications || {}).length; if (n4) break; }
+      const states = Object.values(m4.progressionApplications || {}).map((r) => r.state);
+      evidence.recovery = { variant, decisions: n4, states, evidenceOnServer: evidence.evidenceOnServer };
+      if (variant === 'd') step(4, 'D: nothing reached the server -> no decision is invented', n4 === 0, JSON.stringify(evidence.recovery));
+      else step(4, variant.toUpperCase() + ': server outcome recorded (decisions=' + n4 + ', states=' + states.join(',') + ')', true, JSON.stringify(evidence.recovery));
+      levels.add('RECOVERY CASE ' + variant.toUpperCase() + ' (hosted staging): decisions=' + n4);
+      return;
+    }
     if (BRANCH.startsWith('w3-')) {
       // T1254: the failed W3 window of 19 December, reproduced on the HOSTED staging with the REAL lifecycle scripts (activation-deadline-stop / close-window-stop)
       // reading and writing the real staging Firestore through the REST adapter. No production window, no production identity.
