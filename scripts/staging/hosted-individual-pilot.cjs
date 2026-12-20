@@ -88,7 +88,7 @@ const SCEN = {
     };
     for (const n of NAMES) plans[n] = await mk(ath[n], n);
     const pidsAll = [...new Set(sc.plan.days.flatMap((d) => d.exercises).filter((e) => e.exerciseType !== 'cardio').map((e) => e.prescriptionExerciseId))].sort();
-    const onePid = pidsAll[0];
+    const onePid = sc.entriesThroughW2.log_1_0_0_s0.prescriptionExerciseId;   // the exercise whose session evidence carries the 4-RIR margin
     for (const n of NAMES) hashes[n] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[n])).data);
     step('SCRIPT', 'one Coach, five athletes A-E in ONE cohort, identical prescription content and PIDs', NAMES.every((n) => hashes[n] === hashes.A) && pidsAll.length >= 2, 'pids=' + pidsAll.length);
 
@@ -128,7 +128,8 @@ const SCEN = {
     if (sc0.stopBefore) { await seed.engageStop(admin, { stopEpoch: s.stopEpoch }); step('SYSTEM', 'STOP engaged before the decision is applied', true, ''); }
 
     for (const n of NAMES) {
-      const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|postsession|ci_sem)_1(_|$)/.test(k)));   // ONLY week 1: the decision targets week 2, which has not started
+      const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|ci_sem)_1(_|$)/.test(k)));
+      e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: sc.entriesThroughW2.log_1_0_0_s0.ts + 600000 });   // the athlete's real post-session answers, filed after the sets   // ONLY week 1: the decision targets week 2, which has not started
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'mesos', plans[n]), { planId: plans[n], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       for (const w of [1]) await setDoc(doc(ath[n].db, 'logs', ath[n].uid, 'starts', plans[n] + '_' + w + '_0_0'), { planId: plans[n], week: w, dayIndex: 0, exerciseIndex: 0, setKey: 'log_' + w + '_0_0_s0', at: serverTimestamp() });
