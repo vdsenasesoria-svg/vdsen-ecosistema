@@ -22,6 +22,7 @@ on:
           - initialize-empty-logbooks
           - provision-operational-controls
           - release-operational-stop
+          - issue-individual-permit
           - reconcile-cohort-custody
           - align-closed-cohort
           - realign-cohort-operational
@@ -322,6 +323,19 @@ jobs:
         env:
           GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
         run: node scripts/pilot/numeric-cohort-ops.cjs provision-operational-controls
+
+      # T1451: issues ONE individual numeric permit (and its individual-lane state) for ONE athlete. The request (who, which exercise, limits) lives in the Production ENVIRONMENT SECRET
+      # VDSEN_INDIVIDUAL_PERMIT_REQUEST (single-line JSON): GitHub masks a secret everywhere, even in the step's environment header, and this repository is public. The Coach id comes from the
+      # masking step (INPUT_COACH), never from this YAML. It touches no cohort, does not release the STOP and does not turn Numeric Apply on.
+      - name: Issue one individual numeric permit (protected lane, one transaction, no cohort touched)
+        if: inputs.action == 'issue-individual-permit'
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
+          VDSEN_PERMIT_CHANNEL: protected-lane
+          PERMIT_REQUEST_JSON: ${{ secrets.VDSEN_INDIVIDUAL_PERMIT_REQUEST }}
+          VDSEN_NUMERIC_PILOT_RUNTIME_SHA: ${{ inputs.runtime_sha }}
+          VERCEL_DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        run: node scripts/pilot/individual-permit-ops.cjs
 
       - name: Release the logical STOP only (governed, fleet closed and idle, Numeric Apply OFF)
         if: inputs.action == 'release-operational-stop' && inputs.pilot_uid == 'FLEET:CONTROL-PLANE'

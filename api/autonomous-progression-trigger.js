@@ -328,7 +328,12 @@ function makeHandler(deps) {
       }
       var appList = [];
       var conList = [];
-      if (deps.numericApplyEnabled === true && matHttp.result.status !== 'UNSTARTED_MESOCYCLE') {
+      // T1451: with the global switch OFF the primary route still applies and consumes for the ONE athlete whose individual lane is open (read-only here; the executor re-verifies it in the writing transaction).
+      var individualOpen = false;
+      if (deps.numericApplyEnabled !== true && deps.db) {
+        try { individualOpen = await require('./_individualLane.js').hasLane(deps.db, uid, (deps.clock ? Date.parse(deps.clock()) : Date.now())); } catch (_) { individualOpen = false; }
+      }
+      if ((deps.numericApplyEnabled === true || individualOpen) && matHttp.result.status !== 'UNSTARTED_MESOCYCLE') {
         var appHttp = await deps.operationalExecutorClient.execute({
           verb: 'apply-pending',
           firebaseIdToken: token[1],
@@ -411,7 +416,7 @@ async function defaultHandler(req, res) {
     ? stagingRoutesLib.createStagingAuthorityRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken, runtime: operationalAuthority.runtime, gate: stagingGate }) : null;
   return makeHandler({ db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     stagingAuthority: stagingAuthority,
-    permitSupervision: require('./_permitSupervisionRoute.js').createPermitSupervisionRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken }),
+    permitSupervision: require('./_permitSupervisionRoute.js').createPermitSupervisionRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken, executorClient: operationalExecutorClient }),
     individualPermit: stagingGate.enabled === true,   // T1340: the individual numeric permit is an extra requirement, required wherever the staging gate is open
     serverEvaluation: stagingGate.enabled === true,   // T1283: the server-side evaluator exists ONLY where the staging gate (flag + staging project) is open
     operationalExecutorClient: operationalExecutorClient,

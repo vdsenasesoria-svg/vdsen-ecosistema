@@ -16,6 +16,7 @@ var eligibility = require('./_clientEligibility.js');
 var evidenceEvaluator = require('./_evidenceEvaluator.js');
 var numericPilot = require('./_numericPilotContract.js');
 var individualPermit = require('./_individualPermit.js');
+var individualLane = require('./_individualLane.js');
 var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
@@ -156,12 +157,18 @@ function resolveDynamicLane(db, opts) {
       ? { mode: 'authority', runtime: opts.operationalAuthority.runtime }
       : { invalid: true };
   }
+  // T1451: the INDIVIDUAL lane is built only by the trusted executor (never from a request). It authorizes exactly one client, through that client's permit.
+  if (opts.individualLane) {
+    return operationalAuthorityAllowed(db, opts.individualLane)
+      ? { mode: 'individual', runtime: opts.individualLane.runtime }
+      : { invalid: true };
+  }
   return null;
 }
 
 function resolveLaneInput(db, rehearsalOrOpts) {
   if (!rehearsalOrOpts) return null;
-  if (Object.hasOwn(rehearsalOrOpts, 'operationalRehearsal') || Object.hasOwn(rehearsalOrOpts, 'operationalAuthority')) {
+  if (Object.hasOwn(rehearsalOrOpts, 'operationalRehearsal') || Object.hasOwn(rehearsalOrOpts, 'operationalAuthority') || Object.hasOwn(rehearsalOrOpts, 'individualLane')) {
     return resolveDynamicLane(db, rehearsalOrOpts);
   }
   return resolveDynamicLane(db, { operationalRehearsal: rehearsalOrOpts });
@@ -172,6 +179,9 @@ async function evaluateOperationalWriteAuthority(db, tx, clientId, planId, clock
     ? laneOrRehearsal
     : (operationalRehearsalAllowed(db, laneOrRehearsal) ? { mode: 'rehearsal', runtime: laneOrRehearsal.runtime } : null);
   if (!lane || lane.invalid) return null;
+  if (lane.mode === 'individual') {
+    return individualLane.readAuthority(db, tx, { clientId: clientId, planId: planId, pid: pid, clock: function() { return Date.parse(_now(clock)); }, runtime: lane.runtime });
+  }
   var reader = lane.mode === 'authority'
     ? numericPilot.readOperationalAuthority
     : numericPilot.readOperationalRehearsalAuthority;
@@ -204,6 +214,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
   if (lane && lane.invalid) return { status: 'OUT_OF_NUMERIC_PILOT' };
   var isRehearsal = Boolean(lane && lane.mode === 'rehearsal');
   var isAuthority = Boolean(lane && lane.mode === 'authority');
+  var isIndividual = Boolean(lane && lane.mode === 'individual');   // T1451: one named client, authorized only by that client's permit
   // A configured numeric lane never falls back to the general/shadow scope.
   var hasCohortShard = false;
   for (var cs = 1; cs <= 20; cs++) { if (process.env['VDSEN_NUMERIC_COHORT_' + cs] !== undefined) { hasCohortShard = true; break; } }
@@ -211,7 +222,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     process.env.VDSEN_NUMERIC_PILOT_WINDOW !== undefined || process.env.VDSEN_NUMERIC_PILOT_ENABLED === 'true' ||
     process.env.AUTONOMOUS_PROGRESSION_NUMERIC_APPLY_ENABLED === 'true';
   var legacyWindow = numericMode && !isRehearsal ? numericPilot.runtimeAuthorization(process.env, Date.now(), clientId) : null;
-  if (!isRehearsal && !isAuthority && numericMode && (!legacyWindow || clientId !== legacyWindow.uid || requestedPlanId !== legacyWindow.planId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
+  if (!isRehearsal && !isAuthority && !isIndividual && numericMode && (!legacyWindow || clientId !== legacyWindow.uid || requestedPlanId !== legacyWindow.planId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
   var prefetchedCoachExercises = null;
   if (opts.serverEvaluation === true) {
     var preClient = _data(await db.collection('clients').doc(clientId).get());
@@ -227,6 +238,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // T931: why authority was or was not found, as one fixed word, for the caller's diagnostic line only.
     if (typeof opts.onAuthority === 'function') opts.onAuthority(evalDyn && typeof evalDyn.dynamic === 'string' ? evalDyn.dynamic : null);
     if (isRehearsal && (!evalDyn || evalDyn.dynamic !== 'ELIGIBLE')) return { status: 'OUT_OF_NUMERIC_PILOT' };
+    if (isIndividual && (!evalDyn || evalDyn.dynamic !== 'ELIGIBLE')) return { status: 'OUT_OF_NUMERIC_PILOT' };
     if (isAuthority && evalDyn && evalDyn.dynamic !== 'ELIGIBLE' && evalDyn.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { status: 'OUT_OF_NUMERIC_PILOT' };
     var dynamic = evalDyn && evalDyn.dynamic === 'ELIGIBLE' ? evalDyn : null;
     if (isAuthority && !dynamic && numericMode && (!legacyWindow || clientId !== legacyWindow.uid || requestedPlanId !== legacyWindow.planId)) return { status: 'OUT_OF_NUMERIC_PILOT' };
@@ -236,9 +248,11 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // Release-controlled canary: re-read INSIDE this transaction, before any read of evidence or any write.
     // No canary document / disabled / athlete not listed => zero writes of any kind.
     var bounds = [numericWindow?.expiresAt, dynamic?.releaseDeadline];
-    if (!(await _releaseGate(db, tx, clientId, clock, cohortId, bounds))) return { status: 'OUT_OF_ALLOWLIST' };
+    if (!(dynamic && dynamic.individual) && !(await _releaseGate(db, tx, clientId, clock, cohortId, bounds))) return { status: 'OUT_OF_ALLOWLIST' };
     var coachData = refs.coach ? _data(await tx.get(refs.coach)) : null;
-    var scope = consumer.normalizeCanaryScope(coachData && coachData.autoApplyCanary);
+    // T1451: in the individual lane the scope is exactly this client and the permit's PIDs; the Coach's cohort canary is neither read nor needed.
+    var laneCanary = dynamic && dynamic.individual ? dynamic.canaryScope : (coachData && coachData.autoApplyCanary);
+    var scope = consumer.normalizeCanaryScope(laneCanary);
     if (!scope.enabled || scope.clientIds.indexOf(clientId) < 0) return { status: 'OUT_OF_CANARY' };
     var snaps = await Promise.all([tx.get(refs.plan), tx.get(refs.meso), tx.get(refs.root)]);
     var plan = _data(snaps[0]), meso = _data(snaps[1]), root = _data(snaps[2]);
@@ -354,16 +368,17 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
     // SRA is attached as a read-only provenance trace, not a second decision
     // engine and never a gate for an otherwise valid progression candidate.
     // PID-level scope: neither numericMode nor canaryMode may create or alter lifecycle records (including staled) for PIDs outside scope.
+    var pidInWindow = function(p) { return dynamic && dynamic.individual ? dynamic.window.pids.indexOf(p) >= 0 : (!(numericMode || dynamic) || numericPilot.pidAuthorized(numericWindow, activeFenceForClient, p)); };
     out.created = out.created.filter(function(key) {
       var pid = out.records[key].prescriptionExerciseId;
-      var inScope = consumer.inCanaryScope(coachData.autoApplyCanary, clientId, pid) && (!(numericMode || dynamic) || numericPilot.pidAuthorized(numericWindow, activeFenceForClient, pid));
+      var inScope = consumer.inCanaryScope(laneCanary, clientId, pid) && pidInWindow(pid);
       if (!inScope) delete out.records[key];
       return inScope;
     });
     out.staled = out.staled.filter(function(key) {
       var prior = existingRecords[key];
       var priorPid = prior && prior.prescriptionExerciseId;
-      var inScope = prior && consumer.inCanaryScope(coachData.autoApplyCanary, clientId, priorPid) && (!(numericMode || dynamic) || numericPilot.pidAuthorized(numericWindow, activeFenceForClient, priorPid));
+      var inScope = prior && consumer.inCanaryScope(laneCanary, clientId, priorPid) && pidInWindow(priorPid);
       if (!inScope) {
         if (prior !== undefined) out.records[key] = prior;
         else delete out.records[key];
@@ -410,18 +425,19 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
   if (lane && lane.invalid) return [];
   var isRehearsal = Boolean(lane && lane.mode === 'rehearsal');
   var isAuthority = Boolean(lane && lane.mode === 'authority');
+  var isIndividual = Boolean(lane && lane.mode === 'individual');   // T1451
   // T1340: where the staging gate is open an individual permit is REQUIRED in addition to every other authority (never instead of one).
-  var requireIndividualPermit = Boolean(rehearsalOrOpts && rehearsalOrOpts.individualPermit === true);
+  var requireIndividualPermit = isIndividual || Boolean(rehearsalOrOpts && rehearsalOrOpts.individualPermit === true);
   // A direct call must not bypass the independently authorized numeric lane.
-  var authorizedWindow = (isRehearsal || isAuthority) ? null : numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
-  if (!isRehearsal && !isAuthority && (!authorizedWindow || clientId !== authorizedWindow.uid || planId !== authorizedWindow.planId)) return [];
+  var authorizedWindow = (isRehearsal || isAuthority || isIndividual) ? null : numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
+  if (!isRehearsal && !isAuthority && !isIndividual && (!authorizedWindow || clientId !== authorizedWindow.uid || planId !== authorizedWindow.planId)) return [];
   var cohortId = authorizedWindow?.cohortId || null;
   var snap = await db.collection('logs').doc(clientId).collection('mesos').doc(planId).get();
   var meso = _data(snap);
   var clientDoc = _data(await db.collection('clients').doc(clientId).get());
   if (!clientDoc || clientDoc.activePlanId !== planId || !eligibility.isClientStatusValid(clientDoc)) return [];
   var coachDoc = clientDoc && clientDoc.coachId ? _data(await db.collection('coaches').doc(clientDoc.coachId).get()) : null;
-  var canary = coachDoc && coachDoc.autoApplyCanary;
+  var canary = isIndividual ? { enabled: true, clientIds: [clientId] } : (coachDoc && coachDoc.autoApplyCanary);   // T1451: the pre-filter only names the client; the PID scope is re-verified inside the transaction
   // Cheap pre-filter only; the authoritative scope check is repeated inside each transaction by the consumer.
   var keys = Object.keys((meso && meso.progressionApplications) || {}).filter(function(key) {
     var r = meso.progressionApplications[key];
@@ -447,6 +463,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       var useDynamic = Boolean(evalApp && evalApp.dynamic === 'ELIGIBLE');
       if (useDynamic) bounds.push(evalApp.window.expiresAt, evalApp.releaseDeadline);
       if (isRehearsal && !useDynamic) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      if (isIndividual && !useDynamic) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       // T926: late or undatable decisions are refused in every lane; under a release bound to a temporary window only
       // a decision the database confirmed inside its own window may be applied.
       var standing = precord ? shadow.decisionStanding(precord) : 'UNBOUND';
@@ -457,10 +474,16 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       if (useDynamic) {
         if (precord?.state !== shadow.STATES.PENDING || typeof precord.prescriptionExerciseId !== 'string')
           return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
-        opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(evalApp.window.operationId);
-        opDoc = evalApp.operation;
-        if (Array.isArray(opDoc.appliedRecordKeys) && opDoc.appliedRecordKeys.includes(key))
-          return { written: false, reason: 'ALREADY_APPLIED_FOR_OPERATION' };
+        if (evalApp.individual) {
+          // T1451: the individual lane has no operation ledger; the permit itself records the single application (appliedKeys/appliedCount, checked by verifyPermit below).
+          opRef = null;
+          opDoc = { fenceGeneration: evalApp.window.fenceGeneration, appliedRecordKeys: [], history: [] };
+        } else {
+          opRef = db.collection('releaseControl').doc('numericPilot').collection('operations').doc(evalApp.window.operationId);
+          opDoc = evalApp.operation;
+          if (Array.isArray(opDoc.appliedRecordKeys) && opDoc.appliedRecordKeys.includes(key))
+            return { written: false, reason: 'ALREADY_APPLIED_FOR_OPERATION' };
+        }
       } else {
         var nw = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);
         var applyCohortId = nw?.cohortId || cohortId;
@@ -560,9 +583,11 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       // The consumer was written against the web SDK, where `snap.exists` is a
       // function; Admin snapshots expose a boolean. Adapt rather than touch the module.
       var webTx = _webTx(tx);
-      var appRes = await consumer.applyOverlayTransaction(webTx, refs, { recordKey: key, actorId: 'trusted-progressor', now: _now(clock), context: {
+      // T1451: in the individual lane the Coach's cohort canary is not consulted (refs.coach absent => the caller's scope is used): exactly this client and the permit's PIDs.
+      var applyRefs = useDynamic && evalApp.individual ? Object.assign({}, refs, { coach: null }) : refs;
+      var appRes = await consumer.applyOverlayTransaction(webTx, applyRefs, { recordKey: key, actorId: 'trusted-progressor', now: _now(clock), context: Object.assign({
         clientId: clientId, planId: planId, equipmentResolution: equipmentResolution
-      } }, { isCurrent: function() { return true; }, trustedServerNumericApply: true });
+      }, useDynamic && evalApp.individual ? { canaryScope: evalApp.canaryScope } : {}) }, { isCurrent: function() { return true; }, trustedServerNumericApply: true });
       if (appRes && appRes.written === true) {
         if (permitRef) tx.set(permitRef, individualPermit.consume(permitDoc, key, _now(clock), { loadContract: loadContractCtx && loadContractCtx.contract ? { contract: loadContractCtx.contract, scope: loadContractCtx.scope } : null }), { merge: true });
         var appliedKeys = Array.isArray(opDoc.appliedRecordKeys) ? opDoc.appliedRecordKeys.slice() : [];
@@ -575,7 +600,9 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
           at: _now(clock),
           actor: 'trusted-progressor'
         });
-        if (typeof tx.update === 'function') {
+        if (!opRef) {
+          // T1451: nothing to update; the permit (consumed above, same transaction) is this lane's ledger.
+        } else if (typeof tx.update === 'function') {
           tx.update(opRef, {
             appliedRecordKeys: appliedKeys,
             history: hist
@@ -603,6 +630,7 @@ async function consumePending(db, clientId, planId, clock, rehearsalOrOpts) {
   if (lane && lane.invalid) return [];
   var isRehearsal = Boolean(lane && lane.mode === 'rehearsal');
   var isAuthority = Boolean(lane && lane.mode === 'authority');
+  var isIndividual = Boolean(lane && lane.mode === 'individual');   // T1451
   var meso = _data(await db.collection('logs').doc(clientId).collection('mesos').doc(planId).get());
   var keys = Object.keys((meso && meso.consumptionReceipts) || {}).filter(function(key) {
     var r = meso.progressionApplications && meso.progressionApplications[key];
@@ -624,11 +652,14 @@ async function consumePending(db, clientId, planId, clock, rehearsalOrOpts) {
       }
       var coachData = refs.coach ? _data(await tx.get(refs.coach)) : null;
       var m = _data(await tx.get(refs.meso)), rec = m && m.progressionApplications && m.progressionApplications[key];
-      if (!rec || !consumer.inCanaryScope(coachData && coachData.autoApplyCanary, clientId, rec.prescriptionExerciseId)) return { written: false, reason: 'OUT_OF_CANARY_SCOPE' };
+      if (!rec) return { written: false, reason: 'OUT_OF_CANARY_SCOPE' };
       var evalCons = lane ? await evaluateOperationalWriteAuthority(db, tx, clientId, planId, clock, lane, rec.prescriptionExerciseId) : null;
+      // T1451: the individual lane's scope is the permit's (exactly this client and PID); otherwise the Coach's canary, as before.
+      if (!consumer.inCanaryScope(isIndividual ? (evalCons && evalCons.canaryScope) : (coachData && coachData.autoApplyCanary), clientId, rec.prescriptionExerciseId)) return { written: false, reason: 'OUT_OF_CANARY_SCOPE' };
       var useDynamicCons = Boolean(evalCons && evalCons.dynamic === 'ELIGIBLE');
       if (useDynamicCons) bounds.push(evalCons.window.expiresAt, evalCons.releaseDeadline);
       if (isRehearsal && !useDynamicCons) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
+      if (isIndividual && !useDynamicCons) return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       if (isAuthority && !useDynamicCons && evalCons && evalCons.dynamic !== 'DYNAMIC_SOURCE_ABSENT') return { written: false, reason: 'NUMERIC_PILOT_NOT_AUTHORIZED' };
       if (!useDynamicCons) {
         var nwConsume = numericPilot.runtimeAuthorization(process.env, Date.now(), clientId);

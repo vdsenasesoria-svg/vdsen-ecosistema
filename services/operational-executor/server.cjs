@@ -330,7 +330,11 @@ function createOperationalExecutorServer(deps = {}) {
           return jsonReply(res, 400, { error: 'FORBIDDEN_OVERRIDE_KEY', key: 'cohortId' });
         }
         if ((body.verb === 'apply-pending' || body.verb === 'consume-pending') && !cfg.numericApplyEnabled) {
-          return jsonReply(res, 503, { ok: false, error: 'NUMERIC_APPLY_DISABLED' });
+          // T1451: the global switch stays OFF. The ONLY exception is the athlete named by an OPEN individual lane (owner-issued permit + lane state, re-verified inside the
+          // transaction); every other caller is refused exactly as before.
+          let individualOpen = false;
+          try { individualOpen = await require('../../api/_individualLane.js').hasLane(deps.db, String(body.clientId || ''), nowMs()); } catch (_) { individualOpen = false; }
+          if (!individualOpen) return jsonReply(res, 503, { ok: false, error: 'NUMERIC_APPLY_DISABLED' });
         }
 
         const isolatedExecute = createIsolatedOperationalExecutor({

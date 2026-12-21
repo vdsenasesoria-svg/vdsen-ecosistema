@@ -5,12 +5,17 @@ const progression = require('../../api/_autonomousProgression.js');
 const shadow = require('../../assets/progression-auto-apply-shadow.js');
 const { REQUEST_ID } = require('../../api/_progressionDiagnostics.js');
 const { createOperationalActivationCoordinator } = require('./operational-renewal-v2.cjs');
+const individualLane = require('../../api/_individualLane.js');
+const permitLib = require('../../api/_individualPermit.js');
 
 const ALLOWED_VERBS = Object.freeze([
   'activate-plan',
   'materialize-progression',
   'apply-pending',
   'consume-pending',
+  // T1451: owner supervision of an individual permit. Both can only READ or REDUCE authority; issuing a permit is never a verb (protected lane only).
+  'individual-permit-status',
+  'individual-permit-revoke',
 ]);
 
 const FORBIDDEN_OVERRIDE_KEYS = Object.freeze([
@@ -23,6 +28,8 @@ const FORBIDDEN_OVERRIDE_KEYS = Object.freeze([
   'operationalSource',
   'stop',
   'autoApplyCanary',
+  'individualLane',
+  'individualPermit',
 ]);
 
 // Cloud Firestore IAM conditions only evaluate resource.name at the database
@@ -140,6 +147,18 @@ function createIsolatedOperationalExecutor({
         enrollmentOnly: Boolean(request.enrollmentOnly),
         activation: request.activation,
       });
+    } else if (verb === 'individual-permit-status' || verb === 'individual-permit-revoke') {
+      const clientId = request.clientId;
+      assert.ok(ID_RE.test(clientId || ''), 'EXECUTOR_TARGET_INVALID');
+      const cRef = db.collection('clients').doc(clientId);
+      const cSnap = typeof cRef.get === 'function' ? await cRef.get() : await db.runTransaction(tx => tx.get(cRef), { readOnly: true });
+      const cDoc = cSnap && cSnap.exists ? cSnap.data() : null;
+      assert.ok(cDoc && ID_RE.test(cDoc.coachId || ''), 'EXECUTOR_CLIENT_NOT_FOUND');
+      // Only the verified owner Coach of this client may supervise its permit (never the athlete session, never another Coach).
+      assert.equal(actorUid, cDoc.coachId, 'EXECUTOR_TENANT_ISOLATION_DENIED');
+      result = verb === 'individual-permit-revoke'
+        ? await permitLib.revokePermit({ db, coachId: actorUid, clientId, clock: numericClock })
+        : await permitLib.supervisionStatus({ db, coachId: actorUid, clientId, clock: numericClock });
     } else {
       const clientId = request.clientId;
       const planId = request.planId;
@@ -153,21 +172,24 @@ function createIsolatedOperationalExecutor({
       assert.ok(client && ID_RE.test(client.coachId || ''), 'EXECUTOR_CLIENT_NOT_FOUND');
       assert.ok(actorUid === client.coachId || actorUid === clientId, 'EXECUTOR_TENANT_ISOLATION_DENIED');
 
+      // T1451: a client holding an OPEN individual lane is evaluated ONLY through that lane (its permit is its whole authority); everyone else goes through the cohort lane exactly as before.
+      const useIndividual = await individualLane.hasLane(db, clientId, numericClock());
+      const laneOpts = useIndividual ? { individualLane: authorityOpts } : { operationalAuthority: authorityOpts };
       if (verb === 'materialize-progression') {
         result = await progression.materialize(db, clientId, planId, isoClock, {
           enforceActiveEligibility: request.enforceActiveEligibility === true,
-          operationalAuthority: authorityOpts,
+          ...laneOpts,
           causeRef: request.causeRef,
           onAuthority: reason => { authority = reason; },
         });
         evidence = await confirmationEvidence(db, clientId, planId, result && result.created);
       } else if (verb === 'apply-pending') {
         result = await progression.applyPending(db, clientId, planId, isoClock, {
-          operationalAuthority: authorityOpts,
+          ...laneOpts,
         });
       } else {
         result = await progression.consumePending(db, clientId, planId, isoClock, {
-          operationalAuthority: authorityOpts,
+          ...laneOpts,
         });
       }
     }

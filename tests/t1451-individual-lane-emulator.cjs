@@ -1,0 +1,198 @@
+'use strict';
+// T1451: the INDIVIDUAL LANE end to end against the Firestore EMULATOR, through the real trusted executor (the one that runs in Cloud Run):
+//   issue (protected-lane code) -> materialize -> apply -> overlay 30 -> 32 kg PER HAND, one application only;
+//   isolation: a cohort-03-like cohort with four other members, all untouched; STOP stays engaged; global Numeric Apply never needed;
+//   revocation through the executor (Coach only) closes the lane; every binding that changes closes it.
+// Part of the canonical emulator runner (scripts/test-auto-apply-emulator.cjs). Needs FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> and GCLOUD_PROJECT=demo-*. Synthetic identities only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+
+const host = process.env.FIRESTORE_EMULATOR_HOST, project = process.env.GCLOUD_PROJECT;
+assert.match(host || '', /^127\.0\.0\.1:[1-9]\d{0,4}$/, 'a local Firestore emulator is required');
+assert.match(project || '', /^demo-[a-z0-9-]+$/, 'a demo-* project is required');
+const opts = {};
+
+const SHA = 'c'.repeat(40), DPL = 'dpl_T1451Lane';
+const RUNTIME = { sha: SHA, deploymentId: DPL };
+const FX = require('./fixtures/t583-real-client-capture.json');
+
+function setup() {
+  const { initializeApp } = require('firebase-admin/app'), { getFirestore } = require('firebase-admin/firestore');
+  const app = initializeApp({ projectId: project }, 't1451-' + crypto.randomBytes(4).toString('hex'));
+  return { app, db: getFirestore(app) };
+}
+
+const ecx = require('../assets/equipment-context.js'), eqr = require('../assets/progression-equipment-resolver.js');
+const C = require('../api/_numericPilotContract.js');
+const Lane = require('../api/_individualLane.js'), Permit = require('../api/_individualPermit.js');
+const { createIsolatedOperationalExecutor } = require('../scripts/pilot/isolated-operational-executor.cjs');
+const ops = require('../scripts/pilot/individual-permit-ops.cjs');
+
+// The emulator stamps commits with the machine's real clock, and a decision must be confirmed INSIDE its window: the test clock starts at the real now.
+const NOW0 = Math.floor(Date.now() / 1000) * 1000;
+const REFUSED = new Set(['OUT_OF_NUMERIC_PILOT', 'OUT_OF_ALLOWLIST', 'OUT_OF_CANARY']);   // every way the engine says "no authority for this athlete"
+let tickMs = NOW0;
+const clock = () => tickMs;
+const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, '.000Z');
+
+async function seed(db, { owner, others, loads = true, contract = null }) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const ids = { coach: owner, athlete: owner, planId: 'plan-' + tag };   // the owner is both Coach and athlete, exactly as in the real account
+  const sc = FX.scenarios.A, plan = JSON.parse(JSON.stringify(sc.plan));
+  Object.assign(plan, { clientId: owner, coachId: owner, status: 'active', schema: 'vdsen-plan-v2' });
+  plan.days[0].exercises[0].exerciseId = 'sf-sd-dumbbells';
+  const pid = plan.days[0].exercises[0].prescriptionExerciseId;
+  const meta = ecx.stampProvenance(eqr.normalizeLoadIncrementInput({ kind: 'AVAILABLE_LOADS', unit: 'KG', loads: Array.from({ length: 20 }, (_, i) => 2 * (i + 1)).join(' ') }), { scope: 'SHARED', now: iso(NOW0) });
+  await db.doc('coaches/' + owner).set({ role: 'coach', displayName: 'Synthetic Owner', equipmentIncrements: { shared: loads ? { 'functional-dumbbells': meta } : {}, gyms: {} }, ...(contract ? { loadContracts: contract } : {}) });
+  await db.doc('plans/' + ids.planId).set(plan);
+  await db.doc('clients/' + owner).set({ coachId: owner, role: 'client', status: 'active', activePlanId: ids.planId, displayName: 'Synthetic Owner' });
+  const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|ci_sem)_1(_|$)/.test(k)));
+  Object.keys(e).filter((k) => /^log_1_0_0_s\d$/.test(k)).forEach((k) => { e[k].carga = '30'; e[k].reps = '10'; e[k].unit = 'KG'; });
+  e.done_1_0 = { ts: NOW0 - 1000 }; e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: NOW0 - 2000 });
+  const pr = JSON.parse(JSON.stringify(sc.entriesThroughW2.progrec_2_0));
+  pr.recommendations = pr.recommendations.filter((r) => r.prescriptionExerciseId === pid).map((r) => Object.assign(r, { action: 'increase_load', newLoad: 31.5 }));
+  e.progrec_1_0 = pr;
+  Object.keys(e).filter((k) => /^log_/.test(k)).forEach((k, i) => { e[k].ts = NOW0 - 20000 + i * 50; });
+  const log = { planId: ids.planId, currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} };
+  await db.doc('logs/' + owner).set(log); await db.doc('logs/' + owner + '/mesos/' + ids.planId).set(log);
+  await db.doc('logs/' + owner + '/starts/' + ids.planId + '_1_0_0').set({ planId: ids.planId, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(NOW0 - 30000) });
+  // control plane exactly as production: STOP ENGAGED, runtime approved, epoch 24
+  await db.doc('releaseControl/autoCohortRenewalControl').set({ schema: 'vdsen-auto-cohort-renewal-control-v1', enabled: false, stopped: true, stopEpoch: 24, updatedAt: iso(NOW0) });
+  await db.doc('releaseControl/numericOperationalRuntime').set({ schema: 'vdsen-operational-runtime-v1', readerVersion: 1, enabled: true, runtimeSha: SHA, deploymentId: DPL });
+  // a cohort-03-like cohort: the owner listed (closed) + four other members, none with an open window
+  const cohort = { enabled: false, fenceGeneration: 69, windows: { [owner]: { enabled: false, expiresAt: iso(NOW0 - 86400000) } } };
+  for (const o of others) cohort.windows[o] = { enabled: false, expiresAt: iso(NOW0 - 86400000) };
+  await db.doc('releaseControl/numericPilot_cohort_cohort-03').set(cohort);
+  for (const o of others) {
+    const op = 'plan-' + o;
+    await db.doc('clients/' + o).set({ coachId: owner, role: 'client', status: 'active', activePlanId: op });
+    await db.doc('plans/' + op).set(Object.assign(JSON.parse(JSON.stringify(plan)), { clientId: o, coachId: owner }));
+    await db.doc('logs/' + o).set(Object.assign({}, log, { planId: op })); await db.doc('logs/' + o + '/mesos/' + op).set(Object.assign({}, log, { planId: op }));
+  }
+  return { ...ids, pid, others };
+}
+
+const REQUEST = (s, over) => Object.assign({ clientId: s.athlete, pids: [s.pid], adjustmentTypes: ['LOAD'], limits: { maxLoadPct: 10, maxLoadAbs: 4 }, requiredLoadContract: 'PER_HAND', requireRepresentable: true,
+  maxApplications: 1, targetExposure: { week: 2, dayIndex: 0 }, startsAt: iso(NOW0 - 60000), expiresAt: iso(NOW0 + 3 * 3600000) }, over || {});
+const ENV = (s, over) => Object.assign({ VDSEN_PERMIT_CHANNEL: 'protected-lane', GITHUB_ACTIONS: 'true', PERMIT_REQUEST_JSON: JSON.stringify(REQUEST(s)), PERMIT_COACH_ID: s.coach, VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA, VERCEL_DEPLOYMENT_ID: DPL }, over || {});
+const executor = (db, actor) => createIsolatedOperationalExecutor({ db, verifyIdToken: async () => ({ uid: actor }), runtime: RUNTIME, clock, enabled: true });
+const run = (db, actor, request) => executor(db, actor)(Object.assign({ idToken: 'synthetic' }, request));
+
+test('T1451.1 the owner lane: issue -> materialize -> apply: 30 -> 32 kg PER HAND, once; STOP stays engaged, the cohort and four members are untouched', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner-' + crypto.randomBytes(3).toString('hex'), others: ['b1', 'c1', 'd1', 'e1'].map((x) => x + crypto.randomBytes(2).toString('hex')) });
+    const cohortBefore = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data();
+    const receipt = await ops.issue({ db, env: ENV(s), clock });
+    assert.equal(receipt.status, 'ISSUED'); assert.equal(receipt.lane, 'INDIVIDUAL'); assert.equal(receipt.stopEpoch, 24);
+    assert.ok(!JSON.stringify(receipt).includes(s.athlete), 'the receipt carries no uid');
+    const base = { clientId: s.athlete, planId: s.planId };
+    const mat = await run(db, s.athlete, Object.assign({ verb: 'materialize-progression', enforceActiveEligibility: false }, base));
+    assert.equal(mat.result.status, 'MATERIALIZED', JSON.stringify(mat.result));
+    assert.equal(mat.result.created.length >= 1, true);
+    tickMs += 5000;
+    const app1 = await run(db, s.athlete, Object.assign({ verb: 'apply-pending' }, base));
+    assert.equal(app1.result.filter((r) => r.written === true).length, 1, JSON.stringify(app1.result));
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    const ov = Object.values(meso.nextExposureOverlays || {}).find((o) => o.status === 'APPLIED');
+    assert.ok(ov, 'overlay written'); assert.equal(ov.previousValue, 30); assert.equal(ov.appliedValue, 32, 'per hand, from the Coach loads');
+    const permit = (await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(permit.appliedCount, 1); assert.equal(permit.lastLoadContract.contract, 'PER_HAND');
+    // a second application is impossible
+    tickMs += 5000;
+    const app2 = await run(db, s.athlete, Object.assign({ verb: 'apply-pending' }, base));
+    assert.equal(app2.result.filter((r) => r.written === true).length, 0);
+    // isolation + control plane
+    const control = (await db.doc('releaseControl/autoCohortRenewalControl').get()).data();
+    assert.equal(control.stopped, true); assert.equal(control.stopEpoch, 24); assert.equal(control.enabled, false);
+    assert.deepEqual((await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data(), cohortBefore, 'the cohort document is byte-identical');
+    for (const o of s.others) {
+      const m = (await db.doc('logs/' + o + '/mesos/plan-' + o).get()).data();
+      assert.equal(Object.keys(m.nextExposureOverlays || {}).length, 0, 'no overlay for ' + o); assert.equal(Object.keys(m.progressionApplications || {}).length, 0, 'no record for ' + o);
+      const r = await run(db, o, { verb: 'materialize-progression', clientId: o, planId: 'plan-' + o });
+      assert.ok(REFUSED.has(r.result.status), 'another athlete is refused as before: ' + r.result.status);
+    }
+  } finally { await app.delete(); }
+});
+
+test('T1451.2 the global switch is not what authorizes it: without the lane the same athlete is refused; with it revoked, nothing more is applied', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner2-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    const base = { clientId: s.athlete, planId: s.planId };
+    const none = await run(db, s.athlete, Object.assign({ verb: 'materialize-progression' }, base));
+    assert.ok(REFUSED.has(none.result.status), 'no permit/lane: refused ' + none.result.status);
+    await ops.issue({ db, env: ENV(s), clock });
+    // the Coach (the owner) revokes through the executor verb
+    const rv = await run(db, s.coach, { verb: 'individual-permit-revoke', clientId: s.athlete });
+    assert.equal(rv.result.status, 'REVOKED');
+    const lane = (await db.doc('releaseControl/numericPilot/individualLane/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(lane.enabled, false); assert.equal(lane.revokedBy, s.coach);
+    const again = await run(db, s.athlete, Object.assign({ verb: 'materialize-progression' }, base));
+    assert.ok(REFUSED.has(again.result.status), 'a revoked lane authorizes nothing ' + again.result.status);
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    assert.equal(Object.keys(meso.nextExposureOverlays || {}).length, 0);
+  } finally { await app.delete(); }
+});
+
+test('T1451.3 supervision verbs: status for the Coach only; the athlete session and another Coach are refused', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner3-' + crypto.randomBytes(3).toString('hex'), others: ['x' + crypto.randomBytes(3).toString('hex')] });
+    await ops.issue({ db, env: ENV(s), clock });
+    const st = await run(db, s.coach, { verb: 'individual-permit-status', clientId: s.athlete });
+    assert.equal(st.result.permit.state, 'ACTIVE'); assert.equal(st.result.engine.stopped, true); assert.equal(st.result.engine.stopEpoch, 24);
+    await assert.rejects(() => run(db, 'someone-else', { verb: 'individual-permit-revoke', clientId: s.athlete }), /EXECUTOR_TENANT_ISOLATION_DENIED/);
+    await assert.rejects(() => run(db, s.others[0], { verb: 'individual-permit-status', clientId: s.athlete }), /EXECUTOR_TENANT_ISOLATION_DENIED/);
+    assert.equal((await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data().revoked, false);
+  } finally { await app.delete(); }
+});
+
+test('T1451.4 every binding that changes closes the lane: STOP epoch, runtime approval, expiry, a disabled lane state, and a client inside an open cohort window', opts, async () => {
+  const { app, db } = setup();
+  try {
+    const mk = async () => { tickMs = NOW0; const s = await seed(db, { owner: 'owner4-' + crypto.randomBytes(3).toString('hex'), others: [] }); await ops.issue({ db, env: ENV(s), clock }); return s; };
+    const status = async (s) => { const st = (await run(db, s.athlete, { verb: 'materialize-progression', clientId: s.athlete, planId: s.planId })).result.status; return REFUSED.has(st) ? 'REFUSED' : st; };
+    let s = await mk(); await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 25 }, { merge: true }); assert.equal(await status(s), 'REFUSED', 'epoch changed');
+    s = await mk(); await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: 'd'.repeat(40) }, { merge: true }); assert.equal(await status(s), 'REFUSED', 'runtime approval changed');
+    s = await mk(); tickMs = NOW0 + 4 * 3600000; assert.equal(await status(s), 'REFUSED', 'expired');
+    s = await mk(); await db.doc('releaseControl/numericPilot/individualLane/' + Permit.permitId(s.athlete)).set({ enabled: false }, { merge: true }); assert.equal(await status(s), 'REFUSED', 'lane state disabled');
+    s = await mk();
+    await db.doc('releaseControl/numericPilot_cohort_cohort-04').set({ enabled: true, windows: { [s.athlete]: { enabled: true, expiresAt: iso(NOW0 + 3600000) } } });
+    await assert.rejects(() => ops.issue({ db, env: ENV(s), clock }), /COHORT_WINDOW_OPEN|PERMIT_ALREADY_ACTIVE/);
+  } finally { await app.delete(); }
+});
+
+test('T1451.5 issue-time pre-checks refuse a permit that could never apply, with the reason: no dumbbell loads, no exercise link, wrong contract', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    let s = await seed(db, { owner: 'owner5a-' + crypto.randomBytes(3).toString('hex'), others: [], loads: false });
+    await assert.rejects(() => ops.issue({ db, env: ENV(s), clock }), /PRECHECK_NO_LOAD_INCREMENTS/);
+    s = await seed(db, { owner: 'owner5b-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    const plan = (await db.doc('plans/' + s.planId).get()).data(); delete plan.days[0].exercises[0].exerciseId; await db.doc('plans/' + s.planId).set(plan);
+    await assert.rejects(() => ops.issue({ db, env: ENV(s), clock }), /PRECHECK_EXERCISE_NOT_LINKED/);
+    s = await seed(db, { owner: 'owner5c-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    await assert.rejects(() => ops.issue({ db, env: ENV(s, { PERMIT_REQUEST_JSON: JSON.stringify(REQUEST(s, { requiredLoadContract: 'TOTAL' })) }), clock }), /PRECHECK_CONTRACT_MISMATCH/);
+  } finally { await app.delete(); }
+});
+
+test('T1451.6 the protected driver issues the permit through REST exactly as the production workflow will (access token, no key file)', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner6-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    const restDb = require('../scripts/pilot/firestore-rest-protected-db.cjs').create(process.env);
+    const receipt = await ops.issue({ db: restDb, env: ENV(s), clock });
+    assert.equal(receipt.status, 'ISSUED'); assert.equal(receipt.lane, 'INDIVIDUAL');
+    const permit = (await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(permit.revoked, false); assert.equal(permit.lane, 'INDIVIDUAL'); assert.equal(permit.maxApplications, 1); assert.deepEqual(permit.adjustmentTypes, ['LOAD']);
+    const lane = (await db.doc('releaseControl/numericPilot/individualLane/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(lane.enabled, true); assert.equal(lane.stopEpoch, 24);
+    // and the engine accepts what the REST driver wrote
+    const mat = await run(db, s.athlete, { verb: 'materialize-progression', clientId: s.athlete, planId: s.planId });
+    assert.equal(mat.result.status, 'MATERIALIZED', JSON.stringify(mat.result));
+    // the production form of the driver refuses to run without the protected token / project
+    assert.throws(() => require('../scripts/pilot/firestore-rest-protected-db.cjs').create({}), /REST_DB_PROTECTED_LANE_ONLY/);
+    assert.throws(() => require('../scripts/pilot/firestore-rest-protected-db.cjs').create({ FIRESTORE_EMULATOR_HOST: 'example.com:8080', GCLOUD_PROJECT: 'demo-x' }), /REST_DB_EMULATOR_REFUSED/);
+  } finally { await app.delete(); }
+});
