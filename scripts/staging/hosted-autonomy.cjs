@@ -81,6 +81,7 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
       plan.days[0].exercises[0].exerciseId = EXID;
       await setDoc(doc(coach.db, 'clients', a.uid), { coachId: coach.uid, displayName: 'Atleta ' + label, nombre: 'Atleta ' + label, email: a.email, role: 'client', status: 'active', activePlanId: id, createdAt: new Date().toISOString() });
       await setDoc(doc(coach.db, 'plans', id), plan);
+      if (PRIMARY) await admin.set('clients/' + a.uid, { coachId: coach.uid, displayName: 'Atleta ' + label, nombre: 'Atleta ' + label, email: a.email, role: 'client', status: 'active', activePlanId: id, phone: '+525500000000', phoneConfirmedAt: Date.now(), createdAt: new Date().toISOString() });
       const blank = { planId: id, currentWeek: 1, entries: {}, exerciseHistory: {}, exerciseUnits: {} };
       await setDoc(doc(a.db, 'logs', a.uid), blank); await setDoc(doc(a.db, 'logs', a.uid, 'mesos', id), blank);
       return id;
@@ -111,25 +112,26 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     step('SCRIPT', 'secret removed from the process; any later sweep call would throw', SECRET === null && !process.env.VDSEN_STAGING_CRON_SECRET, '');
     const diag = {};
     if (PRIMARY) {
-      const { chromium } = require('playwright-core'); let browser = null;
+      const { chromium } = require('playwright-core'); let browser = null, mp = null; const uiLog = [];
       try {
         browser = await chromium.launch({ executablePath: CHROME });
         const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }); await ctx.addInitScript(() => { try { localStorage.setItem('vdsen_welcome_seen', '1'); } catch (e) { /* ignore */ } });
-        const mp = await ctx.newPage(); const q = SHARE ? '?_vercel_share=' + SHARE : '';
+        mp = await ctx.newPage(); mp.on('console', (m) => { if (/error|warning/.test(m.type())) uiLog.push(m.type() + ': ' + m.text().slice(0, 200)); }); mp.on('response', (r) => { if (r.status() >= 400) uiLog.push('HTTP ' + r.status() + ' ' + r.request().method() + ' ' + r.url().replace(/[?].*/, '').slice(-90)); }); mp.on('requestfailed', (r) => uiLog.push('REQFAILED ' + r.url().replace(/[?].*/, '').slice(-80) + ' ' + (r.failure() && r.failure().errorText))); const q = SHARE ? '?_vercel_share=' + SHARE : '';
         const posts = []; mp.on('response', (r) => { if (/autonomous-progression-trigger/.test(r.url()) && r.request().method() === 'POST') posts.push({ at: new Date().toISOString(), status: r.status() }); });
         await mp.goto(BASE + '/vdsen-cliente.html' + q, { waitUntil: 'load' });
         await mp.fill('#liEmail', ath.A.email); await mp.fill('#liPass', ath.A.password); await mp.click('.login-btn');
         await mp.waitForSelector('#nb0', { state: 'visible', timeout: 30000 }); await mp.waitForTimeout(3500);
         if (await mp.$('#wnModal')) { await mp.click('#wnModal button'); await mp.waitForTimeout(400); }
-        await mp.click('#nb0'); await mp.waitForTimeout(1500); await mp.click('.today-action'); await mp.waitForTimeout(1500);
+        await mp.click('#nb0', { timeout: 8000 }).catch(async (err) => { const top = await mp.evaluate(() => { const b = document.getElementById('nb0').getBoundingClientRect(); const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return el ? (el.id || el.className || el.tagName) + ' :: ' + String(el.textContent || '').trim().slice(0, 120) : null; }); await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); throw new Error('NB0_COVERED_BY ' + top); }); await mp.waitForTimeout(1500); await mp.click('.today-action'); await mp.waitForTimeout(1500);
         const fxe = sc.entriesThroughW2, keys = Object.keys(fxe).filter((x) => /^log_1_0_\d+_s\d+$/.test(x)).sort();
         let saved = 0;
         for (const key of keys) {
           const v = fxe[key]; const c0 = await mp.$('input[id^="carga_"]'); if (!c0 || !(await c0.isVisible())) break;
-          await mp.fill('input[id^="carga_"] >> nth=0', String(v.carga)); await mp.fill('input[id^="reps_"] >> nth=0', String(v.reps));
-          await mp.click('button[id^="rir_btn_"][id$="_' + v.rir_real + '"] >> nth=0'); await mp.fill('input[id^="ics_"] >> nth=0', String(v.ics));
-          await mp.click('.set-save-primary >> nth=0'); await mp.waitForTimeout(1200);
+          await mp.fill('input[id^="carga_"] >> visible=true >> nth=0', String(v.carga)); await mp.fill('input[id^="reps_"] >> visible=true >> nth=0', String(v.reps));
+          await mp.click('button[id^="rir_btn_"][id$="_' + v.rir_real + '"] >> visible=true >> nth=0', { timeout: 8000 }).catch(async (err) => { const top = await mp.evaluate(() => { const b = document.querySelector('button[id^="rir_btn_"]'); if (!b) return 'no-button'; const r = b.getBoundingClientRect(); const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return (el ? (el.id || el.className || el.tagName) + ' :: ' + String(el.textContent || '').trim().slice(0, 100) : 'none') + ' | vis=' + (r.width > 0) + ' y=' + Math.round(r.y); }); await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); throw new Error('RIR_BTN ' + key + ' ' + top); }); await mp.fill('input[id^="ics_"] >> visible=true >> nth=0', String(v.ics));
+          await mp.locator('.set-save-primary:not([disabled]) >> visible=true').first().evaluate((el) => el.click()); await mp.waitForFunction((k) => new RegExp('(^|\\n)' + k + '/' + 6 + '\\s*\\n?\\s*SERIES').test(document.body.innerText) || /SESIÓN COMPLETA/.test(document.body.innerText), saved + 1, { timeout: 25000 }); await mp.waitForTimeout(800);
           if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }
+          { const cont = mp.locator('button:has-text("CONTINUAR")').first(); if (await cont.isVisible().catch(() => false)) { await cont.click({ timeout: 5000 }).catch(() => null); await mp.waitForTimeout(600); } }
           saved++;
         }
         step('UI', 'athlete A registers the six sets through the real series form', saved === keys.length, 'saved=' + saved + '/' + keys.length);
@@ -140,7 +142,7 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
         diag.clientDiagnostics = await mp.evaluate(() => (typeof _trustedProgressionDiagnostics !== 'undefined' ? _trustedProgressionDiagnostics.map((x) => ({ sent: x.sent, http: x.httpStatus, category: x.category, engine: x.engineStatus })) : null)).catch(() => null);
         diag.posts = posts; evidence.clientDiagnostics = diag;
         step('UI', 'the client sent its own trigger POST after closing (observed on the wire, response codes only)', posts.length >= 1, JSON.stringify(posts.map((p) => p.status)));
-      } finally { if (browser) await browser.close().catch(() => null); }
+      } catch (err) { await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); console.log('UI_TEXT ' + JSON.stringify(await mp.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => null))); console.log('UI_LOG ' + JSON.stringify(uiLog.slice(-12))); throw err; } finally { if (browser) await browser.close().catch(() => null); }
     }
     await inChunks(PRIMARY ? REST : NAMES, 10, async (k) => {
       const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([key]) => /^(log|done|ci_sem)_1(_|$)/.test(key)));
