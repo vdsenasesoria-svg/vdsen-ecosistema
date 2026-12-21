@@ -18,6 +18,8 @@ const VERIFIED_UNDER_SHIFTED_CLOCK = new Set([
   't907-closure.test.js', 't909-temporal-matrix.test.js',
   // T1340/T1349/T1367: fixed instants are INPUTS (nowMs / clock injected); verified under wall clock +14 d, +60 d and +400 d (all 22 tests pass)
   't1340-individual-permit.test.js', 't1349-magnitude-analysis.test.js', 't1367-supervision.test.js',
+  // T1431: instants are injected (nowMs / clock arguments); the channel and dumbbell tests read no wall clock
+  't1431-dumbbell-per-hand.test.js', 't1431-permit-channel.test.js',
   // emulator files: they inject their own clock (T_NOW / fixed instants); the future literals are inputs relative to it
   't657-canary-expiry-emulator.cjs', 't890-scoped-drift-emulator.cjs',
 ]);

@@ -217,8 +217,10 @@ function makeHandler(deps) {
       return deps.stagingAuthority.handleIntent(req, res);
     }
     if ((req.query && req.query.action === 'individual-permit') || (req.body && req.body.action === 'individual-permit')) {
-      if (!deps.stagingAuthority || deps.stagingAuthority.enabled !== true) return send(404, { error: 'NOT_FOUND' });
-      return deps.stagingAuthority.handlePermit(req, res);
+      // T1431c: issuing exists only where the staging gate is open. Read-only status and revocation (they can only reduce authority) are reachable everywhere, for the verified owner.
+      if (deps.stagingAuthority && deps.stagingAuthority.enabled === true) return deps.stagingAuthority.handlePermit(req, res);
+      if (deps.permitSupervision && deps.permitSupervision.enabled === true) return deps.permitSupervision.handle(req, res);
+      return send(404, { error: 'NOT_FOUND' });
     }
     if ((req.query && req.query.action === 'plan-activation-sync') || (req.body && req.body.action === 'plan-activation-sync')) {
       var effectiveCoordinator = deps.coordinateOperationalActivation;
@@ -409,6 +411,7 @@ async function defaultHandler(req, res) {
     ? stagingRoutesLib.createStagingAuthorityRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken, runtime: operationalAuthority.runtime, gate: stagingGate }) : null;
   return makeHandler({ db: require('./_retryClosedTransactions.js').retryClosedTransactions(firebaseAdmin.firestore(app)), verifyIdToken: admin.verifyIdToken, cronSecret: process.env.CRON_SECRET,
     stagingAuthority: stagingAuthority,
+    permitSupervision: require('./_permitSupervisionRoute.js').createPermitSupervisionRoutes({ db: stagingDb, verifyIdToken: admin.verifyIdToken }),
     individualPermit: stagingGate.enabled === true,   // T1340: the individual numeric permit is an extra requirement, required wherever the staging gate is open
     serverEvaluation: stagingGate.enabled === true,   // T1283: the server-side evaluator exists ONLY where the staging gate (flag + staging project) is open
     operationalExecutorClient: operationalExecutorClient,
