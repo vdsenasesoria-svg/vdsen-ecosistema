@@ -12,6 +12,8 @@ const PREFIX = 'releaseControl/numericPilot/individualPermits/';
 const permitId = (clientId) => 'ip_' + crypto.createHash('sha256').update('individual-permit|' + String(clientId)).digest('hex').slice(0, 32);
 const isoMs = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) ? Date.parse(v) : NaN);
 const posInt = (v) => Number.isSafeInteger(v) && v > 0;
+// T1431b: what the number the athlete logs MEANS (per dumbbell, total, per side...) is a separate, Coach-CONFIRMED fact (coaches/{uid}.loadContracts, same shape as the load-contract inventory).
+const loadContractLib = require('../assets/equipment-load-contract.js');
 
 // Shape of a permit the owner issues. Everything that identifies WHAT may be written is a field; nothing is inferred.
 function buildPermit(input) {
@@ -22,6 +24,8 @@ function buildPermit(input) {
     pids: [...new Set(input.pids || [])].sort(), adjustmentTypes: [...new Set(input.adjustmentTypes || [])].sort(),
     limits: Object.fromEntries(['maxLoadPct', 'maxLoadAbs', 'maxRepsDelta', 'maxRestDeltaSeconds'].filter((k) => input.limits && input.limits[k] !== undefined).map((k) => [k, input.limits[k]])),   // no undefined: it must be storable as is
     requireRepresentable: input.requireRepresentable !== false, maxApplications: input.maxApplications,
+    // Optional binding: LOAD may be applied only when the Coach-confirmed contract of THIS exercise/equipment is exactly this one (e.g. PER_HAND = the logged load is ONE dumbbell).
+    ...(input.requiredLoadContract ? { requiredLoadContract: input.requiredLoadContract } : {}),
     // ONE exposure, or (T1373) a bounded RANGE of weeks (any day) for a limited run of applications; never both, never open-ended.
     ...(input.targetRange ? { targetRange: { fromWeek: input.targetRange.fromWeek, toWeek: input.targetRange.toWeek } } : { targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex } }),
     startsAt: input.startsAt, expiresAt: input.expiresAt, runtime: { sha: input.runtime && input.runtime.sha, deploymentId: input.runtime && input.runtime.deploymentId },
@@ -43,6 +47,7 @@ function structuralProblem(p) {
   if (p.adjustmentTypes.includes('REPS') && !(Number.isSafeInteger(p.limits && p.limits.maxRepsDelta) && p.limits.maxRepsDelta > 0 && p.limits.maxRepsDelta <= 3)) return 'LIMIT_REPS';
   if (p.adjustmentTypes.includes('REST') && !(Number.isFinite(p.limits && p.limits.maxRestDeltaSeconds) && p.limits.maxRestDeltaSeconds > 0 && p.limits.maxRestDeltaSeconds <= 60)) return 'LIMIT_REST';
   if (!posInt(p.maxApplications) || p.maxApplications > 5) return 'MAX_APPLICATIONS';
+  if (p.requiredLoadContract !== undefined && !Object.prototype.hasOwnProperty.call(loadContractLib.CONTRACTS, p.requiredLoadContract)) return 'LOAD_CONTRACT';
   if (p.targetRange !== undefined) {
     const r = p.targetRange;
     if (p.targetExposure !== undefined || !r || !Number.isSafeInteger(r.fromWeek) || !Number.isSafeInteger(r.toWeek) || r.fromWeek < 1 || r.toWeek < r.fromWeek || r.toWeek - r.fromWeek > 5) return 'TARGET_RANGE';
@@ -88,6 +93,11 @@ function verifyPermit(permit, ctx) {
     if (prev <= 0) return deny('LOAD_BASE_INVALID');
     if (Math.abs(next - prev) / prev * 100 > permit.limits.maxLoadPct + 1e-9) return deny('LOAD_PCT_LIMIT');
     if (permit.limits.maxLoadAbs !== undefined && Math.abs(next - prev) > permit.limits.maxLoadAbs + 1e-9) return deny('LOAD_ABS_LIMIT');
+    if (permit.requiredLoadContract) {   // the meaning of the logged number must be confirmed by the Coach and be the one this permit was issued for; nothing is inferred from the equipment type
+      const lc = ctx.loadContract;
+      if (!lc || !lc.contract) return deny((lc && lc.reason) || 'LOAD_CONTRACT_UNCONFIRMED');
+      if (lc.contract !== permit.requiredLoadContract) return deny('LOAD_CONTRACT_MISMATCH');
+    }
     if (permit.requireRepresentable && ctx.representable !== true) return deny('LOAD_NOT_REPRESENTABLE');
   } else if (ctx.dimension === 'REPS') {
     if (Math.abs(next - prev) > permit.limits.maxRepsDelta) return deny('REPS_LIMIT');
@@ -98,8 +108,8 @@ function verifyPermit(permit, ctx) {
 }
 
 // The fields the same transaction writes back so the permit can never be used twice for one key or beyond its count.
-function consume(permit, key, nowIso) {
-  return { appliedKeys: [...permit.appliedKeys, key], appliedCount: permit.appliedCount + 1, lastAppliedAt: nowIso };
+function consume(permit, key, nowIso, extra) {
+  return Object.assign({ appliedKeys: [...permit.appliedKeys, key], appliedCount: permit.appliedCount + 1, lastAppliedAt: nowIso }, extra && extra.loadContract ? { lastLoadContract: extra.loadContract } : {});
 }
 
 module.exports = { SCHEMA, POLICY_VERSION, PREFIX, permitId, buildPermit, verifyPermit, consume, structuralProblem };
@@ -125,7 +135,7 @@ async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Da
     const pids = (request.pids || []); if (!pids.length || pids.some((p) => !livePids.has(p))) fail('PID_NOT_IN_PLAN');
     const permit = buildPermit({
       ownerId: coachId, clientId: request.clientId, planId: client.activePlanId, planRevision: numeric.snapshotVersion(planSnap), planContentHash: numeric.computeTrainingPrescriptionHash(plan),
-      pids, adjustmentTypes: request.adjustmentTypes, limits: request.limits, requireRepresentable: request.requireRepresentable, maxApplications: request.maxApplications, targetExposure: request.targetExposure, targetRange: request.targetRange,
+      pids, adjustmentTypes: request.adjustmentTypes, requiredLoadContract: request.requiredLoadContract, limits: request.limits, requireRepresentable: request.requireRepresentable, maxApplications: request.maxApplications, targetExposure: request.targetExposure, targetRange: request.targetRange,
       startsAt: request.startsAt, expiresAt: request.expiresAt, runtime: { sha: runtime && runtime.sha, deploymentId: runtime && runtime.deploymentId }, generation: co.fenceGeneration, stopEpoch: ctl.stopEpoch });
     const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(request.clientId));
     const prior = await tx.get(ref), old = prior.exists ? prior.data() : null;
@@ -146,6 +156,13 @@ async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
   });
 }
 module.exports.issuePermit = issuePermit; module.exports.revokePermit = revokePermit;
+
+// The Coach-confirmed contract for ONE exercise on the live coach document. -> { contract, scope, reason } (contract null when unconfirmed/invalid: the permit then denies, it never defaults).
+function loadContractFor({ coachDoc, exerciseId, equipmentId, clientId, recordedUnit }) {
+  const g = loadContractLib.gateLoad({ inventory: coachDoc && coachDoc.loadContracts, exerciseId, equipmentId, clientId, recordedUnit, direction: 'UP' });
+  return g.allowed ? { contract: g.contract, scope: g.scope, reason: null } : { contract: null, scope: g.scope || null, reason: g.reason };
+}
+module.exports.loadContractFor = loadContractFor;
 
 // T1367: read-only supervision summary for the Coach (never a write). Enumerated states and counts only; the permit's own bindings are shown, nothing is inferred.
 async function supervisionStatus({ db, coachId, clientId, clock = Date.now }) {

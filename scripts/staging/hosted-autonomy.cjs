@@ -27,6 +27,9 @@ const PRIMARY = process.argv.includes('--primary'), SUPERVISION = process.argv.i
 const CHROME = process.env.PLAYWRIGHT_CHROME || (process.env.LOCALAPPDATA + '\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
+// T1431: --dumbbell ok|noinc|top = the exercise is the dumbbell (PER HAND). ok: loads 2..40 step 2 configured, athlete logs 30 -> the permit must apply 32. noinc: NO increments configured -> nothing may be applied.
+// top: the athlete logs 40 (the heaviest dumbbell) -> no heavier dumbbell exists, nothing may be applied.
+const DUMB = ['ok', 'noinc', 'top'].includes(args.dumbbell) ? args.dumbbell : null, DLOAD = DUMB === 'top' ? 40 : 30, NOAPPLY = SUPERVISION || DUMB === 'noinc' || DUMB === 'top';
 const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, COHORT = args.cohort || 'cohort-10', WAIT_MIN = Number(args['wait-min'] || 95);
 let SECRET = process.env.VDSEN_STAGING_CRON_SECRET; const SHARE = process.env.VDSEN_STAGING_SHARE || '';
 const RUNTIME = { sha: process.env.VDSEN_STAGING_RUNTIME_SHA, deploymentId: process.env.VDSEN_STAGING_DEPLOYMENT_ID };
@@ -71,10 +74,11 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
   try {
     // ───────────── ARRANGE (may start sweeps: activation only) ─────────────
     coach = await actor('coach'); await inChunks(NAMES, 10, async (k) => { ath[k] = await actor('ath' + k); });
-    const EXID = 'sf-sd-impulse-chest-press-plate-loaded', EQID = 'sf-sd-eq-impulse-chest-press-plate-loaded';
+    const EXID = DUMB ? 'sf-sd-dumbbells' : 'sf-sd-impulse-chest-press-plate-loaded', EQID = DUMB ? 'functional-dumbbells' : 'sf-sd-eq-impulse-chest-press-plate-loaded';
     const ecx = require('../../assets/equipment-context.js'), eqr = require('../../assets/progression-equipment-resolver.js');
-    const meta = ecx.stampProvenance(eqr.normalizeLoadIncrementInput({ kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }), { scope: 'SHARED', now: new Date().toISOString() });
-    const coachDoc = { role: 'coach', displayName: 'Coach T1398', email: coach.email, createdAt: new Date().toISOString(), equipmentIncrements: { shared: { [EQID]: meta }, gyms: {} } };
+    const DB_LOADS = Array.from({ length: 20 }, (_, i) => 2 * (i + 1)).join(' ');
+    const meta = DUMB === 'noinc' ? null : ecx.stampProvenance(eqr.normalizeLoadIncrementInput(DUMB ? { kind: 'AVAILABLE_LOADS', unit: 'KG', loads: DB_LOADS } : { kind: 'STEP', step: 2.5, min: 0, unit: 'KG' }), { scope: 'SHARED', now: new Date().toISOString() });
+    const coachDoc = { role: 'coach', displayName: 'Coach T1398', email: coach.email, createdAt: new Date().toISOString(), equipmentIncrements: { shared: meta ? { [EQID]: meta } : {}, gyms: {} } };
     await admin.set('coaches/' + coach.uid, coachDoc);
     const mk = async (a, label) => {
       const id = 'syn-plan-' + label + '-' + tag, plan = Object.assign(JSON.parse(JSON.stringify(sc.plan)), { clientId: a.uid, coachId: coach.uid, status: 'active', schema: 'vdsen-plan-v2', generatedBy: 't1398' });
@@ -101,7 +105,7 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     const act = await sweep(); evidence.activation = act.body;
     step('SYSTEM', 'activation sweep (ARRANGE phase, staging secret)', act.status === 200 && act.body && act.body.intents && act.body.intents.activated === 1, JSON.stringify(act.body).slice(0, 160));
     const now = Date.now();
-    const request = { clientId: ath.A.uid, pids: [onePid], adjustmentTypes: ['LOAD'], limits: { maxLoadPct: 5 }, requireRepresentable: true, maxApplications: 1, targetExposure: { week: 2, dayIndex: 0 },
+    const request = { clientId: ath.A.uid, pids: [onePid], adjustmentTypes: ['LOAD'], limits: DUMB ? { maxLoadPct: 10, maxLoadAbs: 4 } : { maxLoadPct: 5 }, ...(DUMB ? { requiredLoadContract: 'PER_HAND' } : {}), requireRepresentable: true, maxApplications: 1, targetExposure: { week: 2, dayIndex: 0 },
       startsAt: new Date(now - 60000).toISOString().replace(/\.\d+Z$/, '.000Z'), expiresAt: new Date(now + 3 * 3600000).toISOString().replace(/\.\d+Z$/, '.000Z') };
     const pr = await http('POST', '/api/autonomous-progression-trigger?action=individual-permit', { token: await coach.token(), body: { op: 'issue', cohortId: COHORT, request } });
     step('SYSTEM', 'owner issues the individual permit for A (one exercise, one exposure, one application)', pr.status === 200 && pr.body.status === 'ISSUED', pr.status + ' ' + JSON.stringify(pr.body).slice(0, 100));
@@ -158,7 +162,7 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
         let saved = 0; const saveMs = [];
         for (const key of keys) {
           const v = fxe[key]; const c0 = await mp.$('input[id^="carga_"]'); if (!c0 || !(await c0.isVisible())) break;
-          await mp.fill('input[id^="carga_"] >> visible=true >> nth=0', String(v.carga)); await mp.fill('input[id^="reps_"] >> visible=true >> nth=0', String(v.reps));
+          await mp.fill('input[id^="carga_"] >> visible=true >> nth=0', String(DUMB ? DLOAD : v.carga)); await mp.fill('input[id^="reps_"] >> visible=true >> nth=0', String(v.reps));
           await mp.click('button[id^="rir_btn_"][id$="_' + v.rir_real + '"] >> visible=true >> nth=0', { timeout: 8000 }).catch(async (err) => { const top = await mp.evaluate(() => { const b = document.querySelector('button[id^="rir_btn_"]'); if (!b) return 'no-button'; const r = b.getBoundingClientRect(); const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return (el ? (el.id || el.className || el.tagName) + ' :: ' + String(el.textContent || '').trim().slice(0, 100) : 'none') + ' | vis=' + (r.width > 0) + ' y=' + Math.round(r.y); }); await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); throw new Error('RIR_BTN ' + key + ' ' + top); }); await mp.fill('input[id^="ics_"] >> visible=true >> nth=0', String(v.ics));
           const tSave = Date.now(); await mp.locator('.set-save-primary:not([disabled]) >> visible=true').first().evaluate((el) => el.click()); await mp.waitForFunction((k) => new RegExp('(^|\\n)' + k + '/' + 6 + '\\s*\\n?\\s*SERIES').test(document.body.innerText) || /SESIÓN COMPLETA/.test(document.body.innerText), saved + 1, { timeout: 25000 }); saveMs.push(Date.now() - tSave); await mp.waitForTimeout(800);
           if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }
@@ -196,17 +200,24 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     }
     evidence.processedAt = hit ? new Date().toISOString() : null; evidence.latencyMinutes = hit ? Math.round((Date.now() - eventAt) / 6000) / 10 : null;
     evidence.overlayA = hit && { from: hit.previousValue, to: hit.appliedValue, status: hit.status, roundingReason: hit.roundingReason, appliedAt: hit.appliedAt || null, causeRef: hit.causeRef || null };
-    step('SYSTEM', SUPERVISION ? 'A: with the permit REVOKED nothing is applied (observed ' + WAIT_MIN + ' min after the closure)' : 'A: the decision was processed and applied WITHOUT any call from this harness (scheduler/other initiator)', SUPERVISION ? (!hit && sweepsAfterEvent === 0) : (!!hit && sweepsAfterEvent === 0), JSON.stringify(evidence.overlayA) + ' latencyMin=' + evidence.latencyMinutes);
+    step('SYSTEM', DUMB === 'noinc' || DUMB === 'top' ? 'A (dumbbell ' + DUMB + '): nothing is applied: no invented increment, no dumbbell beyond the configured loads (observed ' + WAIT_MIN + ' min)' : SUPERVISION ? 'A: with the permit REVOKED nothing is applied (observed ' + WAIT_MIN + ' min after the closure)' : 'A: the decision was processed and applied WITHOUT any call from this harness (scheduler/other initiator)', NOAPPLY ? (!hit && sweepsAfterEvent === 0) : (!!hit && sweepsAfterEvent === 0), JSON.stringify(evidence.overlayA) + ' latencyMin=' + evidence.latencyMinutes);
     const m = {}; for (const k of NAMES) m[k] = await mesoOf(k);
     evidence.states = Object.fromEntries(NAMES.map((k) => [k, states(m[k])])); evidence.overlays = Object.fromEntries(NAMES.map((k) => [k, Object.keys(m[k].nextExposureOverlays || {}).length]));
     const applied = (k) => states(m[k]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
     step('SYSTEM', 'B–E: zero applications and zero overlays (observation without authority)', REST.every((k) => applied(k) === 0 && evidence.overlays[k] === 0), JSON.stringify(evidence.states));
     const pd = (await admin.get('releaseControl/numericPilot/individualPermits/' + permitLib.permitId(ath.A.uid))).data || {};
-    step('SYSTEM', SUPERVISION ? 'the revoked permit was never consumed' : 'the permit was consumed exactly once', SUPERVISION ? pd.appliedCount === 0 : pd.appliedCount === 1, JSON.stringify({ appliedCount: pd.appliedCount, keys: (pd.appliedKeys || []).length }));
+    step('SYSTEM', NOAPPLY ? 'the permit was never consumed' : 'the permit was consumed exactly once', NOAPPLY ? pd.appliedCount === 0 : pd.appliedCount === 1, JSON.stringify({ appliedCount: pd.appliedCount, keys: (pd.appliedKeys || []).length }));
     const planOk = {}; await inChunks(NAMES, 10, async (k) => { planOk[k] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[k])).data) === hashes[k]; });
     step('SCRIPT', 'no plan content hash changed', NAMES.every((k) => planOk[k]), '');
     evidence.sweepsStartedByHarnessAfterEvent = sweepsAfterEvent;
+    if (DUMB) {
+      const ma = await mesoOf('A'), recs = Object.values(ma.progressionApplications || {}).map((r) => ({ state: r.state, dimension: r.dimension || null, reason: r.reason || r.blockedReason || null }));
+      evidence.dumbbell = { mode: DUMB, loggedPerHand: DLOAD, configuredLoads: DUMB === 'noinc' ? null : '2..40 step 2 (20 loads)', overlay: evidence.overlayA, permitConsumed: pd.appliedCount || 0, permitLoadContract: pd.lastLoadContract || null, records: recs };
+      const exp = DUMB === 'ok' ? !!hit && hit.previousValue === 30 && hit.appliedValue === 32 && !!pd.lastLoadContract && pd.lastLoadContract.contract === 'PER_HAND' : !hit && !(pd.appliedCount > 0);
+      step('SYSTEM', DUMB === 'ok' ? 'dumbbell PER HAND: the athlete logged 30 (one dumbbell) and the engine applied exactly 32 (one dumbbell), and the permit recorded the PER_HAND contract' : 'dumbbell ' + DUMB + ': no overlay and no consumption (' + JSON.stringify(recs.map((r) => r.state + (r.reason ? ':' + r.reason : ''))).slice(0, 160) + ')', exp, JSON.stringify({ overlay: evidence.overlayA, contract: pd.lastLoadContract || null }));
+    }
     evidence.levels = [SUPERVISION ? (!hit && sweepsAfterEvent === 0 && ledger.every((x) => x.ok) ? 'PASS SUPERVISION Y REVOCACION HOSPEDADAS (capturas autenticadas desktop+movil, revocacion con confirmacion y auditoria, sin aplicacion)' : 'NO PASS') : hit && sweepsAfterEvent === 0 ? (PRIMARY ? 'PASS RUTA PRIMARIA HOSPEDADA (the athlete client POST, real browser, no harness sweep, no cron)' : 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)') : 'NO PASS'];
+    if (DUMB) evidence.levels = [ledger.every((x) => x.ok) && sweepsAfterEvent === 0 ? 'PASS MANCUERNAS POR MANO (' + DUMB + ')' : 'NO PASS'];
   } catch (e) {
     console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
   } finally {

@@ -441,7 +441,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       if (!eligibility.isPlanStatusValid(planDoc, client)) return { written: false, reason: 'PLAN_MISMATCH' };
       var coachDoc = refs.coach ? _data(await tx.get(refs.coach)) : null;
       // T582: a verified equipment increment is used when available; otherwise the LOAD target is advisory (never a guessed machine increment).
-      var equipmentResolution = null;
+      var equipmentResolution = null, loadContractCtx = null;
       var pre = _data(await tx.get(refs.meso)), precord = pre && pre.progressionApplications && pre.progressionApplications[key];
       var evalApp = lane ? await evaluateOperationalWriteAuthority(db, tx, clientId, planId, clock, lane, precord && precord.prescriptionExerciseId) : null;
       var useDynamic = Boolean(evalApp && evalApp.dynamic === 'ELIGIBLE');
@@ -523,6 +523,9 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         var linkedId = pex ? (pex.exerciseId || (links && typeof links[pex.prescriptionExerciseId] === 'string' ? links[pex.prescriptionExerciseId] : null)) : null;
         var ref = linkedId ? equipmentContext.equipmentRefForExercise({ catalog: visualCatalog, exerciseId: linkedId, config: coachDoc && coachDoc.equipmentIncrements }) : null;
         equipmentResolution = ref ? equipment.resolveForCandidate({ magnitude: precord.magnitude, equipment: ref }) : null;
+        // T1431b: the Coach-confirmed meaning of the logged number (per dumbbell, total, ...). Read-only here; consulted only by an individual permit that requires it.
+        loadContractCtx = individualPermit.loadContractFor({ coachDoc: coachDoc, exerciseId: linkedId, equipmentId: ref && ref.equipmentId || null, clientId: clientId,
+          recordedUnit: precord.magnitude && precord.magnitude.evidence && precord.magnitude.evidence.unit || null });
         // T582: verified equipment, when it fully resolves, still gives the machine-exact load. Anything else (no id, no increment, a tie, a configured limit,
         // a unit mismatch) is NOT a reason to withhold the progression: the athlete gets an advisory target and records the load they really use.
         if (!equipmentResolution || equipmentResolution.resolutionState !== 'RESOLVED') equipmentResolution = equipment.resolveAdvisoryLoad({ magnitude: precord.magnitude });
@@ -551,7 +554,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
           planContentHash: numericPilot.computeTrainingPrescriptionHash(planDoc), pid: precord && precord.prescriptionExerciseId, dimension: pdim,
           target: precord && precord.nextExposure ? { week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex } : null,
           runtime: lane && lane.runtime, generation: opDoc && opDoc.fenceGeneration, stopEpoch: controlDoc && controlDoc.stopEpoch, key: key,
-          previous: pprev, applied: papplied, representable: repr, evidence: evid });
+          previous: pprev, applied: papplied, representable: repr, evidence: evid, loadContract: loadContractCtx });
         if (!verdict.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + verdict.reason };
       }
       // The consumer was written against the web SDK, where `snap.exists` is a
@@ -561,7 +564,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         clientId: clientId, planId: planId, equipmentResolution: equipmentResolution
       } }, { isCurrent: function() { return true; }, trustedServerNumericApply: true });
       if (appRes && appRes.written === true) {
-        if (permitRef) tx.set(permitRef, individualPermit.consume(permitDoc, key, _now(clock)), { merge: true });
+        if (permitRef) tx.set(permitRef, individualPermit.consume(permitDoc, key, _now(clock), { loadContract: loadContractCtx && loadContractCtx.contract ? { contract: loadContractCtx.contract, scope: loadContractCtx.scope } : null }), { merge: true });
         var appliedKeys = Array.isArray(opDoc.appliedRecordKeys) ? opDoc.appliedRecordKeys.slice() : [];
         if (appliedKeys.indexOf(key) < 0) appliedKeys.push(key);
         var hist = Array.isArray(opDoc.history) ? opDoc.history.slice() : [];

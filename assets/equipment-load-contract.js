@@ -10,7 +10,7 @@
  *   ASSISTANCE      counterweight that REDUCES the load (a higher number is EASIER)
  * Precedence (highest PRESENT wins; an invalid higher level blocks, it never falls through):
  *   client+exercise exception > exercise > gym equipment > shared equipment > unconfirmed.
- * Nothing is defaulted from the equipment type, label, brand or the other hand/side. An unconfirmed contract blocks LOAD
+ * Nothing is defaulted from the equipment type, label, brand or the other hand/side, EXCEPT the explicit OWNER_DECISIONS (lowest level). An unconfirmed contract blocks LOAD
  * application and the answer says what to confirm.
  */
 (function(root, factory) {
@@ -23,7 +23,10 @@
   var CONTRACTS = Object.freeze({ PER_HAND: 'PER_HAND', TOTAL: 'TOTAL', PER_SIDE: 'PER_SIDE', BAR_TOTAL: 'BAR_TOTAL', STACK_DISPLAY: 'STACK_DISPLAY',
     BODYWEIGHT_ADDED: 'BODYWEIGHT_ADDED', ASSISTANCE: 'ASSISTANCE' });
   var UNITS = { KG: true, LB: true };
-  var SCOPES = Object.freeze({ CLIENT_EXERCISE: 'CLIENT_EXERCISE', EXERCISE: 'EXERCISE', GYM_EQUIPMENT: 'GYM_EQUIPMENT', SHARED_EQUIPMENT: 'SHARED_EQUIPMENT' });
+  var SCOPES = Object.freeze({ CLIENT_EXERCISE: 'CLIENT_EXERCISE', EXERCISE: 'EXERCISE', GYM_EQUIPMENT: 'GYM_EQUIPMENT', SHARED_EQUIPMENT: 'SHARED_EQUIPMENT', OWNER_DECISION: 'OWNER_DECISION' });
+  // T1431: DECISIONS the owner has recorded for a whole canonical equipment (lowest precedence: any Coach confirmation above it wins). Only what the owner stated, nothing derived:
+  //   2026-12-20 -- dumbbells: the athlete logs the load PER HAND (the logged number is ONE dumbbell). Increments are on that per-hand number; no increment is invented where none is configured.
+  var OWNER_DECISIONS = Object.freeze({ 'functional-dumbbells': Object.freeze({ contract: 'PER_HAND', unit: null, confirmedAt: '2026-12-20T20:11:00-06:00', confirmedBy: 'owner-decision' }) });
   var STATUS = Object.freeze({ CONFIRMED: 'CONFIRMED', DEDUCIBLE: 'DEDUCIBLE', AMBIGUOUS: 'AMBIGUOUS', NO_INFO: 'NO_INFO' });
 
   function _own(o, k) { return !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) && o[k] !== null && o[k] !== undefined; }
@@ -47,6 +50,7 @@
     if (input.exerciseId && _own(inv.exercises, input.exerciseId)) levels.push([SCOPES.EXERCISE, inv.exercises[input.exerciseId]]);
     if (input.gymId && input.equipmentId && _own(inv.gyms && inv.gyms[input.gymId], input.equipmentId)) levels.push([SCOPES.GYM_EQUIPMENT, inv.gyms[input.gymId][input.equipmentId]]);
     if (input.equipmentId && _own(inv.shared, input.equipmentId)) levels.push([SCOPES.SHARED_EQUIPMENT, inv.shared[input.equipmentId]]);
+    if (input.equipmentId && _own(OWNER_DECISIONS, input.equipmentId)) levels.push([SCOPES.OWNER_DECISION, OWNER_DECISIONS[input.equipmentId]]);
     if (!levels.length) return { contract: null, unit: null, scope: null, reason: 'LOAD_CONTRACT_UNCONFIRMED' };
     var top = levels[0], bad = validateEntry(top[1]);
     if (bad) return { contract: null, unit: null, scope: top[0], reason: bad };
@@ -109,6 +113,6 @@
     return { counts: counts, total: (rows || []).length, questions: questions };
   }
 
-  return { CONTRACTS: CONTRACTS, SCOPES: SCOPES, STATUS: STATUS, emptyInventory: emptyInventory, validateEntry: validateEntry, resolveContract: resolveContract,
+  return { CONTRACTS: CONTRACTS, OWNER_DECISIONS: OWNER_DECISIONS, SCOPES: SCOPES, STATUS: STATUS, emptyInventory: emptyInventory, validateEntry: validateEntry, resolveContract: resolveContract,
     gateLoad: gateLoad, classify: classify, pendingView: pendingView, explain: explain };
 });
