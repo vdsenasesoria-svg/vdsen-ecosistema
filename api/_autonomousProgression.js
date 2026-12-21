@@ -545,7 +545,8 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         var links = coachDoc && coachDoc.exerciseLinks && typeof coachDoc.exerciseLinks === 'object' ? coachDoc.exerciseLinks : null;
         var linkedId = pex ? (pex.exerciseId || (links && typeof links[pex.prescriptionExerciseId] === 'string' ? links[pex.prescriptionExerciseId] : null)) : null;
         var ref = linkedId ? equipmentContext.equipmentRefForExercise({ catalog: visualCatalog, exerciseId: linkedId, config: coachDoc && coachDoc.equipmentIncrements }) : null;
-        equipmentResolution = ref ? equipment.resolveForCandidate({ magnitude: precord.magnitude, equipment: ref }) : null;
+        equipmentResolution = ref ? equipment.resolveForCandidate({ magnitude: precord.magnitude, equipment: ref,
+          roundingMode: individualPermit.loadRoundingModeFor({ individual: requireIndividualPermit, loadIncrement: ref.loadIncrement, direction: precord.magnitude.direction }) }) : null;
         // T1431b: the Coach-confirmed meaning of the logged number (per dumbbell, total, ...). Read-only here; consulted only by an individual permit that requires it.
         loadContractCtx = individualPermit.loadContractFor({ coachDoc: coachDoc, exerciseId: linkedId, equipmentId: ref && ref.equipmentId || null, clientId: clientId,
           recordedUnit: precord.magnitude && precord.magnitude.evidence && precord.magnitude.evidence.unit || null });
