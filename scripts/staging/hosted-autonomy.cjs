@@ -5,7 +5,8 @@
 // from the process and the sweep function is poisoned) → OBSERVE (read-only polling of Firestore through the Admin REST API until the processing that someone else started shows up).
 // Who else can start processing: the platform scheduler configured in vercel.json (Vercel cron, GET with `Authorization: Bearer $CRON_SECRET`), or the athlete's own client POST.
 // This script does neither after the event, and it never prints the secret.
-// Usage: node scripts/staging/hosted-autonomy.cjs --base <staging alias> --out <dir> [--cohort cohort-11] [--wait-min 95]
+// --primary: the athlete A closes the session through the REAL client UI in a real Chromium (login, six sets through the series form, FINALIZAR SESIÓN, post-session); the client's own POST is the ONLY initiator (the staging cron is not in the window).
+// Usage: node scripts/staging/hosted-autonomy.cjs --base <staging alias> --out <dir> [--cohort cohort-10] [--wait-min 95] [--primary]
 // Env:   VDSEN_STAGING_CRON_SECRET (arrange phase only), VDSEN_STAGING_SHARE, VDSEN_STAGING_RUNTIME_SHA, VDSEN_STAGING_DEPLOYMENT_ID, NODE_PATH (firebase 10.12)
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,6 +23,8 @@ const { createAdmin, timestampOf } = require('./admin-rest.cjs');
 const seed = require('./authority-seed.cjs');
 const FX = require('../../tests/fixtures/t583-real-client-capture.json');
 const catalog = require('../../config/environments.json');
+const PRIMARY = process.argv.includes('--primary');
+const CHROME = process.env.PLAYWRIGHT_CHROME || (process.env.LOCALAPPDATA + '\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
 const BASE = (args.base || '').replace(/\/$/, ''), OUT = args.out, COHORT = args.cohort || 'cohort-10', WAIT_MIN = Number(args['wait-min'] || 95);
@@ -52,7 +55,7 @@ async function actor(label) {
   const app = initializeApp({ ...catalog.staging.firebase }, label + '-' + tag); apps.push(app);
   const auth = getAuth(app), email = label + '.' + tag + '@staging-t1398.invalid', password = crypto.randomBytes(12).toString('base64url') + 'aA1!';
   const cred = await createUserWithEmailAndPassword(auth, email, password);
-  return { label, uid: cred.user.uid, email, user: cred.user, db: getFirestore(app), token: () => cred.user.getIdToken(true) };
+  return { label, uid: cred.user.uid, email, password, user: cred.user, db: getFirestore(app), token: () => cred.user.getIdToken(true) };
 }
 const inChunks = async (items, size, fn) => { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn)); };
 const NAMES = ['A', 'B', 'C', 'D', 'E'], REST = NAMES.slice(1);
@@ -106,7 +109,40 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     SECRET = null; delete process.env.VDSEN_STAGING_CRON_SECRET;
     sweep = async () => { sweepsAfterEvent++; throw new Error('AUTONOMY_HARNESS_SWEEP_FORBIDDEN'); };
     step('SCRIPT', 'secret removed from the process; any later sweep call would throw', SECRET === null && !process.env.VDSEN_STAGING_CRON_SECRET, '');
-    await inChunks(NAMES, 10, async (k) => {
+    const diag = {};
+    if (PRIMARY) {
+      const { chromium } = require('playwright-core'); let browser = null;
+      try {
+        browser = await chromium.launch({ executablePath: CHROME });
+        const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }); await ctx.addInitScript(() => { try { localStorage.setItem('vdsen_welcome_seen', '1'); } catch (e) { /* ignore */ } });
+        const mp = await ctx.newPage(); const q = SHARE ? '?_vercel_share=' + SHARE : '';
+        const posts = []; mp.on('response', (r) => { if (/autonomous-progression-trigger/.test(r.url()) && r.request().method() === 'POST') posts.push({ at: new Date().toISOString(), status: r.status() }); });
+        await mp.goto(BASE + '/vdsen-cliente.html' + q, { waitUntil: 'load' });
+        await mp.fill('#liEmail', ath.A.email); await mp.fill('#liPass', ath.A.password); await mp.click('.login-btn');
+        await mp.waitForSelector('#nb0', { state: 'visible', timeout: 30000 }); await mp.waitForTimeout(3500);
+        if (await mp.$('#wnModal')) { await mp.click('#wnModal button'); await mp.waitForTimeout(400); }
+        await mp.click('#nb0'); await mp.waitForTimeout(1500); await mp.click('.today-action'); await mp.waitForTimeout(1500);
+        const fxe = sc.entriesThroughW2, keys = Object.keys(fxe).filter((x) => /^log_1_0_\d+_s\d+$/.test(x)).sort();
+        let saved = 0;
+        for (const key of keys) {
+          const v = fxe[key]; const c0 = await mp.$('input[id^="carga_"]'); if (!c0 || !(await c0.isVisible())) break;
+          await mp.fill('input[id^="carga_"] >> nth=0', String(v.carga)); await mp.fill('input[id^="reps_"] >> nth=0', String(v.reps));
+          await mp.click('button[id^="rir_btn_"][id$="_' + v.rir_real + '"] >> nth=0'); await mp.fill('input[id^="ics_"] >> nth=0', String(v.ics));
+          await mp.click('.set-save-primary >> nth=0'); await mp.waitForTimeout(1200);
+          if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }
+          saved++;
+        }
+        step('UI', 'athlete A registers the six sets through the real series form', saved === keys.length, 'saved=' + saved + '/' + keys.length);
+        await mp.click('text=FINALIZAR SESIÓN'); await mp.waitForSelector('#eimd1', { timeout: 15000 });
+        await mp.click('#eimd1'); await mp.click('#artNoBtn'); await mp.click('text=GUARDAR Y CALCULAR PROGRESIÓN');
+        eventAt = Date.now(); evidence.eventAt = new Date(eventAt).toISOString();
+        await mp.waitForTimeout(20000);
+        diag.clientDiagnostics = await mp.evaluate(() => (typeof _trustedProgressionDiagnostics !== 'undefined' ? _trustedProgressionDiagnostics.map((x) => ({ sent: x.sent, http: x.httpStatus, category: x.category, engine: x.engineStatus })) : null)).catch(() => null);
+        diag.posts = posts; evidence.clientDiagnostics = diag;
+        step('UI', 'the client sent its own trigger POST after closing (observed on the wire, response codes only)', posts.length >= 1, JSON.stringify(posts.map((p) => p.status)));
+      } finally { if (browser) await browser.close().catch(() => null); }
+    }
+    await inChunks(PRIMARY ? REST : NAMES, 10, async (k) => {
       const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([key]) => /^(log|done|ci_sem)_1(_|$)/.test(key)));
       e.done_1_0 = { ts: 0 }; e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: 0 });
       const base = Date.now() - 20000; let off = 0;
@@ -115,9 +151,9 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
       await setDoc(doc(ath[k].db, 'logs', ath[k].uid, 'mesos', plans[k]), { planId: plans[k], currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} });
       await setDoc(doc(ath[k].db, 'logs', ath[k].uid, 'starts', plans[k] + '_1_0_0'), { planId: plans[k], week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: serverTimestamp() });
     });
-    eventAt = Date.now(); evidence.eventAt = new Date(eventAt).toISOString();
+    if (!PRIMARY) { eventAt = Date.now(); evidence.eventAt = new Date(eventAt).toISOString(); }
     step('EVENT', 'the five athletes close their session (done_1_0 + post-session, confirmed in Firestore). From now on this harness only READS.', true, evidence.eventAt);
-    const m0 = await mesoOf('A'); step('SYSTEM', 'immediately after the event nothing has been decided yet (no overlay, no record)', Object.keys(m0.nextExposureOverlays || {}).length === 0 && states(m0).length === 0, JSON.stringify(states(m0)));
+    const m0 = await mesoOf('A'); step('SYSTEM', 'immediately after the event nothing has been decided yet (no overlay, no record)' + (PRIMARY ? ' [not asserted in --primary: the athlete client may already have been answered]' : ''), PRIMARY || Object.keys(m0.nextExposureOverlays || {}).length === 0 && states(m0).length === 0, JSON.stringify(states(m0)));
     // ───────────── OBSERVE (read-only) ─────────────
     let hit = null;
     for (let i = 0; i < WAIT_MIN * 2 && !hit; i++) {
@@ -137,7 +173,7 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     const planOk = {}; await inChunks(NAMES, 10, async (k) => { planOk[k] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[k])).data) === hashes[k]; });
     step('SCRIPT', 'no plan content hash changed', NAMES.every((k) => planOk[k]), '');
     evidence.sweepsStartedByHarnessAfterEvent = sweepsAfterEvent;
-    evidence.levels = [hit && sweepsAfterEvent === 0 ? 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)' : 'NO PASS'];
+    evidence.levels = [hit && sweepsAfterEvent === 0 ? (PRIMARY ? 'PASS RUTA PRIMARIA HOSPEDADA (the athlete client POST, real browser, no harness sweep, no cron)' : 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)') : 'NO PASS'];
   } catch (e) {
     console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
   } finally {
