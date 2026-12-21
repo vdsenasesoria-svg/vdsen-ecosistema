@@ -3,14 +3,15 @@
 //   issue (protected-lane code) -> materialize -> apply -> overlay 30 -> 32 kg PER HAND, one application only;
 //   isolation: a cohort-03-like cohort with four other members, all untouched; STOP stays engaged; global Numeric Apply never needed;
 //   revocation through the executor (Coach only) closes the lane; every binding that changes closes it.
-// Runs only when an emulator is explicitly provided (VDSEN_T1451_EMULATOR=1, FIRESTORE_EMULATOR_HOST=127.0.0.1:<port>, GCLOUD_PROJECT=demo-*). Synthetic identities only.
+// Part of the canonical emulator runner (scripts/test-auto-apply-emulator.cjs). Needs FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> and GCLOUD_PROJECT=demo-*. Synthetic identities only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 
 const host = process.env.FIRESTORE_EMULATOR_HOST, project = process.env.GCLOUD_PROJECT;
-const ENABLED = process.env.VDSEN_T1451_EMULATOR === '1' && /^127\.0\.0\.1:[1-9]\d{0,4}$/.test(host || '') && /^demo-[a-z0-9-]+$/.test(project || '');
-const opts = { skip: ENABLED ? false : 'needs VDSEN_T1451_EMULATOR=1 + FIRESTORE_EMULATOR_HOST + GCLOUD_PROJECT=demo-*' };
+assert.match(host || '', /^127\.0\.0\.1:[1-9]\d{0,4}$/, 'a local Firestore emulator is required');
+assert.match(project || '', /^demo-[a-z0-9-]+$/, 'a demo-* project is required');
+const opts = {};
 
 const SHA = 'c'.repeat(40), DPL = 'dpl_T1451Lane';
 const RUNTIME = { sha: SHA, deploymentId: DPL };
