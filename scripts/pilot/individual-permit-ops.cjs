@@ -3,12 +3,13 @@
 // T1431c: PROTECTED CHANNEL for issuing ONE individual numeric permit. It is meant to run ONLY inside the protected release lane (GitHub Environment "Production", OIDC),
 // never from a browser and never from an ordinary HTTP route. This file does not publish itself and nothing wires it to production yet: the workflow action that calls it
 // needs its own explicit authorization per version.
-//   - The request (who, which exercise, which limits) comes from ONE protected variable, never from workflow inputs or logs (this repository is public).
+//   - The request (who, which exercise, which limits) comes from ONE Production environment SECRET (masked by GitHub), never from workflow inputs or logs (this repository is public).
 //   - Every identity/binding (plan revision, content hash, STOP epoch, cohort generation, runtime) is read from the LIVE documents by issuePermit() in the same transaction.
 //   - First-pilot caps: ONE exercise, ONE application, LOAD only, and the load contract (what the logged number means) must be declared.
 //   - The receipt contains only hashes and counts: no uid, no client name.
 const crypto = require('node:crypto');
 const P = require('../../api/_individualPermit.js');
+const L = require('../../api/_individualLane.js');   // T1451: ventana por UID fuera de cohorte; no lee ni toca ninguna cohorte
 
 const FIRST_PILOT_CAPS = Object.freeze({ maxPids: 1, maxApplications: 1, adjustmentTypes: ['LOAD'] });
 const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex').slice(0, 12);
@@ -33,15 +34,15 @@ async function issue({ db, env, clock = Date.now }) {
   validateRequest(request);
   const sha1 = env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA, dep = env.VERCEL_DEPLOYMENT_ID;
   if (!/^[0-9a-f]{40}$/.test(sha1 || '') || !dep) throw new Error('PERMIT_RUNTIME_UNBOUND');
-  const out = await P.issuePermit({ db, coachId: env.PERMIT_COACH_ID, cohortId: env.PERMIT_COHORT_ID, request, runtime: { sha: sha1, deploymentId: dep }, clock });
+  const out = await L.issueIndividual({ db, coachId: env.PERMIT_COACH_ID || env.INPUT_COACH, request, runtime: { sha: sha1, deploymentId: dep }, clock });
   return { status: out.status, permit: sha(out.permitId), validityHours: Math.round((Date.parse(request.expiresAt) - Date.parse(request.startsAt)) / 3600000), exercises: request.pids.length,
-    maxApplications: request.maxApplications, contract: request.requiredLoadContract, runtime: sha(sha1) };
+    maxApplications: request.maxApplications, contract: request.requiredLoadContract, runtime: sha(sha1), stopEpoch: out.stopEpoch, lane: 'INDIVIDUAL' };
 }
 
 async function main() {
-  const admin = require('firebase-admin');
-  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: process.env.FIREBASE_PROJECT_ID });
-  const receipt = await issue({ db: admin.firestore(), env: process.env });
+  // Protected lane: the short-lived Workload Identity access token (never a key file). Local rehearsal against the emulator uses the same driver.
+  const db = require('./firestore-rest-protected-db.cjs').create(process.env);
+  const receipt = await issue({ db, env: process.env });
   console.log(JSON.stringify(receipt));
 }
 module.exports = { issue, validateRequest, FIRST_PILOT_CAPS };

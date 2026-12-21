@@ -151,7 +151,11 @@ async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref); if (!snap.exists) throw new Error('PERMIT_ABSENT');
     if (snap.data().ownerId !== coachId) throw new Error('NOT_YOUR_PERMIT');
-    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: new Date(clock()).toISOString(), revokedBy: coachId }, { merge: true });   // T1431: the audit trail names the verified actor (the owner, checked above)
+    // T1451: the individual lane's state (if any) is closed in the same transaction, so a revoked permit can never leave an open lane behind.
+    const laneDoc = db.collection('releaseControl').doc('numericPilot').collection('individualLane').doc(permitId(clientId)), laneSnap = await tx.get(laneDoc);
+    const at = new Date(clock()).toISOString();
+    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: at, revokedBy: coachId }, { merge: true });
+    if (laneSnap.exists) tx.set(laneDoc, { enabled: false, revokedAt: at, revokedBy: coachId }, { merge: true });   // T1431: the audit trail names the verified actor (the owner, checked above)
     return { status: 'REVOKED' };
   });
 }

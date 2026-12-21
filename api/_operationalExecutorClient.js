@@ -58,6 +58,8 @@ function hasConfirmedReceipt(verb, result) {
       (result.created === undefined || Array.isArray(result.created))
     );
   }
+  if (verb === 'individual-permit-revoke') return result.status === 'REVOKED';
+  if (verb === 'individual-permit-status') return Boolean(result.permit && typeof result.permit.state === 'string' && result.engine && typeof result.engine === 'object');
   if (verb === 'apply-pending' || verb === 'consume-pending') {
     return Array.isArray(result) &&
       result.every(item => item && typeof item === 'object' && typeof item.written === 'boolean');

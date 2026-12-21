@@ -21,6 +21,8 @@ test('EXECUTOR_IAM_BOUNDARY documents true Cloud Firestore database-level IAM li
     'materialize-progression',
     'apply-pending',
     'consume-pending',
+    'individual-permit-status',
+    'individual-permit-revoke',
   ]);
 });
 

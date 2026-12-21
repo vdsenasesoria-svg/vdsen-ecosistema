@@ -57,6 +57,22 @@ function invocation(env, action) {
     return { authorized: true, action };
   }
 
+  // T1451: ONE individual permit for ONE athlete. Owner identity only, canonical branch/workflow, STOP and every release switch OFF; it can only ADD an individually scoped, bounded, revocable authority.
+  if (action === 'issue-individual-permit') {
+    const G = require('./operational-governance.cjs');
+    assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch', 'INDIVIDUAL_PERMIT_DISPATCH_REQUIRED');
+    assert.equal(env.GITHUB_RUN_ATTEMPT, '1', 'NO_JOB_RERUNS');
+    assert.match(env.GITHUB_SHA || '', /^[a-f0-9]{40}$/, 'INDIVIDUAL_PERMIT_CANONICAL_SHA_REQUIRED');
+    assert.equal(env.INPUT_RUNTIME, env.GITHUB_SHA, 'INDIVIDUAL_PERMIT_SHA_MISMATCH');
+    assert.equal(env.GITHUB_ENVIRONMENT, G.CANONICAL_ENVIRONMENT, 'INDIVIDUAL_PERMIT_ENVIRONMENT_INCOMPATIBLE');
+    assert.ok(typeof env.GITHUB_WORKFLOW_REF === 'string' && env.GITHUB_WORKFLOW_REF.startsWith(G.CANONICAL_REPO + '/' + G.CANONICAL_WORKFLOW_PATH + '@' + G.CANONICAL_BRANCH), 'INDIVIDUAL_PERMIT_WORKFLOW_UNAUTHORIZED');
+    assert.ok(env.GITHUB_ACTOR === G.ACCREDITED_OWNER.githubLogin && env.GITHUB_ACTOR_ID === G.ACCREDITED_OWNER.githubActorId && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_ACTOR, 'INDIVIDUAL_PERMIT_OWNER_IDENTITY_UNVERIFIED');
+    assert.equal(env.INPUT_COACH, G.ACCREDITED_OWNER.coachId, 'INDIVIDUAL_PERMIT_COACH_INVALID');
+    assert.match(env.INPUT_DEPLOYMENT || '', /^dpl_[A-Za-z0-9]+$/, 'INDIVIDUAL_PERMIT_DEPLOYMENT_REQUIRED');
+    assert.ok(env.VDSEN_NUMERIC_PILOT_RELEASE_ENABLED === 'false' && env.VDSEN_AUTO_COHORT_RENEWAL_WORKFLOW_ENABLED === 'false' && env.VDSEN_V2_PROTECTED_RENEWAL_ENABLED === 'false', 'INDIVIDUAL_PERMIT_REQUIRES_OFF');
+    return { authorized: true, action };
+  }
+
   if (action === 'recover-pilot-plan-binding' || action === 'rollback-pilot-plan-binding') {
     const PBR = require('./pilot-binding-recovery.cjs');
     const request = action === PBR.ACTIONS.ROLLBACK ? PBR.parseRollbackRequest(env.INPUT_CONTROL_PAYLOAD_JSON) : PBR.parseRecoveryRequest(env.INPUT_CONTROL_PAYLOAD_JSON);
