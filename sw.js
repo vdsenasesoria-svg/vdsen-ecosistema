@@ -43,9 +43,29 @@ self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => purgePrivateEntries())
       .then(() => self.clients.claim())
   );
 });
+
+// T1386: the build id (and therefore the cache NAME) is the same across releases, so the sweep above keeps an older worker's cache of the same name.
+// That worker stored whatever it fetched, including per-user API responses and tokenized Storage photos. The current worker never stores those, but
+// the old entries stay on the device until removed. Delete exactly the entries this worker would never write; plain same-origin static assets and the
+// CDN assets stay (offline keeps working). The app's own storage (drafts, pending series) is never touched here.
+function isStorableEntry(request) {
+  let url;
+  try { url = new URL(request.url); } catch (_) { return false; }
+  const cdn = url.hostname !== self.location.hostname && (url.hostname.includes('gstatic.com') || url.hostname.includes('cdnjs.cloudflare.com') ||
+    url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com'));
+  if (cdn) return !url.search || !/(?:^|[?&])(?:token|access_token|alt)=/i.test(url.search);
+  if (url.origin !== self.location.origin) return false;
+  if (url.pathname.startsWith('/api/')) return false;
+  if (request.headers && typeof request.headers.has === 'function' && request.headers.has('authorization')) return false;
+  return !/(?:^|[?&])(?:token|access_token|uid|alt)=/i.test(url.search);
+}
+function purgePrivateEntries() {
+  return caches.open(CACHE).then(c => c.keys().then(requests => Promise.all(requests.filter(r => !isStorableEntry(r)).map(r => c.delete(r)))));
+}
 
 self.addEventListener('fetch', e => {
   const req = e.request;
