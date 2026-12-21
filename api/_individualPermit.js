@@ -77,6 +77,8 @@ function verifyPermit(permit, ctx) {
   if (!permit.runtime || permit.runtime.sha !== (ctx.runtime && ctx.runtime.sha) || permit.runtime.deploymentId !== (ctx.runtime && ctx.runtime.deploymentId)) return deny('RUNTIME_MISMATCH');
   if (permit.generation !== ctx.generation) return deny('GENERATION_MISMATCH');
   if (permit.stopEpoch !== ctx.stopEpoch) return deny('STOP_EPOCH_MISMATCH');
+  // T1423: a decision may rest only on a COMPLETE exercise exposure. A partially performed exercise (fewer confirmed sets than prescribed) is never evidence for a numeric change.
+  if (ctx.evidence && Number.isFinite(ctx.evidence.plannedSets) && ctx.evidence.plannedSets > 0 && !(ctx.evidence.loggedSets >= ctx.evidence.plannedSets)) return deny('EVIDENCE_PARTIAL');
   if (permit.appliedKeys.includes(ctx.key)) return deny('ALREADY_APPLIED');
   if (permit.appliedCount >= permit.maxApplications) return deny('MAX_APPLICATIONS_REACHED');
   const prev = ctx.previous, next = ctx.applied;
@@ -139,7 +141,7 @@ async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref); if (!snap.exists) throw new Error('PERMIT_ABSENT');
     if (snap.data().ownerId !== coachId) throw new Error('NOT_YOUR_PERMIT');
-    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: new Date(clock()).toISOString() }, { merge: true });
+    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: new Date(clock()).toISOString(), revokedBy: coachId }, { merge: true });   // T1431: the audit trail names the verified actor (the owner, checked above)
     return { status: 'REVOKED' };
   });
 }

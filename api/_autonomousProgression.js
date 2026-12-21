@@ -539,12 +539,19 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
           papplied = equipmentResolution && Number.isFinite(equipmentResolution.realizableLoad) ? equipmentResolution.realizableLoad : NaN;
           repr = !!equipmentResolution && equipmentResolution.resolutionState === 'RESOLVED';
         } else if (cand) papplied = cand.finalCandidate;
+        var evid = (function() {
+          var src = (precord && precord.source) || {}, ents = (pre && pre.entries) || {}, planned = 0, ei = -1;
+          ((planDoc && planDoc.days) || []).forEach(function(d) { if (d && d.dayIndex === src.dayIndex) (d.exercises || []).forEach(function(e, i) { if (ei < 0 && e && e.prescriptionExerciseId === (precord && precord.prescriptionExerciseId)) { ei = i; planned = (e.sets || []).length; } }); });
+          if (ei < 0) return { plannedSets: 0, loggedSets: 0 };
+          var logged = Object.keys(ents).filter(function(k) { var m = /^log_(\d+)_(\d+)_(\d+)_s\d+$/.exec(k); return m && Number(m[1]) === src.week && Number(m[2]) === src.dayIndex && Number(m[3]) === ei && ents[k] && ents[k].done === true; }).length;
+          return { plannedSets: planned, loggedSets: logged };
+        })();
         var verdict = individualPermit.verifyPermit(permitDoc, {
           nowMs: Date.parse(_now(clock)), ownerId: client.coachId, clientId: clientId, planId: planId, planRevision: numericPilot.snapshotVersion(planSnap),
           planContentHash: numericPilot.computeTrainingPrescriptionHash(planDoc), pid: precord && precord.prescriptionExerciseId, dimension: pdim,
           target: precord && precord.nextExposure ? { week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex } : null,
           runtime: lane && lane.runtime, generation: opDoc && opDoc.fenceGeneration, stopEpoch: controlDoc && controlDoc.stopEpoch, key: key,
-          previous: pprev, applied: papplied, representable: repr });
+          previous: pprev, applied: papplied, representable: repr, evidence: evid });
         if (!verdict.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + verdict.reason };
       }
       // The consumer was written against the web SDK, where `snap.exists` is a

@@ -30,8 +30,9 @@ test('T1367.2 a Coach cannot read the status of a client that is not theirs; a r
   await assert.rejects(() => P.supervisionStatus({ db, coachId: 'coach-1', clientId: 'ZZ', clock }), /NOT_YOUR_CLIENT/);
   assert.equal((await P.supervisionStatus({ db, coachId: 'coach-1', clientId: 'A', clock })).engine.stopped, false);
 });
-test('T1367.3 the Coach page reads the status with a POST of op "status" only and never writes numeric authority from the browser', () => {
+test('T1367.3 the Coach page reads the status with a POST of op "status" only and never issues or writes numeric authority from the browser (revocation only, after confirmation)', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'vdsen-coach.html'), 'utf8');
   const fn = html.slice(html.indexOf('async function _loadSupervisionBox'), html.indexOf('function _renderShadowAutoFeed'));
-  assert.ok(fn.length > 200); assert.match(fn, /op: 'status'/); assert.doesNotMatch(fn, /op: '(issue|revoke)'/); assert.doesNotMatch(fn, /setDoc|updateDoc|runTransaction|addDoc/);
+  assert.ok(fn.length > 200); assert.match(fn, /op: 'status'/); assert.doesNotMatch(fn, /op: 'issue'/);   // T1431: the browser may only ASK the server to REVOKE (authority can only shrink), after an explicit confirmation; it never issues and never writes Firestore itself
+  assert.match(fn, /window\.confirm\([\s\S]*?op: 'revoke'/); assert.doesNotMatch(fn, /setDoc|updateDoc|runTransaction|addDoc/);
 });
