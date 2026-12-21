@@ -92,3 +92,14 @@ test('T1423.1 a partially performed exercise is never evidence for a numeric cha
   assert.deepEqual(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 4, loggedSets: 4 } })), { ok: true, reason: null });
   assert.deepEqual(P.verifyPermit(permit(), ctxFor({ evidence: { plannedSets: 3, loggedSets: 5 } })), { ok: true, reason: null }, 'extra sets are not partial');
 });
+
+test('T1431.1 revoking records the verified actor and only the owner can revoke', async () => {
+  const writes = []; const doc = P.buildPermit({ ownerId: 'coach-1', clientId: 'A', planId: 'p', planRevision: 'r', planContentHash: 'h', pids: ['pid-1'], adjustmentTypes: ['LOAD'], limits: { maxLoadPct: 5 }, maxApplications: 1,
+    targetExposure: { week: 2, dayIndex: 0 }, startsAt: '2026-12-20T11:00:00.000Z', expiresAt: '2026-12-20T18:00:00.000Z', runtime: { sha: 'a', deploymentId: 'd' }, generation: 3, stopEpoch: 2 });
+  const ref = {}; const db = { collection: () => ({ doc: () => ({ collection: () => ({ doc: () => ref }) }) }), runTransaction: async (fn) => fn({ get: async () => ({ exists: true, data: () => doc }), set: (r, d, o) => writes.push({ d, o }) }) };
+  const now = Date.parse('2026-12-20T12:00:00.000Z');
+  assert.deepEqual(await P.revokePermit({ db, coachId: 'coach-1', clientId: 'A', clock: () => now }), { status: 'REVOKED' });
+  assert.equal(writes.length, 1); assert.equal(writes[0].d.revokedBy, 'coach-1'); assert.equal(writes[0].d.status, 'REVOKED'); assert.equal(writes[0].d.revokedAt, '2026-12-20T12:00:00.000Z');
+  await assert.rejects(() => P.revokePermit({ db, coachId: 'someone-else', clientId: 'A', clock: () => now }), /NOT_YOUR_PERMIT/);
+  assert.equal(writes.length, 1, 'a foreign revocation writes nothing');
+});

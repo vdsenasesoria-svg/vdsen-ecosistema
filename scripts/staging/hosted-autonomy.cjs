@@ -23,7 +23,7 @@ const { createAdmin, timestampOf } = require('./admin-rest.cjs');
 const seed = require('./authority-seed.cjs');
 const FX = require('../../tests/fixtures/t583-real-client-capture.json');
 const catalog = require('../../config/environments.json');
-const PRIMARY = process.argv.includes('--primary');
+const PRIMARY = process.argv.includes('--primary'), SUPERVISION = process.argv.includes('--supervision');
 const CHROME = process.env.PLAYWRIGHT_CHROME || (process.env.LOCALAPPDATA + '\\ms-playwright\\chromium-1243\\chrome-win64\\chrome.exe');
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? a.concat([[v.slice(2), all[i + 1]]]) : a), []));
@@ -111,6 +111,37 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     sweep = async () => { sweepsAfterEvent++; throw new Error('AUTONOMY_HARNESS_SWEEP_FORBIDDEN'); };
     step('SCRIPT', 'secret removed from the process; any later sweep call would throw', SECRET === null && !process.env.VDSEN_STAGING_CRON_SECRET, '');
     const diag = {};
+    if (SUPERVISION) {
+      // T1431: authenticated Coach captures (desktop + mobile) of the supervision box with the permit ACTIVE, the Coach revokes it through the UI (confirmation dialog), the server audit is read back,
+      // then the athlete closes the session through the real client: a revoked permit must apply NOTHING.
+      const { chromium } = require('playwright-core'); const { ShotRecorder } = require('./auth-shot.cjs'); let b2 = null;
+      const q = SHARE ? '?_vercel_share=' + SHARE : '', permitPath = 'releaseControl/numericPilot/individualPermits/' + permitLib.permitId(ath.A.uid); evidence.supervision = { shots: [] };
+      try {
+        b2 = await chromium.launch({ executablePath: CHROME });
+        const open = async (label, vp, mobile) => {
+          const c = await b2.newContext({ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: !!mobile, hasTouch: !!mobile }); await c.addInitScript(() => { try { localStorage.setItem('vdsen_welcome_seen', '1'); } catch (e) { /* ignore */ } });
+          const pg = await c.newPage(); const rec = new ShotRecorder({ dir: path.join(OUT, 'supervision-' + tag + '-' + label), app: 'coach-' + label, expectedUser: { displayName: 'Coach T1398', email: coach.email } }); rec.attach(pg); const amb409 = { n: 0, other: 0 }; pg.on('response', async (r) => { if (r.status() === 409) { let b = null; try { b = await r.json(); } catch (e) { /* none */ } const amb = !!b && b.error === 'DISCOVERY_AMBIGUOUS' && /check=plan-activation-status/.test(r.url()); if (amb) amb409.n++; else amb409.other++; console.log('HTTP409 ' + r.request().method() + ' ' + r.url().replace(/^https?:\/\/[^/]+/, '').replace(/clientId=[^&]+/, 'clientId=…').replace(/operationId=[^&]+/, 'operationId=…') + ' ' + JSON.stringify(b).slice(0, 260)); } });
+          await pg.goto(BASE + '/vdsen-coach.html' + q, { waitUntil: 'load' }); await pg.fill('#loginEmail', coach.email); await pg.fill('#loginPass', coach.password); await pg.click('#loginBtn');
+          await pg.waitForSelector('text=COACH 3.0', { timeout: 30000 }); await pg.waitForTimeout(3500); rec.consoleErrors.length = 0; return { c, pg, rec, vp, amb409 };
+        };
+        const toBox = async (o) => { await o.pg.evaluate((id) => window.showClientDetail(id, { tab: 'monitor' }), ath.A.uid); await o.pg.waitForSelector('#coachSupervisionBox section', { timeout: 30000 }); await o.pg.locator('#coachSupervisionBox').scrollIntoViewIfNeeded(); await o.pg.waitForTimeout(800); };
+        const snap = async (o, name, view, texts, sel) => { if (o.amb409.other === 0 && o.amb409.n > 0) { const before = o.rec.consoleErrors.length; for (let i = o.rec.consoleErrors.length - 1; i >= 0; i--) if (/status of 409/.test(o.rec.consoleErrors[i])) o.rec.consoleErrors.splice(i, 1); evidence.supervision.knownNoise = { route: 'check=plan-activation-status', answer: 'DISCOVERY_AMBIGUOUS (409)', cause: 'the synthetic seed creates the activation operation AND the intent for the same client; a real client has one', removedConsoleErrors: before - o.rec.consoleErrors.length }; } const v = await o.rec.shot(o.pg, { name, view, tab: 'ENTRENAMIENTOS', viewport: { w: o.vp.width, h: o.vp.height }, route: '/vdsen-coach.html', userOnScreen: false, allText: texts, selectors: sel, visible: ['#coachSupervisionBox'] }).catch((err) => { console.log('SHOT_FAILED_REQUESTS ' + JSON.stringify(o.rec.failedRequests.slice(-6))); throw err; }); evidence.supervision.shots.push({ name: v.name, viewport: v.viewport, verdict: v.verdict, sha256: v.sha256 }); return v; };
+        const D = await open('desktop', { width: 1366, height: 860 }, false), M = await open('mobile', { width: 390, height: 844 }, true);
+        await toBox(D); const v1 = await snap(D, 'supervision-active-desktop', 'expediente/entrenamientos/supervisión (permiso ACTIVO)', ['Permiso individual: ACTIVO', 'Motor: '], ['[data-permit-revoke]']);
+        step('UI', 'Coach desktop (real login): supervision box shows the engine state (staging window released) and the individual permit ACTIVE with the revoke control (' + v1.verdict + ')', v1.verdict === 'PASS', v1.sha256.slice(0, 12));
+        await toBox(M); const v2 = await snap(M, 'supervision-active-mobile', 'expediente/entrenamientos/supervisión móvil (permiso ACTIVO)', ['Permiso individual: ACTIVO', 'Motor: '], ['[data-permit-revoke]']);
+        step('UI', 'Coach mobile (real login): the same box is readable on a 390 px screen (' + v2.verdict + ')', v2.verdict === 'PASS', v2.sha256.slice(0, 12));
+        let dialogText = null; D.pg.once('dialog', async (d) => { dialogText = d.message(); await d.accept(); });
+        await D.pg.click('[data-permit-revoke]'); await D.pg.waitForFunction(() => /Permiso individual: REVOCADO/.test(document.body.innerText), null, { timeout: 30000 }); await D.pg.waitForTimeout(800);
+        step('UI', 'Coach revokes through the UI: a confirmation dialog is shown first', !!dialogText && /Revocar/i.test(dialogText), String(dialogText || '').slice(0, 60));
+        const v3 = await snap(D, 'supervision-revoked-desktop', 'supervisión (permiso REVOCADO)', ['Permiso individual: REVOCADO'], []);
+        await toBox(M); const v4 = await snap(M, 'supervision-revoked-mobile', 'supervisión móvil (permiso REVOCADO)', ['Permiso individual: REVOCADO'], []);
+        step('UI', 'revoked state visible on desktop and mobile (' + v3.verdict + '/' + v4.verdict + ')', v3.verdict === 'PASS' && v4.verdict === 'PASS', v3.sha256.slice(0, 8) + '/' + v4.sha256.slice(0, 8));
+        const pd0 = (await admin.get(permitPath)).data || {};
+        evidence.supervision.audit = { status: pd0.status || null, state: pd0.state || null, revokedAt: !!pd0.revokedAt, revokedByPresent: !!pd0.revokedBy, appliedCount: pd0.appliedCount || 0, keys: Object.keys(pd0).sort() };
+        step('SYSTEM', 'server audit: the permit carries a revocation time and the verified actor; nothing was applied', !!pd0.revokedAt && !!pd0.revokedBy && !(pd0.appliedCount > 0), JSON.stringify({ revokedAt: !!pd0.revokedAt, actor: !!pd0.revokedBy, applied: pd0.appliedCount || 0 }));
+      } finally { if (b2) await b2.close().catch(() => null); }
+    }
     if (PRIMARY) {
       const { chromium } = require('playwright-core'); let browser = null, mp = null; const uiLog = [];
       try {
@@ -124,17 +155,17 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
         if (await mp.$('#wnModal')) { await mp.click('#wnModal button'); await mp.waitForTimeout(400); }
         await mp.click('#nb0', { timeout: 8000 }).catch(async (err) => { const top = await mp.evaluate(() => { const b = document.getElementById('nb0').getBoundingClientRect(); const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return el ? (el.id || el.className || el.tagName) + ' :: ' + String(el.textContent || '').trim().slice(0, 120) : null; }); await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); throw new Error('NB0_COVERED_BY ' + top); }); await mp.waitForTimeout(1500); await mp.click('.today-action'); await mp.waitForTimeout(1500);
         const fxe = sc.entriesThroughW2, keys = Object.keys(fxe).filter((x) => /^log_1_0_\d+_s\d+$/.test(x)).sort();
-        let saved = 0;
+        let saved = 0; const saveMs = [];
         for (const key of keys) {
           const v = fxe[key]; const c0 = await mp.$('input[id^="carga_"]'); if (!c0 || !(await c0.isVisible())) break;
           await mp.fill('input[id^="carga_"] >> visible=true >> nth=0', String(v.carga)); await mp.fill('input[id^="reps_"] >> visible=true >> nth=0', String(v.reps));
           await mp.click('button[id^="rir_btn_"][id$="_' + v.rir_real + '"] >> visible=true >> nth=0', { timeout: 8000 }).catch(async (err) => { const top = await mp.evaluate(() => { const b = document.querySelector('button[id^="rir_btn_"]'); if (!b) return 'no-button'; const r = b.getBoundingClientRect(); const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return (el ? (el.id || el.className || el.tagName) + ' :: ' + String(el.textContent || '').trim().slice(0, 100) : 'none') + ' | vis=' + (r.width > 0) + ' y=' + Math.round(r.y); }); await mp.screenshot({ path: path.join(OUT, 'primary-debug-' + tag + '.png') }).catch(() => null); throw new Error('RIR_BTN ' + key + ' ' + top); }); await mp.fill('input[id^="ics_"] >> visible=true >> nth=0', String(v.ics));
-          await mp.locator('.set-save-primary:not([disabled]) >> visible=true').first().evaluate((el) => el.click()); await mp.waitForFunction((k) => new RegExp('(^|\\n)' + k + '/' + 6 + '\\s*\\n?\\s*SERIES').test(document.body.innerText) || /SESIÓN COMPLETA/.test(document.body.innerText), saved + 1, { timeout: 25000 }); await mp.waitForTimeout(800);
+          const tSave = Date.now(); await mp.locator('.set-save-primary:not([disabled]) >> visible=true').first().evaluate((el) => el.click()); await mp.waitForFunction((k) => new RegExp('(^|\\n)' + k + '/' + 6 + '\\s*\\n?\\s*SERIES').test(document.body.innerText) || /SESIÓN COMPLETA/.test(document.body.innerText), saved + 1, { timeout: 25000 }); saveMs.push(Date.now() - tSave); await mp.waitForTimeout(800);
           if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }
           { const cont = mp.locator('button:has-text("CONTINUAR")').first(); if (await cont.isVisible().catch(() => false)) { await cont.click({ timeout: 5000 }).catch(() => null); await mp.waitForTimeout(600); } }
           saved++;
         }
-        step('UI', 'athlete A registers the six sets through the real series form', saved === keys.length, 'saved=' + saved + '/' + keys.length);
+        evidence.setSaveMs = saveMs; step('UI', 'athlete A registers the six sets through the real series form', saved === keys.length, 'saved=' + saved + '/' + keys.length);
         await mp.click('text=FINALIZAR SESIÓN'); await mp.waitForSelector('#eimd1', { timeout: 15000 });
         await mp.click('#eimd1'); await mp.click('#artNoBtn'); await mp.click('text=GUARDAR Y CALCULAR PROGRESIÓN');
         eventAt = Date.now(); evidence.eventAt = new Date(eventAt).toISOString();
@@ -165,17 +196,17 @@ const watchdog = setInterval(() => {}, 1000); setTimeout(() => { console.error('
     }
     evidence.processedAt = hit ? new Date().toISOString() : null; evidence.latencyMinutes = hit ? Math.round((Date.now() - eventAt) / 6000) / 10 : null;
     evidence.overlayA = hit && { from: hit.previousValue, to: hit.appliedValue, status: hit.status, roundingReason: hit.roundingReason, appliedAt: hit.appliedAt || null, causeRef: hit.causeRef || null };
-    step('SYSTEM', 'A: the decision was processed and applied WITHOUT any call from this harness (scheduler/other initiator)', !!hit && sweepsAfterEvent === 0, JSON.stringify(evidence.overlayA) + ' latencyMin=' + evidence.latencyMinutes);
+    step('SYSTEM', SUPERVISION ? 'A: with the permit REVOKED nothing is applied (observed ' + WAIT_MIN + ' min after the closure)' : 'A: the decision was processed and applied WITHOUT any call from this harness (scheduler/other initiator)', SUPERVISION ? (!hit && sweepsAfterEvent === 0) : (!!hit && sweepsAfterEvent === 0), JSON.stringify(evidence.overlayA) + ' latencyMin=' + evidence.latencyMinutes);
     const m = {}; for (const k of NAMES) m[k] = await mesoOf(k);
     evidence.states = Object.fromEntries(NAMES.map((k) => [k, states(m[k])])); evidence.overlays = Object.fromEntries(NAMES.map((k) => [k, Object.keys(m[k].nextExposureOverlays || {}).length]));
     const applied = (k) => states(m[k]).filter((x) => /^(APPLIED|CONSUMED)/.test(x)).length;
     step('SYSTEM', 'B–E: zero applications and zero overlays (observation without authority)', REST.every((k) => applied(k) === 0 && evidence.overlays[k] === 0), JSON.stringify(evidence.states));
     const pd = (await admin.get('releaseControl/numericPilot/individualPermits/' + permitLib.permitId(ath.A.uid))).data || {};
-    step('SYSTEM', 'the permit was consumed exactly once', pd.appliedCount === 1, JSON.stringify({ appliedCount: pd.appliedCount, keys: (pd.appliedKeys || []).length }));
+    step('SYSTEM', SUPERVISION ? 'the revoked permit was never consumed' : 'the permit was consumed exactly once', SUPERVISION ? pd.appliedCount === 0 : pd.appliedCount === 1, JSON.stringify({ appliedCount: pd.appliedCount, keys: (pd.appliedKeys || []).length }));
     const planOk = {}; await inChunks(NAMES, 10, async (k) => { planOk[k] = C.computeTrainingPrescriptionHash((await admin.get('plans/' + plans[k])).data) === hashes[k]; });
     step('SCRIPT', 'no plan content hash changed', NAMES.every((k) => planOk[k]), '');
     evidence.sweepsStartedByHarnessAfterEvent = sweepsAfterEvent;
-    evidence.levels = [hit && sweepsAfterEvent === 0 ? (PRIMARY ? 'PASS RUTA PRIMARIA HOSPEDADA (the athlete client POST, real browser, no harness sweep, no cron)' : 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)') : 'NO PASS'];
+    evidence.levels = [SUPERVISION ? (!hit && sweepsAfterEvent === 0 && ledger.every((x) => x.ok) ? 'PASS SUPERVISION Y REVOCACION HOSPEDADAS (capturas autenticadas desktop+movil, revocacion con confirmacion y auditoria, sin aplicacion)' : 'NO PASS') : hit && sweepsAfterEvent === 0 ? (PRIMARY ? 'PASS RUTA PRIMARIA HOSPEDADA (the athlete client POST, real browser, no harness sweep, no cron)' : 'PASS AUTONOMIA HOSPEDADA (cohort of five, ONE initiator outside the harness)') : 'NO PASS'];
   } catch (e) {
     console.log('FAILED ' + String(e && e.message || e).slice(0, 400)); evidence.failure = String(e && e.message || e).slice(0, 400); process.exitCode = 1;
   } finally {
