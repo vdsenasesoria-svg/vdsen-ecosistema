@@ -7,6 +7,10 @@ name: VDSEN restore production alias (app-only)
 # - No Numeric Apply changes (numeric_apply_enabled must be false).
 # - No new deployments created (uses official Vercel rollback endpoint only).
 # - Refuses to overwrite non-main deployments or concurrent alias changes.
+#
+# mode=protected-baseline (T1451): moves the alias back to the LATEST protected recovery baseline (never an input-chosen
+# deployment) when the live alias is a newer, canonical, out-of-lane deployment. Same invariants: no Firestore, no Numeric
+# Apply change, no new deployment. Implemented in scripts/release/restore-protected-baseline.cjs.
 
 on:
   workflow_dispatch:
@@ -16,9 +20,17 @@ on:
         required: true
         type: string
       target_deployment:
-        description: 'Accredited OFF baseline deployment ID (dpl_8A6T9EkMNThqwjYeLZGt2xcetoK8)'
+        description: 'Target deployment ID: the accredited OFF baseline (mode t782-off-baseline) or the latest protected baseline (mode protected-baseline)'
         required: true
         type: string
+      mode:
+        description: 'Restoration mode'
+        required: false
+        default: 't782-off-baseline'
+        type: choice
+        options:
+          - t782-off-baseline
+          - protected-baseline
 
 permissions:
   contents: read
@@ -61,7 +73,11 @@ jobs:
           fi
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Restore production alias to accredited OFF baseline (no Firestore, no new build)
+        if: inputs.mode != 'protected-baseline'
         run: node scripts/release/restore-prod-alias.cjs
+      - name: Restore production alias to the latest protected baseline (no Firestore, no new build)
+        if: inputs.mode == 'protected-baseline'
+        run: node scripts/release/restore-protected-baseline.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
