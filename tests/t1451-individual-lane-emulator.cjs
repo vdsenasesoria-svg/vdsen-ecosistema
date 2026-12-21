@@ -36,7 +36,7 @@ let tickMs = NOW0;
 const clock = () => tickMs;
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, '.000Z');
 
-async function seed(db, { owner, others, loads = true, contract = null }) {
+async function seed(db, { owner, others, loads = true, contract = null, load = 30 }) {
   const tag = crypto.randomBytes(3).toString('hex');
   const ids = { coach: owner, athlete: owner, planId: 'plan-' + tag };   // the owner is both Coach and athlete, exactly as in the real account
   const sc = FX.scenarios.A, plan = JSON.parse(JSON.stringify(sc.plan));
@@ -48,10 +48,10 @@ async function seed(db, { owner, others, loads = true, contract = null }) {
   await db.doc('plans/' + ids.planId).set(plan);
   await db.doc('clients/' + owner).set({ coachId: owner, role: 'client', status: 'active', activePlanId: ids.planId, displayName: 'Synthetic Owner' });
   const e = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(sc.entriesThroughW2))).filter(([k]) => /^(log|done|ci_sem)_1(_|$)/.test(k)));
-  Object.keys(e).filter((k) => /^log_1_0_0_s\d$/.test(k)).forEach((k) => { e[k].carga = '30'; e[k].reps = '10'; e[k].unit = 'KG'; });
+  Object.keys(e).filter((k) => /^log_1_0_0_s\d$/.test(k)).forEach((k) => { e[k].carga = String(load); e[k].reps = '10'; e[k].unit = 'KG'; });
   e.done_1_0 = { ts: NOW0 - 1000 }; e.postsession_1_0 = Object.assign({}, sc.entriesThroughW2.postsession_2_0, { ts: NOW0 - 2000 });
   const pr = JSON.parse(JSON.stringify(sc.entriesThroughW2.progrec_2_0));
-  pr.recommendations = pr.recommendations.filter((r) => r.prescriptionExerciseId === pid).map((r) => Object.assign(r, { action: 'increase_load', newLoad: 31.5 }));
+  pr.recommendations = pr.recommendations.filter((r) => r.prescriptionExerciseId === pid).map((r) => Object.assign(r, { action: 'increase_load', newLoad: Math.round(load * 105) / 100 }));
   e.progrec_1_0 = pr;
   Object.keys(e).filter((k) => /^log_/.test(k)).forEach((k, i) => { e[k].ts = NOW0 - 20000 + i * 50; });
   const log = { planId: ids.planId, currentWeek: 1, entries: e, exerciseHistory: {}, exerciseUnits: {} };
@@ -194,5 +194,50 @@ test('T1451.6 the protected driver issues the permit through REST exactly as the
     // the production form of the driver refuses to run without the protected token / project
     assert.throws(() => require('../scripts/pilot/firestore-rest-protected-db.cjs').create({}), /REST_DB_PROTECTED_LANE_ONLY/);
     assert.throws(() => require('../scripts/pilot/firestore-rest-protected-db.cjs').create({ FIRESTORE_EMULATOR_HOST: 'example.com:8080', GCLOUD_PROJECT: 'demo-x' }), /REST_DB_EMULATOR_REFUSED/);
+  } finally { await app.delete(); }
+});
+
+// T1451 (owner decision 2026-12-21): dumbbells in the individual lane round UP to the next available step, bounded by the permit's own limits.
+test('T1451.7 rounding UP on dumbbells: 20 kg per hand with a 5 % candidate (21) used to stay at 20 (nearest, tie toward current); it now moves to the next step, 22 (+10 %, inside the cap), once', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner7-' + crypto.randomBytes(3).toString('hex'), others: [], load: 20 });
+    const receipt = await ops.issue({ db, env: ENV(s), clock });
+    assert.equal(receipt.status, 'ISSUED');
+    const base = { clientId: s.athlete, planId: s.planId };
+    const mat = await run(db, s.athlete, Object.assign({ verb: 'materialize-progression', enforceActiveEligibility: false }, base));
+    assert.equal(mat.result.status, 'MATERIALIZED', JSON.stringify(mat.result));
+    tickMs += 5000;
+    const app1 = await run(db, s.athlete, Object.assign({ verb: 'apply-pending' }, base));
+    assert.equal(app1.result.filter((r) => r.written === true).length, 1, JSON.stringify(app1.result));
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    const ov = Object.values(meso.nextExposureOverlays || {}).find((o) => o.status === 'APPLIED');
+    assert.ok(ov, 'overlay written'); assert.equal(ov.previousValue, 20); assert.equal(ov.appliedValue, 22, 'next available step above, per hand');
+    const permit = (await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(permit.appliedCount, 1);
+    tickMs += 5000;
+    const app2 = await run(db, s.athlete, Object.assign({ verb: 'apply-pending' }, base));
+    assert.equal(app2.result.filter((r) => r.written === true).length, 0, 'a second application is impossible');
+    const control = (await db.doc('releaseControl/autoCohortRenewalControl').get()).data();
+    assert.equal(control.stopped, true); assert.equal(control.stopEpoch, 24);
+  } finally { await app.delete(); }
+});
+
+test('T1451.8 rounding UP never breaks the cap: 12 kg with a 5 % candidate would need 14 (+16.7 % > 10 %): denied, nothing applied, never replaced by a lower step', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner8-' + crypto.randomBytes(3).toString('hex'), others: [], load: 12 });
+    await ops.issue({ db, env: ENV(s), clock });
+    const base = { clientId: s.athlete, planId: s.planId };
+    const mat = await run(db, s.athlete, Object.assign({ verb: 'materialize-progression', enforceActiveEligibility: false }, base));
+    assert.equal(mat.result.status, 'MATERIALIZED', JSON.stringify(mat.result));
+    tickMs += 5000;
+    const app1 = await run(db, s.athlete, Object.assign({ verb: 'apply-pending' }, base));
+    assert.equal(app1.result.filter((r) => r.written === true).length, 0, JSON.stringify(app1.result));
+    assert.match(JSON.stringify(app1.result), /LOAD_PCT_LIMIT/);
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    assert.equal(Object.keys(meso.nextExposureOverlays || {}).length, 0, 'no overlay');
+    const permit = (await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data();
+    assert.equal(permit.appliedCount, 0);
   } finally { await app.delete(); }
 });

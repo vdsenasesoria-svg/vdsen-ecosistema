@@ -168,6 +168,15 @@ function loadContractFor({ coachDoc, exerciseId, equipmentId, clientId, recorded
 }
 module.exports.loadContractFor = loadContractFor;
 
+// T1451 (owner decision 2026-12-21): in the individual lane, an UPWARD load move on a list of available loads (dumbbells, fixed implements) rounds UP to the
+// next available step instead of to the nearest one, so a small rule step (e.g. 2.5 % of 20 kg) is not swallowed by 2-kg steps. The permit's own limits
+// (maxLoadPct / maxLoadAbs, checked by verifyPermit) still bound the move: a step above them is DENIED, never replaced by a lower one; the list's maximum is
+// the per-hand ceiling (above it the resolver answers OUT_OF_RANGE). Every other case returns undefined, i.e. the resolver's unchanged default (NEAREST).
+function loadRoundingModeFor({ individual, loadIncrement, direction }) {
+  return individual === true && direction === 'UP' && loadIncrement && loadIncrement.kind === 'AVAILABLE_LOADS' ? 'CEIL' : undefined;
+}
+module.exports.loadRoundingModeFor = loadRoundingModeFor;
+
 // T1367: read-only supervision summary for the Coach (never a write). Enumerated states and counts only; the permit's own bindings are shown, nothing is inferred.
 async function supervisionStatus({ db, coachId, clientId, clock = Date.now }) {
   const clientSnap = await db.collection('clients').doc(clientId).get();
