@@ -132,7 +132,7 @@ console.log('Both PDF export lines wired to the wellness fallback — OK');
 // ─────────────────────────────────────────────────────────────────────────────
 
 assert.ok(
-  COACH.includes("if (ci.who5 && parseInt(ci.who5) < 52) extraBadges += '<span class=\"text-xs ml-1\" style=\"color:#FF4444\">WHO5↓</span>';"),
+  COACH.includes("if (ci.who5 && parseInt(ci.who5) < 52) extraBadges += '<span class=\"text-xs ml-1\" style=\"color:#E05A5A\">WHO5↓</span>';"),
   'T154-H regression: the dashboard client-list row WHO5<52 alert must remain unchanged (already correctly guarded)'
 );
 assert.ok(

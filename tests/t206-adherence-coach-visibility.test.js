@@ -38,7 +38,7 @@ ok(COACH.includes('sessionAdherence: _wsSessionAdherence'), 'sessionAdherence is
 // there IS an exception; no giant new table/dashboard.
 // ─────────────────────────────────────────────────────────────────────────────
 
-ok(COACH.includes('${_wsLowFidelityNames.length ? `<div class="text-xs mt-1" style="color:#FF8844"><span style="font-weight:700">Ejecución baja:</span>'), 'low-fidelity exercises render as a small conditional line inside the SAME weekly card, not a separate dashboard');
+ok(COACH.includes('${_wsLowFidelityNames.length ? `<div class="text-xs mt-1" style="color:#E8A040"><span style="font-weight:700">Ejecución baja:</span>'), 'low-fidelity exercises render as a small conditional line inside the SAME weekly card, not a separate dashboard');
 ok(!/<table[^>]*>[\s\S]{0,80}Ejecución baja/.test(COACH), 'the execution-fidelity exception is not rendered as a giant table');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -47,7 +47,7 @@ ok(!/<table[^>]*>[\s\S]{0,80}Ejecución baja/.test(COACH), 'the execution-fideli
 // consistent with why the status badge reads ADHERENCE_LIMITED.
 // ─────────────────────────────────────────────────────────────────────────────
 
-ok(COACH.includes("_wsExecRate < 0.6 ? ' style=\"color:#FF8844\"' : ''"), 'the executionRate badge is highlighted using the SAME 0.6 threshold as the ADHERENCE_LIMITED gate, not an independently invented number');
+ok(COACH.includes("_wsExecRate < 0.6 ? ' style=\"color:#E8A040\"' : ''"), 'the executionRate badge is highlighted using the SAME 0.6 threshold as the ADHERENCE_LIMITED gate, not an independently invented number');
 ok(COACH.includes('ejecución real ${Math.round(_wsExecRate*100)}%'), 'the real weekly execution rate is shown as a plain percentage, not a fabricated score');
 
 console.log('');
