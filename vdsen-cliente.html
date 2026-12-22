@@ -105,7 +105,7 @@ window.addEventListener('load',    _updateOfflineBanner);
   --accent-rgb:198,255,0;
   --platinum:#A5A59E;                    /* Neutro secundario legible */
   --grn:#6E9A6E;                         /* Verde apagado — estado hecho */
-  --red:#C0564A;                         /* Rojo apagado — error */
+  --red:#D0645A;                         /* Rojo apagado — error */
   --ink:#6B6B66;                         /* Gris funcional (2º neutro) */
   --ink-light:rgba(244,244,240,.05);
   --ink-border:rgba(244,244,240,.16);
@@ -118,7 +118,7 @@ window.addEventListener('load',    _updateOfflineBanner);
   --rir:#e8a040;--info:#6aacee;--danger-soft:#ee6a6a;
   --positive:#4aaa5e;--fat:#cc8844;--macro-carb:#6acc7e;--macro-fat:#e8a060;
   --whatsapp:#25D166;--quality-mid:#a8c850;--quality-high:#3a9460;--scale-copy:#aaa;
-  --sess-partial:#C8A54A;                 /* Parcial: aviso intermedio, nunca error-red */
+  --sess-partial:#D98A32;                 /* Parcial: aviso intermedio, nunca error-red */
   --shadow-gold:0 0 0 1px rgba(244,244,240,.07),0 6px 24px rgba(0,0,0,.55);
   --shadow-card:0 1px 0 rgba(244,244,240,.02),0 4px 18px rgba(0,0,0,.5);
   --shadow-ink:0 0 0 1px rgba(244,244,240,.06),0 4px 16px rgba(0,0,0,.5);
@@ -151,7 +151,7 @@ body{background:var(--bg);color:var(--tx);font-family:var(--ff);font-size:16px;l
 .hdr{padding:8px 18px;display:flex;align-items:center;justify-content:space-between;background:var(--bg);border-bottom:1px solid var(--border);flex-shrink:0;position:-webkit-sticky;position:sticky;top:0;z-index:20}
 .logo{display:flex;flex-direction:column;align-items:flex-start;line-height:1}
 .logo-mark{display:block;width:88px;height:auto;max-height:44px;object-fit:contain}
-.logo em{display:block;font-family:var(--ff);font-style:normal;font-size:9.5px;letter-spacing:2.5px;color:var(--platinum);margin-top:3px;font-weight:500;text-transform:uppercase;-webkit-text-fill-color:var(--platinum)}
+.logo em{display:block;font-family:var(--ff);font-style:normal;font-size:11px;letter-spacing:2.5px;color:var(--platinum);margin-top:3px;font-weight:500;text-transform:uppercase;-webkit-text-fill-color:var(--platinum)}
 .hdr-user{font-size:11px;color:var(--mt);text-align:right;max-width:min(48vw,220px)}
 .hdr-user strong{display:block;color:var(--tx);font-size:12px;font-weight:600;letter-spacing:.3px}
 .hdr-user strong,.hdr-user span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
@@ -175,17 +175,17 @@ body{background:var(--bg);color:var(--tx);font-family:var(--ff);font-size:16px;l
 .login-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 24px;gap:24px}
 .login-logo{text-align:center;line-height:1}
 .login-logo .vd-brand{display:block;width:min(100%,360px);height:auto;max-height:205px;object-fit:contain;margin:0 auto 8px}
-.login-logo .vd-descriptor{font-size:10px;letter-spacing:2.5px;color:var(--platinum);font-weight:500;text-transform:uppercase;display:block;margin-bottom:10px}
+.login-logo .vd-descriptor{font-size:11px;letter-spacing:2.5px;color:var(--platinum);font-weight:500;text-transform:uppercase;display:block;margin-bottom:10px}
 .login-logo .vd-slogan{font-size:11px;letter-spacing:1.5px;color:var(--mt);font-weight:500;display:block}
 .login-card{background:var(--surface);border:1px solid var(--border);border-top:2px solid var(--accent);border-radius:2px;padding:24px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px}
 .lf{display:flex;flex-direction:column;gap:6px}
-.lf label{font-size:10px;letter-spacing:1.5px;color:var(--platinum);font-weight:600;text-transform:uppercase}
+.lf label{font-size:11px;letter-spacing:1.5px;color:var(--platinum);font-weight:600;text-transform:uppercase}
 .lf input{background:var(--input-bg);border:1px solid var(--border);border-radius:2px;color:var(--tx);font-family:var(--ff);font-size:16px;padding:13px 14px;outline:none;transition:border-color .2s,box-shadow .2s;width:100%}
 .lf input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(196,255,0,.12)}
 .login-btn{background:var(--accent-fill);color:var(--on-accent);font-family:var(--font-display);font-size:17px;font-weight:800;letter-spacing:3px;text-transform:uppercase;border:none;border-radius:2px;padding:15px;cursor:pointer;width:100%}
 .login-btn:active{opacity:.9;transform:scale(.99)}
 .login-err{color:var(--red);font-size:12px;text-align:center;min-height:16px}
-.login-foot{font-size:10px;letter-spacing:1px;color:var(--mt);text-align:center;text-transform:uppercase}
+.login-foot{font-size:11px;letter-spacing:1px;color:var(--mt);text-align:center;text-transform:uppercase}
 /* ── CARDS ── */
 .card{background:var(--surface);border:1px solid var(--border);border-radius:2px;padding:16px;margin-bottom:10px;position:relative;overflow:hidden}
 .card-title{font-family:var(--font-display);font-size:21px;font-weight:700;color:var(--tx);margin-bottom:4px;letter-spacing:0;line-height:1.1}
@@ -247,14 +247,14 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .wk.active .wk-num{color:var(--accent)}
 .wk.deload .wk-num{color:var(--blue)}
 .wk.partial .wk-num{color:var(--tx)}
-.wk-lbl{font-size:10px;color:var(--mt);letter-spacing:.8px;margin-top:3px;text-transform:uppercase;font-weight:600}
+.wk-lbl{font-size:11px;color:var(--mt);letter-spacing:.8px;margin-top:3px;text-transform:uppercase;font-weight:600}
 .progress-bar{height:2px;background:var(--mt2);margin-bottom:14px;border-radius:99px}
 .pb-fill{height:100%;background:var(--gold-gradient);transition:width .8s ease;border-radius:99px}
 /* ── EXERCISE (old classes kept for compat) ── */
 .exercise{padding:12px 14px;border-bottom:1px solid var(--border)}
 .exercise:last-child{border-bottom:none}
 .ex-name{font-family:var(--font-display);font-size:18px;font-weight:400;letter-spacing:.5px;color:var(--tx);margin-bottom:3px;display:flex;align-items:center;gap:6px}
-.ex-badge{font-size:10px;padding:2px 8px;background:rgba(107,107,102,.12);border:1px solid rgba(107,107,102,.3);color:var(--gold);border-radius:10px}
+.ex-badge{font-size:11px;padding:2px 8px;background:rgba(107,107,102,.12);border:1px solid rgba(107,107,102,.3);color:var(--gold);border-radius:10px}
 .ex-params{font-size:12px;color:var(--mt);margin-bottom:8px}
 .ex-note{font-size:12px;color:var(--platinum);font-style:italic;margin-bottom:10px;padding:8px 12px;border-left:2px solid var(--ink-border);background:var(--ink-light);border-radius:0 8px 8px 0}
 .exercise-guide,.exercise-rationale{margin:0 0 12px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:#0d0d0d}
@@ -262,7 +262,7 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .exercise-guide summary::-webkit-details-marker,.exercise-rationale summary::-webkit-details-marker{display:none}
 .exercise-guide-body{padding:2px 0 12px}
 .exercise-guide-section{padding:10px 0;border-top:1px solid rgba(244,244,240,.08)}
-.exercise-guide-label{font-size:10px;font-weight:800;letter-spacing:1.5px;color:var(--mt);margin-bottom:5px}
+.exercise-guide-label{font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--mt);margin-bottom:5px}
 .exercise-guide-copy{font-size:13px;color:var(--tx);line-height:1.55;overflow-wrap:anywhere}
 .exercise-guide-individual{padding:10px 12px;margin:2px 0 8px;border-left:3px solid var(--accent);background:rgba(198,255,0,.06)}
 .exercise-rationale>div{padding:0 0 12px;font-size:12px;line-height:1.55;color:var(--platinum)}
@@ -271,7 +271,7 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .exercise-sheet-overlay.open{display:flex}
 .exercise-sheet-dialog{width:min(720px,100%);max-height:92vh;max-height:92dvh;overflow-y:auto;background:var(--bg);border-top:2px solid var(--accent);box-shadow:0 -20px 60px rgba(0,0,0,.55)}
 .exercise-sheet-head{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;gap:16px;padding:18px 18px 14px;background:rgba(10,10,10,.98);border-bottom:1px solid var(--border)}
-.exercise-sheet-kicker{font-size:10px;font-weight:800;letter-spacing:1.8px;color:var(--accent);text-transform:uppercase;margin-bottom:4px}
+.exercise-sheet-kicker{font-size:11px;font-weight:800;letter-spacing:1.8px;color:var(--accent);text-transform:uppercase;margin-bottom:4px}
 .exercise-sheet-title{font-family:var(--font-display);font-size:27px;font-weight:800;line-height:1.05;color:var(--tx);text-transform:uppercase}
 .exercise-sheet-close{margin-left:auto;min-width:44px;min-height:44px;border:1px solid var(--border);background:transparent;color:var(--tx);font-size:22px;cursor:pointer}
 .exercise-sheet-body{padding:0 18px 28px}
@@ -279,15 +279,15 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .exercise-sheet-media img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
 .exercise-sheet-media img[role="button"]{cursor:zoom-in}
 .exercise-sheet-zoom-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;margin:8px 12px 10px;padding:8px 14px;border:1px solid rgba(198,255,0,.45);border-radius:4px;background:rgba(198,255,0,.08);color:var(--accent);font-size:12px;font-weight:700;cursor:pointer}
-.exercise-sheet-media-note{padding:8px 12px;font-size:10px;color:var(--mt);line-height:1.45;border-top:1px solid var(--border)}
+.exercise-sheet-media-note{padding:8px 12px;font-size:11px;color:var(--mt);line-height:1.45;border-top:1px solid var(--border)}
 .exercise-photo-lightbox{position:fixed;inset:0;z-index:10050;display:none;flex-direction:column;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:rgba(0,0,0,.94)}
 .exercise-photo-lightbox.open{display:flex}
 .exercise-lightbox-close{min-width:44px;min-height:44px;border:1px solid var(--border);border-radius:4px;background:#141416;color:var(--tx);font-size:22px;cursor:pointer}
 #exerciseLightboxStage img{max-width:96vw;max-height:82dvh;object-fit:contain;border-radius:4px;border:1px solid var(--border);display:block}
 .exercise-sheet-meta{display:flex;gap:8px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid var(--border)}
-.exercise-sheet-meta span{font-size:10px;font-weight:800;letter-spacing:.8px;color:var(--platinum);text-transform:uppercase}
+.exercise-sheet-meta span{font-size:11px;font-weight:800;letter-spacing:.8px;color:var(--platinum);text-transform:uppercase}
 .exercise-sheet-section{padding:14px 0;border-bottom:1px solid var(--border)}
-.exercise-sheet-label{font-size:10px;font-weight:800;letter-spacing:1.7px;color:var(--mt);text-transform:uppercase;margin-bottom:7px}
+.exercise-sheet-label{font-size:11px;font-weight:800;letter-spacing:1.7px;color:var(--mt);text-transform:uppercase;margin-bottom:7px}
 .exercise-sheet-copy{font-size:14px;line-height:1.58;color:var(--tx)}
 .exercise-sheet-variant{padding:12px;margin:14px 0 0;border-left:3px solid var(--accent);background:rgba(198,255,0,.06)}
 @media (min-width:721px){.exercise-sheet-overlay{align-items:center;padding:24px}.exercise-sheet-dialog{border:2px solid var(--accent);max-height:88vh;max-height:88dvh}}
@@ -296,11 +296,11 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .advanced-client-meta{font-size:11px;color:var(--mt);line-height:1.55;margin-top:4px}
 .advanced-module{border-top:1px solid var(--border);padding:12px 0}
 .advanced-module:first-of-type{margin-top:12px}
-.advanced-module-title{list-style:none;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:10px;font-weight:800;letter-spacing:1.6px;color:var(--accent)}
+.advanced-module-title{list-style:none;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:11px;font-weight:800;letter-spacing:1.6px;color:var(--accent)}
 .advanced-module-title::-webkit-details-marker{display:none}
 .advanced-row{display:grid;grid-template-columns:minmax(105px,.8fr) minmax(0,1.7fr);gap:10px;padding:6px 0;border-bottom:1px solid rgba(244,244,240,.06)}
 .advanced-row:last-child{border-bottom:none}
-.advanced-key{font-size:10px;color:var(--mt);letter-spacing:.5px;text-transform:uppercase}
+.advanced-key{font-size:11px;color:var(--mt);letter-spacing:.5px;text-transform:uppercase}
 .advanced-value{font-size:12px;color:var(--tx);line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:380px){.advanced-row{grid-template-columns:1fr;gap:3px}}
 .log-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
@@ -343,7 +343,7 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .macro-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
 .macro-chip{text-align:center;padding:8px 4px;background:var(--input-bg);border:1px solid var(--border);border-radius:10px}
 .mc-val{font-size:18px;font-weight:800;color:var(--tx);line-height:1}
-.mc-lbl{font-size:10px;color:var(--mt);letter-spacing:.5px;margin-top:3px}
+.mc-lbl{font-size:11px;color:var(--mt);letter-spacing:.5px;margin-top:3px}
 /* ── SUPLEMENTOS ── */
 .sup-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
 .sup-row:last-child{border-bottom:none}
@@ -422,7 +422,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
   --focus-ring:0 0 0 2px var(--bg),0 0 0 4px var(--accent);
   /* semantic state colors (label text always carries the meaning; color is never the only signal) */
   --st-live:var(--accent);--st-done:var(--grn);--st-partial:var(--sess-partial);--st-review:var(--info);
-  --st-stale:#8C8C86;--st-auto:var(--accent);--st-offline:#C8A54A;--st-sync:var(--info);--st-error:var(--red);
+  --st-stale:#8C8C86;--st-auto:var(--accent);--st-offline:#D98A32;--st-sync:var(--info);--st-error:var(--red);
 }
 :root.light-mode{
   --plate:#FFFFFF;--plate-hi:#F6F6F2;--plate-lo:#ECECE8;
@@ -456,9 +456,9 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .brand-word{font-family:var(--font-display);font-weight:800;font-size:22px;letter-spacing:.14em;color:var(--tx);display:flex;align-items:flex-end;gap:3px}
 .brand-word i{display:inline-block;width:5px;height:5px;background:var(--accent-fill);margin-bottom:3px}
 .brand-line{display:flex;align-items:baseline;gap:8px;min-width:0}
-.brand-coach{font-size:9.5px;font-weight:800;letter-spacing:.1em;color:var(--accent);white-space:nowrap;text-transform:uppercase}
+.brand-coach{font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--accent);white-space:nowrap;text-transform:uppercase}
 :root.light-mode .brand-coach{color:#245500}
-.brand-sub{font-size:10px;letter-spacing:.24em;font-weight:600;color:var(--mt);text-transform:uppercase;margin-top:3px;white-space:nowrap}
+.brand-sub{font-size:11px;letter-spacing:.24em;font-weight:600;color:var(--mt);text-transform:uppercase;margin-top:3px;white-space:nowrap}
 .hdr-user{max-width:min(50vw,230px);text-align:right}
 .hdr-user strong{font-family:var(--font-display);font-weight:700;font-size:16px;letter-spacing:.06em;color:var(--tx);line-height:1.05}
 .hdr-user span{font-size:var(--fs-micro);letter-spacing:.1em;text-transform:uppercase;color:var(--mt);font-weight:600;margin-top:2px}
@@ -473,7 +473,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 :root.light-mode .nb.on .ico{color:#245500}
 .nb.on::before{left:26%;right:26%;height:3px;background:var(--accent-fill)}
 .nb:active .ico{transform:scale(.92)}
-.nb-lbl{font-size:10px;letter-spacing:.09em;font-weight:700}
+.nb-lbl{font-size:11px;letter-spacing:.09em;font-weight:700}
 .nb.on .nb-lbl{font-weight:800}
 .nb:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 /* ── BUTTON system ── */
@@ -507,7 +507,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .lf{gap:2px}
 .lf label{font-size:var(--fs-micro);letter-spacing:.16em;color:var(--mt);font-weight:700}
 .lf input{background:transparent;border:0;border-bottom:1px solid var(--rule-strong);border-radius:0;font-size:17px;padding:12px 0 11px;min-height:var(--tap);transition:border-color var(--dur-1)}
-.lf input::placeholder{color:var(--ink);opacity:1}
+.lf input::placeholder{color:var(--mt);opacity:1}
 .lf input:focus{border-bottom-color:var(--accent);box-shadow:0 1px 0 0 var(--accent)}
 .login-hint{font-size:var(--fs-label);color:var(--mt);line-height:1.5;margin-top:6px}
 .login-hint strong{color:var(--tx)}
@@ -517,7 +517,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .login-err:not(:empty){padding:8px 10px;border-left:3px solid var(--red);background:rgba(192,86,74,.08);color:var(--tx)}
 .login-link{color:var(--mt);font-size:var(--fs-small);letter-spacing:.04em;text-decoration:none;border-bottom:1px solid var(--rule-strong);padding:10px 0;display:inline-block}
 .login-foot{font-size:var(--fs-micro);letter-spacing:.14em;text-align:left;color:var(--mt)}
-.login-sig{font-size:9.5px;letter-spacing:.2em;color:var(--ink);text-transform:uppercase;text-align:left;line-height:1.7}
+.login-sig{font-size:11px;letter-spacing:.2em;color:var(--mt);text-transform:uppercase;text-align:left;line-height:1.7}
 /* ══ HOME / TODAY ══ */
 .scroll{padding:16px 16px 96px}
 .today-panel{position:relative;display:flex;flex-direction:column;padding:16px 16px 6px;margin:0 0 18px;background:var(--plate);border:1px solid var(--rule);border-left:3px solid var(--accent-fill);border-radius:var(--r-1)}
@@ -546,7 +546,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .week-grid{gap:4px;margin-bottom:18px}
 .wk{border-radius:var(--r-1);background:var(--plate);border:1px solid var(--rule);padding:8px 2px 7px;min-height:52px;box-shadow:none}
 .wk-num{font-family:var(--font-num);font-size:22px;font-weight:800;color:var(--mt)}
-.wk-lbl{font-size:10px;letter-spacing:.1em;margin-top:4px;font-weight:700}
+.wk-lbl{font-size:11px;letter-spacing:.1em;margin-top:4px;font-weight:700}
 .wk.active{background:rgba(var(--accent-rgb),.09);border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent-fill)}
 .wk.done{background:transparent;border-color:rgba(110,154,110,.35)}
 .wk.deload{background:transparent;border-color:var(--rule-strong)}
@@ -563,7 +563,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ro:last-child{border-right:0}
 .ro-l{font-size:var(--fs-micro);letter-spacing:.16em;font-weight:700;color:var(--mt)}
 .ro-v{font-family:var(--font-num);font-size:28px;font-weight:800;line-height:1;color:var(--tx);font-variant-numeric:tabular-nums}
-.ro-v.is-empty{color:var(--ink)}
+.ro-v.is-empty{color:var(--mt)}
 .ro-v small{font-size:13px;margin-left:3px;color:var(--mt);font-weight:700}
 .ci-cta{width:100%}
 /* ══ TRAINING (Entreno) ══ */
@@ -574,7 +574,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .wkc{flex:1 1 0;min-width:44px;min-height:44px;padding:4px 2px;background:transparent;border:0;border-right:1px solid var(--rule);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--mt);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .wkc:last-child{border-right:0}
 .wkc-n{font-family:var(--font-num);font-size:20px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:var(--mt)}
-.wkc-tag{font-size:10px;font-weight:800;letter-spacing:.12em;line-height:1;color:var(--mt)}
+.wkc-tag{font-size:11px;font-weight:800;letter-spacing:.12em;line-height:1;color:var(--mt)}
 .wkc.past .wkc-n{color:var(--grn)}
 .wkc.future .wkc-n{color:var(--mt)}
 .wkc.real .wkc-tag{color:var(--accent)}
@@ -624,7 +624,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ro-strip-4{grid-template-columns:repeat(4,minmax(0,1fr))}.ro-strip-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .ro-cell{align-items:center;text-align:center;padding:10px 4px 9px;gap:5px}
 .ro-cell .ro-v{font-size:26px}
-.ro-cell .ro-l{font-size:9.5px}
+.ro-cell .ro-l{font-size:11px}
 .wk-summary{margin:14px 16px 0;border:1px solid var(--rule);background:var(--plate)}
 .wk-summary .kick{padding:8px 12px;border-bottom:1px solid var(--rule)}
 .wk-summary .ro-strip{border-bottom:0}
@@ -647,14 +647,14 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 /* exercise rail */
 .xnav{display:flex;gap:0;overflow-x:auto;margin:18px 0 0;padding:0;scrollbar-width:none;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);-webkit-overflow-scrolling:touch}
 .xc{position:relative;flex:0 0 auto;width:112px;min-height:76px;padding:10px 12px 10px;background:transparent;border:0;border-right:1px solid var(--rule);border-bottom:3px solid transparent;text-align:left;display:flex;flex-direction:column;gap:4px;color:var(--mt);cursor:pointer;-webkit-tap-highlight-color:transparent}
-.xc-n{font-family:var(--font-num);font-size:22px;font-weight:800;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.xc-n{font-family:var(--font-num);font-size:22px;font-weight:800;line-height:1;color:var(--mt);font-variant-numeric:tabular-nums}
 .xc-name{font-size:11.5px;font-weight:600;line-height:1.25;color:var(--mt);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-.xc-tag{position:absolute;top:10px;right:10px;font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
+.xc-tag{position:absolute;top:10px;right:10px;font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
 .xc-note{position:absolute;top:26px;right:10px;font-size:11px;color:var(--mt)}
 .xc-dots{display:flex;gap:3px;margin-top:auto;padding-top:4px;align-items:center}
 .xc-dots i{display:block;flex:1;max-width:14px;height:3px;background:var(--rule-strong)}
 .xc-dots i.on{background:var(--accent-fill)}
-.xc-dots b{font-size:10px;font-weight:700;color:var(--mt)}
+.xc-dots b{font-size:11px;font-weight:700;color:var(--mt)}
 .xc.on{background:var(--plate);border-bottom-color:var(--accent-fill)}
 .xc.on .xc-n{color:var(--accent)}.xc.on .xc-name{color:var(--tx)}
 .xc.done .xc-n{color:var(--grn)}.xc.done .xc-dots i.on{background:var(--grn)}
@@ -663,9 +663,9 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .xpanel{padding:20px 16px 40px}
 .xh{margin-bottom:18px}
 .xh-top{display:flex;align-items:flex-start;gap:12px}
-.xh-idx{flex:0 0 auto;font-family:var(--font-num);font-size:46px;font-weight:800;line-height:.86;color:var(--ink);font-variant-numeric:tabular-nums}
+.xh-idx{flex:0 0 auto;font-family:var(--font-num);font-size:46px;font-weight:800;line-height:.86;color:var(--mt);font-variant-numeric:tabular-nums}
 .xh-name{flex:1;min-width:0;min-height:44px;display:block;font-family:var(--font-display);font-size:30px;font-weight:800;line-height:1;letter-spacing:.005em;text-transform:uppercase;color:var(--tx);text-align:left;padding:3px 0 0;overflow-wrap:anywhere}
-.xh-ficha{display:inline-flex;align-items:center;gap:1px;margin-left:8px;font-family:var(--font-body);font-size:10.5px;font-weight:800;letter-spacing:.14em;color:var(--accent);vertical-align:middle;white-space:nowrap}
+.xh-ficha{display:inline-flex;align-items:center;gap:1px;margin-left:8px;font-family:var(--font-body);font-size:11px;font-weight:800;letter-spacing:.14em;color:var(--accent);vertical-align:middle;white-space:nowrap}
 :root.light-mode .xh-ficha{color:#245500}
 .xopts{position:relative;flex:0 0 auto}
 .xopts-btn{width:44px;height:44px;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--rule);border-radius:var(--r-1);color:var(--mt);cursor:pointer}
@@ -676,44 +676,44 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .xmenu button.on .ico{color:var(--accent)}
 .xh-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .spec{margin-top:16px;border:1px solid var(--rule);background:var(--plate)}
-.spec-cap{display:flex;justify-content:space-between;padding:6px 10px;border-bottom:1px solid var(--rule);font-size:9.5px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
-.spec-cap span:last-child{color:var(--ink)}
+.spec-cap{display:flex;justify-content:space-between;padding:6px 10px;border-bottom:1px solid var(--rule);font-size:11px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
+.spec-cap span:last-child{color:var(--mt)}
 .spec-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 .spec-c{display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 4px 10px;border-right:1px solid var(--rule);min-width:0}
 .spec-c:last-child{border-right:0}
-.spec-l{font-size:9.5px;letter-spacing:.14em;font-weight:700;color:var(--mt)}
+.spec-l{font-size:11px;letter-spacing:.14em;font-weight:700;color:var(--mt)}
 .spec-v{font-family:var(--font-num);font-size:30px;font-weight:800;line-height:1;color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
 .autoadj{margin-top:12px;display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--accent);background:rgba(var(--accent-rgb),.06)}
 :root.light-mode .autoadj{border-color:#245500}
 .autoadj{flex-wrap:wrap}
 .autoadj-main{flex:1 0 100%;font-size:22px;font-weight:900;line-height:1.15;color:var(--tx)}
-.autoadj-main small{display:block;font-size:10px;font-weight:800;letter-spacing:1.4px;color:var(--mt2);margin-bottom:2px}
+.autoadj-main small{display:block;font-size:11px;font-weight:800;letter-spacing:1.4px;color:var(--mt2);margin-bottom:2px}
 .autoadj-t{font-size:13px;font-weight:700;color:var(--tx)}
 .xh-phase{margin-top:12px;display:flex;align-items:baseline;gap:10px;padding:6px 10px;border:1px solid;font-size:12px;font-weight:800;letter-spacing:.08em}
 .xh-phase small{font-size:11px;font-weight:600;color:var(--mt);letter-spacing:0}
 .cnote{margin-top:12px;padding:10px 12px;border-left:3px solid var(--tx);background:var(--plate)}
-.cnote-l{font-size:9.5px;font-weight:800;letter-spacing:.16em;color:var(--mt);margin-bottom:4px}
+.cnote-l{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--mt);margin-bottom:4px}
 .cnote-t{font-size:13.5px;line-height:1.55;color:var(--tx);white-space:pre-line}
 .xh-mynote{display:flex;align-items:flex-start;gap:8px;width:100%;margin-top:10px;padding:10px 12px;background:transparent;border:1px solid var(--rule);color:var(--mt);text-align:left;font:inherit;font-size:12.5px;line-height:1.45;cursor:pointer;min-height:44px}
 .xh-mynote .ico{margin-top:1px}
 /* T549: athlete-authored read-only note history (dashed rule = athlete evidence; the Coach note keeps its solid .cnote bar) */
 .un-h{margin:0 0 10px;padding:8px 10px;border-left:3px dashed var(--mt);background:transparent}
-.un-hl{font-size:9.5px;font-weight:800;letter-spacing:.16em;color:var(--mt);margin-bottom:6px}
+.un-hl{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--mt);margin-bottom:6px}
 .un-hlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .un-hi{display:flex;gap:8px;align-items:baseline;min-width:0}
 .un-hi[hidden]{display:none}
-.un-hw{flex:none;font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
+.un-hw{flex:none;font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
 .un-ht{min-width:0;font-size:13px;line-height:1.4;color:var(--tx);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .un-hi:not([hidden]) .un-ht{white-space:pre-line}
 .pw{margin:0 0 10px;padding:8px 10px;border:1px solid var(--rule);background:var(--plate)}
-.pw-h{font-size:9.5px;font-weight:800;letter-spacing:.16em;color:var(--mt)}
+.pw-h{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--mt)}
 .pw-w{letter-spacing:.1em}
 .pw-m{margin-top:2px;font-size:11px;color:var(--mt)}
 .pw-l{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:3px}
 .pw-i{font-family:var(--font-num);font-size:15px;letter-spacing:.02em;color:var(--tx);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .pw-i[hidden]{display:none}
 .pw-more{margin-top:4px;min-height:44px;padding:0 4px;background:none;border:0;color:var(--tx);font-size:12px;font-weight:700;text-decoration:underline;cursor:pointer;text-align:left}
-.pw-ex{font-size:10.5px;font-weight:800;letter-spacing:.16em;color:var(--mt);white-space:nowrap;flex:0 0 auto;margin-left:8px}
+.pw-ex{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--mt);white-space:nowrap;flex:0 0 auto;margin-left:8px}
 .pw-use{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;width:100%;box-sizing:border-box;min-height:44px;margin:0 0 8px;padding:6px 10px;background:transparent;border:1px solid var(--rule-strong);color:var(--tx);text-align:left;font:inherit;cursor:pointer}
 .pw-use-a{font-size:11px;font-weight:800;letter-spacing:.12em}
 .pw-use-v{min-width:0;font-size:12px;color:var(--mt);overflow-wrap:anywhere}
@@ -732,26 +732,26 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .setp{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 12px;border:1px solid var(--rule-strong);background:transparent;color:var(--mt);border-radius:var(--r-1);font-family:var(--font-display);font-size:20px;font-weight:800;letter-spacing:.06em;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .setp:active{background:var(--plate-hi)}
 .setp-o{width:14px;height:14px;border:2px solid var(--mt);border-radius:50%;flex:0 0 auto}
-.setp-tag{font-family:var(--font-body);font-size:10px;font-weight:800;letter-spacing:.08em}
+.setp-tag{font-family:var(--font-body);font-size:11px;font-weight:800;letter-spacing:.08em}
 .setp.done{border-color:rgba(110,154,110,.4);color:var(--grn);background:rgba(110,154,110,.07);cursor:default}
 .setpanel{padding:16px;background:var(--plate);border:1px solid var(--rule);border-left:3px solid var(--accent-fill);border-radius:0}
 .sp-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .sp-head .kick{color:var(--tx)}
 .sp-target{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:14px 0 16px;padding:9px 12px;background:var(--plate-lo);border:1px dashed var(--rule-strong)}
 .sp-history-reference{margin:6px 0 4px;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
-.sp-history-reference>span{display:block;font-size:9.5px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
+.sp-history-reference>span{display:block;font-size:11px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
 .sp-history-reference>b{display:block;font-weight:700;color:var(--tx)}
 .sp-authority{margin:8px 0 14px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;color:var(--mt)}
 .sp-authority>b{display:block;color:var(--tx)}
 .sp-authority-min{margin:0 0 8px;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .sp-authority-min>b{display:inline}
 .sp-authority p{margin:4px 0 0}
-.sp-t-l{font-size:9.5px;letter-spacing:.16em;font-weight:800;color:var(--mt);white-space:nowrap}
+.sp-t-l{font-size:11px;letter-spacing:.16em;font-weight:800;color:var(--mt);white-space:nowrap}
 .sp-t-v{font-size:13px;color:var(--mt)}
 .sp-t-v b{font-family:var(--font-num);font-size:26px;font-weight:800;color:var(--tx);margin-right:4px;line-height:1}
 .sp-t-r{margin-left:auto;font-family:var(--font-num);font-size:17px;font-weight:800;letter-spacing:.06em;color:var(--tx);white-space:nowrap}
 .sp-note{display:flex;flex-direction:column;gap:3px;margin:-6px 0 16px;padding:9px 12px;background:var(--plate-lo);border:1px solid var(--rule);border-left:2px solid var(--accent-fill)}
-.sp-n-l{font-size:10.5px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
+.sp-n-l{font-size:11px;letter-spacing:.16em;font-weight:800;color:var(--mt)}
 .sp-n-t{font-size:14px;line-height:1.4;color:var(--tx);overflow-wrap:anywhere}
 .sp-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sp-f{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -784,7 +784,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .rir-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .rirb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:62px;padding:6px 2px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--mt);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .rirb b{font-family:var(--font-num);font-size:28px;line-height:1;font-weight:800;color:var(--tx)}
-.rirb small{font-size:10.5px;font-weight:600;line-height:1.1;color:var(--mt)}
+.rirb small{font-size:11px;font-weight:600;line-height:1.1;color:var(--mt)}
 .rirb.on{border-color:var(--accent);background:rgba(var(--accent-rgb),.1);box-shadow:inset 0 -3px 0 var(--accent-fill)}
 .rirb.on small{color:var(--tx)}
 .rirb.on.pre{border-style:dashed;background:transparent;box-shadow:none}
@@ -807,14 +807,14 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 /* warm-up reference */
 .wu{margin-bottom:14px;border:1px solid var(--rule);background:var(--plate)}
 .wu-h{width:100%;min-height:44px;padding:0 12px;display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--mt);font-size:var(--fs-micro);font-weight:800;letter-spacing:.14em;text-align:left;cursor:pointer}
-.wu-h small{font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--ink)}
+.wu-h small{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mt)}
 .wu-h .chev{margin-left:auto;transition:transform var(--dur-1)}
 .wu-h[aria-expanded="true"] .chev{transform:rotate(180deg)}
 .wu-b{padding:0 12px 8px}
 .wu-r{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--rule)}
 .wu-p{width:40px;flex:0 0 auto;font-family:var(--font-num);font-size:20px;font-weight:800;color:var(--mt)}
 .wu-t{flex:1;font-size:13.5px;font-weight:600;color:var(--tx)}
-.wu-x{font-size:10px;color:var(--mt);letter-spacing:.08em}
+.wu-x{font-size:11px;color:var(--mt);letter-spacing:.08em}
 /* ══ REST TIMER: bottom sheet, tokens only, no glow / blur ══ */
 .rt{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.74);align-items:flex-end;justify-content:center;padding:0 0 env(safe-area-inset-bottom)}
 #saveOkBadge{z-index:8900!important}   /* T545: the "✓ GUARDADO" chip (inline z-index 9999) floated over the +30s / CONTINUAR controls of the rest sheet (z 9000) */
@@ -853,14 +853,14 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 :root.light-mode .rt-next-k{color:#245500}
 .rt button,.rt-sheet button,.rtc button{touch-action:manipulation}
 .rt-go{width:100%;min-height:var(--tap-lg);font-size:20px}
-.rt-hint{text-align:center;font-size:10.5px;letter-spacing:.1em;color:var(--mt);text-transform:uppercase}
+.rt-hint{text-align:center;font-size:11px;letter-spacing:.1em;color:var(--mt);text-transform:uppercase}
 .rt-pill{display:none;align-items:center;gap:12px;min-height:48px;padding:6px 18px;background:var(--plate-hi);border:1px solid var(--accent);border-left-width:4px;color:var(--tx);cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,.6)}
 .rt-pill[style*="display: flex"],.rt-pill[style*="display:flex"]{display:flex!important}
 .rt-pill[data-state="done"]{background:var(--accent-fill);color:var(--on-accent)}
 .rt-pnum{font-family:var(--font-num);font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .rt-pnum[data-state="warn"]{color:var(--accent)}
 .rt-pill[data-state="done"] .rt-pnum{color:var(--on-accent)}
-.rt-ptxt{font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--mt);max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-ptxt{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--mt);max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rt-pill[data-state="done"] .rt-ptxt{color:var(--on-accent)}
 .rt-compact .rtc{display:flex;align-items:center;gap:14px;padding:12px 14px;background:var(--plate-hi);border:1px solid var(--rule-strong);border-left:4px solid var(--accent-fill);box-shadow:0 -10px 28px rgba(0,0,0,.55)}
 .rtc-ring{position:relative;width:64px;height:64px;flex:0 0 auto}
@@ -900,7 +900,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .nu-dist{display:flex;height:6px;background:var(--rule)}
 .nu-dist i,.nu-legend i{display:block}
 .nu-dist .p,.nu-legend .p{background:var(--tx)}.nu-dist .c,.nu-legend .c{background:var(--mt)}.nu-dist .g,.nu-legend .g{background:var(--ink)}
-.nu-legend{display:flex;gap:14px;margin-top:8px;font-size:10.5px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
+.nu-legend{display:flex;gap:14px;margin-top:8px;font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--mt)}
 .nu-legend span{display:inline-flex;align-items:center;gap:6px}.nu-legend i{width:10px;height:6px}
 .nu-diff{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border:1px solid var(--rule);background:var(--plate)}
 .nu-diff-t{flex:1;font-size:12px;color:var(--mt)}.nu-diff-t strong{color:var(--tx)}
@@ -913,7 +913,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .meal-time{font-family:var(--font-num);font-size:18px;font-weight:800;color:var(--mt);letter-spacing:.04em;white-space:nowrap}
 .meal-notes{padding:10px 0;border-bottom:1px solid var(--rule)}
 .fr{display:flex;gap:12px;padding:11px 0;border-bottom:1px solid var(--rule)}
-.fr-n{flex:0 0 18px;font-family:var(--font-num);font-size:15px;font-weight:800;color:var(--ink);padding-top:1px}
+.fr-n{flex:0 0 18px;font-family:var(--font-num);font-size:15px;font-weight:800;color:var(--mt);padding-top:1px}
 .fr-b{flex:1;min-width:0}
 .fr-l{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .fr-name{flex:1;font-size:15px;color:var(--tx);line-height:1.35}
@@ -940,7 +940,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .sp-dose2 b{max-width:44vw;white-space:normal!important;text-align:right;overflow-wrap:anywhere}
 .sp-dose2{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .sp-dose2 b{font-family:var(--font-num);font-size:24px;font-weight:800;color:var(--tx);line-height:1;white-space:nowrap}
-.sp-dose2 span{font-size:9.5px;letter-spacing:.14em;color:var(--mt);font-weight:700}
+.sp-dose2 span{font-size:11px;letter-spacing:.14em;color:var(--mt);font-weight:700}
 .sp-note{font-size:12px;color:var(--mt);padding:8px 0 8px 10px;border-left:2px solid var(--rule-strong);margin:6px 0;line-height:1.5}
 #tabPerfil .card-title,#tabCheckin .card-title{font-size:19px}
 /* check-in: the floating save action is a full-width bar above the nav, never overlapping fields */
@@ -978,7 +978,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .pump-row{grid-template-columns:repeat(3,minmax(0,1fr))}
 /* T545: at 360-389px "PERFORMANCE SYSTEM" ran under "SEM 1/6 · HIPERTROFIA" in the header */
 @media (max-width:389px){
-  .brand-sub{font-size:9.5px;letter-spacing:.08em}
+  .brand-sub{font-size:11px;letter-spacing:.08em}
   .brand-coach{font-size:8.5px;letter-spacing:.06em}
   .hdr-user{max-width:44vw}
 }
@@ -996,7 +996,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 @media (max-width:359px){
   .hdr{padding:8px 12px}
   .hdr-user strong{font-size:14px}
-  .nb-lbl{font-size:10px;letter-spacing:.03em}
+  .nb-lbl{font-size:11px;letter-spacing:.03em}
   .today-session{font-size:30px}
   .tr-title{font-size:26px}
   .xh-name{font-size:26px}
@@ -1031,7 +1031,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ss-rule{margin-top:10px;font-size:12px;line-height:1.5;color:var(--mt)}.ss-rule strong{color:var(--tx)}
 .ss-step{display:flex;align-items:center;gap:10px;padding:8px 14px;border-top:1px solid var(--rule);background:var(--plate)}
 .ss-n{font-family:var(--font-num);font-size:24px;font-weight:800;color:var(--tx);line-height:1}
-.ss-l{font-size:10px;font-weight:800;letter-spacing:.14em;color:var(--mt)}
+.ss-l{font-size:11px;font-weight:800;letter-spacing:.14em;color:var(--mt)}
 .ss-step.last .ss-l{color:var(--accent)}
 :root.light-mode .ss-step.last .ss-l{color:#245500}
 .ss-bridge{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-top:1px dashed var(--rule-strong);border-bottom:1px dashed var(--rule-strong);font-size:11px;font-weight:800;letter-spacing:.12em;color:var(--tx);background:var(--plate)}
@@ -1059,13 +1059,13 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ps-ql{font-size:var(--fs-micro);font-weight:800;letter-spacing:.16em;color:var(--accent);margin-bottom:6px}
 :root.light-mode .ps-ql{color:#245500}
 .ps-qd{font-size:13.5px;color:var(--mt);line-height:1.55;margin-bottom:12px}
-.ps-qd strong{color:var(--tx)}.ps-qd span{color:var(--ink)}
+.ps-qd strong{color:var(--tx)}.ps-qd span{color:var(--mt)}
 .ps-opts{display:flex;flex-direction:column;gap:8px}
 .opt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;min-height:52px;padding:12px 14px;text-align:left;background:transparent;border:1px solid var(--rule-strong);border-left-width:3px;border-radius:var(--r-1);color:var(--tx);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .opt b{font-size:15px;font-weight:700}
 .opt small{font-size:12px;line-height:1.5;color:var(--mt)}
 .opt.on{background:rgba(var(--accent-rgb),.08);border-color:var(--accent);border-left-color:var(--accent)}
-.opt.warn.on{background:rgba(200,165,74,.10);border-color:var(--st-partial);border-left-color:var(--st-partial)}
+.opt.warn.on{background:rgba(217,138,50,.10);border-color:var(--st-partial);border-left-color:var(--st-partial)}
 :root.light-mode .opt.on{border-color:#245500;border-left-color:#245500}
 .ps-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ps-two .opt{justify-content:center}
@@ -1078,7 +1078,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .ps-of{font-size:11px;color:var(--mt);margin-left:2px}
 .ps-range{width:100%;accent-color:var(--accent-fill);height:32px;margin:6px 0 2px}
 .ps-rl{text-align:center;font-size:14px;font-weight:700;color:var(--tx);min-height:20px;margin:6px 0 12px}
-.ps-scale{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:10px;text-align:center}
+.ps-scale{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:11px;text-align:center}
 .ps-scale div{padding:6px 2px;border:1px solid var(--rule)}
 .ps-scale b{display:block;font-family:var(--font-num);font-size:16px;color:var(--tx)}.ps-scale span{color:var(--mt)}
 .ps-go{width:100%;min-height:var(--tap-lg);font-size:18px}
@@ -1147,7 +1147,7 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .pf-mov{margin-top:16px;border-top:1px solid var(--rule)}
 .pf-mov .kick{margin:10px 0 4px}
 .pf-mv{display:flex;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule)}
-.pf-mn{flex:0 0 22px;font-family:var(--font-num);font-size:16px;font-weight:800;color:var(--ink)}
+.pf-mn{flex:0 0 22px;font-family:var(--font-num);font-size:16px;font-weight:800;color:var(--mt)}
 .pf-mt{flex:1;min-width:0;font-size:15px;color:var(--tx);overflow-wrap:anywhere}
 .pf-md{font-family:var(--font-num);font-size:20px;font-weight:800;color:var(--tx);white-space:nowrap}
 .pf-wear{margin-top:14px;border:1px solid var(--rule);background:var(--plate)}
@@ -1166,7 +1166,7 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .tq-d [style*="position:fixed"],.tq-d [style*="position: fixed"],.tq-d [style*="position:absolute"],.tq-d [style*="position: absolute"]{position:static!important}
 .tq-d [style*="width:"],.exercise-guide-body [style*="width:"]{width:auto!important;max-width:100%!important}
 .tq-b{overflow:hidden}
-.xc:not(.ss) .xc-tag{position:static;order:2;font-size:9.5px}
+.xc:not(.ss) .xc-tag{position:static;order:2;font-size:11px}
 /* ══ VISUAL REFINEMENT — simplify the athlete's decision surface ══
    Presentation only: one primary action, quieter supporting surfaces and
    stronger scan lines. Runtime hooks, IDs and interaction states stay intact. */
@@ -1248,7 +1248,7 @@ body{font-feature-settings:'cv11','ss01';letter-spacing:-.003em}
 .stat-row{border:1px solid var(--rule);border-radius:var(--r-2);overflow:hidden;background:var(--plate);margin:12px 0}
 .stat{padding:14px 4px 12px}.stat:last-child{border-right:0}
 .stat-val{font-size:28px}
-.stat-lbl{font-size:10px;letter-spacing:.14em}
+.stat-lbl{font-size:11px;letter-spacing:.14em}
 .progress-bar{height:6px;border-radius:var(--r-1);background:var(--rule-strong);overflow:hidden}
 .pb-fill{border-radius:var(--r-1);background:var(--accent-fill);transition:width var(--dur-2) var(--ease)}
 .week-grid .wk{border-radius:var(--r-1)}
@@ -1256,7 +1256,7 @@ body{font-feature-settings:'cv11','ss01';letter-spacing:-.003em}
 .sra-summary{border:1px solid var(--rule);border-radius:var(--r-2);background:var(--plate);padding:12px 14px;margin:0 0 12px}
 .sra-sum-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .sra-sum-h strong{font-size:14px;font-weight:700;letter-spacing:-.01em}
-.sra-sum-chip{font-family:var(--font-num);font-size:10px;letter-spacing:.1em;font-weight:600;padding:3px 8px;border-radius:var(--r-1);border:1px solid var(--detalle);color:var(--detalle)}
+.sra-sum-chip{font-family:var(--font-num);font-size:11px;letter-spacing:.1em;font-weight:600;padding:3px 8px;border-radius:var(--r-1);border:1px solid var(--detalle);color:var(--detalle)}
 .sra-summary>p{font-size:13px;color:var(--mt);margin-top:6px;line-height:1.45}
 .sra-summary>details{margin-top:8px}
 .sra-summary>details>summary{font-size:12px;color:var(--detalle);cursor:pointer;min-height:44px;display:flex;align-items:center}
@@ -1269,7 +1269,7 @@ body{font-feature-settings:'cv11','ss01';letter-spacing:-.003em}
 .nb.on{background:rgba(var(--accent-rgb),.12);color:var(--tx)}
 .nb.on::before{display:none}
 .nb.on .ico{color:var(--accent)}
-.nb-lbl{font-size:10px;letter-spacing:.06em}
+.nb-lbl{font-size:11px;letter-spacing:.06em}
 /* training: faster one-handed entry */
 .setpanel{padding:16px 14px}
 .setpanel input[type=text],.setpanel input[type=number],.setpanel input[type=tel],.setpanel input:not([type]){min-height:58px;border-radius:var(--r-1);font-family:var(--font-num);font-size:24px;font-weight:600;letter-spacing:-.02em;text-align:center;background:var(--input-bg);border:1px solid var(--acero)}
@@ -1316,7 +1316,7 @@ button[onclick="guardarCI()"]{border-radius:var(--r-2)!important;min-height:56px
 .nu-goal{font-family:var(--font-num);font-size:12px}
 .meal{border:1px solid var(--rule);border-radius:var(--r-2);background:var(--plate);margin:0 0 12px;overflow:hidden;box-shadow:none}
 .meal-h{padding:14px 14px 4px;border:0}
-.meal-no{font-family:var(--font-num);font-size:10.5px;font-weight:500;letter-spacing:.14em;color:var(--mt)}
+.meal-no{font-family:var(--font-num);font-size:11px;font-weight:500;letter-spacing:.14em;color:var(--mt)}
 .meal-nm{font-size:19px;font-weight:800;letter-spacing:-.02em;text-transform:none;color:var(--tx)}
 .meal-b{padding:0 14px}
 .fr{min-height:48px;align-items:center}
@@ -1331,7 +1331,7 @@ button[onclick="guardarCI()"]{border-radius:var(--r-2)!important;min-height:56px
   .today-session{font-size:25px}
   .stat-val{font-size:23px}
   .scroll{padding:12px 10px 104px}
-  .nb-lbl{font-size:9px;letter-spacing:.02em}
+  .nb-lbl{font-size:11px;letter-spacing:.02em}
   .hdr-user{max-width:46vw}
 }
 @media (prefers-reduced-motion:reduce){.today-action:active,.btn:active,.nb:active,.xc:active,.dt:active{transform:none}}
@@ -1350,7 +1350,7 @@ button,.btn,.nb,.xc,.dt,.chip,a{-webkit-tap-highlight-color:transparent;touch-ac
 .brand-word i{display:none}
 :root.light-mode .brand-word{mix-blend-mode:multiply;filter:invert(1) hue-rotate(180deg)}
 .brand-line{flex-direction:column;align-items:flex-start;gap:2px}
-.brand-coach{margin-left:2px;font-size:9.5px;letter-spacing:.08em}
+.brand-coach{margin-left:2px;font-size:11px;letter-spacing:.08em}
 .brand-sub{display:none}
 @media (max-width:389px){.brand-word{height:22px}}
 /* flat surfaces: one plate colour, one hairline, no gradient, no depth */
@@ -1390,7 +1390,7 @@ html.rc-open{overflow:hidden}
 #sessRecap .rc-sets{font-family:var(--font-num);font-size:12px;color:var(--accent);white-space:nowrap}
 #sessRecap .rc-data{display:flex;flex-wrap:wrap;gap:5px 14px;margin-top:6px;font-family:var(--font-num);font-size:clamp(17px,4.6vw,20px)}
 #sessRecap .rc-data b{font-weight:600}
-#sessRecap .rc-data em{font-style:normal;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--mt);border:1px solid var(--rule-strong);border-radius:var(--r-1);padding:1px 7px;align-self:center}
+#sessRecap .rc-data em{font-style:normal;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mt);border:1px solid var(--rule-strong);border-radius:var(--r-1);padding:1px 7px;align-self:center}
 #sessRecap .rc-meta{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-family:var(--font-num);font-size:14px;color:var(--mt)}
 #sessRecap .rc-rest i{font-style:normal;opacity:.85}
 #sessRecap .rc-note{margin-top:6px;font-size:14px;line-height:1.35;color:var(--mt);overflow-wrap:anywhere}
@@ -1412,7 +1412,7 @@ html.rc-open{overflow:hidden}
 .active-set-ex-title{font-family:var(--font-display);font-size:15px;line-height:1.25;font-weight:800;letter-spacing:-.01em;color:var(--tx);text-transform:uppercase;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;overflow-wrap:break-word;text-align:left}
 @media (max-width:359px){
   .active-set-context{gap:2px;padding-bottom:6px;margin-bottom:8px}
-  .active-set-ex-idx{font-size:10px}
+  .active-set-ex-idx{font-size:11px}
   .active-set-ex-title{font-size:14px;line-height:1.2}
 }
 .workout-set-current{border-left:3px solid var(--accent);background:var(--plate-hi);box-shadow:none;border-radius:var(--r-2)}
@@ -1426,6 +1426,10 @@ html.rc-open{overflow:hidden}
 <link rel="stylesheet" href="assets/ux/vdsen-tokens.css">
 <link rel="stylesheet" href="assets/ux/vdsen-components.css">
 <link rel="stylesheet" href="assets/ux/vdsen-product-ux.css">
+<style id="vdsen-ux-visual">
+/* T1451 UX: estado deshabilitado visible */
+button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabled,.btn-ghost:disabled,.btn:disabled,[aria-disabled="true"]{opacity:.45;cursor:not-allowed;filter:saturate(.6)}
+</style>
 </head>
 <body>
 <!-- VDSEN icon system: one inline sprite, currentColor strokes (no emoji in navigation / controls) -->
@@ -2258,12 +2262,12 @@ function _getNivelMedioBadge(nivelMedio) {
   var labels = {
     fundamental:          { t: 'FUNDAMENTAL',   c: '#cc4444', bg: 'rgba(204,68,68,.1)' },
     suplementario:        { t: 'SUPLEMENTARIO', c: '#FF8844', bg: 'rgba(255,136,68,.1)' },
-    asistencia_mayor:     { t: 'ASISTENCIA+',   c: '#C4FF00', bg: 'rgba(196,255,0,.08)' },
+    asistencia_mayor:     { t: 'ASISTENCIA+',   c: '#C6FF00', bg: 'rgba(196,255,0,.08)' },
     asistencia_secundario:{ t: 'ASISTENCIA',    c: '#888888', bg: 'rgba(136,136,136,.08)' }
   };
   var m = labels[nivelMedio];
   if (!m) return '';
-  return '<span style="font-size:9.5px;font-weight:900;letter-spacing:.8px;color:'+m.c+';background:'+m.bg+';border:1px solid '+m.c+';padding:2px 6px;border-radius:4px;margin-left:4px">'+m.t+'</span>';
+  return '<span style="font-size:11px;font-weight:900;letter-spacing:.8px;color:'+m.c+';background:'+m.bg+';border:1px solid '+m.c+';padding:2px 6px;border-radius:4px;margin-left:4px">'+m.t+'</span>';
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -3082,21 +3086,21 @@ function showPhoneConfirmModal(clientRef, clientData) {
   ov.id = 'phoneConfirmOverlay';
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
   ov.innerHTML =
-    '<div style="background:var(--surface,#141616);border:1px solid rgba(200,165,74,.35);border-radius:12px;padding:22px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.5)">'+
-      '<div style="font-family:var(--ff,inherit);font-size:11px;letter-spacing:2px;color:var(--accent,#c8a54a);font-weight:800;margin-bottom:6px">📱 CONFIRMA TU CELULAR</div>'+
+    '<div style="background:var(--surface,#141616);border:1px solid rgba(217,138,50,.35);border-radius:12px;padding:22px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.5)">'+
+      '<div style="font-family:var(--ff,inherit);font-size:11px;letter-spacing:2px;color:var(--accent,#D98A32);font-weight:800;margin-bottom:6px">📱 CONFIRMA TU CELULAR</div>'+
       '<div style="font-size:14px;color:var(--tx,#F4F4F0);font-weight:700;line-height:1.3;margin-bottom:6px">Ayúdanos a tener tus datos al día</div>'+
       '<div style="font-size:12px;color:var(--mt,#888);line-height:1.5;margin-bottom:14px">'+
         (currentPhone
           ? 'Tenemos registrado: <strong style="color:var(--tx,#F4F4F0)">'+currentPhone+'</strong>. Confírmalo o corrígelo si cambió — tu coach lo usa para mandarte recordatorios por WhatsApp.'
           : 'Aún no tenemos tu celular. Escríbelo abajo — tu coach lo usa para mandarte recordatorios por WhatsApp.')+
       '</div>'+
-      '<label style="display:block;font-size:10px;letter-spacing:1px;color:var(--mt,#888);font-weight:700;margin-bottom:4px">CELULAR</label>'+
+      '<label style="display:block;font-size:11px;letter-spacing:1px;color:var(--mt,#888);font-weight:700;margin-bottom:4px">CELULAR</label>'+
       '<input id="pcfInput" type="tel" inputmode="numeric" autocomplete="tel-national" value="'+prefill.replace(/"/g,'&quot;')+'" placeholder="5551234567" maxlength="15" '+
         'style="width:100%;box-sizing:border-box;padding:12px;font-size:17px;letter-spacing:1px;background:var(--input-bg,#0a0a0a);border:1px solid var(--border,rgba(255,255,255,.15));border-radius:8px;color:var(--tx,#F4F4F0);outline:none;margin-bottom:6px">'+
-      '<div style="font-size:10.5px;color:#9a9a9a;line-height:1.55;margin-bottom:10px">'+
+      '<div style="font-size:11px;color:#9a9a9a;line-height:1.55;margin-bottom:10px">'+
         '<div style="margin-bottom:3px">📌 <strong style="color:var(--tx,#F4F4F0)">10 dígitos</strong> si es de México · sin espacios, guiones ni paréntesis.</div>'+
-        '<div style="margin-bottom:3px">Ejemplo válido: <span style="color:var(--accent,#c8a54a);font-weight:700">5551234567</span></div>'+
-        '<div>Otro país: incluye código país (ej. <span style="color:var(--accent,#c8a54a);font-weight:700">15551234567</span>).</div>'+
+        '<div style="margin-bottom:3px">Ejemplo válido: <span style="color:var(--accent,#D98A32);font-weight:700">5551234567</span></div>'+
+        '<div>Otro país: incluye código país (ej. <span style="color:var(--accent,#D98A32);font-weight:700">15551234567</span>).</div>'+
       '</div>'+
       '<div id="pcfPreview" style="font-size:11.5px;color:#44BB88;min-height:16px;margin-bottom:6px;font-weight:700"></div>'+
       '<div id="pcfErr" style="font-size:11.5px;color:#e87a6a;min-height:16px;margin-bottom:10px;line-height:1.4"></div>'+
@@ -3104,7 +3108,7 @@ function showPhoneConfirmModal(clientRef, clientData) {
         (currentPhone
           ? '<button id="pcfKeep" style="flex:1;padding:12px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.2));background:transparent;color:var(--mt,#888);font-size:12px;font-weight:700;cursor:pointer">Es correcto</button>'
           : '<button id="pcfSkip" style="flex:1;padding:12px;border-radius:8px;border:1px solid var(--border,rgba(255,255,255,.2));background:transparent;color:var(--mt,#888);font-size:12px;font-weight:700;cursor:pointer">Ahora no</button>')+
-        '<button id="pcfSave" style="flex:2;padding:12px;border-radius:8px;border:none;background:var(--accent,#c8a54a);color:#0A0A0A;font-size:12px;font-weight:900;letter-spacing:1px;cursor:pointer">GUARDAR</button>'+
+        '<button id="pcfSave" style="flex:2;padding:12px;border-radius:8px;border:none;background:var(--accent,#D98A32);color:#0A0A0A;font-size:12px;font-weight:900;letter-spacing:1px;cursor:pointer">GUARDAR</button>'+
       '</div>'+
     '</div>';
   document.body.appendChild(ov);
@@ -4113,7 +4117,7 @@ function renderOnboarding(user) {
   cont.innerHTML =
     // HEADER
     '<div style="background:rgba(6,14,26,.97);border-bottom:1px solid var(--bd);padding:14px 18px;display:flex;align-items:center;justify-content:space-between;position:-webkit-sticky;position:sticky;top:0;z-index:10">'
-    + '<div style="font-family:var(--ff);font-size:20px;letter-spacing:3px;color:var(--gold)">VDSEN<span style="display:block;font-family:var(--fb);font-size:10px;letter-spacing:2px;color:var(--mt)">FICHA INICIAL</span></div>'
+    + '<div style="font-family:var(--ff);font-size:20px;letter-spacing:3px;color:var(--gold)">VDSEN<span style="display:block;font-family:var(--fb);font-size:11px;letter-spacing:2px;color:var(--mt)">FICHA INICIAL</span></div>'
     + '<div style="font-size:11px;color:var(--mt)">' + email + '</div>'
     + '</div>'
 
@@ -4590,7 +4594,7 @@ async function openIntake(){
   scr.innerHTML =
     '<div style="background:rgba(6,14,26,.97);border-bottom:1px solid var(--bd);padding:14px 18px;display:flex;align-items:center;gap:12px;position:-webkit-sticky;position:sticky;top:0;z-index:10">'
     + '<button onclick="closeIntake()" style="background:none;border:1px solid var(--bd);color:var(--tx);font-size:16px;padding:6px 12px;cursor:pointer;border-radius:6px">←</button>'
-    + '<div style="font-family:var(--ff);font-size:18px;letter-spacing:2px;color:var(--tx)">FICHA DE EVALUACIÓN<span style="display:block;font-family:var(--fb);font-size:10px;letter-spacing:1.5px;color:var(--mt)">INTAKE VDSEN</span></div>'
+    + '<div style="font-family:var(--ff);font-size:18px;letter-spacing:2px;color:var(--tx)">FICHA DE EVALUACIÓN<span style="display:block;font-family:var(--fb);font-size:11px;letter-spacing:1.5px;color:var(--mt)">INTAKE VDSEN</span></div>'
     + '</div>'
     + '<div style="padding:16px 16px 120px">'
     + '<div style="background:var(--card);border:1px solid var(--bd);border-left:2px solid var(--accent);padding:12px 14px;margin-bottom:16px;font-size:13px;color:var(--mt);line-height:1.6">Completa los datos que puedas. Los campos que dejes vacíos pueden ser completados por tu coach o llenados automáticamente con tu análisis de fotogrametría.</div>'
@@ -4782,14 +4786,14 @@ function buildHistorialWidget() {
           + '<div style="height:40px;display:flex;align-items:flex-end;justify-content:center;margin-bottom:3px">'
           + '<div style="width:100%;max-width:22px;height:'+Math.max(pct,8)+'%;background:'+icsCol+';border-radius:3px 3px 0 0;opacity:0.8"></div>'
           + '</div>'
-          + '<div style="font-size:10px;color:var(--tx);font-family:var(--ff)">'+wd.maxLoad+'</div>'
-          + '<div style="font-size:10px;color:var(--mt)">S'+w+'</div>'
+          + '<div style="font-size:11px;color:var(--tx);font-family:var(--ff)">'+wd.maxLoad+'</div>'
+          + '<div style="font-size:11px;color:var(--mt)">S'+w+'</div>'
           + '</div>';
       } else {
         barsHtml += '<div style="flex:1;text-align:center">'
           + '<div style="height:40px"></div>'
-          + '<div style="font-size:10px;color:var(--mt2)">—</div>'
-          + '<div style="font-size:10px;color:var(--mt)">S'+w+'</div>'
+          + '<div style="font-size:11px;color:var(--mt2)">—</div>'
+          + '<div style="font-size:11px;color:var(--mt)">S'+w+'</div>'
           + '</div>';
       }
     }
@@ -4839,13 +4843,13 @@ function buildHistorialWidget() {
         var pDelta = pesoArr[pesoArr.length-1] - pesoArr[0];
         var pCol = pDelta > 0 ? 'var(--red)' : pDelta < 0 ? 'var(--grn)' : 'var(--mt)';
         sparkHtml += '<div style="text-align:center"><canvas id="'+sparkId+'_peso" width="140" height="50"></canvas>'
-          + '<div style="font-size:10px;color:'+pCol+';font-family:var(--ff)">PESO '+(pDelta>0?'+':'')+pDelta.toFixed(1)+' kg</div></div>';
+          + '<div style="font-size:11px;color:'+pCol+';font-family:var(--ff)">PESO '+(pDelta>0?'+':'')+pDelta.toFixed(1)+' kg</div></div>';
       }
       if (hrvArr.length >= 2) {
         var hDelta = hrvArr[hrvArr.length-1] - hrvArr[0];
         var hCol = hDelta > 0 ? 'var(--grn)' : hDelta < 0 ? 'var(--red)' : 'var(--mt)';
         sparkHtml += '<div style="text-align:center"><canvas id="'+sparkId+'_hrv" width="140" height="50"></canvas>'
-          + '<div style="font-size:10px;color:'+hCol+';font-family:var(--ff)">HRV '+(hDelta>0?'+':'')+hDelta.toFixed(0)+'</div></div>';
+          + '<div style="font-size:11px;color:'+hCol+';font-family:var(--ff)">HRV '+(hDelta>0?'+':'')+hDelta.toFixed(0)+'</div></div>';
       }
       sparkHtml += '</div>';
     }
@@ -4858,12 +4862,12 @@ function buildHistorialWidget() {
       var tDelta = pesoTrendArr[pesoTrendArr.length-1] - pesoTrendArr[0];
       var tCol = tDelta > 0 ? 'var(--red)' : tDelta < 0 ? 'var(--grn)' : 'var(--mt)';
       trendSparkHtml = '<div style="text-align:center;margin-top:8px"><canvas id="'+sparkId+'_pesotrend" width="290" height="50"></canvas>'
-        + '<div style="font-size:10px;color:'+tCol+';font-family:var(--ff)">TENDENCIA DE PESO (media móvil 3 sem) '+(tDelta>0?'+':'')+tDelta.toFixed(1)+' kg</div></div>';
+        + '<div style="font-size:11px;color:'+tCol+';font-family:var(--ff)">TENDENCIA DE PESO (media móvil 3 sem) '+(tDelta>0?'+':'')+tDelta.toFixed(1)+' kg</div></div>';
     }
 
     ciTrendHtml = '<div style="background:var(--card);border:1px solid var(--bd);padding:14px;margin-bottom:8px">'
       + '<div style="font-family:var(--ff);font-size:13px;letter-spacing:2px;color:var(--gold);margin-bottom:10px">TENDENCIAS CHECK-IN</div>'
-      + '<div style="display:grid;grid-template-columns:40px 1fr 1fr 1fr 1fr;gap:6px;padding-bottom:6px;border-bottom:1px solid rgba(107,107,102,.3);font-size:10px;letter-spacing:1px;color:var(--mt);font-family:var(--ff)">'
+      + '<div style="display:grid;grid-template-columns:40px 1fr 1fr 1fr 1fr;gap:6px;padding-bottom:6px;border-bottom:1px solid rgba(107,107,102,.3);font-size:11px;letter-spacing:1px;color:var(--mt);font-family:var(--ff)">'
       + '<div>SEM</div><div style="text-align:center">PESO</div><div style="text-align:center">HRV(ms)</div><div style="text-align:center">BIENESTAR</div><div style="text-align:center">ENERGÍA</div>'
       + '</div>'
       + ciRows
@@ -4909,20 +4913,20 @@ function buildHistorialWidget() {
         var cDelta = cinturaArr[cinturaArr.length-1] - cinturaArr[0];
         var cCol = cDelta > 0 ? 'var(--red)' : cDelta < 0 ? 'var(--grn)' : 'var(--mt)';
         medSparkHtml += '<div style="text-align:center"><canvas id="'+medSparkId+'_cintura" width="140" height="50"></canvas>'
-          + '<div style="font-size:10px;color:'+cCol+';font-family:var(--ff)">CINTURA '+(cDelta>0?'+':'')+cDelta.toFixed(1)+' cm</div></div>';
+          + '<div style="font-size:11px;color:'+cCol+';font-family:var(--ff)">CINTURA '+(cDelta>0?'+':'')+cDelta.toFixed(1)+' cm</div></div>';
       }
       if (brazoArr.length >= 2) {
         var bDelta = brazoArr[brazoArr.length-1] - brazoArr[0];
         var bCol = bDelta > 0 ? 'var(--grn)' : bDelta < 0 ? 'var(--red)' : 'var(--mt)';
         medSparkHtml += '<div style="text-align:center"><canvas id="'+medSparkId+'_brazo" width="140" height="50"></canvas>'
-          + '<div style="font-size:10px;color:'+bCol+';font-family:var(--ff)">BRAZO '+(bDelta>0?'+':'')+bDelta.toFixed(1)+' cm</div></div>';
+          + '<div style="font-size:11px;color:'+bCol+';font-family:var(--ff)">BRAZO '+(bDelta>0?'+':'')+bDelta.toFixed(1)+' cm</div></div>';
       }
       medSparkHtml += '</div>';
     }
 
     medTrendHtml = '<div style="background:var(--card);border:1px solid var(--bd);padding:14px;margin-bottom:8px">'
       + '<div style="font-family:var(--ff);font-size:13px;letter-spacing:2px;color:var(--gold);margin-bottom:10px">TENDENCIAS MEDIDAS (CM)</div>'
-      + '<div style="display:grid;grid-template-columns:40px 1fr 1fr 1fr 1fr;gap:6px;padding-bottom:6px;border-bottom:1px solid rgba(107,107,102,.3);font-size:10px;letter-spacing:1px;color:var(--mt);font-family:var(--ff)">'
+      + '<div style="display:grid;grid-template-columns:40px 1fr 1fr 1fr 1fr;gap:6px;padding-bottom:6px;border-bottom:1px solid rgba(107,107,102,.3);font-size:11px;letter-spacing:1px;color:var(--mt);font-family:var(--ff)">'
       + '<div>SEM</div><div style="text-align:center">CINTURA</div><div style="text-align:center">BRAZO</div><div style="text-align:center">PIERNA</div><div style="text-align:center">PECHO</div>'
       + '</div>'
       + medRows
@@ -5254,7 +5258,7 @@ function buildStreakWidget() {
         </div>
         <div style="text-align:right">
           <div style="font-family:var(--ff);font-size:16px;color:var(--tx)">${best}</div>
-          <div style="font-size:10px;color:var(--mt);letter-spacing:1px">RÉCORD</div>
+          <div style="font-size:11px;color:var(--mt);letter-spacing:1px">RÉCORD</div>
         </div>
       </div>
     </div>`;
@@ -5303,13 +5307,13 @@ function _buildVolumenWidgetNow() {
         '<div style="height:100%;width:'+pct+'%;background:'+st.col+';opacity:.8"></div>'+
         '<div style="position:absolute;top:-2px;left:'+Math.min(100,Math.round((st.mm.mev/st.mm.mrv)*100))+'%;width:1px;height:14px;background:var(--mt)"></div>'+
       '</div>'+
-      '<div style="text-align:right;font-family:var(--ff);color:'+st.col+';font-size:10px">'+st.vol+' · '+st.status+'</div>'+
+      '<div style="text-align:right;font-family:var(--ff);color:'+st.col+';font-size:11px">'+st.vol+' · '+st.status+'</div>'+
     '</div>';
   }
   if (!hayDatos) return '';
   return '<div class="card" style="margin-top:8px">'+
     '<div class="card-title">VOLUMEN SEMANAL POR GRUPO</div>'+
-    '<div style="font-size:10px;color:var(--mt);margin-bottom:10px;letter-spacing:1px">Series prescritas/semana · línea gris = MEV · barra completa = MRV</div>'+
+    '<div style="font-size:11px;color:var(--mt);margin-bottom:10px;letter-spacing:1px">Series prescritas/semana · línea gris = MEV · barra completa = MRV</div>'+
     rows +
   '</div>';
 }
@@ -5374,9 +5378,9 @@ function _buildBodyMapWidgetNow() {
 
   return '<div class="card" style="margin-top:8px">'+
     '<div class="card-title">MAPA DE ESTÍMULO SEMANAL</div>'+
-    '<div style="font-size:10px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Tocá un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
+    '<div style="font-size:11px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Tocá un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
     svg +
-    '<div style="font-size:10px;color:var(--mt);text-align:center;margin-top:6px">Diagrama esquemático · grupos secundarios en la tabla de abajo</div>'+
+    '<div style="font-size:11px;color:var(--mt);text-align:center;margin-top:6px">Diagrama esquemático · grupos secundarios en la tabla de abajo</div>'+
   '</div>';
 }
 
@@ -5420,13 +5424,13 @@ function buildVolumenMesocicloWidget() {
         '<div style="height:32px;display:flex;align-items:flex-end;justify-content:center;margin-bottom:2px">'+
           '<div style="width:100%;max-width:16px;height:'+Math.max(pct,v>0?6:2)+'%;background:'+col+';border-radius:2px 2px 0 0;opacity:.85"></div>'+
         '</div>'+
-        '<div style="font-size:9.5px;color:var(--mt)">S'+(wi+1)+'</div>'+
+        '<div style="font-size:11px;color:var(--mt)">S'+(wi+1)+'</div>'+
       '</div>';
     }).join('');
     rows += '<div style="margin-bottom:12px">'+
       '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">'+
         '<div style="font-size:11px;color:var(--tx)">'+mm.label+'</div>'+
-        '<div style="font-size:10px;color:var(--mt)">MEV '+mm.mev+' · MRV '+mm.mrv+'</div>'+
+        '<div style="font-size:11px;color:var(--mt)">MEV '+mm.mev+' · MRV '+mm.mrv+'</div>'+
       '</div>'+
       '<div style="display:flex;gap:2px;align-items:flex-end">'+barsHtml+'</div>'+
     '</div>';
@@ -5434,7 +5438,7 @@ function buildVolumenMesocicloWidget() {
   if (!hayDatos) return '';
   return '<div class="card" style="margin-top:8px">'+
     '<div class="card-title">PROGRESIÓN DE VOLUMEN — MESOCICLO</div>'+
-    '<div style="font-size:10px;color:var(--mt);margin-bottom:12px;letter-spacing:1px">Series/semana por músculo · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
+    '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;letter-spacing:1px">Series/semana por músculo · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
     rows +
   '</div>';
 }
@@ -5460,7 +5464,7 @@ function buildMesocicloReportWidget() {
     return segBanner + '<div class="card" style="margin-top:8px;border-color:rgba(107,107,102,.3)">'+
       '<div class="card-title">PROGRESO DEL MESOCICLO</div>'+
       '<div style="margin-top:8px">'+
-        '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--mt);margin-bottom:5px">'+
+        '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mt);margin-bottom:5px">'+
           '<span>Semana '+CURRENT_WEEK+' de '+totalW+'</span>'+
           '<span>'+progressPct+'% completado</span>'+
         '</div>'+
@@ -5471,14 +5475,14 @@ function buildMesocicloReportWidget() {
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">'+
         '<div style="background:var(--dk);border:1px solid var(--bd);padding:9px;text-align:center">'+
           '<div style="font-family:var(--ff);font-size:18px;color:var(--gold)">'+adherPctMid+'%</div>'+
-          '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:2px">ADHERENCIA</div>'+
+          '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:2px">ADHERENCIA</div>'+
         '</div>'+
         '<div style="background:var(--dk);border:1px solid var(--bd);padding:9px;text-align:center">'+
           '<div style="font-family:var(--ff);font-size:18px;color:var(--gold)">'+doneSes+'/'+totalSes+'</div>'+
-          '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:2px">SESIONES</div>'+
+          '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:2px">SESIONES</div>'+
         '</div>'+
       '</div>'+
-      '<div style="margin-top:8px;font-size:10px;color:var(--mt);text-align:center">Informe completo disponible en semana de deload (sem '+totalW+')</div>'+
+      '<div style="margin-top:8px;font-size:11px;color:var(--mt);text-align:center">Informe completo disponible en semana de deload (sem '+totalW+')</div>'+
     '</div>';
   }
 
@@ -5520,19 +5524,19 @@ function buildMesocicloReportWidget() {
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">'+
       '<div style="background:var(--dk);border:1px solid var(--bd);padding:10px;text-align:center">'+
         '<div style="font-family:var(--ff);font-size:20px;color:var(--gold)">'+adherPct+'%</div>'+
-        '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:3px">ADHERENCIA</div>'+
+        '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:3px">ADHERENCIA</div>'+
       '</div>'+
       '<div style="background:var(--dk);border:1px solid var(--bd);padding:10px;text-align:center">'+
         '<div style="font-family:var(--ff);font-size:20px;color:var(--gold)">'+Math.round(totalTonnage).toLocaleString()+'</div>'+
-        '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:3px">TONELAJE TOTAL</div>'+
+        '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:3px">TONELAJE TOTAL</div>'+
       '</div>'+
       '<div style="background:var(--dk);border:1px solid var(--bd);padding:10px;text-align:center">'+
         '<div style="font-family:var(--ff);font-size:20px;color:'+loadCol+'">'+(avgLoadPct===null?'—':(avgLoadPct>0?'+':'')+avgLoadPct.toFixed(1)+'%')+'</div>'+
-        '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:3px">CARGA PROMEDIO</div>'+
+        '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:3px">CARGA PROMEDIO</div>'+
       '</div>'+
       '<div style="background:var(--dk);border:1px solid var(--bd);padding:10px;text-align:center">'+
         '<div style="font-family:var(--ff);font-size:20px;color:'+pesoCol+'">'+(pesoDelta===null?'—':(pesoDelta>0?'+':'')+pesoDelta.toFixed(1)+' kg')+'</div>'+
-        '<div style="font-size:10px;letter-spacing:1px;color:var(--mt);margin-top:3px">CAMBIO DE PESO</div>'+
+        '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:3px">CAMBIO DE PESO</div>'+
       '</div>'+
     '</div>'+
     (who5Delta !== null ? '<div style="margin-top:10px;font-size:11px;color:var(--mt);text-align:center">Bienestar WHO-5: '+(who5Delta>0?'+':'')+who5Delta+' pts vs. semana 1</div>' : '')+
@@ -5582,14 +5586,14 @@ function buildStaleSessionHomeBanner() {
   var ses = sesiones[stale.di] || {};
   var label = (ses.dia || '').replace(/^(SESI[OÓ]N|D[IÍ]A)\s*\d+[:\s]*/i, '').trim() || ('Día ' + (stale.di + 1));
   var daysAgo = Math.max(1, Math.round((Date.now() - stale.lastTs) / 86400000));
-  return '<div class="card" style="margin-top:8px;border-color:rgba(200,165,74,.4);background:rgba(200,165,74,.05)">'+
+  return '<div class="card" style="margin-top:8px;border-color:rgba(217,138,50,.4);background:rgba(217,138,50,.05)">'+
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'+
       '<span style="font-size:16px" aria-hidden="true">⏳</span>'+
-      '<div style="font-size:11px;font-weight:800;letter-spacing:1px;color:#C8A54A">SESIÓN ANTERIOR SIN CERRAR</div>'+
+      '<div style="font-size:11px;font-weight:800;letter-spacing:1px;color:#D98A32">SESIÓN ANTERIOR SIN CERRAR</div>'+
     '</div>'+
     '<div style="font-size:12px;color:var(--tx);margin-bottom:10px">"'+_escHTml(label)+'" (Día '+(stale.di+1)+') quedó sin cerrar hace '+daysAgo+' día'+(daysAgo!==1?'s':'')+'.</div>'+
     '<div style="display:flex;gap:8px">'+
-      '<button onclick="_closeStaleSessionAsPartialFromHome('+stale.week+','+stale.di+')" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(200,165,74,.4);background:rgba(200,165,74,.1);color:#C8A54A;font-size:11px;font-weight:800;letter-spacing:.5px;cursor:pointer">TERMINAR COMO PARCIAL</button>'+
+      '<button onclick="_closeStaleSessionAsPartialFromHome('+stale.week+','+stale.di+')" style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(217,138,50,.4);background:rgba(217,138,50,.1);color:#D98A32;font-size:11px;font-weight:800;letter-spacing:.5px;cursor:pointer">TERMINAR COMO PARCIAL</button>'+
       '<button onclick="_resumeStaleSessionFromHome('+stale.week+','+stale.di+')" style="flex:1;padding:10px;border-radius:8px;border:none;background:var(--accent-fill);color:var(--on-accent);font-size:11px;font-weight:800;letter-spacing:.5px;cursor:pointer">CONTINUAR</button>'+
     '</div>'+
   '</div>';
@@ -7550,7 +7554,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
   var _noteVal  = _getExNote(di, ei);
   var notaHtml =
     '<div id="usernote_'+di+'_'+ei+'" style="display:'+(_noteVal?'block':'none')+';margin-bottom:10px">'+
-      '<div style="font-size:10px;letter-spacing:1.5px;font-weight:700;color:var(--accent);margin-bottom:4px">NOTA DEL ALUMNO</div>'+
+      '<div style="font-size:11px;letter-spacing:1.5px;font-weight:700;color:var(--accent);margin-bottom:4px">NOTA DEL ALUMNO</div>'+
       '<textarea id="usernote_input_'+di+'_'+ei+'" placeholder="Ej: la rodilla molestó en la fase concéntrica, reduje carga a la mitad..."'+
         ' onblur="saveUserNote('+di+','+ei+',this.value)"'+
         ' style="width:100%;box-sizing:border-box;background:var(--input-bg);border:1px solid rgba(107,107,102,.3);'+
@@ -7698,7 +7702,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       var _xLIsS1 = _xLNote.indexOf('S1') !== -1 || (!_xLIsLiteral && _xLastSet.repsTarget <= 6);
       var _xLColor = _xLIsLiteral ? '#9966cc' : (_xLIsS1 ? '#7ec0ff' : '#44BB88');
       var _xLPhase = _xLNote ? _xLNote.split('\u00b7')[0].trim() : (_xLIsS1 ? 'S1' : 'S2');
-      _xLastLabel = ' <span style="font-size:10px;font-weight:900;color:'+_xLColor+';background:rgba(0,0,0,.25);padding:1px 6px;border-radius:3px">'+_xLPhase+' \u00b7 '+_xLReps+' reps</span>';
+      _xLastLabel = ' <span style="font-size:11px;font-weight:900;color:'+_xLColor+';background:rgba(0,0,0,.25);padding:1px 6px;border-radius:3px">'+_xLPhase+' \u00b7 '+_xLReps+' reps</span>';
       if (!_xLIsLiteral && _xLastSet.repsTarget !== 999 && !_exPfReps) _exPfReps = _xLastSet.repsTarget;
     }
     setsHtml = (numSeries > 1
@@ -7757,12 +7761,12 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
   }
   var _nPct = numSeries > 0 ? Math.round(_ndone / numSeries * 100) : 0;
   setsHtml += '<div style="display:flex;align-items:center;gap:8px;padding:0 0 8px">'+
-    '<span style="font-size:10px;font-weight:800;letter-spacing:1px;color:var(--mt)">SERIES</span>'+
+    '<span style="font-size:11px;font-weight:800;letter-spacing:1px;color:var(--mt)">SERIES</span>'+
     '<div style="flex:1;height:3px;border-radius:2px;background:var(--border);overflow:hidden">'+
       '<div style="height:100%;width:'+_nPct+'%;background:var(--grn);transition:width .3s;border-radius:2px"></div>'+
     '</div>'+
-    '<span style="font-size:10px;color:'+(_ndone===numSeries&&numSeries>0?'var(--grn)':'var(--mt)')+';flex-shrink:0;font-weight:700">'+_ndone+'/'+numSeries+'</span>'+
-    (_nvol > 0 ? '<span style="font-size:10px;color:var(--mt2);flex-shrink:0">· '+_nvol.toFixed(0)+' vol</span>' : '')+
+    '<span style="font-size:11px;color:'+(_ndone===numSeries&&numSeries>0?'var(--grn)':'var(--mt)')+';flex-shrink:0;font-weight:700">'+_ndone+'/'+numSeries+'</span>'+
+    (_nvol > 0 ? '<span style="font-size:11px;color:var(--mt2);flex-shrink:0">· '+_nvol.toFixed(0)+' vol</span>' : '')+
   '</div>';
   for (var s = 0; s < numSeries; s++) {
     var key = 'log_'+CURRENT_WEEK+'_'+di+'_'+ei+'_s'+s;
@@ -7802,8 +7806,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
     var setIsDrop = setSpec && setSpec.drop === true;
     var setTempo = setSpec && setSpec.tempo ? String(setSpec.tempo).trim() : '';
     var setSpecBadges = '';
-    if (setIsDrop) setSpecBadges += '<span style="display:inline-block;font-size:10px;font-weight:900;letter-spacing:1px;color:#FF8844;background:rgba(255,140,50,.12);border:1px solid #FF8844;padding:2px 7px;border-radius:5px;margin-right:5px">⬇ DROP</span>';
-    if (setTempo) setSpecBadges += '<span style="display:inline-block;font-size:10px;font-weight:800;letter-spacing:1px;color:var(--mt2);background:rgba(255,255,255,.05);border:1px solid var(--border);padding:2px 7px;border-radius:5px;margin-right:5px">⏱ '+_escHTml(setTempo)+'</span>';
+    if (setIsDrop) setSpecBadges += '<span style="display:inline-block;font-size:11px;font-weight:900;letter-spacing:1px;color:#FF8844;background:rgba(255,140,50,.12);border:1px solid #FF8844;padding:2px 7px;border-radius:5px;margin-right:5px">⬇ DROP</span>';
+    if (setTempo) setSpecBadges += '<span style="display:inline-block;font-size:11px;font-weight:800;letter-spacing:1px;color:var(--mt2);background:rgba(255,255,255,.05);border:1px solid var(--border);padding:2px 7px;border-radius:5px;margin-right:5px">⏱ '+_escHTml(setTempo)+'</span>';
     // Objetivo efectivo por set.  Previously this was shown only for
     // heterogeneous programming, leaving a normal homogeneous series without
     // its prescribed load/reps immediately above the fields the athlete edits.
@@ -7870,7 +7874,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div style="width:28px;height:28px;flex-shrink:0;color:var(--grn);'+
           'display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800">✓</div>'+
         '<div style="flex:1;min-width:0">'+
-          '<div style="font-size:10px;font-weight:800;letter-spacing:1.5px;color:var(--grn)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+(function(){ var _tl=(ej.technique||'').toLowerCase(); if (_isY3T&&_effectiveSets&&_effectiveSets[s]) { var _rt=_effectiveSets[s].repsTarget; var _isSST=_rt==='SST-PROTOCOL'; var _c=_isSST?'#FF8844':(_rt<=6?'#7ec0ff':(_y3tPhase==='s3'?'#FF8844':'#44BB88')); var _l=_isSST?'SST':(_rt<=6?'S1':(_y3tPhase==='s3'?'S3':'S2')); return ' <span style="font-size:9.5px;font-weight:900;color:'+_c+';background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">'+_l+'</span>'; } if (_tl==='fst7') { var _ft=(ej.sets||[]).length||7; return ' <span style="font-size:9.5px;font-weight:900;color:#cc44aa;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">FST-7 · '+(s+1)+'/'+_ft+'</span>'; } if (_tl==='lengthened_partials') { return ' <span style="font-size:9.5px;font-weight:900;color:#22aadd;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">PARCIALES</span>'; } return ''; })()+'</div>'+
+          '<div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--grn)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+(function(){ var _tl=(ej.technique||'').toLowerCase(); if (_isY3T&&_effectiveSets&&_effectiveSets[s]) { var _rt=_effectiveSets[s].repsTarget; var _isSST=_rt==='SST-PROTOCOL'; var _c=_isSST?'#FF8844':(_rt<=6?'#7ec0ff':(_y3tPhase==='s3'?'#FF8844':'#44BB88')); var _l=_isSST?'SST':(_rt<=6?'S1':(_y3tPhase==='s3'?'S3':'S2')); return ' <span style="font-size:11px;font-weight:900;color:'+_c+';background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">'+_l+'</span>'; } if (_tl==='fst7') { var _ft=(ej.sets||[]).length||7; return ' <span style="font-size:11px;font-weight:900;color:#cc44aa;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">FST-7 · '+(s+1)+'/'+_ft+'</span>'; } if (_tl==='lengthened_partials') { return ' <span style="font-size:11px;font-weight:900;color:#22aadd;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">PARCIALES</span>'; } return ''; })()+'</div>'+
           '<div style="font-size:17px;font-weight:800;color:var(--tx)">'+_cargaDisplay+'</div>'+
           '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+(saved.ics||'—')+_pumpSpan+'</div>'+
         '</div>'+
@@ -7898,25 +7902,25 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         var _isS3Set = _y3tPhase === 's3' || _isSST || _isRIV;
         var _setSubColor = _isFuerzaSet ? '#7ec0ff' : (_isS3Set ? '#FF8844' : '#44BB88');
         var _setSubText = _isSST ? 'SST' : (_isRIV ? 'SST-RIV' : (_isFuerzaSet ? 'S1 · '+_setReps+' reps' : (_isS3Set ? 'S3 · '+_setReps+' reps' : 'S2 · '+_setReps+' reps')));
-        _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:'+_setSubColor+';background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+_setSubText+'</span>';
+        _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:'+_setSubColor+';background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+_setSubText+'</span>';
       } else if (_ejTechLower === 'fst7') {
         var _fst7Total = (ej.sets || []).length || 7;
-        _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:#cc44aa;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">FST-7 · '+(s+1)+'/'+_fst7Total+'</span>';
+        _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:#cc44aa;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">FST-7 · '+(s+1)+'/'+_fst7Total+'</span>';
       } else if (_ejTechLower === 'sst_riv') {
-        _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:#9966cc;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">SST-RIV · '+(s+1)+'/8</span>';
+        _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:#9966cc;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">SST-RIV · '+(s+1)+'/8</span>';
       } else if (_ejTechLower === 'negatives') {
         var _negNote = (ej.sets && ej.sets[s] && ej.sets[s].setNote) || '';
         var _negIsMain = _negNote === 'Serie principal' || s === 0;
-        _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:#cc4444;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+(_negIsMain ? 'PRINCIPAL' : 'NEGATIVAS')+'</span>';
+        _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:#cc4444;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+(_negIsMain ? 'PRINCIPAL' : 'NEGATIVAS')+'</span>';
       } else if (_ejTechLower === 'lengthened_partials') {
-        _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:#22aadd;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">PARCIALES · AMRAP</span>';
+        _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:#22aadd;background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">PARCIALES · AMRAP</span>';
       }
       // Badge de setNote cuando no hay otro badge asignado
       if (!_setSubLabel) {
         var _rawSN = (_effectiveSets && _effectiveSets[s] && _effectiveSets[s].setNote) || (ej.sets && ej.sets[s] && ej.sets[s].setNote) || '';
         if (_rawSN) {
           var _snBadge = getSetNoteBadge(_rawSN);
-          if (_snBadge) _setSubLabel = ' <span style="font-size:9.5px;font-weight:900;letter-spacing:.5px;color:var(--rir);background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+_snBadge+'</span>';
+          if (_snBadge) _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:var(--rir);background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+_snBadge+'</span>';
         }
       }
       var _exNumStr = ((ei + 1) < 10 ? '0' : '') + (ei + 1);
@@ -8016,15 +8020,15 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '✓ GUARDAR '+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+
           '</button>'+
         '</div>'+
-        '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:10px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
-        '<div id="plates_'+key+'" style="font-size:10px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
+        '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:11px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
+        '<div id="plates_'+key+'" style="font-size:11px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
       '</div>';
     } else if (sessionDone) {
       // ── SET SIN DATOS (sesión cerrada, set no registrado) ────────────
       setsHtml += '<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;'+
         'background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05);border-radius:10px;margin-bottom:6px;opacity:.5">'+
         '<div style="width:26px;height:26px;border-radius:50%;flex-shrink:0;border:2px solid rgba(255,255,255,.12);'+
-          'display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--mt);font-weight:700">'+(s+1)+'</div>'+
+          'display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mt);font-weight:700">'+(s+1)+'</div>'+
         '<div style="font-size:12px;color:var(--mt)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+' — no registrada</div>'+
       '</div>';
     } else {
@@ -8111,19 +8115,19 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       ? '<div style="background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.25);border-radius:10px;padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+
           '<span style="font-size:14px">⏸</span>'+
           '<span style="font-size:11px;color:var(--mt);font-weight:700;flex:1">Sesión omitida · puedes reabrirla</span>'+
-          '<button onclick="markSessionDone('+di+')" style="font-size:10px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
+          '<button onclick="markSessionDone('+di+')" style="font-size:11px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
         '</div>'
       : _isPartialClosedCard
-      ? '<div style="background:rgba(200,165,74,.08);border:1px solid rgba(200,165,74,.3);border-radius:10px;padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+
+      ? '<div style="background:rgba(217,138,50,.08);border:1px solid rgba(217,138,50,.3);border-radius:10px;padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+
           '<span style="font-size:14px">◐</span>'+
-          '<span style="font-size:11px;color:#C8A54A;font-weight:700;flex:1">Sesión parcial · se conservó todo lo realizado</span>'+
-          '<button onclick="markSessionDone('+di+')" style="font-size:10px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
+          '<span style="font-size:11px;color:#D98A32;font-weight:700;flex:1">Sesión parcial · se conservó todo lo realizado</span>'+
+          '<button onclick="markSessionDone('+di+')" style="font-size:11px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
         '</div>'
       : '<div style="background:rgba(110,154,110,.08);border:1px solid rgba(110,154,110,.25);border-radius:10px;padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+
           '<span style="font-size:14px">✓</span>'+
           '<span style="font-size:11px;color:var(--grn);font-weight:700;flex:1">Sesión completada · puedes seguir editando series</span>'+
-          '<button onclick="goTab(0)" style="font-size:10px;font-weight:700;color:var(--accent);background:rgba(var(--accent-rgb),.1);border:1px solid var(--accent);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">📊 Ver Resumen</button>'+
-          '<button onclick="markSessionDone('+di+')" style="font-size:10px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
+          '<button onclick="goTab(0)" style="font-size:11px;font-weight:700;color:var(--accent);background:rgba(var(--accent-rgb),.1);border:1px solid var(--accent);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">📊 Ver Resumen</button>'+
+          '<button onclick="markSessionDone('+di+')" style="font-size:11px;font-weight:700;color:var(--mt);background:rgba(255,255,255,.04);border:1px solid var(--border);padding:0 14px;min-height:44px;border-radius:6px;cursor:pointer">Reabrir</button>'+
         '</div>')
     : '';
 
@@ -8215,7 +8219,7 @@ var _WEARABLE_FIELDS = {
   calorias:   { label:'Calorías (kcal)',         color:'#ffb86b', placeholder:'kcal',      step:1,   type:'number' },
   cadencia:   { label:'Cadencia (spm/rpm)',      color:'#7ec0ff', placeholder:'spm',       step:1,   type:'number' },
   elevacion:  { label:'Elevación ganada (m)',    color:'#c89cff', placeholder:'m',         step:1,   type:'number' },
-  zonaTiempo: { label:'Tiempo en zona obj (min)', color:'#C4FF00', placeholder:'min',      step:0.5, type:'number' }
+  zonaTiempo: { label:'Tiempo en zona obj (min)', color:'#C6FF00', placeholder:'min',      step:0.5, type:'number' }
 };
 function _buildWearableBlock(key, prefix, saved, disabled, fields) {
   saved = saved || {};
@@ -8948,7 +8952,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         var _drChips = ssMembers.map(function(midx, mi) {
           var sd = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+_dr+'_m'+mi] || {};
           var cVal = parseFloat(sd.carga||0);
-          return '<span style="font-size:10px;color:var(--mt)">'+ssLabel(mi)+'&thinsp;'+sd.reps+'r'+(cVal>0?' @'+cVal.toFixed(1):'')+'</span>';
+          return '<span style="font-size:11px;color:var(--mt)">'+ssLabel(mi)+'&thinsp;'+sd.reps+'r'+(cVal>0?' @'+cVal.toFixed(1):'')+'</span>';
         }).join('<span style="color:rgba(255,255,255,.25);margin:0 3px">·</span>');
         html += '<div class="ss-chip done">'+
           '<b>✓ R'+(_dr+1)+'</b>'+_drChips+'</div>';      }
@@ -8966,7 +8970,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         var _dmC = parseFloat(_dmSd.carga||0);
         html += '<div class="ss-chip">'+
           '<b>✓ '+ssLabel(_dm)+'</b>'+
-          '<span style="font-size:10px;color:var(--mt)">'+_dmSd.reps+'r'+(_dmC>0?' @'+_dmC.toFixed(1)+' '+_dmSd.unit:'')+'</span>'+
+          '<span style="font-size:11px;color:var(--mt)">'+_dmSd.reps+'r'+(_dmC>0?' @'+_dmC.toFixed(1)+' '+_dmSd.unit:'')+'</span>'+
         '</div>';
       }
       html += '</div>';
@@ -9317,7 +9321,7 @@ function showExSubModal(di, ei) {
   // ── Campo de nota ──
   var notaHtml =
     '<div style="margin-bottom:16px">'+
-      '<div style="font-size:10px;font-weight:700;color:var(--mt);letter-spacing:1px;margin-bottom:6px">MOTIVO DEL CAMBIO (opcional)</div>'+
+      '<div style="font-size:11px;font-weight:700;color:var(--mt);letter-spacing:1px;margin-bottom:6px">MOTIVO DEL CAMBIO (opcional)</div>'+
       '<textarea id="exSubNota" placeholder="Ej: molestia en hombro, sin máquina disponible, preferencia del cliente…" rows="2"'+
         ' style="width:100%;box-sizing:border-box;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;'+
         'color:var(--tx);font-family:var(--fb);font-size:12px;padding:8px 10px;outline:none;resize:none;line-height:1.5">'+_escHTml(prevNota)+'</textarea>'+
@@ -9329,7 +9333,7 @@ function showExSubModal(di, ei) {
     var patterns = ['Empuje','Halar','Squat','Bisagra','Core'];
     patternSelectorHtml =
       '<div style="margin-bottom:16px">'+
-        '<div style="font-size:10px;font-weight:700;color:var(--gold);letter-spacing:1px;margin-bottom:8px">'+
+        '<div style="font-size:11px;font-weight:700;color:var(--gold);letter-spacing:1px;margin-bottom:8px">'+
           '⚠ Ejercicio no encontrado en catálogo. Selecciona el patrón motor:</div>'+
         '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
         patterns.map(function(p) {
@@ -9346,8 +9350,8 @@ function showExSubModal(di, ei) {
     altsHtml = '<div style="padding:16px 0;text-align:center;color:var(--mt);font-size:13px">Sin alternativas para <strong style="color:var(--tx)">'+motorPattern+'</strong> en el catálogo.</div>';
   } else {
     altsHtml =
-      (patternInferred ? '<div style="font-size:10px;color:var(--gold);margin-bottom:8px">⚡ Patrón inferido: <strong>'+motorPattern+'</strong> — verifica que sea correcto</div>' : '')+
-      '<div style="font-size:10px;color:var(--mt);margin-bottom:10px">'+alts.length+' alternativas — ★ perfil idéntico primero</div>'+
+      (patternInferred ? '<div style="font-size:11px;color:var(--gold);margin-bottom:8px">⚡ Patrón inferido: <strong>'+motorPattern+'</strong> — verifica que sea correcto</div>' : '')+
+      '<div style="font-size:11px;color:var(--mt);margin-bottom:10px">'+alts.length+' alternativas — ★ perfil idéntico primero</div>'+
       alts.map(function(alt) {
         var a = alt.key, ac = alt.data;
         var safeA = a.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
@@ -9355,9 +9359,9 @@ function showExSubModal(di, ei) {
         var sameProfile = ac.resistanceCurve === curCurve && ac.muscleType === curMuscle;
         var sameCurve = ac.resistanceCurve === curCurve;
         var matchBadge = sameProfile
-          ? '<span style="font-size:10px;background:rgba(110,154,110,.2);border:1px solid rgba(110,154,110,.5);color:var(--grn);padding:1px 6px;border-radius:4px;font-weight:700;margin-left:6px">★ PERFIL IDÉNTICO</span>'
-          : (sameCurve ? '<span style="font-size:10px;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.3);color:var(--accent);padding:1px 6px;border-radius:4px;font-weight:700;margin-left:6px">↻ MISMA CURVA</span>' : '');
-        var sourceTag = ac.source === 'coach' ? '<span style="font-size:10px;color:rgba(108,150,255,.8)">coach</span> · ' : '';
+          ? '<span style="font-size:11px;background:rgba(110,154,110,.2);border:1px solid rgba(110,154,110,.5);color:var(--grn);padding:1px 6px;border-radius:4px;font-weight:700;margin-left:6px">★ PERFIL IDÉNTICO</span>'
+          : (sameCurve ? '<span style="font-size:11px;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.3);color:var(--accent);padding:1px 6px;border-radius:4px;font-weight:700;margin-left:6px">↻ MISMA CURVA</span>' : '');
+        var sourceTag = ac.source === 'coach' ? '<span style="font-size:11px;color:rgba(108,150,255,.8)">coach</span> · ' : '';
         var curveStr = curveLabel[ac.resistanceCurve] || ac.resistanceCurve || '—';
         var muscleStr = ac.muscleType === 'typeIIx' ? 'Fuerza/Hipert.' : 'Resistencia';
         return '<button onclick="applyExSub('+di+','+ei+',\''+safeA+'\',\''+safeO+'\')" '+
@@ -9367,7 +9371,7 @@ function showExSubModal(di, ei) {
           '<div style="display:flex;align-items:center;flex-wrap:wrap">'+
             '<span style="font-size:13px;font-weight:600;color:var(--tx)">'+_escHTml(a)+'</span>'+matchBadge+
           '</div>'+
-          '<div style="font-size:10px;color:var(--mt);margin-top:3px">'+sourceTag+'Fatiga: '+ac.fatigueCost+' · '+curveStr+' · '+muscleStr+'</div>'+
+          '<div style="font-size:11px;color:var(--mt);margin-top:3px">'+sourceTag+'Fatiga: '+ac.fatigueCost+' · '+curveStr+' · '+muscleStr+'</div>'+
         '</button>';
       }).join('');
   }
@@ -9382,13 +9386,13 @@ function showExSubModal(di, ei) {
   var content = document.getElementById('exSubContent');
   if (!content) return;
   content.innerHTML =
-    '<div style="font-size:10px;font-weight:700;color:var(--gold);letter-spacing:2px;margin-bottom:4px">CAMBIAR EJERCICIO</div>'+
+    '<div style="font-size:11px;font-weight:700;color:var(--gold);letter-spacing:2px;margin-bottom:4px">CAMBIAR EJERCICIO</div>'+
     '<div style="font-size:15px;font-weight:700;color:var(--tx);margin-bottom:8px">'+_escHTml(currentNombre)+'</div>'+
     (motorPattern && !patternSelectorHtml
       ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'+
-          '<span style="font-size:10px;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.25);color:var(--accent);padding:2px 8px;border-radius:5px">'+motorPattern+'</span>'+
-          (curCurve?'<span style="font-size:10px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--mt);padding:2px 8px;border-radius:5px">'+curveLabel[curCurve]+'</span>':'')+
-          (curMuscle?'<span style="font-size:10px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--mt);padding:2px 8px;border-radius:5px">'+muscleLabel[curMuscle]+'</span>':'')+
+          '<span style="font-size:11px;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.25);color:var(--accent);padding:2px 8px;border-radius:5px">'+motorPattern+'</span>'+
+          (curCurve?'<span style="font-size:11px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--mt);padding:2px 8px;border-radius:5px">'+curveLabel[curCurve]+'</span>':'')+
+          (curMuscle?'<span style="font-size:11px;background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--mt);padding:2px 8px;border-radius:5px">'+muscleLabel[curMuscle]+'</span>':'')+
         '</div>'
       : '')+
     notaHtml+
@@ -9428,7 +9432,7 @@ function showExSubModalWithPattern(di, ei, pattern) {
       'style="display:block;width:100%;text-align:left;padding:11px 14px;background:var(--surface2);'+
       'border:1px solid var(--border);border-radius:10px;margin-bottom:8px;cursor:pointer">'+
       '<span style="font-size:13px;font-weight:600;color:var(--tx)">'+_escHTml(a)+'</span>'+
-      '<div style="font-size:10px;color:var(--mt);margin-top:3px">Fatiga: '+ac.fatigueCost+' · '+curveStr+' · '+muscleStr+'</div>'+
+      '<div style="font-size:11px;color:var(--mt);margin-top:3px">Fatiga: '+ac.fatigueCost+' · '+curveStr+' · '+muscleStr+'</div>'+
     '</button>';
   }).join('');
 
@@ -9441,7 +9445,7 @@ function showExSubModalWithPattern(di, ei, pattern) {
     '</div>'+
     '<div style="font-size:11px;color:var(--accent);font-weight:700;margin-bottom:12px">Patrón: '+pattern+' · '+alts.length+' alternativas</div>'+
     '<div style="margin-bottom:14px">'+
-      '<div style="font-size:10px;font-weight:700;color:var(--mt);letter-spacing:1px;margin-bottom:6px">MOTIVO DEL CAMBIO (opcional)</div>'+
+      '<div style="font-size:11px;font-weight:700;color:var(--mt);letter-spacing:1px;margin-bottom:6px">MOTIVO DEL CAMBIO (opcional)</div>'+
       '<textarea id="exSubNota" placeholder="Ej: sin máquina disponible, molestia articular…" rows="2"'+
         ' style="width:100%;box-sizing:border-box;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;'+
         'color:var(--tx);font-family:var(--fb);font-size:12px;padding:8px 10px;outline:none;resize:none;line-height:1.5">'+_escHTml(prevNota)+'</textarea>'+
@@ -9579,7 +9583,7 @@ function _buildCheckinHistory() {
   var trendChip = '<div style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border:1px solid '
     + tm.color + ';border-radius:20px;margin-bottom:10px">'
     + '<span style="font-size:13px;color:' + tm.color + '">' + tm.icon + '</span>'
-    + '<span style="font-size:10px;font-weight:800;letter-spacing:.5px;color:' + tm.color + '">'
+    + '<span style="font-size:11px;font-weight:800;letter-spacing:.5px;color:' + tm.color + '">'
     + tm.label + trendDetail + '</span></div>';
 
   var headerHtml = '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
@@ -9608,7 +9612,7 @@ function _buildCheckinHistory() {
   }).join('');
 
   var th = function(t) {
-    return '<th style="text-align:left;padding:4px 8px;font-size:10px;letter-spacing:1px;font-weight:700;color:var(--mt);border-bottom:1px solid rgba(107,107,102,.2)">' + t + '</th>';
+    return '<th style="text-align:left;padding:4px 8px;font-size:11px;letter-spacing:1px;font-weight:700;color:var(--mt);border-bottom:1px solid rgba(107,107,102,.2)">' + t + '</th>';
   };
 
   return headerHtml + trendChip
@@ -10088,9 +10092,9 @@ function renderEntrenamiento() {
           (_skipCnt > 0 ? ' · '+_skipCnt+' omitida(s)' : '')+
         '</div>'+
         '<div class="notice-acts">'+
-          '<button class="tap-target btn-mini live" onclick="markWeekCompleteFromHistory()"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> DESDE HISTORIAL</button>'+
+          '<button class="tap-target btn-mini live" onclick="markWeekCompleteFromHistory()" title="Rellena las sesiones pendientes con los datos de la semana anterior y las marca completas"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> DESDE HISTORIAL</button>'+
           (_doneCnt > 0 || _skipCnt > 0
-            ? '<button class="tap-target btn-mini partial" onclick="markWeekDoneWithPartialData()"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> DATOS PARCIALES</button>'
+            ? '<button class="tap-target btn-mini partial" onclick="markWeekDoneWithPartialData()" title="Cierra la semana con lo que sí registraste; las sesiones sin series quedan omitidas"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> CERRAR CON LO REGISTRADO</button>'
             : '')+
         '</div>'+
       '</div>';
@@ -10439,7 +10443,7 @@ function buildBoostcampExercise(ej, di, ei) {
       _getExerciseHistoryEntry(_wuNameBC, ej.prescriptionExerciseId), ej.sets && ej.sets[0]).load;
     wuHtml = '<div id="wu_'+di+'_'+ei+'" style="display:none;margin:0 14px 10px;padding:10px 12px;'+
       'background:rgba(70,130,200,.06);border-left:3px solid rgba(70,130,200,.4);border-radius:0 8px 8px 0">'+
-      '<div style="font-size:10px;font-weight:700;color:var(--blue);letter-spacing:1px;margin-bottom:6px">CALENTAMIENTO (referencia)</div>'+
+      '<div style="font-size:11px;font-weight:700;color:var(--blue);letter-spacing:1px;margin-bottom:6px">CALENTAMIENTO (referencia)</div>'+
       _warmupRowsHtml(wuRefLoad, unit)+
     '</div>';
   }
@@ -10453,11 +10457,11 @@ function buildBoostcampExercise(ej, di, ei) {
     var _mm = MEV_MRV_BY_MUSCLE[_m];
     var _wkVol = _getWeeklyVolumeByMuscle(_m);
     if (_wkVol > _mm.mrv) {
-      mrvWarnHtml = '<div style="font-size:10px;color:#FF7744;font-weight:700;margin-top:2px">⚠ '+_mm.label+': '+_wkVol+'/'+_mm.mrv+' sem (sobre MRV)</div>';
+      mrvWarnHtml = '<div style="font-size:11px;color:#FF7744;font-weight:700;margin-top:2px">⚠ '+_mm.label+': '+_wkVol+'/'+_mm.mrv+' sem (sobre MRV)</div>';
     } else if (_wkVol >= _mm.mrv * 0.85) {
-      mrvWarnHtml = '<div style="font-size:10px;color:var(--gold);font-weight:700;margin-top:2px">◎ '+_mm.label+': '+_wkVol+'/'+_mm.mrv+' sem (cerca del MRV)</div>';
+      mrvWarnHtml = '<div style="font-size:11px;color:var(--gold);font-weight:700;margin-top:2px">◎ '+_mm.label+': '+_wkVol+'/'+_mm.mrv+' sem (cerca del MRV)</div>';
     } else if (_mm.mev > 0 && _wkVol < _mm.mev) {
-      mrvWarnHtml = '<div style="font-size:10px;color:#4A9FDC;font-weight:700;margin-top:2px">↑ '+_mm.label+': '+_wkVol+'/'+_mm.mev+' sem (bajo MEV)</div>';
+      mrvWarnHtml = '<div style="font-size:11px;color:#4A9FDC;font-weight:700;margin-top:2px">↑ '+_mm.label+': '+_wkVol+'/'+_mm.mev+' sem (bajo MEV)</div>';
     }
   } else if (catData && catData.motorPattern) {
     var _p = catData.motorPattern;
@@ -10465,9 +10469,9 @@ function buildBoostcampExercise(ej, di, ei) {
     if (_mrvCap) {
       var _wkVolP = _getWeeklyVolumeByPattern(_p);
       if (_wkVolP > _mrvCap) {
-        mrvWarnHtml = '<div style="font-size:10px;color:#FF7744;font-weight:700;margin-top:2px">⚠ MRV '+_p+': '+_wkVolP+'/'+_mrvCap+' series sem</div>';
+        mrvWarnHtml = '<div style="font-size:11px;color:#FF7744;font-weight:700;margin-top:2px">⚠ MRV '+_p+': '+_wkVolP+'/'+_mrvCap+' series sem</div>';
       } else if (_wkVolP >= _mrvCap * 0.85) {
-        mrvWarnHtml = '<div style="font-size:10px;color:var(--gold);font-weight:700;margin-top:2px">◎ '+_p+': '+_wkVolP+'/'+_mrvCap+' series sem (cerca del MRV)</div>';
+        mrvWarnHtml = '<div style="font-size:11px;color:var(--gold);font-weight:700;margin-top:2px">◎ '+_p+': '+_wkVolP+'/'+_mrvCap+' series sem (cerca del MRV)</div>';
       }
     }
   }
@@ -10506,8 +10510,8 @@ function buildBoostcampExercise(ej, di, ei) {
     '<div style="flex:1;height:3px;border-radius:2px;background:var(--border);overflow:hidden">'+
       '<div style="height:100%;width:'+_spct+'%;background:var(--grn);transition:width .3s;border-radius:2px"></div>'+
     '</div>'+
-    '<span style="font-size:10px;color:'+(_sdone===numSeries&&numSeries>0?'var(--grn)':'var(--mt)')+';flex-shrink:0;font-weight:700">'+_sdone+'/'+numSeries+'</span>'+
-    (_ston > 0 ? '<span style="font-size:10px;color:var(--mt2);flex-shrink:0">· '+_ston.toFixed(0)+' vol</span>' : '')+
+    '<span style="font-size:11px;color:'+(_sdone===numSeries&&numSeries>0?'var(--grn)':'var(--mt)')+';flex-shrink:0;font-weight:700">'+_sdone+'/'+numSeries+'</span>'+
+    (_ston > 0 ? '<span style="font-size:11px;color:var(--mt2);flex-shrink:0">· '+_ston.toFixed(0)+' vol</span>' : '')+
   '</div>';
 
   // Build set rows
@@ -10546,25 +10550,25 @@ function buildBoostcampExercise(ej, di, ei) {
           var _vol  = (saved.carga && saved.reps) ? (parseFloat(saved.carga)*parseInt(saved.reps)).toFixed(0) : null;
           var _e1rm = (saved.carga && saved.reps) ? (parseFloat(saved.carga)*(1+parseInt(saved.reps)/30)).toFixed(1) : null;
           return '<div style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap">'+
-            '<span style="font-size:10px;color:var(--mt);letter-spacing:1px;font-weight:600">ICS</span>'+
+            '<span style="font-size:11px;color:var(--mt);letter-spacing:1px;font-weight:600">ICS</span>'+
             '<span style="font-size:14px;font-weight:700;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+'">'+
               (saved.ics||'—')+'</span>'+
-            '<span style="font-size:10px;color:var(--mt);margin-left:8px;letter-spacing:1px;font-weight:600">PUMP</span>'+
+            '<span style="font-size:11px;color:var(--mt);margin-left:8px;letter-spacing:1px;font-weight:600">PUMP</span>'+
             '<span style="font-size:15px">'+(saved.pump===1?'💪':saved.pump===2?'👍':saved.pump===3?'😐':'—')+'</span>'+
-            (_vol ? '<span style="margin-left:auto;font-size:10px;color:var(--mt);font-weight:600">'+_vol+' '+unit+'</span>'+
-                    '<span style="font-size:10px;color:var(--mt2)">e1RM '+_e1rm+'</span>' : '')+
+            (_vol ? '<span style="margin-left:auto;font-size:11px;color:var(--mt);font-weight:600">'+_vol+' '+unit+'</span>'+
+                    '<span style="font-size:11px;color:var(--mt2)">e1RM '+_e1rm+'</span>' : '')+
           '</div>';
         })()
       : '<div style="display:flex;gap:8px;margin-top:8px;align-items:flex-end">'+
           '<div style="flex:1">'+
-            '<label for="ics_'+key+'" style="display:block;font-size:10px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
+            '<label for="ics_'+key+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
             '<input id="ics_'+key+'" type="number" value="'+(saved.ics||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
             ' style="width:100%;background:var(--input-bg);border:1px solid '+(saved.ics&&saved.ics<7?'var(--red)':'var(--border)')+';'+
             'border-radius:8px;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+';font-size:15px;font-weight:700;'+
             'padding:7px 6px;outline:none;text-align:center;box-sizing:border-box" oninput="updateICSColor(\''+key+'\')">'+_icsHelpHtml('ics_'+key)+
           '</div>'+
           '<div style="flex:2">'+
-            '<div style="font-size:10px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">PUMP</div>'+
+            '<div style="font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">PUMP</div>'+
             '<div style="display:flex;gap:4px">'+
               (function(){
                 var opts=[{v:1,icon:'💪',c:'var(--grn)'},{v:2,icon:'👍',c:'var(--accent)'},{v:3,icon:'😐',c:'var(--mt)'}];
@@ -10612,8 +10616,8 @@ function buildBoostcampExercise(ej, di, ei) {
               'border-radius:8px;color:var(--rir);font-size:14px;font-weight:700;padding:8px 4px;outline:none;text-align:center;box-sizing:border-box"'+
               ' onfocus="this.select()" onkeydown="if(event.key===\'Enter\'||event.key===\'Tab\'){event.preventDefault();var r=document.getElementById(\'ics_'+key+'\');if(r)r.focus();}">'+
             '</div>'+
-            '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:10px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
-            '<div id="plates_'+key+'" style="font-size:10px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
+            '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:11px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
+            '<div id="plates_'+key+'" style="font-size:11px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
           '</div>'+
           // Botones derecha
           '<div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0">'+
@@ -10654,15 +10658,15 @@ function buildBoostcampExercise(ej, di, ei) {
       '</div>'+
       '<div style="flex:1;min-width:0">'+
         '<div style="font-size:15px;font-weight:700;color:var(--tx);line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
-          '<button type="button" class="exercise-name-trigger" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(ej.nombre || 'Ejercicio')+'" style="width:auto;flex:0 1 auto;font-size:15px;font-weight:700;color:var(--tx)">'+_escHTml(ej.nombre || 'Ejercicio')+' <span aria-hidden="true" style="font-size:10px;color:var(--accent)">↗</span></button>'+
-          (ej.rezagado?'<span style="font-size:10px;background:rgba(107,107,102,.15);border:1px solid rgba(107,107,102,.4);color:var(--accent);padding:2px 7px;border-radius:10px;letter-spacing:1px;font-weight:700">★ REZAGADO</span>':'')+
+          '<button type="button" class="exercise-name-trigger" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(ej.nombre || 'Ejercicio')+'" style="width:auto;flex:0 1 auto;font-size:15px;font-weight:700;color:var(--tx)">'+_escHTml(ej.nombre || 'Ejercicio')+' <span aria-hidden="true" style="font-size:11px;color:var(--accent)">↗</span></button>'+
+          (ej.rezagado?'<span style="font-size:11px;background:rgba(107,107,102,.15);border:1px solid rgba(107,107,102,.4);color:var(--accent);padding:2px 7px;border-radius:10px;letter-spacing:1px;font-weight:700">★ REZAGADO</span>':'')+
           _getNivelMedioBadge(ej.nivel_medio)+
         '</div>'+
         '<div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap">'+
           '<span style="font-size:11px;font-weight:700;color:var(--accent);background:rgba(107,107,102,.12);border:1px solid rgba(107,107,102,.25);padding:2px 8px;border-radius:6px;letter-spacing:.5px">'+numSeries+' SERIES</span>'+
           '<span style="font-size:11px;font-weight:700;color:var(--tx);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);padding:2px 8px;border-radius:6px;letter-spacing:.5px">'+(ej.repsRange||repsTarget)+' REPS</span>'+
           '<span style="font-size:11px;font-weight:700;color:var(--rir);background:rgba(232,160,64,.1);border:1px solid rgba(232,160,64,.2);padding:2px 8px;border-radius:6px;letter-spacing:.5px">RIR '+baseRIR+'</span>'+
-          (catData&&catData.motorPattern?'<span style="font-size:10px;color:var(--mt)">'+catData.motorPattern+'</span>':'')+
+          (catData&&catData.motorPattern?'<span style="font-size:11px;color:var(--mt)">'+catData.motorPattern+'</span>':'')+
         '</div>'+
         mrvWarnHtml+
       '</div>'+
@@ -10696,11 +10700,11 @@ function buildBoostcampExercise(ej, di, ei) {
       '<div style="width:28px;flex-shrink:0"></div>'+
       '<div style="flex:1;min-width:0">'+
         '<div style="display:flex;gap:6px">'+
-          '<button class="tap-target" onclick="toggleExUnit('+di+','+ei+')" style="flex:1;text-align:center;font-size:10px;font-weight:600;color:var(--accent);letter-spacing:1px;cursor:pointer;user-select:none;background:none;border:none;padding:0">'+
+          '<button class="tap-target" onclick="toggleExUnit('+di+','+ei+')" style="flex:1;text-align:center;font-size:11px;font-weight:600;color:var(--accent);letter-spacing:1px;cursor:pointer;user-select:none;background:none;border:none;padding:0">'+
             getExUnit(di,ei)+' ⇄</button>'+
-          '<div style="flex:1;text-align:center;font-size:10px;font-weight:600;color:var(--mt);letter-spacing:1px">REPS</div>'+
-          '<div style="width:40px;text-align:center;font-size:10px;font-weight:600;color:var(--mt);letter-spacing:1px;flex-shrink:0">RIR</div>'+
-          '<div style="width:44px;text-align:center;font-size:10px;font-weight:600;color:var(--mt);letter-spacing:1px;flex-shrink:0">✓</div>'+
+          '<div style="flex:1;text-align:center;font-size:11px;font-weight:600;color:var(--mt);letter-spacing:1px">REPS</div>'+
+          '<div style="width:40px;text-align:center;font-size:11px;font-weight:600;color:var(--mt);letter-spacing:1px;flex-shrink:0">RIR</div>'+
+          '<div style="width:44px;text-align:center;font-size:11px;font-weight:600;color:var(--mt);letter-spacing:1px;flex-shrink:0">✓</div>'+
         '</div>'+
       '</div>'+
     '</div>'+
@@ -10854,7 +10858,7 @@ function showPRCelebration(exDisplayName, load, unit, reps) {
   el.id = 'prCeleb';
   el.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(6,14,26,.93);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;opacity:0;transition:opacity .25s;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)';
   var confetti = Array.from({length:18},function(_,i){
-    var colors=['#C4FF00','#e8a040','#4A9FDC','#6E9A6E','#F4F4F0'];
+    var colors=['#C6FF00','#e8a040','#4A9FDC','#6E9A6E','#F4F4F0'];
     var c=colors[i%colors.length];
     var left=Math.random()*100;
     var delay=(Math.random()*0.6).toFixed(2);
@@ -10903,23 +10907,23 @@ function _showPresessionCheck(di) {
     }).join('');
   };
   ov.innerHTML = '<div style="max-width:340px;width:100%">'
-    +'<div style="font-size:10px;letter-spacing:2px;color:var(--mt);font-weight:700;margin-bottom:8px;text-align:center">ANTES DE EMPEZAR</div>'
+    +'<div style="font-size:11px;letter-spacing:2px;color:var(--mt);font-weight:700;margin-bottom:8px;text-align:center">ANTES DE EMPEZAR</div>'
     +'<div style="font-size:22px;font-weight:800;color:var(--tx);margin-bottom:4px;text-align:center">¿Cómo llegas hoy?</div>'
     +'<div style="font-size:12px;color:var(--mt);margin-bottom:24px;text-align:center">15 segundos · ayuda a tu coach a personalizar el plan</div>'
     +'<div style="margin-bottom:18px">'
       +'<div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">⚡ Nivel de energía</div>'
       +'<div style="display:flex;gap:7px">'+mkBtns('E','energia','preE')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:10px;color:var(--mt)"><span>Sin energía</span><span>Máxima energía</span></div>'
+      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--mt)"><span>Sin energía</span><span>Máxima energía</span></div>'
     +'</div>'
     +'<div style="margin-bottom:18px">'
       +'<div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">😴 Calidad de sueño anoche</div>'
       +'<div style="display:flex;gap:7px">'+mkBtns('S','sueno','preS')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:10px;color:var(--mt)"><span>Muy mal</span><span>Perfecto</span></div>'
+      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--mt)"><span>Muy mal</span><span>Perfecto</span></div>'
     +'</div>'
     +'<div style="margin-bottom:24px">'
       +'<div style="font-size:12px;font-weight:700;color:var(--tx);margin-bottom:8px">🔥 Motivación</div>'
       +'<div style="display:flex;gap:7px">'+mkBtns('M','motivacion','preM')+'</div>'
-      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:10px;color:var(--mt)"><span>Sin ganas</span><span>Listo/a</span></div>'
+      +'<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--mt)"><span>Sin ganas</span><span>Listo/a</span></div>'
     +'</div>'
     +'<button id="preContinueBtn" onclick="_submitPresession('+di+')" disabled style="width:100%;padding:16px;background:var(--accent-fill);color:var(--on-accent);font-family:var(--ff);font-size:14px;font-weight:800;letter-spacing:2px;border:none;border-radius:8px;cursor:not-allowed;opacity:.4">EMPEZAR →</button>'
     +'<button onclick="_skipPresession('+di+')" style="width:100%;padding:12px;background:none;border:1px solid var(--bd);border-radius:8px;color:var(--mt);font-size:13px;cursor:pointer;margin-top:10px">Saltar esta vez</button>'
@@ -10934,7 +10938,7 @@ function _preSelect(field, val) {
   _preSelState[field] = val;
   var idMap = { energia:'preE', sueno:'preS', motivacion:'preM' };
   var prefix = idMap[field] || 'preE';
-  var colors = {1:'#FF4444',2:'#FF8844',3:'#C4FF00',4:'#44BB88',5:'#44BB88'};
+  var colors = {1:'#FF4444',2:'#FF8844',3:'#C6FF00',4:'#44BB88',5:'#44BB88'};
   [1,2,3,4,5].forEach(function(v){
     var btn = document.getElementById(prefix+v);
     if (!btn) return;
@@ -11824,11 +11828,11 @@ function buildReadinessBanner(di, isDone) {
     var visibles = r.sueno ? ['sueno','dolor','motivacion'] : ['dolor','motivacion'];
     var allLabels = Object.assign({sueno:{1:'😴 Mal',2:'😴 Regular',3:'😴 Bien'}}, labels);
     var chips = visibles.map(function(k){
-      return '<span style="padding:3px 8px;border-radius:12px;border:1px solid rgba(244,244,240,.12);font-size:10px;color:var(--mt);background:var(--surface)">'+(allLabels[k][r[k]]||'—')+'</span>';
+      return '<span style="padding:3px 8px;border-radius:12px;border:1px solid rgba(244,244,240,.12);font-size:11px;color:var(--mt);background:var(--surface)">'+(allLabels[k][r[k]]||'—')+'</span>';
     }).join('');
-    var advisoryHtml = r.advisory ? '<div style="margin-top:6px;font-size:10px;color:#FF8844;line-height:1.4">⚠ '+r.advisory+'</div>' : '';
+    var advisoryHtml = r.advisory ? '<div style="margin-top:6px;font-size:11px;color:#FF8844;line-height:1.4">⚠ '+r.advisory+'</div>' : '';
     return '<div style="margin:0 16px 8px;padding:8px 12px;background:rgba(107,107,102,.06);border:1px solid rgba(244,244,240,.06);border-radius:10px">'
-      +'<div style="font-size:10px;letter-spacing:1px;color:var(--mt);font-weight:700;margin-bottom:5px">🎯 CÓMO LLEGASTE HOY</div>'
+      +'<div style="font-size:11px;letter-spacing:1px;color:var(--mt);font-weight:700;margin-bottom:5px">🎯 CÓMO LLEGASTE HOY</div>'
       +'<div style="display:flex;gap:5px;flex-wrap:wrap">'+chips+'</div>'
       +advisoryHtml
       +'</div>';
@@ -13357,7 +13361,7 @@ function _renderSyncBadge() {
   if (_syncPending <= 0) { if (el) el.style.display = 'none'; return; }
   if (!el) {
     el = document.createElement('div'); el.id = 'syncPendingBadge'; el.setAttribute('role', 'status');
-    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:9000;max-width:calc(100vw - 24px);box-sizing:border-box;padding:8px 12px;background:var(--card,#141414);border:1px solid var(--gold,#c8a54a);color:var(--tx,#f4f4f0);font-size:12px;font-weight:700;line-height:1.35;text-align:center';
+    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:9000;max-width:calc(100vw - 24px);box-sizing:border-box;padding:8px 12px;background:var(--card,#141414);border:1px solid var(--gold,#D98A32);color:var(--tx,#f4f4f0);font-size:12px;font-weight:700;line-height:1.35;text-align:center';
     document.body.appendChild(el);
   }
   el.textContent = (typeof navigator !== 'undefined' && navigator.onLine === false) ? '⏳ Sin conexión: tu registro está guardado en este dispositivo y se enviará solo al volver internet.' : '⏳ Conexión lenta: tu registro está guardado en este dispositivo y se sigue enviando.';
@@ -14129,15 +14133,15 @@ function renderNutricion() {
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">
         <div style="text-align:center;padding:10px 4px;background:var(--dk);border:1px solid rgba(140,140,134,.3)">
           <div style="font-family:var(--font-num);font-size:20px;color:var(--accent);line-height:1">${rd.semanaActual||'?'}</div>
-          <div style="font-size:9.5px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">SEMANA RD</div>
+          <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">SEMANA RD</div>
         </div>
         <div style="text-align:center;padding:10px 4px;background:var(--dk);border:1px solid rgba(140,140,134,.3)">
           <div style="font-family:var(--font-num);font-size:20px;color:var(--accent);line-height:1">${rd.kcalActual||'—'}</div>
-          <div style="font-size:9.5px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">KCAL ESTA SEM</div>
+          <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">KCAL ESTA SEM</div>
         </div>
         <div style="text-align:center;padding:10px 4px;background:var(--dk);border:1px solid rgba(140,140,134,.3)">
           <div style="font-family:var(--font-num);font-size:20px;color:var(--accent);line-height:1">${rd.kcalObjetivo||'—'}</div>
-          <div style="font-size:9.5px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">META KCAL</div>
+          <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);margin-top:3px">META KCAL</div>
         </div>
       </div>
       <div style="background:var(--dk);border:1px solid rgba(140,140,134,.25);padding:10px;font-size:11px;color:var(--mt);line-height:1.6">
@@ -14166,23 +14170,23 @@ function renderNutricion() {
       carbCyclingBanner = '<div style="background:var(--card);border:1px solid ' + _ccPhaseColor + ';border-left:3px solid ' + _ccPhaseColor + ';padding:12px 14px;margin-bottom:10px">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
           '<div style="font-family:var(--ff);font-size:11px;letter-spacing:1.5px;color:' + _ccPhaseColor + '">⚡ CARB CYCLING Y3T</div>' +
-          '<span style="font-size:10px;background:' + _ccPhaseColor + '22;border:1px solid ' + _ccPhaseColor + '44;color:' + _ccPhaseColor + ';padding:2px 8px;border-radius:4px;letter-spacing:1px">' + _ccPhaseLabel + '</span>' +
+          '<span style="font-size:11px;background:' + _ccPhaseColor + '22;border:1px solid ' + _ccPhaseColor + '44;color:' + _ccPhaseColor + ';padding:2px 8px;border-radius:4px;letter-spacing:1px">' + _ccPhaseLabel + '</span>' +
         '</div>' +
         '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">' +
           '<div style="text-align:center;padding:8px 4px;background:var(--dk);border:1px solid rgba(106,172,238,.3);border-radius:8px">' +
             '<div style="font-family:var(--ff);font-size:18px;color:var(--info);font-weight:900">' + _ccProtStr + '</div>' +
-            '<div style="font-size:9.5px;letter-spacing:1.5px;color:var(--info);margin-top:2px">PROTEÍNA</div>' +
+            '<div style="font-size:11px;letter-spacing:1.5px;color:var(--info);margin-top:2px">PROTEÍNA</div>' +
           '</div>' +
           '<div style="text-align:center;padding:8px 4px;background:var(--dk);border:1px solid rgba(106,204,126,.3);border-radius:8px">' +
-            '<div style="font-family:var(--ff);font-size:18px;color:#6acc7e;font-weight:900">' + _ccC + '<span style="font-size:10px;color:var(--mt)"> g</span></div>' +
-            '<div style="font-size:9.5px;letter-spacing:1.5px;color:#6acc7e;margin-top:2px">CARBOS</div>' +
+            '<div style="font-family:var(--ff);font-size:18px;color:#6acc7e;font-weight:900">' + _ccC + '<span style="font-size:11px;color:var(--mt)"> g</span></div>' +
+            '<div style="font-size:11px;letter-spacing:1.5px;color:#6acc7e;margin-top:2px">CARBOS</div>' +
           '</div>' +
           '<div style="text-align:center;padding:8px 4px;background:var(--dk);border:1px solid rgba(232,160,96,.3);border-radius:8px">' +
-            '<div style="font-family:var(--ff);font-size:18px;color:#e8a060;font-weight:900">' + _ccG + '<span style="font-size:10px;color:var(--mt)"> g</span></div>' +
-            '<div style="font-size:9.5px;letter-spacing:1.5px;color:#e8a060;margin-top:2px">GRASAS</div>' +
+            '<div style="font-family:var(--ff);font-size:18px;color:#e8a060;font-weight:900">' + _ccG + '<span style="font-size:11px;color:var(--mt)"> g</span></div>' +
+            '<div style="font-size:11px;letter-spacing:1.5px;color:#e8a060;margin-top:2px">GRASAS</div>' +
           '</div>' +
         '</div>' +
-        '<div style="font-size:10px;color:var(--mt);margin-top:8px">Proteína fija · Carbos y grasas varían según fase Y3T</div>' +
+        '<div style="font-size:11px;color:var(--mt);margin-top:8px">Proteína fija · Carbos y grasas varían según fase Y3T</div>' +
       '</div>';
     }
   }
@@ -14379,7 +14383,7 @@ function buildNutriLogWidget(kcalTarget, protTarget, carbTarget, grasTarget) {
   }
 
   function field(id, label, val, target, color) {
-    return '<div><label for="'+id+'" style="display:block;font-size:10px;color:var(--mt);letter-spacing:1px;margin-bottom:4px;font-weight:600">'+label+'</label>'
+    return '<div><label for="'+id+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:4px;font-weight:600">'+label+'</label>'
       + '<input id="'+id+'" type="number" inputmode="numeric" value="'+(val||'')+'" placeholder="'+(target||'—')+'" oninput="nutriLogSet(\''+id.replace('nl_','')+'\',this.value)"'
       + ' style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid '+(val?'var(--grn)':'var(--bd)')+';color:var(--tx);font-family:var(--ff);font-size:17px;font-weight:700;padding:9px 6px;min-height:44px;text-align:center;outline:none;border-radius:8px">'
       + pctBar(val, target, color)
@@ -14389,7 +14393,7 @@ function buildNutriLogWidget(kcalTarget, protTarget, carbTarget, grasTarget) {
   return '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:14px;border-radius:14px">'
     + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">'
     +   '<div style="font-family:var(--ff);font-size:13px;letter-spacing:2px;color:var(--gold);font-weight:800">REGISTRO DE HOY</div>'
-    +   '<div style="font-size:10px;color:var(--mt)">'+_todayKey()+'</div>'
+    +   '<div style="font-size:11px;color:var(--mt)">'+_todayKey()+'</div>'
     + '</div>'
     + '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;line-height:1.4">Cargá lo que realmente comiste hoy para comparar contra tu objetivo</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">'
@@ -14424,7 +14428,7 @@ function buildNutriAdherenceWidget(kcalTarget) {
       + '</div>';
   }).join('');
   return '<div style="margin-top:2px;padding-top:10px;border-top:1px solid var(--bd)">'
-    + '<div style="font-size:10px;letter-spacing:1.5px;color:var(--mt);margin-bottom:6px;font-weight:700">ÚLTIMOS 7 DÍAS</div>'
+    + '<div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);margin-bottom:6px;font-weight:700">ÚLTIMOS 7 DÍAS</div>'
     + rows
     + '</div>';
 }
@@ -14560,15 +14564,15 @@ function buildSustPanel(key, alimTxt, isInOpcion) {
       + ' style="display:flex;align-items:center;gap:6px;width:100%;margin-bottom:2px;padding:6px 8px;'
       + 'background:' + bg + ';border:' + bdr + ';color:' + tc + ';cursor:pointer;text-align:left">'
       + '<span style="font-size:11px">' + opIcon + '</span>'
-      + '<span style="flex:1;font-size:10px;color:' + tc + '">' + op.n + '</span>'
-      + '<span style="font-size:10px;color:var(--mt);white-space:nowrap">P:' + op.p + ' C:' + op.c + ' G:' + op.g + '</span>'
-      + (isSel ? '<span style="font-size:9.5px;color:#6ada8a;margin-left:4px">✓</span>' : '')
+      + '<span style="flex:1;font-size:11px;color:' + tc + '">' + op.n + '</span>'
+      + '<span style="font-size:11px;color:var(--mt);white-space:nowrap">P:' + op.p + ' C:' + op.c + ' G:' + op.g + '</span>'
+      + (isSel ? '<span style="font-size:11px;color:#6ada8a;margin-left:4px">✓</span>' : '')
       + '</button>';
   });
 
   var resetHtml = custom
     ? '<button onclick="aplicarSust(' + JSON.stringify(key) + ',' + JSON.stringify('') + ',' + JSON.stringify(mt) + ',' + JSON.stringify('') + ')"'
-      + ' style="width:100%;margin-top:3px;padding:4px;background:none;border:1px solid #5a2020;color:#c94a3a;font-size:10px;cursor:pointer">'
+      + ' style="width:100%;margin-top:3px;padding:4px;background:none;border:1px solid #5a2020;color:#c94a3a;font-size:11px;cursor:pointer">'
       + '↺ Restaurar original</button>'
     : '';
 
@@ -14576,11 +14580,11 @@ function buildSustPanel(key, alimTxt, isInOpcion) {
     // Alimento + badge sabor
     + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">'
     +   '<div style="flex:1;font-size:11.5px;color:' + lColor + '">' + _escHTml(label) + '</div>'
-    +   '<div style="font-size:9.5px;letter-spacing:1px;color:' + saborColor + ';border:1px solid ' + saborColor + ';padding:2px 6px">' + saborIcon + ' ' + saborLabel + '</div>'
-    +   '<div style="font-size:9.5px;letter-spacing:1px;color:' + catColor + ';border:1px solid ' + catColor + ';padding:2px 6px">' + cat.toUpperCase().slice(0,4) + '</div>'
+    +   '<div style="font-size:11px;letter-spacing:1px;color:' + saborColor + ';border:1px solid ' + saborColor + ';padding:2px 6px">' + saborIcon + ' ' + saborLabel + '</div>'
+    +   '<div style="font-size:11px;letter-spacing:1px;color:' + catColor + ';border:1px solid ' + catColor + ';padding:2px 6px">' + cat.toUpperCase().slice(0,4) + '</div>'
     + '</div>'
     // Header 5 opciones
-    + '<div style="font-size:9.5px;letter-spacing:1.5px;color:var(--mt);margin-bottom:4px">5 SUSTITUCIONES — ' + saborLabel + '</div>'
+    + '<div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);margin-bottom:4px">5 SUSTITUCIONES — ' + saborLabel + '</div>'
     + btnsHtml
     + resetHtml
     + '</div>';
@@ -14743,7 +14747,7 @@ function parsearYRenderComidas(texto) {
         return '<div style="font-family:var(--ff);font-size:12px;font-weight:700;letter-spacing:1.5px;color:var(--accent);padding:10px 0 4px">' + lt + '</div>';
       // Macros por comida
       if (/^Macros\s*:/i.test(lt))
-        return '<div style="font-size:10px;color:var(--gold);padding:4px 0 8px;font-family:var(--ff);letter-spacing:.5px;opacity:.85">' + lt + '</div>';
+        return '<div style="font-size:11px;color:var(--gold);padding:4px 0 8px;font-family:var(--ff);letter-spacing:.5px;opacity:.85">' + lt + '</div>';
       // Líneas de totales / verificación
       if (/^(TOTAL|VERIFICACI|EA\s*[:=])/i.test(lt))
         return '<div style="font-size:11px;font-weight:700;color:var(--accent);padding:6px 0;border-top:1px solid rgba(107,107,102,.2);margin-top:4px">' + lt + '</div>';
@@ -14833,7 +14837,7 @@ function parsearYRenderComidas(texto) {
       }
       // Render de sub-notas (aclaraciones de pesaje, etc.)
       var subnotasHtml = subnotas.length ? subnotas.map(function(sn) {
-        return '<div style="font-size:10px;color:var(--mt2);padding:3px 0 0 18px;font-style:italic;line-height:1.45;border-left:2px solid rgba(107,107,102,.2);margin-left:4px;margin-top:3px">'+
+        return '<div style="font-size:11px;color:var(--mt2);padding:3px 0 0 18px;font-style:italic;line-height:1.45;border-left:2px solid rgba(107,107,102,.2);margin-left:4px;margin-top:3px">'+
           '<span style="color:var(--accent);font-style:normal;margin-right:4px">ⓘ</span>'+ sn +
         '</div>';
       }).join('') : '';
@@ -14864,7 +14868,7 @@ function parsearYRenderComidas(texto) {
             '<span style="font-size:12px">💊</span>'+
             '<div style="flex:1;min-width:0">'+
               '<div style="font-size:12px;color:var(--tx);font-weight:600">'+nom+'</div>'+
-              (nota?'<div style="font-size:10px;color:var(--mt);font-style:italic;margin-top:1px">'+nota+'</div>':'')+
+              (nota?'<div style="font-size:11px;color:var(--mt);font-style:italic;margin-top:1px">'+nota+'</div>':'')+
             '</div>'+
             '<div style="font-family:var(--ff);font-size:11px;font-weight:800;color:var(--gold);letter-spacing:.5px">'+dos.toUpperCase()+'</div>'+
           '</div>';
@@ -14873,7 +14877,7 @@ function parsearYRenderComidas(texto) {
         return '<div style="font-size:11px;color:var(--mt);padding:3px 8px;line-height:1.5">• '+s+'</div>';
       }).join('');
       suplHtml = '<div style="margin-top:10px;padding-top:8px;border-top:1px dashed rgba(107,107,102,.25)">'+
-        '<div style="font-size:10px;letter-spacing:1.5px;color:var(--gold);font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:5px">💊 SUPLEMENTOS CON ESTA COMIDA</div>'+
+        '<div style="font-size:11px;letter-spacing:1.5px;color:var(--gold);font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:5px">💊 SUPLEMENTOS CON ESTA COMIDA</div>'+
         itemsSup+
       '</div>';
     }
@@ -14903,7 +14907,7 @@ function parsearYRenderComidas(texto) {
           (gTxt ? '<span class="mchip"><b>G</b> ' + gTxt + 'g</span>' : '') +
           '</div>';
       } else {
-        macrosHtml = '<div style="font-size:10px;color:var(--gold);padding:6px 0 0;border-top:1px solid var(--border);margin-top:4px;font-family:var(--ff)">' + cm.macros + '</div>';
+        macrosHtml = '<div style="font-size:11px;color:var(--gold);padding:6px 0 0;border-top:1px solid var(--border);margin-top:4px;font-family:var(--ff)">' + cm.macros + '</div>';
       }
     }
 
@@ -15092,9 +15096,9 @@ function _cuestionarioScale(fieldId, n, labels) {
       var v = i+1, sel = parseInt(saved) === v;
       return '<button onclick="setCISubj(\''+fieldId+'\','+v+')" id="csubj_'+fieldId+'_'+v+'" '+
         'style="flex:1;min-width:36px;min-height:44px;padding:8px 4px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:800;'+
-        'border:2px solid '+(sel?'#C4FF00':'var(--border)')+';'+
+        'border:2px solid '+(sel?'#C6FF00':'var(--border)')+';'+
         'background:'+(sel?'rgba(196,255,0,.15)':'var(--input-bg)')+';'+
-        'color:'+(sel?'#C4FF00':'var(--mt)')+'">'+v+'</button>';
+        'color:'+(sel?'#C6FF00':'var(--mt)')+'">'+v+'</button>';
     }).join('') +
   '</div>';
 }
@@ -15106,9 +15110,9 @@ function setCISubj(fieldId, val) {
     var btn = document.getElementById('csubj_'+fieldId+'_'+i);
     if (!btn) continue;
     var sel = i === val;
-    btn.style.border = '2px solid '+(sel?'#C4FF00':'var(--border)');
+    btn.style.border = '2px solid '+(sel?'#C6FF00':'var(--border)');
     btn.style.background = sel?'rgba(196,255,0,.15)':'var(--input-bg)';
-    btn.style.color = sel?'#C4FF00':'var(--mt)';
+    btn.style.color = sel?'#C6FF00':'var(--mt)';
   }
   window._ciSubjTemp = window._ciSubjTemp || {};
   window._ciSubjTemp[fieldId] = val;
@@ -15338,7 +15342,7 @@ function buildICSSection(d, sem) {
     + '<div style="font-family:var(--ff);font-size:11px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">¿CÓMO CALIFICAR CADA SERIE?</div>'
     + '<div style="font-size:11px;color:var(--mt);margin-bottom:10px">Al <b style="color:var(--tx)">terminar cada ejercicio</b>, asigna del 1 al 10 según la calidad real de ejecución:</div>'
     + escalaRows
-    + '<div style="margin-top:10px;padding:8px;background:rgba(107,107,102,.07);border-left:2px solid var(--gold);font-size:10px;color:var(--mt);line-height:1.6">'
+    + '<div style="margin-top:10px;padding:8px;background:rgba(107,107,102,.07);border-left:2px solid var(--gold);font-size:11px;color:var(--mt);line-height:1.6">'
     + '💡 <b style="color:var(--tx)">Bajan el ICS:</b> carga excesiva, fatiga, distracción, ROM reducido, robar la rep. &nbsp;'
     + '<b style="color:var(--tx)">Lo suben:</b> calentamiento, concentración, tempo controlado, peso apropiado al RIR objetivo.'
     + '</div></div>';
@@ -15382,7 +15386,7 @@ function buildICSSection(d, sem) {
       var val  = savedVal || '';
       var name = ej.length > 32 ? ej.substring(0, 30) + '…' : ej;
       var hint = (logVal && icsFromLogs[i])
-        ? '<div style="font-size:10px;color:var(--mt);margin-top:2px">⚡ promedio de tus series</div>'
+        ? '<div style="font-size:11px;color:var(--mt);margin-top:2px">⚡ promedio de tus series</div>'
         : '';
       rowsHtml += fila(
         '<div style="font-size:12px;color:var(--tx);line-height:1.4">' + name + hint + '</div>',
@@ -15408,16 +15412,16 @@ function buildICSSection(d, sem) {
   return '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
     + '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">'
     +   '<div><div style="font-family:var(--ff);font-size:14px;letter-spacing:2px;color:var(--gold)">ICS — CALIDAD DE SERIE</div>'
-    +   '<div style="font-size:10px;color:var(--mt);margin-top:2px">Índice de Calidad de Serie · Califica al terminar cada ejercicio</div></div>'
+    +   '<div style="font-size:11px;color:var(--mt);margin-top:2px">Índice de Calidad de Serie · Califica al terminar cada ejercicio</div></div>'
     +   '<div style="text-align:center;min-width:56px">'
-    +     '<div style="font-size:9.5px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:2px">PROMEDIO</div>'
+    +     '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:2px">PROMEDIO</div>'
     +     '<div id="ics_prom_val" style="font-family:var(--ff);font-size:26px;line-height:1;color:' + promCol + '">' + (promedio || '—') + '</div>'
     +   '</div>'
     + '</div>'
     + escalaHtml
     + '<div style="display:grid;grid-template-columns:1fr 78px;gap:8px;margin-bottom:6px">'
-    +   '<div style="font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px">EJERCICIO</div>'
-    +   '<div style="font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;text-align:center">ICS 1–10</div>'
+    +   '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px">EJERCICIO</div>'
+    +   '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;text-align:center">ICS 1–10</div>'
     + '</div>'
     + rowsHtml
     + señalHtml
@@ -15492,20 +15496,20 @@ function _buildWeightSparkline() {
 
   var legend = METRICS.map(function(m) {
     var mp = pts[m.key];
-    if (!mp.length) return '<div style="display:flex;align-items:center;gap:4px;opacity:.35"><span style="width:14px;height:2px;background:'+m.color+';display:inline-block;flex-shrink:0"></span><span style="font-size:10px;color:var(--mt)">'+m.label+'</span><span style="font-size:10px;color:var(--mt)">—</span></div>';
+    if (!mp.length) return '<div style="display:flex;align-items:center;gap:4px;opacity:.35"><span style="width:14px;height:2px;background:'+m.color+';display:inline-block;flex-shrink:0"></span><span style="font-size:11px;color:var(--mt)">'+m.label+'</span><span style="font-size:11px;color:var(--mt)">—</span></div>';
     var cur = mp[mp.length-1].v, first = mp[0].v, delta = cur - first;
     var dSign = delta > 0 ? '+' : '';
     var dCol = delta === 0 ? 'var(--mt)' : (m.lib ? (delta < 0 ? 'var(--grn)' : 'var(--red)') : (delta > 0 ? 'var(--grn)' : 'var(--red)'));
-    var dHtml = mp.length >= 2 ? ' <span style="font-size:9.5px;color:'+dCol+'">'+dSign+delta.toFixed(1)+'</span>' : '';
+    var dHtml = mp.length >= 2 ? ' <span style="font-size:11px;color:'+dCol+'">'+dSign+delta.toFixed(1)+'</span>' : '';
     return '<div style="display:flex;align-items:center;gap:4px;min-width:0">'
       +'<span style="width:14px;height:2px;background:'+m.color+';display:inline-block;flex-shrink:0;border-radius:2px"></span>'
-      +'<span style="font-size:10px;color:var(--mt);white-space:nowrap">'+m.label+'</span>'
+      +'<span style="font-size:11px;color:var(--mt);white-space:nowrap">'+m.label+'</span>'
       +'<span style="font-family:var(--ff);font-size:11px;color:'+m.color+';font-weight:700;margin-left:2px;white-space:nowrap">'+cur.toFixed(1)+(m.unit?' '+m.unit:'')+dHtml+'</span>'
       +'</div>';
   }).join('');
 
   return '<div style="background:var(--card);border:1px solid var(--bd);padding:14px;margin-bottom:10px">'
-    +'<div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--mt);margin-bottom:8px">TENDENCIA INBODY</div>'
+    +'<div style="font-family:var(--ff);font-size:11px;letter-spacing:2px;color:var(--mt);margin-bottom:8px">TENDENCIA INBODY</div>'
     +'<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:'+H+'px;overflow:visible">'+svgContent+'</svg>'
     +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;margin-top:8px">'+legend+'</div>'
     +'</div>';
@@ -15528,15 +15532,15 @@ function _segCliTriggerLabel(tr) {
 }
 function _segCliStatusChip(st) {
   if (st === 'reviewed') {
-    return '<span class="chip done" style="font-size:10px">✓ REVISADA POR COACH</span>';
+    return '<span class="chip done" style="font-size:11px">✓ REVISADA POR COACH</span>';
   }
   if (st === 'received') {
-    return '<span class="chip" style="font-size:10px;border-color:var(--accent);color:var(--accent)">📥 RECIBIDA</span>';
+    return '<span class="chip" style="font-size:11px;border-color:var(--accent);color:var(--accent)">📥 RECIBIDA</span>';
   }
   if (st === 'sent') {
-    return '<span class="chip" style="font-size:10px;border-color:var(--accent);color:var(--accent)">📤 ENVIADA</span>';
+    return '<span class="chip" style="font-size:11px;border-color:var(--accent);color:var(--accent)">📤 ENVIADA</span>';
   }
-  return '<span class="chip idle" style="font-size:10px">· PENDIENTE</span>';
+  return '<span class="chip idle" style="font-size:11px">· PENDIENTE</span>';
 }
 function _segCliToMs(v) {
   if (!v) return 0;
@@ -15930,7 +15934,7 @@ function _buildMiSeguimientoSection() {
     return '<div style="margin-bottom:12px">' +
       '<div style="font-size:11px;font-family:var(--ff);color:var(--tx);letter-spacing:.8px;margin-bottom:5px">' + title + ' <span style="color:var(--mt);font-weight:400">(opcional)</span></div>' +
       '<div style="display:flex;gap:5px">' + btns + '</div>' +
-      '<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--mt);margin-top:3px"><span>1 · ' + lowLbl + '</span><span>5 · ' + highLbl + '</span></div>' +
+      '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mt);margin-top:3px"><span>1 · ' + lowLbl + '</span><span>5 · ' + highLbl + '</span></div>' +
     '</div>';
   }
 
@@ -15944,7 +15948,7 @@ function _buildMiSeguimientoSection() {
   var histItems = (_seguimientoHistory || []).slice(0, 6);
   var histHtml = histItems.length
     ? '<div style="margin-top:14px;border-top:1px solid var(--bd);padding-top:12px">' +
-        '<div style="font-size:10px;font-family:var(--ff);letter-spacing:1.5px;color:var(--mt);margin-bottom:8px">HISTORIAL DE ACTUALIZACIONES ENVIADAS (' + _seguimientoHistory.length + ')</div>' +
+        '<div style="font-size:11px;font-family:var(--ff);letter-spacing:1.5px;color:var(--mt);margin-bottom:8px">HISTORIAL DE ACTUALIZACIONES ENVIADAS (' + _seguimientoHistory.length + ')</div>' +
         histItems.map(function(it) {
           var ts = _segCliToMs(it.submittedAt) || _segCliToMs(it.createdAtMs);
           var fStr = ts ? new Date(ts).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : (it.fechaMedicion || '');
@@ -15952,7 +15956,7 @@ function _buildMiSeguimientoSection() {
           return '<div class="seg-history-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:var(--dk);border:1px solid var(--bd);border-radius:6px;margin-bottom:6px;flex-wrap:wrap">' +
             '<div>' +
               '<div style="font-size:12px;font-weight:700;color:var(--tx)">' + _escHTml(_segCliTriggerLabel(it.trigger)) + (it.pesoKg ? (' · ' + it.pesoKg + ' kg') : '') + '</div>' +
-              '<div style="font-size:10px;color:var(--mt)">' + _escHTml(fStr) + (pTag ? (' · ' + _escHTml(pTag)) : '') + '</div>' +
+              '<div style="font-size:11px;color:var(--mt)">' + _escHTml(fStr) + (pTag ? (' · ' + _escHTml(pTag)) : '') + '</div>' +
             '</div>' +
             _segCliStatusChip(it.status || 'sent') +
           '</div>';
@@ -15970,16 +15974,16 @@ function _buildMiSeguimientoSection() {
     '</div>' +
     reqAlertHtml +
     '<div style="margin-bottom:12px">' +
-      '<div style="font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:5px">MOTIVO DE ACTUALIZACIÓN</div>' +
+      '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:5px">MOTIVO DE ACTUALIZACIÓN</div>' +
       '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">' + trigBtns + '</div>' +
     '</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">' +
       '<div>' +
-        '<label for="seg_pesoKg" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">PESO ACTUAL (kg)</label>' +
+        '<label for="seg_pesoKg" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">PESO ACTUAL (kg)</label>' +
         '<input id="seg_pesoKg" type="number" step="0.1" min="20" max="300" inputmode="decimal" value="' + _escHTml(String(d.pesoKg || '')) + '" placeholder="Ej. 78.4" oninput="_onSegDraftInput(\'pesoKg\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--ff);font-size:16px;padding:10px;border-radius:6px">' +
       '</div>' +
       '<div>' +
-        '<label for="seg_fechaMedicion" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">FECHA MEDICIÓN</label>' +
+        '<label for="seg_fechaMedicion" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">FECHA MEDICIÓN</label>' +
         '<input id="seg_fechaMedicion" type="date" value="' + _escHTml(String(d.fechaMedicion || '')) + '" oninput="_onSegDraftInput(\'fechaMedicion\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--fb);font-size:13px;padding:10px;border-radius:6px">' +
       '</div>' +
     '</div>' +
@@ -15990,23 +15994,23 @@ function _buildMiSeguimientoSection() {
     scaleRow('rendimiento', 'RENDIMIENTO PERCIBIDO (1–5)', 'Bajo', 'Óptimo') +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">' +
       '<div>' +
-        '<label for="seg_adherenciaEntreno" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">ADHERENCIA ENTRENO (%)</label>' +
+        '<label for="seg_adherenciaEntreno" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">ADHERENCIA ENTRENO (%)</label>' +
         '<input id="seg_adherenciaEntreno" type="number" min="0" max="100" step="1" inputmode="numeric" value="' + _escHTml(String(d.adherenciaEntreno || '')) + '" placeholder="0–100%" oninput="_onSegDraftInput(\'adherenciaEntreno\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--ff);font-size:15px;padding:10px;border-radius:6px">' +
       '</div>' +
       '<div>' +
-        '<label for="seg_adherenciaNutricion" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">ADHERENCIA NUTRICIÓN</label>' +
+        '<label for="seg_adherenciaNutricion" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">ADHERENCIA NUTRICIÓN</label>' +
         '<div style="display:flex;gap:6px">' +
           '<input id="seg_adherenciaNutricion" type="number" min="0" max="100" step="1" inputmode="numeric" ' + (d.nutricionNoAplica ? 'disabled ' : '') + 'value="' + _escHTml(String(d.adherenciaNutricion || '')) + '" placeholder="%" oninput="_onSegDraftInput(\'adherenciaNutricion\',this.value)" style="flex:1;min-width:0;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--ff);font-size:15px;padding:10px;border-radius:6px">' +
-          '<button type="button" id="seg_nutriNABtn" onclick="_toggleSegNutriNA()" style="padding:0 10px;border-radius:6px;border:1px solid ' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--bd)') + ';background:' + (d.nutricionNoAplica ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--mt)') + ';font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap">N/A</button>' +
+          '<button type="button" id="seg_nutriNABtn" onclick="_toggleSegNutriNA()" style="padding:0 10px;border-radius:6px;border:1px solid ' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--bd)') + ';background:' + (d.nutricionNoAplica ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--mt)') + ';font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap">N/A</button>' +
         '</div>' +
       '</div>' +
     '</div>' +
     '<div style="margin-bottom:10px">' +
-      '<label for="seg_fatigaMolestias" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">FATIGA O MOLESTIAS RELEVANTES (opcional)</label>' +
+      '<label for="seg_fatigaMolestias" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">FATIGA O MOLESTIAS RELEVANTES (opcional)</label>' +
       '<input id="seg_fatigaMolestias" type="text" maxlength="240" value="' + _escHTml(String(d.fatigaMolestias || '')) + '" placeholder="Articulaciones, sobrecarga o sin molestias…" oninput="_onSegDraftInput(\'fatigaMolestias\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--fb);font-size:13px;padding:10px;border-radius:6px">' +
     '</div>' +
     '<div style="margin-bottom:12px">' +
-      '<label for="seg_comentarios" style="display:block;font-size:10px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">COMENTARIOS PARA EL SIGUIENTE BLOQUE (opcional)</label>' +
+      '<label for="seg_comentarios" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">COMENTARIOS PARA EL SIGUIENTE BLOQUE (opcional)</label>' +
       '<textarea id="seg_comentarios" rows="2" maxlength="500" placeholder="Disponibilidad de días, horarios, sensaciones del bloque o preferencias…" oninput="_onSegDraftInput(\'comentarios\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--fb);font-size:13px;padding:10px;border-radius:6px;resize:vertical">' + _escHTml(String(d.comentarios || '')) + '</textarea>' +
     '</div>' +
     '<button type="button" id="btnSaveSeguimiento" onclick="saveSeguimientoClient()" style="width:100%;padding:14px;background:var(--accent-fill);color:var(--on-accent);font-family:var(--font-display);font-size:16px;font-weight:800;letter-spacing:2px;border:none;border-radius:6px;cursor:pointer">📤 ENVIAR ACTUALIZACIÓN AL COACH</button>' +
@@ -16027,7 +16031,7 @@ function _buildCheckinComparisonCard(sem, cur) {
     return '<div id="ciComparisonCard" style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
       + '<div class="sec-kicker">SEM ' + (sem - 1) + ' VS SEM ' + sem + '</div>'
       + '<div style="display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:6px 10px;font-size:12px;margin-top:8px">'
-      + '<div style="color:var(--mt);font-size:10px;letter-spacing:1px">CAMPO</div><div style="color:var(--mt);font-size:10px;letter-spacing:1px">SEM ' + (sem - 1) + '</div><div style="color:var(--mt);font-size:10px;letter-spacing:1px">SEM ' + sem + '</div>'
+      + '<div style="color:var(--mt);font-size:11px;letter-spacing:1px">CAMPO</div><div style="color:var(--mt);font-size:11px;letter-spacing:1px">SEM ' + (sem - 1) + '</div><div style="color:var(--mt);font-size:11px;letter-spacing:1px">SEM ' + sem + '</div>'
       + rows.map(function (r) { return '<div>' + _escHTml(r.label) + '</div><div>' + _escHTml(r.previous) + '</div><div>' + _escHTml(r.current) + '</div>'; }).join('')
       + '</div></div>';
   } catch (e) { return ''; }
@@ -16095,26 +16099,26 @@ function renderCheckin() {
   function _ciField(id, label, step, imode, ph, fz, note) {
     var v = d[id] || '';
     var prevVal = prevCI[id];
-    var prevHint = prevVal ? '<div style="font-size:10px;color:var(--mt);margin-top:3px">Sem. ant.: <strong style="color:var(--platinum)">' + prevVal + '</strong></div>' : '';
+    var prevHint = prevVal ? '<div style="font-size:11px;color:var(--mt);margin-top:3px">Sem. ant.: <strong style="color:var(--platinum)">' + prevVal + '</strong></div>' : '';
     return '<div><label for="ci_'+id+'" style="display:block;font-size:12px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
       + '<input id="ci_'+id+'" type="number" step="'+step+'" inputmode="'+imode+'" value="'+v+'" placeholder="'+ph+'" oninput="ciSet(\''+id+'\',this.value)"'
       + ' style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid '+(v?'var(--grn)':'var(--bd)')+';color:var(--tx);font-family:var(--ff);font-size:'+fz+'px;padding:10px;text-align:center;outline:none">'
       + prevHint
-      + (note ? '<div style="font-size:10px;color:var(--mt2);margin-top:4px">'+note+'</div>' : '')
+      + (note ? '<div style="font-size:11px;color:var(--mt2);margin-top:4px">'+note+'</div>' : '')
       + '</div>';
   }
 
   function _ciOptionalNumber(id, label, step, ph, note, min, max) {
     var v = d[id] !== undefined && d[id] !== null ? d[id] : '';
-    return '<div><label for="ci_'+id+'" style="display:block;font-size:10px;color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
+    return '<div><label for="ci_'+id+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
       + '<input id="ci_'+id+'" type="number" step="'+step+'" '+(min!==null?'min="'+min+'" ':'')+(max!==null?'max="'+max+'" ':'')+'inputmode="decimal" value="'+_escHTml(String(v))+'" placeholder="'+ph+'" oninput="ciSet(\''+id+'\',this.value)"'
       + ' style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--ff);font-size:17px;padding:10px;text-align:center;outline:none">'
-      + (note?'<div style="font-size:10px;color:var(--mt2);margin-top:4px;line-height:1.4">'+note+'</div>':'')+'</div>';
+      + (note?'<div style="font-size:11px;color:var(--mt2);margin-top:4px;line-height:1.4">'+note+'</div>':'')+'</div>';
   }
 
   function _ciOptionalText(id, label, placeholder) {
     var v = d[id] || '';
-    return '<div style="margin-top:10px"><label for="ci_'+id+'" style="display:block;font-size:10px;color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
+    return '<div style="margin-top:10px"><label for="ci_'+id+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
       + '<textarea id="ci_'+id+'" placeholder="'+placeholder+'" oninput="ciSet(\''+id+'\',this.value)" style="width:100%;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--fb);font-size:13px;padding:10px;outline:none;min-height:64px;resize:vertical;line-height:1.5">'
       + _escHTml(String(v))+'</textarea></div>';
   }
@@ -16235,7 +16239,7 @@ function renderCheckin() {
 
     // ── CUESTIONARIO SUBJETIVO EHRENSTEIN (Módulo E) ──
     + '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
-    +   '<div style="font-size:10px;font-weight:900;letter-spacing:1.5px;color:var(--accent);margin-bottom:12px;display:flex;align-items:center;gap:6px">'
+    +   '<div style="font-size:11px;font-weight:900;letter-spacing:1.5px;color:var(--accent);margin-bottom:12px;display:flex;align-items:center;gap:6px">'
     +     '🧠 CÓMO TE SIENTES ESTA SEMANA'
     +   '</div>'
     + (function(){
@@ -16247,15 +16251,15 @@ function renderCheckin() {
           { id:'ci_animo',     label:'ESTADO DE ÁNIMO',   desc:'5 = Muy positivo · 1 = Irritado' }
         ].map(function(item) {
           return '<div style="margin-bottom:12px">'
-            + '<div style="font-size:10px;font-weight:800;letter-spacing:1px;color:var(--mt2);margin-bottom:2px">'+item.label+'</div>'
-            + '<div style="font-size:9.5px;color:var(--mt);margin-bottom:6px">'+item.desc+'</div>'
+            + '<div style="font-size:11px;font-weight:800;letter-spacing:1px;color:var(--mt2);margin-bottom:2px">'+item.label+'</div>'
+            + '<div style="font-size:11px;color:var(--mt);margin-bottom:6px">'+item.desc+'</div>'
             + _cuestionarioScale(item.id, 5, null)
           + '</div>';
         }).join('');
       })()
     + '<div style="margin-bottom:12px">'
-    +   '<div style="font-size:10px;font-weight:800;letter-spacing:1px;color:var(--mt2);margin-bottom:2px">VULNERABILIDAD A LESIONES</div>'
-    +   '<div style="font-size:9.5px;color:var(--mt);margin-bottom:6px">1 = Nunca · 4 = A menudo · 7 = Siempre</div>'
+    +   '<div style="font-size:11px;font-weight:800;letter-spacing:1px;color:var(--mt2);margin-bottom:2px">VULNERABILIDAD A LESIONES</div>'
+    +   '<div style="font-size:11px;color:var(--mt);margin-bottom:6px">1 = Nunca · 4 = A menudo · 7 = Siempre</div>'
     +   _cuestionarioScale('ci_vulner', 7, null)
     + '</div>'
     + '</div>'
@@ -16295,7 +16299,7 @@ function renderPerfil() {
   // Chip de perfil de cliente (hipertrofia / rendimiento / hibrido) — define la dosificación que recibe
   var _profType = (PLAN.profileType || 'hipertrofia').toLowerCase();
   var _PROF_META = {
-    hipertrofia: { label:'HIPERTROFIA / RECOMPOSICIÓN', icon:'💪', color:'#C4FF00', bg:'rgba(196,255,0,.10)', border:'rgba(196,255,0,.30)', desc:'Fuerza, hipertrofia y recomposición corporal' },
+    hipertrofia: { label:'HIPERTROFIA / RECOMPOSICIÓN', icon:'💪', color:'#C6FF00', bg:'rgba(196,255,0,.10)', border:'rgba(196,255,0,.30)', desc:'Fuerza, hipertrofia y recomposición corporal' },
     rendimiento: { label:'RENDIMIENTO DEPORTIVO',       icon:'🏃', color:'#ff8aa6', bg:'rgba(255,138,166,.12)', border:'rgba(255,138,166,.4)',  desc:'HYROX / DEKA / híbrido competitivo' },
     hibrido:     { label:'HÍBRIDO (HIPERTROFIA + RENDIMIENTO)', icon:'⚡', color:'#c89cff', bg:'rgba(200,156,255,.12)', border:'rgba(200,156,255,.4)', desc:'Combinado: musculatura + capacidad aeróbica/funcional' },
     funcional:   { label:'FUNCIONAL · SALUD Y LONGEVIDAD', icon:'🧬', color:'#7ec0ff', bg:'rgba(126,192,255,.12)', border:'rgba(126,192,255,.35)', desc:'Adulto activo: capacidad funcional, movilidad, hipertrofia sostenible y cardio' }
@@ -16305,7 +16309,7 @@ function renderPerfil() {
   cont.innerHTML = `
     <div style="margin-bottom:14px;padding:14px 0;border-top:2px solid var(--accent);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:14px">
       <div style="flex:1;min-width:0">
-        <div style="font-size:10px;letter-spacing:1.5px;color:var(--mt);font-weight:700;margin-bottom:3px">PERFIL DE COACHING</div>
+        <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);font-weight:700;margin-bottom:3px">PERFIL DE COACHING</div>
         <div style="font-family:var(--font-display);font-size:21px;color:var(--tx);font-weight:800;line-height:1.2">${_profMeta.label}</div>
         <div style="font-size:11px;color:var(--mt);margin-top:4px;line-height:1.4">${_profMeta.desc}</div>
       </div>
@@ -16319,7 +16323,7 @@ function renderPerfil() {
           ['% GRASA',`${PLAN.pct||PLAN.pctGrasa||'—'}%`],['EXPERIENCIA',PLAN.exp||PLAN.experiencia||'—'],
           ['DÍAS/SEM',PLAN.dias||PLAN.diasEntr||'—'],['COMIDAS/DÍA',PLAN.comidas||'—']
         ].map(([l,v])=>`<div class="profile-fact">
-          <div style="font-size:10px;letter-spacing:1.5px;color:var(--mt)">${l}</div>
+          <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt)">${l}</div>
           <div style="font-family:var(--font-display);font-size:16px;font-weight:700;color:var(--tx);margin-top:2px">${v||'—'}</div>
         </div>`).join('')}
       </div>
@@ -16327,11 +16331,11 @@ function renderPerfil() {
 
     ${CALIB_VOLUMETRICA ? `
     <div style="margin-bottom:12px;padding:14px 16px;background:rgba(196,255,0,.06);border:1px solid rgba(196,255,0,.2);border-radius:10px">
-      <div style="font-size:10px;letter-spacing:1.5px;color:var(--mt);font-weight:700;margin-bottom:6px">TU RANGO DE VOLUMEN PERSONALIZADO</div>
+      <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);font-weight:700;margin-bottom:6px">TU RANGO DE VOLUMEN PERSONALIZADO</div>
       <div style="font-family:var(--font-display);font-size:22px;font-weight:900;color:var(--accent);line-height:1.2">
         ${CALIB_VOLUMETRICA.VME_individual} – ${CALIB_VOLUMETRICA.VMR_individual} <span style="font-size:13px;font-weight:700;color:var(--mt)">series/semana</span>
       </div>
-      <div style="font-size:10px;color:var(--mt);margin-top:4px;letter-spacing:.5px">Calculado con calibración Ehrenstein</div>
+      <div style="font-size:11px;color:var(--mt);margin-top:4px;letter-spacing:.5px">Calculado con calibración Ehrenstein</div>
     </div>` : ''}
     ${_recoveryMailCardHtml()}
 
@@ -16340,7 +16344,7 @@ function renderPerfil() {
       <summary style="cursor:pointer;padding:12px 16px;background:var(--card);border:1px solid var(--bd);border-radius:10px;display:flex;align-items:center;gap:10px;list-style:none;outline:none;-webkit-tap-highlight-color:transparent">
         <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-scale"/></svg>
         <div style="flex:1;min-width:0">
-          <div style="font-size:10px;letter-spacing:1.5px;color:var(--mt);font-weight:700">COMPOSICIÓN CORPORAL</div>
+          <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt);font-weight:700">COMPOSICIÓN CORPORAL</div>
           <div style="font-size:12px;color:var(--tx);margin-top:2px">¿Qué significa cada parámetro InBody?</div>
         </div>
         <svg class="ico sm ib-chevron" style="transition:transform .2s" aria-hidden="true" focusable="false"><use href="#i-chev-d"/></svg>
@@ -16357,10 +16361,10 @@ function renderPerfil() {
         ].map(([icon,title,desc,ref],i)=>`<div style="padding:11px 16px;${i>0?'border-top:1px solid rgba(244,244,240,.05)':''}">
           <div style="display:flex;align-items:baseline;gap:6px;margin-bottom:3px">
             <span aria-hidden="true" style="width:8px;height:2px;background:var(--accent-fill);align-self:center;flex:0 0 auto"></span>
-            <span style="font-family:var(--ff);font-size:10px;letter-spacing:1.5px;color:var(--accent);font-weight:700">${title}</span>
+            <span style="font-family:var(--ff);font-size:11px;letter-spacing:1.5px;color:var(--accent);font-weight:700">${title}</span>
           </div>
           <div style="font-size:12px;color:var(--platinum);line-height:1.6;padding-left:18px">${desc}</div>
-          ${ref?`<div style="font-size:10px;color:var(--mt);margin-top:3px;padding-left:18px">${ref}</div>`:''}
+          ${ref?`<div style="font-size:11px;color:var(--mt);margin-top:3px;padding-left:18px">${ref}</div>`:''}
         </div>`).join('')}
       </div>
     </details>
@@ -16379,7 +16383,7 @@ function renderPerfil() {
           <div style="font-size:13px;color:var(--tx);font-weight:700">Temporizador de descanso</div>
           <div style="font-size:11px;color:var(--mt);margin-top:2px;line-height:1.4">${isRestTimerDisabled()?'Desactivado — no aparecerá el conteo entre series.':'Activado — cuenta el descanso tras cada serie.'}</div>
         </div>
-        <button onclick="setRestTimerDisabled(${isRestTimerDisabled()?'false':'true'})" role="switch" aria-label="Temporizador de descanso" aria-checked="${isRestTimerDisabled()?'false':'true'}" style="flex-shrink:0;width:52px;height:30px;border-radius:16px;border:1px solid ${isRestTimerDisabled()?'var(--bd)':'rgba(200,165,74,.5)'};background:${isRestTimerDisabled()?'var(--dk)':'var(--gold-gradient)'};position:relative;cursor:pointer;transition:all .18s;padding:0">
+        <button onclick="setRestTimerDisabled(${isRestTimerDisabled()?'false':'true'})" role="switch" aria-label="Temporizador de descanso" aria-checked="${isRestTimerDisabled()?'false':'true'}" style="flex-shrink:0;width:52px;height:30px;border-radius:16px;border:1px solid ${isRestTimerDisabled()?'var(--bd)':'rgba(217,138,50,.5)'};background:${isRestTimerDisabled()?'var(--dk)':'var(--gold-gradient)'};position:relative;cursor:pointer;transition:all .18s;padding:0">
           <span style="position:absolute;top:2px;left:${isRestTimerDisabled()?'2px':'24px'};width:24px;height:24px;border-radius:50%;background:${isRestTimerDisabled()?'var(--mt)':'#0a0a0a'};transition:all .18s;box-shadow:0 1px 3px rgba(0,0,0,.4)"></span>
         </button>
       </div>
@@ -16414,30 +16418,30 @@ function renderPerfil() {
         var date = v.updatedAt ? new Date(v.updatedAt).toLocaleDateString('es-MX',{day:'numeric',month:'short'}) : '';
         return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(244,244,240,.05)">'
           + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+name+'</div>'
-          + (date?'<div style="font-size:10px;color:var(--mt)">'+date+'</div>':'')+'</div>'
+          + (date?'<div style="font-size:11px;color:var(--mt)">'+date+'</div>':'')+'</div>'
           + '<div style="text-align:right;flex-shrink:0"><div style="font-family:var(--ff);font-size:15px;color:var(--gold);font-weight:900">'+_fmtLoadForUi(v.load)+' '+(v.unit||'KG')+'</div>'
-          + '<div style="font-size:10px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null?' · RIR '+v.rir:'')+'</div></div>'
+          + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null?' · RIR '+v.rir:'')+'</div></div>'
           + '</div>';
       }).join('');
       return '<div style="margin-top:14px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px">'
-        + '<div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--gold);margin-bottom:10px">🏆 MIS RÉCORDS PERSONALES</div>'
+        + '<div style="font-family:var(--ff);font-size:11px;letter-spacing:2px;color:var(--gold);margin-bottom:10px">🏆 MIS RÉCORDS PERSONALES</div>'
         + rows + '</div>';
     })()}
     ${PLAN.clientMessage ? `<div style="margin-top:14px;padding:14px 16px;background:rgba(196,255,0,.05);border:1px solid rgba(196,255,0,.2);border-radius:10px">
-      <div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">MENSAJE DE TU COACH</div>
+      <div style="font-family:var(--ff);font-size:11px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">MENSAJE DE TU COACH</div>
       <div style="font-size:13px;color:var(--tx);line-height:1.65;white-space:pre-wrap">${PLAN.clientMessage.replace(/</g,'&lt;')}</div>
     </div>` : ''}
-    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">MI SEGUIMIENTO PERIÓDICO</button>
+    <div id="_coachContactBtn" style="margin-top:14px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">CONTACTAR A MI COACH</button></div>
+    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">MI SEGUIMIENTO PERIÓDICO</button>
     <button onclick="openIntake()" style="width:100%;background:rgba(196,255,0,.08);border:1px solid rgba(196,255,0,.30);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">FICHA DE EVALUACIÓN 360° INICIAL</button>
-    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">AYUDA · CÓMO USAR LA APP</button>
-    <div id="_coachContactBtn" style="margin-top:10px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">CONTACTAR A MI COACH</button></div>
     <button class="pdf-btn" onclick="downloadMyPlanPDF()" style="margin-top:10px">⬇ DESCARGAR MI PLAN PDF</button>
     <div id="_pwaInstallRow" style="display:none;margin-top:10px">
       <button onclick="_pwaInstallGo()" style="width:100%;background:rgba(126,192,255,.08);border:1px solid rgba(126,192,255,.35);color:#7ec0ff;font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">📲 INSTALAR VDSEN</button>
-      <div id="_pwaInstallDesc" style="font-size:10px;color:var(--mt);margin-top:6px;text-align:center;line-height:1.4"></div>
+      <div id="_pwaInstallDesc" style="font-size:11px;color:var(--mt);margin-top:6px;text-align:center;line-height:1.4"></div>
     </div>
+    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">AYUDA · CÓMO USAR LA APP</button>
     <button class="logout-btn" onclick="doLogout()">CERRAR SESIÓN</button>
-    <div style="text-align:center;font-size:10px;color:var(--mt);margin-top:16px;letter-spacing:1px">MOTOR VDSEN v3.2 · SOLO USO DEL CLIENTE</div>`;
+    <div style="text-align:center;font-size:11px;color:var(--mt);margin-top:16px;letter-spacing:1px">MOTOR VDSEN v3.2 · SOLO USO DEL CLIENTE</div>`;
   try { window._updatePwaInstallUI(); } catch(e) {}
 }
 
@@ -17661,7 +17665,7 @@ function showWhatsNew() {
       '<div class="sheet-h"><div><div class="kick">NOVEDADES</div><h2 id="wnTitle" class="sheet-t">Actualizaciones recientes</h2></div>'+
         '<div class="sheet-date">'+_WN_DATE+'</div></div>'+
       rows+
-      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'wnModal\').remove();localStorage.setItem(\''+_WN_VERSION+'\',\'1\')">¡Entendido!</button>'+
+      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'wnModal\').remove();localStorage.setItem(\''+_WN_VERSION+'\',\'1\')">ENTENDIDO</button>'+
     '</div>';
   document.body.appendChild(el);
 }
@@ -17705,7 +17709,7 @@ function showBitacoraInfoModal() {
       step(2,'Por cada serie anota <strong>carga, reps, RIR e ICS</strong>.')+
       step(3,'Marca la serie al terminarla — así se activa tu descanso.')+
       step(4,'Al final de la sesión presiona <strong>Completar sesión</strong> y responde el check-in.')+
-      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'biModal\').remove()">¡Entendido!</button>'+
+      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'biModal\').remove()">ENTENDIDO</button>'+
     '</div>';
   document.body.appendChild(el);
 }
@@ -18081,15 +18085,15 @@ function _showSessionSummaryCard(di) {
     '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">'+
       '<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 6px;text-align:center">'+
         '<div style="font-family:var(--font-num);font-size:22px;font-weight:700;color:var(--tx);line-height:1">'+totalSets+'</div>'+
-        '<div style="font-size:10px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">SERIES</div>'+
+        '<div style="font-size:11px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">SERIES</div>'+
       '</div>'+
       '<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 6px;text-align:center">'+
         '<div style="font-family:var(--font-num);font-size:22px;font-weight:700;color:'+icsColor+';line-height:1">'+avgICS+'</div>'+
-        '<div style="font-size:10px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">ICS PROM</div>'+
+        '<div style="font-size:11px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">ICS PROM</div>'+
       '</div>'+
       '<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 6px;text-align:center">'+
         '<div style="font-family:var(--font-num);font-size:18px;font-weight:700;color:var(--tx);line-height:1.2">'+volStr+'</div>'+
-        '<div style="font-size:10px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">TONELAJE</div>'+
+        '<div style="font-size:11px;color:var(--mt);letter-spacing:1.5px;margin-top:4px;font-weight:700">TONELAJE</div>'+
       '</div>'+
     '</div>'+
     '<div style="font-size:11px;color:var(--mt);text-align:center">'+exDoneCount+' ejercicio'+(exDoneCount!==1?'s':'')+' completado'+(exDoneCount!==1?'s':'')+'</div>';
@@ -18584,8 +18588,8 @@ function _buildProgreSummaryHtml(progrec) {
   var triggers = progrec.deloadTriggers;
   if (!Array.isArray(triggers) || !triggers.length) return '';
   return '<div style="margin-top:12px;border-top:1px solid rgba(255,255,255,.08);padding-top:10px">'+
-    '<div style="font-size:10px;font-weight:900;letter-spacing:1.5px;color:var(--mt);margin-bottom:6px">SEÑALES DE FATIGA · INFORMATIVO</div>'+
-    '<div style="padding:6px 10px;background:rgba(220,80,50,.1);border:1px solid rgba(220,80,50,.4);border-radius:8px;font-size:10px;color:#e06040;font-weight:700">⚠ '+_escHTml(triggers.join(' · '))+'</div>'+
+    '<div style="font-size:11px;font-weight:900;letter-spacing:1.5px;color:var(--mt);margin-bottom:6px">SEÑALES DE FATIGA · INFORMATIVO</div>'+
+    '<div style="padding:6px 10px;background:rgba(220,80,50,.1);border:1px solid rgba(220,80,50,.4);border-radius:8px;font-size:11px;color:#e06040;font-weight:700">⚠ '+_escHTml(triggers.join(' · '))+'</div>'+
   '</div>';
 }
 window._buildProgreSummaryHtml = _buildProgreSummaryHtml;
@@ -18616,12 +18620,12 @@ function showExHistory(di, ei) {
       var avgICS = icsN ? (icsSum / icsN).toFixed(1) : null;
       var topLoad = Math.max.apply(null, exp.sets.map(function(s) { return s.carga; }));
       histHtml += '<div style="margin-bottom:10px;padding:12px;background:rgba(255,255,255,.025);border-radius:10px;border:1px solid rgba(255,255,255,.07)">'
-        + '<div style="font-size:10px;font-weight:800;letter-spacing:1.5px;color:var(--mt2);margin-bottom:5px">SEMANA '+exp.week
+        + '<div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--mt2);margin-bottom:5px">SEMANA '+exp.week
         +   (exp.confidence!=='HIGH'?' <span style="font-weight:400;color:rgba(170,170,160,.5)">· pos.</span>':'')+'</div>'
         + '<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:5px">'
         +   '<span style="font-size:20px;font-weight:900;color:var(--tx)">'+topLoad+'</span>'
         +   '<span style="font-size:11px;color:var(--mt)">'+unit+'</span>'
-        +   (avgICS ? '<span style="font-size:10px;color:var(--mt);margin-left:4px">ICS '+avgICS+'</span>' : '')
+        +   (avgICS ? '<span style="font-size:11px;color:var(--mt);margin-left:4px">ICS '+avgICS+'</span>' : '')
         + '</div>'
         + '<div style="font-size:11px;color:var(--mt);line-height:1.8">'
         + exp.sets.map(function(s,idx) {
@@ -18635,7 +18639,7 @@ function showExHistory(di, ei) {
   var prHtml = (pr && pr.bestLoad > 0)
     ? '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;padding:10px 14px;background:rgba(107,107,102,.08);border-radius:10px;border:1px solid rgba(107,107,102,.2)">'
       + '<span style="font-size:18px">🏆</span>'
-      + '<div><div style="font-size:10px;font-weight:800;letter-spacing:1.5px;color:var(--mt2)">MEJOR CARGA</div>'
+      + '<div><div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--mt2)">MEJOR CARGA</div>'
       + '<div style="font-size:22px;font-weight:900;color:var(--tx);line-height:1.1">'+pr.bestLoad+' <span style="font-size:13px;font-weight:500;color:var(--mt)">'+unit+'</span></div></div>'
       + '</div>'
     : '';
@@ -18649,19 +18653,19 @@ function showExHistory(di, ei) {
     '<div style="width:100%;max-width:480px;background:var(--card);border-radius:24px 24px 0 0;padding:24px 20px 32px;max-height:85vh;max-height:85dvh;overflow-y:auto">'
     + '<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px">'
     +   '<div>'
-    +     '<div style="font-size:10px;font-weight:800;letter-spacing:2px;color:var(--mt2);margin-bottom:2px">HISTORIAL · ÚLTIMAS '+Math.max(exposures.length,1)+'</div>'
+    +     '<div style="font-size:11px;font-weight:800;letter-spacing:2px;color:var(--mt2);margin-bottom:2px">HISTORIAL · ÚLTIMAS '+Math.max(exposures.length,1)+'</div>'
     +     '<div style="font-size:19px;font-weight:900;color:var(--tx);text-transform:uppercase;line-height:1.2;max-width:220px">'+_escHTml(nombre)+'</div>'
     +   '</div>'
     +   '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;min-width:60px">'
     +     '<span style="font-size:24px;font-weight:900;color:'+tc.color+'">'+tc.icon+'</span>'
-    +     '<span style="font-size:10px;font-weight:800;letter-spacing:1.5px;color:'+tc.color+'">'+tc.label+'</span>'
+    +     '<span style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:'+tc.color+'">'+tc.label+'</span>'
     +   '</div>'
     + '</div>'
     + prHtml
     + histHtml
     + '<button onclick="document.getElementById(\'exHistModal\').remove()" '
     +   'style="width:100%;margin-top:16px;padding:14px;border:none;border-radius:12px;cursor:pointer;'
-    +   'background:rgba(107,107,102,.18);color:var(--tx);font-size:15px;font-weight:800">Cerrar</button>'
+    +   'background:rgba(107,107,102,.18);color:var(--tx);font-size:15px;font-weight:800">CERRAR</button>'
     + '</div>';
   el.onclick = function(e) { if (e.target === el) el.remove(); };
   document.body.appendChild(el);
@@ -19798,7 +19802,7 @@ function _renderClientMissingHints(items) {
   });
   return '<div style="background:rgba(255,136,68,.06);border:1px solid rgba(255,136,68,.22);' +
     'border-radius:8px;padding:10px 12px;margin:8px 0">' +
-    '<div style="font-size:10px;letter-spacing:1.5px;color:#FF8844;font-weight:700;margin-bottom:7px">DATOS PENDIENTES</div>' +
+    '<div style="font-size:11px;letter-spacing:1.5px;color:#FF8844;font-weight:700;margin-bottom:7px">DATOS PENDIENTES</div>' +
     lines + '</div>';
 }
 

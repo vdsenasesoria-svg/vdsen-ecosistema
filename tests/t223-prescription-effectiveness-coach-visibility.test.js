@@ -44,7 +44,7 @@ ok(COACH.includes('var objetivoCalorico = fd.objetivo_calorico || (fd.nutricion 
 // ─────────────────────────────────────────────────────────────────────────────
 
 ok(COACH.includes("if (_outcomeEffectiveness.confidence !== 'none') {"), 'the whole card is skipped when overall confidence is none');
-ok(COACH.includes("_outcomeEffectiveness.confidence === 'low' ? ' <span style=\"font-size:10px;color:#888\">(baja confianza — no concluyente)</span>' : ''"), 'a low-confidence overall verdict is explicitly labeled as non-conclusive, never shown as plain fact');
+ok(COACH.includes("_outcomeEffectiveness.confidence === 'low' ? ' <span style=\"font-size:11px;color:#888\">(baja confianza — no concluyente)</span>' : ''"), 'a low-confidence overall verdict is explicitly labeled as non-conclusive, never shown as plain fact');
 ok(COACH.includes("_outcomeBodyComp.confidence !== 'none' && _BODY_COMP_LABEL[_outcomeBodyComp.classification]"), 'the body-composition line is hidden entirely when its own confidence is none');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ ok(COACH.includes("_outcomeBodyComp.confidence !== 'none' && _BODY_COMP_LABEL[_o
 // ─────────────────────────────────────────────────────────────────────────────
 
 ok(COACH.includes("['UNDER_RESPONDING', 'RECOVERY_LIMITED', 'COACH_REVIEW'].indexOf(_outcomePerf[pid].classification) !== -1"), 'only UNDER_RESPONDING/RECOVERY_LIMITED/COACH_REVIEW exercises are named in the "Atención" line');
-ok(COACH.includes('${_outcomeAttentionNames.length ? `<div class="text-xs mt-1" style="color:#FF8844"><span style="font-weight:700">Atención:</span>'), 'the attention line only renders when there IS something needing attention');
+ok(COACH.includes('${_outcomeAttentionNames.length ? `<div class="text-xs mt-1" style="color:#E8A040"><span style="font-weight:700">Atención:</span>'), 'the attention line only renders when there IS something needing attention');
 ok(!/<table[^>]*>[\s\S]{0,80}Respuesta a la prescripción/.test(COACH), 'the prescription-response card is not rendered as a giant table');
 
 // ─────────────────────────────────────────────────────────────────────────────
