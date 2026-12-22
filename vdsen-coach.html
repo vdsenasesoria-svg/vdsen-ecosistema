@@ -16566,6 +16566,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         <button id="ctab_ficha" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('ficha')">Expediente</button>
         <button id="ctab_plan" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('plan')">Plan activo<span id="dirtyPlanDot" hidden style="color:#E05A5A;margin-left:4px;font-size:11px">●</span></button>
         <button id="ctab_seguimiento" type="button" role="tab" aria-selected="false" aria-label="Seguimiento y actualizaciones" title="Seguimiento y actualizaciones" class="vdsen-tab-btn" onclick="_switchClientTab('seguimiento')">Seguimiento<span id="seguimientoPendingDot" ${_segPendingInit ? '' : 'hidden'} style="color:#C6FF00;margin-left:5px;font-size:11px">●</span></button>
+        <button id="ctab_mediciones" type="button" role="tab" aria-selected="false" aria-label="Mediciones: InBody y circunferencias US Navy" title="InBody y circunferencias US Navy" class="vdsen-tab-btn" onclick="_switchClientTab('mediciones')">Mediciones</button>
         <button id="ctab_monitor" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('monitor')">Entrenamientos</button>
       </div>
       <div id="clientDetailTabContent"></div>`;
@@ -16644,7 +16645,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   async function _switchClientTab(tab) {
     const requestedTab = tab || 'ficha';
     const targetTab = requestedTab === 'notas' ? 'ficha'
-      : (requestedTab === 'inbody' ? 'seguimiento'
+      : (requestedTab === 'inbody' ? 'mediciones'
       : (requestedTab === 'renovar' ? 'plan' : requestedTab));
     if (_shouldWarnDirtyLeave(_detailActiveTab, targetTab, _dirtyEditor)) {
       const ok = await _askConfirm('Tienes <strong>cambios sin guardar</strong> en el plan.<br><span style="color:#888;font-size:12px">¿Salir sin guardar?</span>');
@@ -16654,7 +16655,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     }
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
     _detailActiveTab = targetTab;
-    ['ficha','plan','seguimiento','monitor'].forEach(t => {
+    ['ficha','plan','seguimiento','mediciones','monitor'].forEach(t => {
       const btn = document.getElementById('ctab_' + t);
       if (btn) {
         const isActive = t === targetTab;
@@ -16682,8 +16683,10 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }
     } else if (tab === 'seguimiento' || targetTab === 'seguimiento') {
       await _renderClientTabSeguimiento(cont);
+    } else if (targetTab === 'mediciones') {
+      _renderClientTabMediciones(cont);
       if (requestedTab === 'inbody') {
-        const ib = document.getElementById('seguimientoInBodyPanel');
+        const ib = document.getElementById('medicionesInBodyPanel');
         if (ib && typeof ib.scrollIntoView === 'function') ib.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     } else if (tab === 'monitor') _renderClientTabMonitor(cont);
@@ -16696,7 +16699,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   const _INBODY_FIELDS = [
     { id:'peso', label:'Peso', unit:'kg',  step:'0.1', hib:false, type:'number' },
     { id:'smm',  label:'SMM',  unit:'kg',  step:'0.1', hib:true,  type:'number' }, // Skeletal Muscle Mass
+    { id:'bfm',  label:'Masa grasa (BFM)', unit:'kg', step:'0.1', hib:false, type:'number' }, // Body Fat Mass
     { id:'pbf',  label:'PBF',  unit:'%',   step:'0.1', hib:false, type:'number' }, // Percent Body Fat
+    { id:'tbw',  label:'Agua corporal (TBW)', unit:'L', step:'0.1', hib:true, type:'number' }, // Total Body Water
     { id:'vfl',  label:'VFL',  unit:'',    step:'1',   hib:false, type:'number' }, // Visceral Fat Level
   ];
 
@@ -16723,7 +16728,9 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const PMETS = [
         { id:'peso', label:'Peso', unit:'kg', hib:false },
         { id:'smm',  label:'SMM',  unit:'kg', hib:true  },
+        { id:'bfm',  label:'Masa grasa', unit:'kg', hib:false },
         { id:'pbf',  label:'PBF',  unit:'%',  hib:false },
+        { id:'tbw',  label:'Agua', unit:'L',  hib:true  },
         { id:'vfl',  label:'VFL',  unit:'',   hib:false },
       ];
       const pcards = PMETS.map(m => {
@@ -16843,7 +16850,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
           style="width:100%;padding:10px;background:rgba(196,255,0,.1);border:1px solid rgba(196,255,0,.3);border-radius:8px;color:#C6FF00;font-size:13px;font-weight:700;cursor:pointer;letter-spacing:.5px">+ Agregar medición</button>
         <div style="display:none;margin-top:12px;background:rgba(244,244,240,.04);border:1px solid rgba(244,244,240,.1);border-radius:10px;padding:16px">
           <div style="font-size:11px;letter-spacing:2px;color:#888;font-weight:700;margin-bottom:4px">NUEVA MEDICIÓN · INBODY DIAL H30</div>
-          <div style="font-size:11px;color:#8A8A84;margin-bottom:14px">Peso · SMM (masa muscular esquelética) · PBF (% grasa corporal) · VFL (grasa visceral).</div>
+          <div style="font-size:11px;color:#8A8A84;margin-bottom:14px">Peso · SMM (masa muscular esquelética) · BFM (masa grasa) · PBF (% grasa corporal) · TBW (agua corporal) · VFL (grasa visceral). Todos opcionales; llena los que traiga el reporte.</div>
           <div style="margin-bottom:12px">
             <label style="display:block;font-size:11px;color:#888;margin-bottom:3px">Fecha de la medición</label>
             <input id="inb_fecha" type="date" value="${new Date().toISOString().slice(0,10)}"
@@ -16921,6 +16928,175 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     } catch(e) { showToast('Error: '+e.message, true); }
   }
   window._inbodyDelete = _inbodyDelete;
+
+  // ── Mediciones: pestaña propia con InBody + circunferencias US Navy ──
+  // NAVY-CALC-START
+  // Fórmula US Navy (métrica, cm). Hombre: 495/(1.0324-0.19077*log10(cintura-cuello)+0.15456*log10(estatura))-450.
+  // Mujer: 495/(1.29579-0.35004*log10(cintura+cadera-cuello)+0.22100*log10(estatura))-450. Rango válido 2-60 %.
+  function _navyBodyFat(input) {
+    var i = input || {};
+    var sexo = i.sexo, h = Number(i.estatura), n = Number(i.cuello), w = Number(i.cintura), hip = Number(i.cadera);
+    var rng = function(v, lo, hi) { return isFinite(v) && v >= lo && v <= hi; };
+    if (sexo !== 'hombre' && sexo !== 'mujer') return { ok: false, error: 'Elige el sexo.' };
+    if (!rng(h, 120, 230)) return { ok: false, error: 'La estatura debe estar entre 120 y 230 cm.' };
+    if (!rng(n, 20, 70)) return { ok: false, error: 'El cuello debe estar entre 20 y 70 cm.' };
+    if (!rng(w, 40, 200)) return { ok: false, error: 'La cintura debe estar entre 40 y 200 cm.' };
+    var pbf;
+    if (sexo === 'hombre') {
+      if (w - n <= 0) return { ok: false, error: 'La cintura debe ser mayor que el cuello.' };
+      pbf = 495 / (1.0324 - 0.19077 * Math.log10(w - n) + 0.15456 * Math.log10(h)) - 450;
+    } else {
+      if (!rng(hip, 50, 200)) return { ok: false, error: 'La cadera es obligatoria para mujeres (50 a 200 cm).' };
+      if (w + hip - n <= 0) return { ok: false, error: 'Revisa cintura, cadera y cuello.' };
+      pbf = 495 / (1.29579 - 0.35004 * Math.log10(w + hip - n) + 0.22100 * Math.log10(h)) - 450;
+    }
+    if (!isFinite(pbf) || pbf < 2 || pbf > 60) return { ok: false, error: 'El resultado queda fuera de rango (2 a 60 %). Revisa las medidas.' };
+    return { ok: true, pbf: Math.round(pbf * 10) / 10 };
+  }
+  // NAVY-CALC-END
+  window._navyBodyFat = _navyBodyFat;
+
+  function _medEsc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+  function _navyKey(r) { return r && r.fecha ? Date.parse(r.fecha + 'T12:00:00') : (r && r.ts) || 0; }
+
+  function _renderClientTabMediciones(cont) {
+    cont.innerHTML = `
+      <div style="margin-bottom:6px">
+        <div style="font-size:11px;letter-spacing:2px;color:#C6FF00;font-weight:800;margin-bottom:2px">MEDICIONES DE COMPOSICIÓN CORPORAL</div>
+        <div style="font-size:12px;color:#8A8A84;line-height:1.5">Registra aquí el reporte InBody y las circunferencias del método US Navy. Cada medición queda con su fecha y se compara con la anterior.</div>
+      </div>
+      <div role="group" aria-label="Ir a una medición" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px">
+        <button type="button" class="btn-secondary" style="min-height:44px" onclick="document.getElementById('medicionesInBodyPanel').scrollIntoView({behavior:'smooth',block:'start'})">InBody</button>
+        <button type="button" class="btn-secondary" style="min-height:44px" onclick="document.getElementById('medicionesNavyPanel').scrollIntoView({behavior:'smooth',block:'start'})">Circunferencias US Navy</button>
+      </div>
+      <div id="medicionesInBodyPanel" style="padding-top:6px"><div style="font-size:13px;font-weight:800;color:#F4F4F0;letter-spacing:1px;margin-bottom:10px">INBODY</div><div id="medicionesInBodyBody"></div></div>
+      <div id="medicionesNavyPanel" style="margin-top:26px;padding-top:18px;border-top:1px solid var(--border)"></div>`;
+    _renderClientTabInBody(document.getElementById('medicionesInBodyBody'));
+    _renderNavyPanel(document.getElementById('medicionesNavyPanel'));
+  }
+  window._renderClientTabMediciones = _renderClientTabMediciones;
+
+  function _renderNavyPanel(cont) {
+    const clientId = _detailClientId;
+    const c = _detailClientData || {};
+    const results = Array.isArray(c.navyResults) ? [...c.navyResults].sort((a,b) => _navyKey(b) - _navyKey(a)) : [];
+    const latest = results[0] || null, prev = results[1] || null;
+    const fmt = (r, opts) => new Date(_navyKey(r)).toLocaleDateString('es-ES', opts || { day:'numeric', month:'long', year:'numeric' });
+    const row = (label, v, unit, pv, higherIsBetter) => (v == null || v === '') ? '' :
+      `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(244,244,240,.05)"><span style="color:#8A8A84;font-size:12px">${label}</span><span style="color:#F4F4F0;font-size:13px;font-weight:700">${_medEsc(v)}${unit ? ' ' + unit : ''} ${_trendArrow(v, pv, higherIsBetter)}</span></div>`;
+    let snap = '';
+    if (latest) {
+      snap = `<div style="background:rgba(196,255,0,.04);border:1px solid rgba(196,255,0,.18);border-radius:12px;padding:14px 16px;margin-bottom:16px">
+        <div style="font-size:11px;font-weight:700;letter-spacing:2px;color:#C6FF00">ÚLTIMA MEDICIÓN</div>
+        <div style="font-size:11px;color:#8A8A84;margin:2px 0 6px">${_medEsc(fmt(latest))}</div>
+        <div style="text-align:center;padding:10px 0 6px"><div style="font-size:40px;font-weight:900;color:#C6FF00;line-height:1">${_medEsc(latest.pbf)}<span style="font-size:18px">%</span></div><div style="font-size:11px;letter-spacing:2px;color:#8A8A84;margin-top:2px">GRASA CORPORAL · US NAVY</div></div>
+        ${row('Estatura', latest.estatura, 'cm', prev && prev.estatura, true)}
+        ${row('Cuello', latest.cuello, 'cm', prev && prev.cuello, true)}
+        ${row('Cintura', latest.cintura, 'cm', prev && prev.cintura, false)}
+        ${row('Cadera', latest.cadera, 'cm', prev && prev.cadera, false)}
+        ${row('Peso', latest.peso, 'kg', prev && prev.peso, false)}
+        ${row('Masa grasa estimada', latest.masa_grasa, 'kg', prev && prev.masa_grasa, false)}
+        ${row('Masa magra estimada', latest.masa_magra, 'kg', prev && prev.masa_magra, true)}
+        ${latest.nota ? `<div style="margin-top:8px;font-size:11px;color:#8A8A84;font-style:italic">${_medEsc(latest.nota)}</div>` : ''}
+        ${prev ? `<div style="margin-top:8px;font-size:11px;color:#8A8A84">Anterior: ${_medEsc(prev.pbf)} % (${_medEsc(fmt(prev, { day:'numeric', month:'short', year:'numeric' }))}) · cambio ${(latest.pbf - prev.pbf) > 0 ? '+' : ''}${(latest.pbf - prev.pbf).toFixed(1)} puntos</div>` : ''}
+      </div>`;
+    }
+    const hist = results.length > 1 ? results.slice(1).map(r => {
+      const chips = [['Cuello', r.cuello], ['Cintura', r.cintura], ['Cadera', r.cadera], ['Estatura', r.estatura], ['Peso', r.peso]].filter(x => x[1] != null && x[1] !== '').map(x => `${x[0]}: <strong style="color:#F4F4F0">${_medEsc(x[1])}</strong>`).join(' · ');
+      return `<div style="background:rgba(244,244,240,.03);border:1px solid rgba(244,244,240,.07);border-radius:10px;padding:10px 14px;margin-bottom:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px">
+          <span style="font-size:12px;font-weight:700;color:#F4F4F0">${_medEsc(fmt(r, { day:'numeric', month:'short', year:'numeric' }))} · ${_medEsc(r.pbf)} %</span>
+          <button type="button" aria-label="Eliminar esta medición" title="Eliminar" onclick="_navyDelete('${_medEsc(clientId)}',${Number(r.ts) || 0})" style="min-width:44px;min-height:44px;background:none;border:none;color:#E05A5A;font-size:14px;cursor:pointer">✕</button>
+        </div>
+        <div style="font-size:11px;color:#8A8A84;line-height:1.8">${chips}</div>
+        ${r.nota ? `<div style="margin-top:4px;font-size:11px;color:#8A8A84;font-style:italic">${_medEsc(r.nota)}</div>` : ''}
+      </div>`;
+    }).join('') : '';
+    const st = 'width:100%;box-sizing:border-box;min-height:44px;background:#0C1626;border:1px solid #1E2D40;color:#F4F4F0;padding:9px 10px;border-radius:6px;font-size:14px;outline:none';
+    const lbl = (t) => `<label style="display:block;font-size:11px;color:#8A8A84;margin-bottom:3px">${t}</label>`;
+    const num = (id, t, ph, val) => `<div>${lbl(t)}<input id="navy_${id}" type="number" step="0.1" inputmode="decimal" placeholder="${ph}" value="${val == null ? '' : _medEsc(val)}" oninput="_navyPreview()" style="${st}"></div>`;
+    const sexoPrev = latest && latest.sexo || '';
+    cont.innerHTML = `
+      <div style="font-size:13px;font-weight:800;color:#F4F4F0;letter-spacing:1px;margin-bottom:4px">CIRCUNFERENCIAS · US NAVY</div>
+      <div style="font-size:12px;color:#8A8A84;line-height:1.5;margin-bottom:12px">Mide con cinta métrica, relajado y sin apretar. Cuello bajo la laringe; cintura a la altura del ombligo (hombres) o en la parte más angosta (mujeres); cadera en la parte más ancha. El % de grasa se calcula solo.</div>
+      ${snap}
+      <button id="_navyAddBtn" type="button" class="btn-secondary" style="width:100%;min-height:44px;margin-bottom:12px" onclick="(function(b){var p=b.nextElementSibling;var o=p.style.display!=='none';p.style.display=o?'none':'block';b.textContent=o?'+ Agregar circunferencias':'− Cerrar';})(this)">+ Agregar circunferencias</button>
+      <div style="display:none;margin-bottom:16px;background:rgba(244,244,240,.04);border:1px solid rgba(244,244,240,.1);border-radius:10px;padding:16px">
+        <div style="margin-bottom:12px">${lbl('Fecha de la medición')}<input id="navy_fecha" type="date" value="${new Date().toISOString().slice(0,10)}" style="${st}"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+          <div>${lbl('Sexo')}<select id="navy_sexo" onchange="_navyPreview()" style="${st}"><option value="">— elegir —</option><option value="hombre"${sexoPrev === 'hombre' ? ' selected' : ''}>Hombre</option><option value="mujer"${sexoPrev === 'mujer' ? ' selected' : ''}>Mujer</option></select></div>
+          ${num('estatura', 'Estatura (cm)', '170', latest && latest.estatura)}
+          ${num('cuello', 'Cuello (cm)', '38', null)}
+          ${num('cintura', 'Cintura (cm)', '82', null)}
+          ${num('cadera', 'Cadera (cm) · solo mujeres', '98', null)}
+          ${num('peso', 'Peso (kg) · opcional', '75', null)}
+        </div>
+        <div style="margin-bottom:12px">${lbl('Nota del coach (opcional)')}<input id="navy_nota" type="text" maxlength="200" placeholder="Contexto, ayuno, hora..." style="${st}"></div>
+        <div id="navyPreview" role="status" aria-live="polite" style="font-size:13px;color:#8A8A84;margin-bottom:12px;min-height:20px">Completa sexo, estatura, cuello y cintura para ver el % de grasa.</div>
+        <button type="button" id="navySaveBtn" class="btn-primary" style="width:100%;min-height:44px" onclick="_navySave('${_medEsc(clientId)}')">Guardar medición</button>
+      </div>
+      ${results.length > 1 ? '<div style="font-size:11px;letter-spacing:2px;color:#888;font-weight:700;margin-bottom:10px">HISTORIAL</div>' + hist : ''}
+      ${results.length === 0 ? '<div style="color:#8A8A84;font-size:13px;text-align:center;padding:24px 0">Sin circunferencias registradas todavía.</div>' : ''}`;
+  }
+
+  function _navyRead() {
+    const v = (id) => { const el = document.getElementById('navy_' + id); return el ? el.value : ''; };
+    const n = (id) => (v(id) === '' ? null : parseFloat(v(id)));
+    return { sexo: v('sexo'), estatura: n('estatura'), cuello: n('cuello'), cintura: n('cintura'), cadera: n('cadera'), peso: n('peso'), fecha: v('fecha'), nota: (v('nota') || '').trim() };
+  }
+  function _navyPreview() {
+    const el = document.getElementById('navyPreview');
+    if (!el) return;
+    const i = _navyRead();
+    if (!i.sexo || i.estatura == null || i.cuello == null || i.cintura == null) { el.style.color = '#8A8A84'; el.textContent = 'Completa sexo, estatura, cuello y cintura para ver el % de grasa.'; return; }
+    const r = _navyBodyFat(i);
+    if (!r.ok) { el.style.color = '#E8A040'; el.textContent = r.error; return; }
+    el.style.color = '#C6FF00';
+    el.textContent = 'Grasa corporal estimada: ' + r.pbf + ' %' + (i.peso ? ' · masa grasa ' + (Math.round(i.peso * r.pbf) / 100).toFixed(1) + ' kg · masa magra ' + (Math.round(i.peso * (100 - r.pbf)) / 100).toFixed(1) + ' kg' : '');
+  }
+  window._navyPreview = _navyPreview;
+
+  var _savingNavy = false;
+  async function _navySave(clientId) {
+    if (_savingNavy) return;
+    const i = _navyRead();
+    const r = _navyBodyFat(i);
+    if (!r.ok) { showToast(r.error, true); return; }
+    if (i.peso != null && !(i.peso >= 30 && i.peso <= 300)) { showToast('El peso debe estar entre 30 y 300 kg.', true); return; }
+    _savingNavy = true;
+    const btn = document.getElementById('navySaveBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+    const entry = { ts: Date.now(), fecha: i.fecha || new Date().toISOString().slice(0, 10), metodo: 'us_navy', sexo: i.sexo, estatura: i.estatura, cuello: i.cuello, cintura: i.cintura, pbf: r.pbf };
+    if (i.sexo === 'mujer') entry.cadera = i.cadera;
+    if (i.peso != null) { entry.peso = i.peso; entry.masa_grasa = Math.round(i.peso * r.pbf) / 100; entry.masa_magra = Math.round(i.peso * (100 - r.pbf)) / 100; }
+    if (i.nota) entry.nota = i.nota;
+    try {
+      const ref = doc(db, 'clients', clientId);
+      const snap = await getDoc(ref);
+      const existing = (snap.exists() && Array.isArray(snap.data().navyResults)) ? snap.data().navyResults : [];
+      existing.push(entry);
+      await updateDoc(ref, { navyResults: existing });
+      showToast('✅ Medición US Navy guardada');
+      _detailClientData = Object.assign({}, snap.data(), { navyResults: existing });
+      _switchClientTab('mediciones');
+    } catch (e) { showToast('Error: ' + e.message, true); }
+    finally { _savingNavy = false; if (btn) { btn.disabled = false; btn.textContent = 'Guardar medición'; } }
+  }
+  window._navySave = _navySave;
+
+  async function _navyDelete(clientId, ts) {
+    if (!await _askConfirm('¿Eliminar esta medición?')) return;
+    try {
+      const ref = doc(db, 'clients', clientId);
+      const snap = await getDoc(ref);
+      const kept = (snap.exists() && Array.isArray(snap.data().navyResults)) ? snap.data().navyResults.filter(r => r && r.ts !== ts) : [];
+      await updateDoc(ref, { navyResults: kept });
+      showToast('Medición eliminada');
+      _detailClientData = Object.assign({}, snap.data(), { navyResults: kept });
+      _switchClientTab('mediciones');
+    } catch (e) { showToast('Error: ' + e.message, true); }
+  }
+  window._navyDelete = _navyDelete;
 
   function _buildInBodyWAMsg(result, prev, clientName, coachName) {
     const nombre = (clientName || 'atleta').split(' ')[0];
@@ -18042,9 +18218,10 @@ El esfuerzo no es negociable.
       <div style="font-size:11px;font-weight:800;color:#888;text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px">Historial de actualizaciones (${bundle.items.length})</div>
       <div id="seguimientoHistoryList">${historyHtml}</div>
 
-      <div id="seguimientoInBodyPanel" style="margin-top:22px;padding-top:18px;border-top:1px solid var(--border)"></div>`;
-    const _ibHost = document.getElementById('seguimientoInBodyPanel');
-    if (_ibHost && typeof _renderClientTabInBody === 'function') _renderClientTabInBody(_ibHost);
+      <div style="margin-top:22px;padding-top:18px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <span style="font-size:12px;color:#8A8A84">Las mediciones InBody y las circunferencias US Navy están en su propia pestaña.</span>
+        <button type="button" class="btn-secondary" style="min-height:44px" onclick="_switchClientTab('mediciones')">Ir a Mediciones</button>
+      </div>`;
   }
   window._renderClientTabSeguimiento = _renderClientTabSeguimiento;
 

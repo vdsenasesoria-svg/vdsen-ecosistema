@@ -29,7 +29,7 @@
   var BIOMECH_NOT_RE = /(aliment|suplement|comida|dieta)/i;
   var BODY_FICHA_KEYS = ['peso_kg', 'talla_cm', 'porcentaje_grasa', 'edad', 'sexo', 'biotipo'];
   var MOVED_CLIENT_KEYS = { nutritionPlan: 'nutricion.json', nutritionRaw: 'nutricion.json', supplementPlan: 'suplementos.json', supplementsRaw: 'suplementos.json',
-    pharmacoPlan: 'additional_client_data.pharmacology', inbodyResults: 'metricas_corporales.json', coachNote: 'notas.json', coachNoteUpdatedAt: 'notas.json',
+    pharmacoPlan: 'additional_client_data.pharmacology', inbodyResults: 'metricas_corporales.json', navyResults: 'metricas_corporales.json', coachNote: 'notas.json', coachNoteUpdatedAt: 'notas.json',
     clientMessage: 'notas.json', clientMessageUpdatedAt: 'notas.json' };
 
   function emptyish(v) {
@@ -339,6 +339,9 @@
     var body = [];
     (Array.isArray(clientData.inbodyResults) ? clientData.inbodyResults : []).forEach(function(r, i) {
       body.push({ type: 'inbody', source: 'clients.inbodyResults[' + i + ']', timestamp: U.toIso(U.isObj(r) ? r.ts : null), plan_id: null, week: null, values: r });
+    });
+    (Array.isArray(clientData.navyResults) ? clientData.navyResults : []).forEach(function(r, i) {
+      body.push({ type: 'us_navy', source: 'clients.navyResults[' + i + ']', timestamp: U.toIso(U.isObj(r) ? r.ts : null), plan_id: null, week: null, values: r });
     });
     recovery.filter(function(r) { return r.type === 'weekly_checkin'; }).forEach(function(r) {
       body.push({ type: 'weekly_checkin', source: r.source, timestamp: r.timestamp, plan_id: r.plan_id, week: r.week, values: U.isObj(r.values) ? { peso: r.values.peso === undefined ? null : r.values.peso, hrv: r.values.hrv === undefined ? null : r.values.hrv, who5: r.values.who5 === undefined ? null : r.values.who5 } : null });
