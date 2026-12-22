@@ -10088,9 +10088,9 @@ function renderEntrenamiento() {
           (_skipCnt > 0 ? ' · '+_skipCnt+' omitida(s)' : '')+
         '</div>'+
         '<div class="notice-acts">'+
-          '<button class="tap-target btn-mini live" onclick="markWeekCompleteFromHistory()"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> DESDE HISTORIAL</button>'+
+          '<button class="tap-target btn-mini live" onclick="markWeekCompleteFromHistory()" title="Rellena las sesiones pendientes con los datos de la semana anterior y las marca completas"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> DESDE HISTORIAL</button>'+
           (_doneCnt > 0 || _skipCnt > 0
-            ? '<button class="tap-target btn-mini partial" onclick="markWeekDoneWithPartialData()"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> DATOS PARCIALES</button>'
+            ? '<button class="tap-target btn-mini partial" onclick="markWeekDoneWithPartialData()" title="Cierra la semana con lo que sí registraste; las sesiones sin series quedan omitidas"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> CERRAR CON LO REGISTRADO</button>'
             : '')+
         '</div>'+
       '</div>';
@@ -16427,15 +16427,15 @@ function renderPerfil() {
       <div style="font-family:var(--ff);font-size:10px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">MENSAJE DE TU COACH</div>
       <div style="font-size:13px;color:var(--tx);line-height:1.65;white-space:pre-wrap">${PLAN.clientMessage.replace(/</g,'&lt;')}</div>
     </div>` : ''}
-    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">MI SEGUIMIENTO PERIÓDICO</button>
+    <div id="_coachContactBtn" style="margin-top:14px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">CONTACTAR A MI COACH</button></div>
+    <button onclick="openMiSeguimiento()" style="width:100%;background:rgba(198,255,0,.14);border:1px solid var(--accent);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:800;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">MI SEGUIMIENTO PERIÓDICO</button>
     <button onclick="openIntake()" style="width:100%;background:rgba(196,255,0,.08);border:1px solid rgba(196,255,0,.30);color:var(--accent);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">FICHA DE EVALUACIÓN 360° INICIAL</button>
-    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:14px">AYUDA · CÓMO USAR LA APP</button>
-    <div id="_coachContactBtn" style="margin-top:10px"><button onclick="_loadCoachContact()" style="width:100%;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.4);color:var(--whatsapp);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">CONTACTAR A MI COACH</button></div>
     <button class="pdf-btn" onclick="downloadMyPlanPDF()" style="margin-top:10px">⬇ DESCARGAR MI PLAN PDF</button>
     <div id="_pwaInstallRow" style="display:none;margin-top:10px">
       <button onclick="_pwaInstallGo()" style="width:100%;background:rgba(126,192,255,.08);border:1px solid rgba(126,192,255,.35);color:#7ec0ff;font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer">📲 INSTALAR VDSEN</button>
       <div id="_pwaInstallDesc" style="font-size:10px;color:var(--mt);margin-top:6px;text-align:center;line-height:1.4"></div>
     </div>
+    <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">AYUDA · CÓMO USAR LA APP</button>
     <button class="logout-btn" onclick="doLogout()">CERRAR SESIÓN</button>
     <div style="text-align:center;font-size:10px;color:var(--mt);margin-top:16px;letter-spacing:1px">MOTOR VDSEN v3.2 · SOLO USO DEL CLIENTE</div>`;
   try { window._updatePwaInstallUI(); } catch(e) {}
@@ -17661,7 +17661,7 @@ function showWhatsNew() {
       '<div class="sheet-h"><div><div class="kick">NOVEDADES</div><h2 id="wnTitle" class="sheet-t">Actualizaciones recientes</h2></div>'+
         '<div class="sheet-date">'+_WN_DATE+'</div></div>'+
       rows+
-      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'wnModal\').remove();localStorage.setItem(\''+_WN_VERSION+'\',\'1\')">¡Entendido!</button>'+
+      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'wnModal\').remove();localStorage.setItem(\''+_WN_VERSION+'\',\'1\')">ENTENDIDO</button>'+
     '</div>';
   document.body.appendChild(el);
 }
@@ -17705,7 +17705,7 @@ function showBitacoraInfoModal() {
       step(2,'Por cada serie anota <strong>carga, reps, RIR e ICS</strong>.')+
       step(3,'Marca la serie al terminarla — así se activa tu descanso.')+
       step(4,'Al final de la sesión presiona <strong>Completar sesión</strong> y responde el check-in.')+
-      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'biModal\').remove()">¡Entendido!</button>'+
+      '<button class="btn btn-primary sheet-go" onclick="document.getElementById(\'biModal\').remove()">ENTENDIDO</button>'+
     '</div>';
   document.body.appendChild(el);
 }
@@ -18661,7 +18661,7 @@ function showExHistory(di, ei) {
     + histHtml
     + '<button onclick="document.getElementById(\'exHistModal\').remove()" '
     +   'style="width:100%;margin-top:16px;padding:14px;border:none;border-radius:12px;cursor:pointer;'
-    +   'background:rgba(107,107,102,.18);color:var(--tx);font-size:15px;font-weight:800">Cerrar</button>'
+    +   'background:rgba(107,107,102,.18);color:var(--tx);font-size:15px;font-weight:800">CERRAR</button>'
     + '</div>';
   el.onclick = function(e) { if (e.target === el) el.remove(); };
   document.body.appendChild(el);

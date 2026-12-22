@@ -6553,14 +6553,16 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     el.innerHTML = '<div style="background:#171717;border:1px solid #444;max-width:680px;width:100%;max-height:90vh;overflow:auto;padding:20px;border-radius:10px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#f4f4f0">Equipos · preparación LOAD</h3><button id="eqqClose" class="btn-secondary">Cerrar</button></div>'
       + '<p style="color:#888;font-size:12px">Un candidato LOAD solo es ejecutable con identidad e incremento explícitos. Modo observación: nada se aplica.</p>'
-      + '<div style="margin:8px 0;padding:8px;border:1px solid #333;border-radius:8px"><div style="font-size:12px;color:#f4f4f0;font-weight:700">Carga masiva</div>'
-      + '<p style="color:#888;font-size:11px;margin:4px 0">Descarga la plantilla (campos en blanco), completa SOLO valores reales y vuelve a importarla. Se valida todo y se muestra una vista previa antes de guardar; si una fila falla no se guarda nada.</p>'
+      + '<div style="margin:8px 0;padding:8px;border:1px solid #333;border-radius:8px"><div style="font-size:12px;color:#f4f4f0;font-weight:700">Vínculos plan ↔ catálogo</div>'
+      + '<p style="color:#888;font-size:11px;margin:4px 0">Une cada ejercicio de tu plan con tu equipo. Hazlo primero: sin el vínculo no se pueden ajustar cargas.</p>'
+      + '<button type="button" class="btn-secondary text-xs" id="eqqLinks">Abrir vínculos…</button></div>'
+      + '<div style="margin:8px 0;padding:8px;border:1px solid #333;border-radius:8px"><div style="font-size:12px;color:#f4f4f0;font-weight:700">Carga masiva de incrementos</div>'
+      + '<p style="color:#888;font-size:11px;margin:4px 0">Solo incrementos de equipo (los vínculos van en el cuadro de arriba). Descarga la plantilla (campos en blanco), completa SOLO valores reales y vuelve a importarla. Se valida todo y se muestra una vista previa antes de guardar; si una fila falla no se guarda nada.</p>'
       + '<button type="button" class="btn-secondary text-xs" id="eqqTplJson">Plantilla JSON</button> <button type="button" class="btn-secondary text-xs" id="eqqTplCsv">Plantilla CSV</button> '
       + '<input type="file" id="eqqFile" accept=".json,.csv,text/csv,application/json" style="font-size:11px;margin-left:6px">'
       + '<textarea id="eqqText" class="input-field w-full" rows="4" style="margin-top:6px;font-size:11px" placeholder="Pega aquí el JSON o CSV completado"></textarea>'
       + '<div style="margin-top:4px"><button type="button" class="btn-secondary text-xs" id="eqqPreview">Previsualizar</button> <button type="button" class="btn-primary text-xs" id="eqqCommit" disabled>Confirmar importación</button></div>'
       + '<div id="eqqOut" style="font-size:11px;color:#9ab;margin-top:6px;white-space:pre-wrap"></div></div>'
-      + '<div style="margin:8px 0"><button type="button" class="btn-secondary text-xs" id="eqqLinks">Vínculos plan ↔ catálogo…</button></div>'
       + '<ul style="list-style:none;margin:0;padding:0">' + rows + '</ul></div>';
     document.getElementById('eqqClose').onclick = function() { el.remove(); };
     var _download = function(name, text, type) { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
@@ -6590,7 +6592,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   function openExerciseLinksImporter() {
     var old = document.getElementById('exerciseLinksImporter'); if (old) old.remove();
     var el = document.createElement('div'); el.id = 'exerciseLinksImporter';
-    el.style.cssText = 'position:fixed;inset:0;z-index:9100;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:12px';
+    el.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:12px';
     el.innerHTML = '<div style="background:#171717;border:1px solid #444;max-width:680px;width:100%;max-height:90vh;overflow:auto;padding:20px;border-radius:10px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#f4f4f0">Vínculos plan ↔ catálogo</h3><button id="eqlClose" class="btn-secondary">Cerrar</button></div>'
       + '<p style="color:#888;font-size:11px;margin:8px 0">Los planes del Motor no traen el ejercicio del catálogo, y sin él no se puede saber qué máquina es. Aquí vinculas cada ejercicio prescrito (por su ID de prescripción) con una entrada del catálogo. CSV con columnas <b>prescriptionExerciseId, catalogExerciseId</b> (opcional <b>aprobar</b> = SI: solo se importan esas filas). Nunca se infiere por nombre; no modifica el plan.</p>'
@@ -8518,7 +8520,7 @@ Reporte:
 </style></head><body>
   <div class="topbar">
     <button onclick="window.print()">🖨️ Imprimir / PDF</button>
-    <button onclick="window.close()">✕ Cerrar</button>
+    <button onclick="window.close()">Cerrar</button>
   </div>
   <header>
     <h1>VDSEN</h1>
@@ -17418,7 +17420,7 @@ El esfuerzo no es negociable.
             </div>
           </div>
           <button onclick="_previewFromFicha('${clientId}')" class="btn-primary w-full" style="font-size:12px">Generar plan con revisión</button>
-          <button id="_fichaGenBtn_${clientId}" onclick="_autoGenerateForModal('${clientId}')" class="btn-secondary w-full" style="margin-top:6px;font-size:11px">Generación rápida (legacy — sin revisión)</button>
+          <details style="margin-top:6px"><summary style="font-size:11px;color:var(--text-muted);cursor:pointer">Avanzado</summary><button id="_fichaGenBtn_${clientId}" onclick="_autoGenerateForModal('${clientId}')" class="btn-secondary w-full" style="margin-top:6px;font-size:11px">Generación rápida (legacy — sin revisión)</button></details>
           <div id="_fichaGenStatus_${clientId}" style="font-size:11px;line-height:1.7;margin-top:8px"></div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
             <button onclick="window._detailPendingPlanOpts={openImport:'json'};_switchClientTab('plan')" class="btn-secondary" style="min-height:36px;font-size:11px">Importar plan JSON</button>
@@ -17647,7 +17649,7 @@ El esfuerzo no es negociable.
         <div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#888;font-weight:700">
           🔄 Ficha de renovación${renAt ? ' <span style="color:#555;font-size:10px;text-transform:none;font-weight:400">· guardada '+renAt+'</span>' : ''}
         </div>
-        ${cont && cont.id === 'planRenewalDrawer' ? `<button type="button" onclick="window._togglePlanRenewalDrawer(false)" class="btn-secondary" style="min-height:36px;padding:4px 10px;font-size:11px" aria-label="Cerrar renovación">Cerrar ✕</button>` : ''}
+        ${cont && cont.id === 'planRenewalDrawer' ? `<button type="button" onclick="window._togglePlanRenewalDrawer(false)" class="btn-secondary" style="min-height:36px;padding:4px 10px;font-size:11px" aria-label="Cerrar renovación">Cerrar</button>` : ''}
       </div>
 
       ${!renAt ? `<div style="background:rgba(196,255,0,.05);border:1px solid rgba(196,255,0,.18);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:11px;color:#8aaa44;line-height:1.5">
