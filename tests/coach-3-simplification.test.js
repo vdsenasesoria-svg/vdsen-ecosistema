@@ -66,18 +66,18 @@ test('Coach 3.0 design palette, sticky mobile header, and protected modal menu a
   assert.ok(moreMenuMatch[0].includes('id="modalMergeClientBtn"'), 'Merge client action stays inside secondary menu');
 });
 
-test('Client Expediente simplifies 7 tabs down to 4 tabs while preserving legacy tab redirects', () => {
+test('Client Expediente keeps 5 tabs (incl. dedicated Mediciones) while preserving legacy tab redirects', () => {
   const detailFn = extractFn(COACH, 'async function showClientDetail(clientId, opts)', '  // FASE 24 — helper puro:');
   const ctabs = Array.from(detailFn.matchAll(/id="(ctab_[a-z]+)"/g)).map(m => m[1]);
-  assert.deepEqual(ctabs, ['ctab_ficha', 'ctab_plan', 'ctab_seguimiento', 'ctab_monitor']);
+  assert.deepEqual(ctabs, ['ctab_ficha', 'ctab_plan', 'ctab_seguimiento', 'ctab_mediciones', 'ctab_monitor']);
   assert.ok(detailFn.includes('role="tablist"'), 'Expediente tabs expose ARIA tablist');
 
   const switchFn = extractFn(COACH, 'async function _switchClientTab(tab)', '  window._switchClientTab = _switchClientTab;');
   assert.match(switchFn, /requestedTab === 'notas' \? 'ficha'/);
-  assert.match(switchFn, /requestedTab === 'inbody' \? 'seguimiento'/);
+  assert.match(switchFn, /requestedTab === 'inbody' \? 'mediciones'/);
   assert.match(switchFn, /requestedTab === 'renovar' \? 'plan'/);
   assert.ok(switchFn.includes('expedienteNotasSection'), 'Legacy notas redirect scrolls to embedded notes section');
-  assert.ok(switchFn.includes('seguimientoInBodyPanel'), 'Legacy inbody redirect scrolls to embedded InBody panel');
+  assert.ok(switchFn.includes('medicionesInBodyPanel'), 'Legacy inbody redirect scrolls to the InBody panel of the Mediciones tab');
   assert.ok(switchFn.includes('_togglePlanRenewalDrawer'), 'Legacy renovar redirect opens contextual renewal drawer');
 
   const fichaFn = extractFn(COACH, 'function _renderClientTabFicha(cont)', '  window._renderClientTabFicha = _renderClientTabFicha;');
