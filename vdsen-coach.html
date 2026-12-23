@@ -24658,29 +24658,8 @@ El esfuerzo no es negociable.
 
     // ── Tendencias de carga por ejercicio (S1 → sem actual)
     if (p && p.days && currentWeek > 1) {
-      // Recoger todos los nombres únicos de ejercicios del plan
-      const allExNames = [];
-      (p.days || []).forEach(day => {
-        (day.exercises || []).forEach((ex, ei) => {
-          const nm = ex.exerciseName || ex.name || `Ej ${ei+1}`;
-          if (!allExNames.find(e => e.name === nm)) allExNames.push({ name: nm, ei });
-        });
-      });
-      const sparklines = allExNames.map(({ name }) => {
-        const pts = [];
-        for (let w = 1; w <= currentWeek; w++) {
-          let maxLoad = 0;
-          Object.keys(entries).forEach(k => {
-            if (!k.startsWith('log_'+w+'_')) return;
-            const e = entries[k];
-            const c = parseFloat(e.carga);
-            if (e.done && !isNaN(c) && c > maxLoad) maxLoad = c;
-          });
-          if (maxLoad > 0) pts.push({ w, v: maxLoad });
-        }
-        if (pts.length < 2) return '';
-        return _buildMiniTrendChart(pts, name + ' — carga máx (kg)', '#C6FF00');
-      }).filter(Boolean);
+      // T1454: cada gráfica usa SOLO los registros de su propio ejercicio (día + posición en la clave log_{S}_{D}_{E}_s{N}); antes tomaba el máximo de toda la semana.
+      const sparklines = _loadTrendSeries(p, entries, currentWeek).map(({ name, pts }) => _buildMiniTrendChart(pts, name + ' — carga máx (kg)', '#C6FF00')).filter(Boolean);
       if (sparklines.length) {
         html += `<div class="text-xs text-[#888] mb-2 mt-3 uppercase tracking-wide font-semibold">Tendencia de carga por ejercicio</div>`;
         html += sparklines.join('');
@@ -25688,6 +25667,41 @@ El esfuerzo no es negociable.
   }
   window._deepLinkToExercise = _deepLinkToExercise;
 
+  // LOAD-TREND-START
+  // T1454: weekly max load PER EXERCISE. An exercise is a set of (dayIndex, position) places in the plan; a log key is log_{week}_{dayIndex}_{position}_s{set}.
+  // Same-name exercises in several days are joined; lb is converted to kg; sets not marked done are ignored. Needs >= 2 weeks of data to draw.
+  function _loadTrendSeries(plan, entries, currentWeek) {
+    var places = {}, order = [];
+    ((plan && plan.days) || []).forEach(function(day) {
+      (day.exercises || []).forEach(function(ex, ei) {
+        var nm = ex.exerciseName || ex.name || ('Ej ' + (ei + 1));
+        if (!places[nm]) { places[nm] = {}; order.push(nm); }
+        places[nm][day.dayIndex + '|' + ei] = true;
+      });
+    });
+    var byWeek = {};   // week -> place -> max kg
+    Object.keys(entries || {}).forEach(function(k) {
+      var m = /^log_(\d+)_(\d+)_(\d+)_s\d+$/.exec(k); if (!m) return;
+      var e = entries[k], c = parseFloat(e && e.carga);
+      if (!e || !e.done || isNaN(c) || c <= 0) return;
+      if (String(e.unit || 'kg').toLowerCase() === 'lb') c = Math.round(c / 2.2046 * 10) / 10;
+      var w = +m[1], place = m[2] + '|' + m[3];
+      byWeek[w] = byWeek[w] || {};
+      if (!(byWeek[w][place] >= c)) byWeek[w][place] = c;
+    });
+    var out = [];
+    order.forEach(function(nm) {
+      var pts = [];
+      for (var w = 1; w <= currentWeek; w++) {
+        var best = 0;
+        Object.keys(places[nm]).forEach(function(pl) { var v = byWeek[w] && byWeek[w][pl]; if (v > best) best = v; });
+        if (best > 0) pts.push({ w: w, v: best });
+      }
+      if (pts.length >= 2) out.push({ name: nm, pts: pts });
+    });
+    return out;
+  }
+  // LOAD-TREND-END
   function _buildMiniTrendChart(data, label, color) {
     if (!data || data.length < 2) return '';
     const W = 300, H = 72, pad = 14;
