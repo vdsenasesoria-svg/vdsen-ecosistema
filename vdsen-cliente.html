@@ -1353,6 +1353,14 @@ button,.btn,.nb,.xc,.dt,.chip,a{-webkit-tap-highlight-color:transparent;touch-ac
 .brand-coach{margin-left:2px;font-size:11px;letter-spacing:.08em}
 .brand-sub{display:none}
 @media (max-width:389px){.brand-word{height:22px}}
+/* T1455 · official VDSEN logo (vector, transparent): replaces the cropped JPG. Dark artwork on dark UI, light-letter version swaps in for light mode. */
+.brand-word{height:30px;aspect-ratio:1755/403;background:url(assets/brand/vdsen-logo-oscuro.svg) no-repeat left center/contain;mix-blend-mode:normal;filter:none}
+:root.light-mode .brand-word{background-image:url(assets/brand/vdsen-logo-claro.svg);mix-blend-mode:normal;filter:none}
+@media (max-width:389px){.brand-word{height:26px}}
+.login-logo .vd-brand{mix-blend-mode:normal;filter:none;width:min(86%,320px);max-height:none;margin:0 0 14px -2px}
+.login-logo .vd-on-light{display:none}
+:root.light-mode .login-logo .vd-on-dark{display:none}
+:root.light-mode .login-logo .vd-on-light{display:block;mix-blend-mode:normal;filter:none}
 /* flat surfaces: one plate colour, one hairline, no gradient, no depth */
 :root{--lift:none}
 .card,.today-panel,.ci-card,.notice,.setpanel,.pw,.spec,.meal,.nu-panel,.sup-blk,.sra-summary,.stat-row{background:var(--plate);box-shadow:none;border-color:var(--rule)}
@@ -1471,9 +1479,9 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 <div class="screen" id="scrLogin">
   <div class="login-wrap">
     <div class="login-logo">
-      <img class="vd-brand" src="assets/vdsen-logo-official.jpg" alt="VDSEN">
+      <img class="vd-brand vd-on-dark" src="assets/brand/vdsen-logo-oscuro.svg" alt="VDSEN — El esfuerzo no es negociable" width="1755" height="403">
+      <img class="vd-brand vd-on-light" src="assets/brand/vdsen-logo-claro.svg" alt="" aria-hidden="true" width="1755" height="403">
       <span class="vd-descriptor">Ingeniería y prescripción de sistemas biológicos</span>
-      <span class="vd-slogan">El esfuerzo no es negociable</span>
     </div>
     <form class="login-card" onsubmit="return false" novalidate>
       <div class="lf">
@@ -16812,6 +16820,25 @@ function formatTextoSup(texto) {
 // PDF EXPORT (CLIENT)
 // ══════════════════════════════════════════════════
 // ── Generador PDF con identidad VDSEN 2.0 (mismo que la app coach) ──
+// T1455: official VDSEN logo (SVG) rasterized once for jsPDF. kind 'oscuro' = light letters (dark bands), 'claro' = dark letters (light paper).
+var _vdsenLogoCache = null;
+async function _vdsenLogoPrep() {
+  if (_vdsenLogoCache) return _vdsenLogoCache;
+  var out = {};
+  for (const kind of ['oscuro', 'claro']) {
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = '/assets/brand/vdsen-logo-' + kind + '.svg'; });
+      const W = 1200, H = Math.round(W * 403 / 1755), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      cv.getContext('2d').drawImage(img, 0, 0, W, H);
+      out[kind] = { data: cv.toDataURL('image/png'), ratio: 1755 / 403 };
+    } catch (_e) { out[kind] = null; }
+  }
+  _vdsenLogoCache = out; return out;
+}
+function _vdsenLogoDraw(doc, kind, x, y, h) {
+  var L = _vdsenLogoCache && _vdsenLogoCache[kind]; if (!L) return false;
+  try { doc.addImage(L.data, 'PNG', x, y, h * L.ratio, h); return true; } catch (_e) { return false; }
+}
 const VDSEN_PDF = (() => {
   const OFFBLACK=[10,10,10], HUESO=[244,244,240], GRIS=[107,107,102], LIMA=[196,255,0], HAIR=[207,207,201];
   const PAPER=HUESO, PW=210, PH=297, ML=20, MR=15, MT=18, MB=18, CW=PW-ML-MR;
@@ -16835,9 +16862,11 @@ const VDSEN_PDF = (() => {
     d.setFillColor(...PAPER); d.rect(0,0,PW,PH,'F');
     // marca de agua sutil
     try{ d.saveGraphicsState(); d.setGState(d.GState({opacity:0.05})); d.setFont(F_DISP,'normal'); d.setTextColor(...GRIS); d.setFontSize(110); d.text('VDSEN', PW/2, PH/2+16, {align:'center', angle:32}); if(_wmName){ d.setFontSize(22); d.text(_wmName.toUpperCase(), PW/2, PH/2+40, {align:'center', angle:32}); } d.restoreGraphicsState(); }catch(e){}
-    d.setFont(F_DISP,'normal'); d.setFontSize(15); d.setTextColor(...OFFBLACK); d.text('VDSEN', ML, MT-6);
-    const ww=d.getTextWidth('VDSEN'); const cx=ML+ww+2.4, cy=MT-8, hs=1.5; d.setFillColor(...LIMA);
-    d.lines([[hs,hs],[-hs,hs],[-hs,-hs],[hs,-hs]], cx, cy-hs, [1,1],'F',true);
+    if(!_vdsenLogoDraw(d,'claro',ML,MT-13.2,8.4)){
+      d.setFont(F_DISP,'normal'); d.setFontSize(15); d.setTextColor(...OFFBLACK); d.text('VDSEN', ML, MT-6);
+      const ww=d.getTextWidth('VDSEN'); const cx=ML+ww+2.4, cy=MT-8, hs=1.5; d.setFillColor(...LIMA);
+      d.lines([[hs,hs],[-hs,hs],[-hs,-hs],[hs,-hs]], cx, cy-hs, [1,1],'F',true);
+    }
     if(meta){ d.setFont(F_DATA,'normal'); d.setFontSize(8); d.setTextColor(...GRIS); d.text(meta, PW-MR, MT-6.5, {align:'right'}); }
     d.setDrawColor(...HAIR); d.setLineWidth(0.2); d.line(ML, MT-3.5, PW-MR, MT-3.5); d.line(ML, PH-MB+4, PW-MR, PH-MB+4);
     d.setFont(F_DATA,'normal'); d.setFontSize(7.5); d.setTextColor(...GRIS);
@@ -16906,7 +16935,7 @@ const VDSEN_PDF = (() => {
     const jsPDF = await _ensureClientJsPDF(); const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
     await _loadFonts(doc);
     const hm=[data.cliente||'', data.fecha||''].filter(Boolean).join(' · ');
-    _wmName = data.cliente || '';
+    _wmName = data.cliente || ''; await _vdsenLogoPrep();
     const s=_st(doc); _furniture(s, hm);
     sectionBand(s, 'Plan '+(data.tipo||'Integral')+' — '+(data.cliente||'Cliente'), data.fecha||'', hm); s.y+=1;
     const nu=data.nutrition;
@@ -17005,6 +17034,7 @@ async function exportPDF() {
     return;
   }
   const doc = new jsPDF({format:'a4', unit:'mm'});
+  await _vdsenLogoPrep();
   const M=14, W=182;
 
   // ── Paleta de colores ────────────────────────────────────────────
@@ -17026,9 +17056,10 @@ async function exportPDF() {
     doc.setFillColor(196,255,0); doc.rect(0,0,5,15,'F');
     doc.setDrawColor(...LN); doc.setLineWidth(0.2); doc.line(5,15,210,15);
     doc.setFontSize(7.5); doc.setFont('helvetica','bold');
-    doc.setTextColor(...G); doc.text('VDSEN', M+1, 10);
+    const _lgOk = _vdsenLogoDraw(doc,'claro',M+1,3.2,8.6);
+    if(!_lgOk){ doc.setTextColor(...G); doc.text('VDSEN', M+1, 10); }
     doc.setFont('helvetica','normal'); doc.setTextColor(...I2);
-    doc.text('v3.2  ·  '+(PLAN.nombre||'MI PLAN').toUpperCase()+'  ·  PLAN PERSONALIZADO', M+15, 10);
+    doc.text('v3.2  ·  '+(PLAN.nombre||'MI PLAN').toUpperCase()+'  ·  PLAN PERSONALIZADO', M+(_lgOk?42:15), 10);
   }
 
   // ── Pie de página con número ─────────────────────────────────────
