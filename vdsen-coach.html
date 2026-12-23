@@ -507,6 +507,23 @@
         padding-top: 10px;
       }
     }
+    /* T1453: el expediente del cliente es una PÁGINA completa (antes una ventana flotante). Mismos ids y misma lógica; cambia solo la presentación.
+       Desktop: ocupa el área de contenido y deja la barra lateral visible. Móvil: ocupa la pantalla y deja visible la navegación inferior. */
+    #clientModal.client-page { position: fixed; top: 0; right: 0; bottom: 0; left: 236px; z-index: 30; background: var(--bg-base); padding: 0; align-items: stretch; justify-content: flex-start; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+    #clientModal.client-page .modal-box { max-width: 1240px; width: 100%; max-height: none; overflow: visible; border: 0; border-radius: 0; background: transparent; padding: 20px 32px 48px; }
+    #clientModal .client-page-head { position: sticky; top: 0; z-index: 5; background: var(--bg-base); margin: 0 -2px 8px; padding: 6px 2px 10px; }
+    #clientModal .client-page-back { min-height: 44px; padding: 8px 14px; font-size: 13px; font-weight: 700; letter-spacing: .3px; white-space: nowrap; }
+    @media (max-width: 768px) {
+      #clientModal.client-page { left: 0; z-index: 36; }
+      #clientModal.client-page .modal-box { max-width: 100% !important; border-radius: 0; padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(84px + env(safe-area-inset-bottom, 8px)) calc(12px + env(safe-area-inset-left, 0px)); max-height: none; }
+      #clientModal .client-page-head { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+      #clientModal .client-page-lead { display: contents; }
+      #clientModal .client-page-back { order: 1; }
+      #clientModal .client-page-head > div:last-child { order: 2; margin-left: auto; }
+      #clientModal .client-page-nav { order: 3; flex: 1 0 100%; }
+      #clientModal .client-page-nav h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; text-align: center; }
+      #clientModal .client-page-head button[onclick^="navClient"] { min-height: 44px; min-width: 44px; }
+    }
     /* ── Responsive menus (mobile bottom sheet + desktop viewport-clamped popover) ── */
     #vdsenMenuHost {
       position: fixed;
@@ -1314,13 +1331,16 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
   </div>
 </div>
 
-<div id="clientModal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="modalClientName">
+<div id="clientModal" class="modal-overlay client-page" style="display:none;" role="region" aria-labelledby="modalClientName">
   <div class="modal-box">
-    <div class="flex justify-between items-center mb-2 flex-wrap gap-2" style="padding-bottom:10px;border-bottom:1px solid var(--border)">
-      <div class="flex items-center gap-2 min-w-0">
+    <div class="client-page-head flex justify-between items-center mb-2 flex-wrap gap-2" style="border-bottom:1px solid var(--border)">
+      <div class="client-page-lead flex items-center gap-2 min-w-0 flex-wrap">
+        <button type="button" onclick="closeClientModal()" class="btn-secondary client-page-back" title="Volver a la lista de clientes" aria-label="Volver a la lista de clientes">← Clientes</button>
+        <div class="client-page-nav flex items-center gap-2 min-w-0">
         <button type="button" onclick="navClient(-1)" class="btn-secondary" style="padding:4px 9px;min-height:34px" title="Cliente anterior" aria-label="Cliente anterior">◀</button>
         <h3 class="text-xl font-bold" id="modalClientName" style="font-family:'Big Shoulders Display','Inter',sans-serif;letter-spacing:.8px;text-transform:uppercase">—</h3>
         <button type="button" onclick="navClient(1)" class="btn-secondary" style="padding:4px 9px;min-height:34px" title="Siguiente cliente" aria-label="Siguiente cliente">▶</button>
+        </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap justify-end">
         <button id="modalExpedienteTxtBtn" type="button" style="display:none;padding:5px 10px;min-height:34px;border-radius:2px;border:1px solid rgba(198,255,0,.55);background:rgba(198,255,0,.10);color:#C6FF00;font-size:12px;font-weight:700;cursor:pointer" title="Descargar un único TXT: Ficha 360, biomecánica, antropometría y rendimiento">Expediente TXT</button>
@@ -1332,7 +1352,6 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
             <button id="modalDeleteClientBtn" type="button" style="display:none;width:100%;text-align:left;padding:9px 10px;border-radius:2px;border:1px solid rgba(201,59,59,.55);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;font-weight:700;cursor:pointer" title="Eliminar cliente">Eliminar cliente</button>
           </div>
         </div>
-        <button type="button" onclick="closeClientModal()" class="btn-secondary" style="padding:4px 10px;min-height:34px;font-size:15px;line-height:1" title="Cerrar expediente" aria-label="Cerrar expediente">✕</button>
       </div>
     </div>
     <div id="clientNavBar" class="flex gap-1 mb-3 overflow-x-auto pb-1"></div>
@@ -16409,6 +16428,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const title = document.getElementById("modalClientName");
     body.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando datos...</div>`;
     modal.style.display = "flex";
+    modal.scrollTop = 0;
+    _pushClientPageHistory();
     const _expReset = document.getElementById('modalExportClientBtn');
     if (_expReset) { _expReset.style.display = 'none'; _expReset.onclick = null; }
     const _pdfReset = document.getElementById('modalExpedienteTxtBtn');
@@ -26406,7 +26427,35 @@ El esfuerzo no es negociable.
     document.getElementById("clientModal").style.display = "none";
     _detailClientId = null;
     if (typeof _updateActiveClientContextBar === 'function') _updateActiveClientContextBar();
+    await _popClientPageHistory();   // the next section rewrites the URL hash only after the browser has settled on the previous entry
   }
+
+  // T1453: the expediente is a page, so the phone's Back button must return to the list instead of leaving the app. One history entry while it is open.
+  var _clientPageEntry = false;
+  function _pushClientPageHistory() {
+    if (_clientPageEntry || typeof history === 'undefined' || typeof history.pushState !== 'function') return;
+    try { history.pushState({ vdsenClientPage: 1 }, '', location.href); _clientPageEntry = true; } catch (_) {}
+  }
+  function _popClientPageHistory() {
+    if (!_clientPageEntry) return Promise.resolve();
+    _clientPageEntry = false;
+    return new Promise(function(resolve) {
+      var done = false;
+      function fin() { if (done) return; done = true; window.removeEventListener('popstate', fin); resolve(); }
+      window.addEventListener('popstate', fin);
+      setTimeout(fin, 400);
+      try { if (history.state && history.state.vdsenClientPage) history.back(); else fin(); } catch (_) { fin(); }
+    });
+  }
+  window.addEventListener('popstate', function() {
+    var cm = document.getElementById('clientModal');
+    if (!_clientPageEntry || !cm || cm.style.display === 'none') { _clientPageEntry = false; return; }
+    _clientPageEntry = false;   // the browser already took the entry
+    Promise.resolve(closeClientModal()).then(function() {
+      // The coach declined to discard unsaved changes: the page stays, so it gets its entry back.
+      if (cm.style.display !== 'none') _pushClientPageHistory();
+    });
+  });
 
   async function navClient(dir) {
     if (!_clientIdList.length || !_detailClientId) return;
@@ -29936,6 +29985,12 @@ El esfuerzo no es negociable.
   async function showSection(sectionId, opts) {
     if (!sections.includes(sectionId)) return;
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
+    // T1453: the expediente is a page above the sections; moving to another section leaves it (respecting the unsaved-plan guard).
+    var _cpage = document.getElementById('clientModal');
+    if (_cpage && _cpage.style.display && _cpage.style.display !== 'none') {
+      await closeClientModal();
+      if (_cpage.style.display && _cpage.style.display !== 'none') return;
+    }
     // Guard: al salir de crearPlan con plan manual o JSON importado sin guardar
     if (sectionId !== 'crearPlan' && (manualPlan || window._importedPlan)) {
       const ok = await _askConfirm('Tienes un <strong>plan en edición o importado sin guardar</strong>.<br><span style="color:#888;font-size:12px">¿Salir sin guardar?</span>');
