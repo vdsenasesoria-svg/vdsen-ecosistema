@@ -218,19 +218,20 @@ test('inspectClosedV2Fleet preserves frozen V2 shards across legitimate closed-f
   assert.throws(() => inspectClosedV2Fleet(baseEligible, dupCohorts, coachId), /RECOVERY_V2_AUTHORIZATION_DRIFT/);
 });
 
-test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 3 -> Entry 4 -> Entry 5 -> Entry 6 -> Entry 7 -> Entry 8 -> Entry 9 -> Entry 10 -> Entry 11 -> Entry 12 -> Entry 13 -> Entry 14 -> Entry 15 -> Entry 16 -> Entry 17 -> Entry 18 -> Entry 19 -> Entry 20 -> Entry 21 -> Entry 22 -> Entry 23 -> Entry 24 -> Entry 25 -> Entry 26 -> Entry 27 -> Entry 28 -> Entry 29 -> Entry 30 -> Entry 31 -> Entry 32 -> Entry 33 -> Entry 34 with readerVersion awareness', () => {
+test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 3 -> Entry 4 -> Entry 5 -> Entry 6 -> Entry 7 -> Entry 8 -> Entry 9 -> Entry 10 -> Entry 11 -> Entry 12 -> Entry 13 -> Entry 14 -> Entry 15 -> Entry 16 -> Entry 17 -> Entry 18 -> Entry 19 -> Entry 20 -> Entry 21 -> Entry 22 -> Entry 23 -> Entry 24 -> Entry 25 -> Entry 26 -> Entry 27 -> Entry 28 -> Entry 29 -> Entry 30 -> Entry 31 -> Entry 32 -> Entry 33 -> Entry 34 -> Entry 35 with readerVersion awareness', () => {
   const {
     PROTECTED_RECOVERY_BASELINES,
     PROTECTED_RECOVERY_BASELINE,
     findProtectedRecoveryBaseline,
     isBaselineChainAnchoredToState,
   } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
-  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 35);
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '50975825378');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '50974540460');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_5MS2Xuqy9p9XwCjNCw8H9gDCbymm');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, 'c4ca4fe3ec9523568f6106b3785869537f33ff14');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[33].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 36);
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '51220306582');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '51214234790');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_5iFHeosXqy3bTWSZ28jWWcTVDRj5');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, '30e249b281964f9161642eb8a48771439248fe1c');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[34].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES[34].runId, '50975825378');
   assert.equal(PROTECTED_RECOVERY_BASELINES[33].runId, '50944745884');
   assert.equal(PROTECTED_RECOVERY_BASELINES[32].runId, '50900220422');
   assert.equal(PROTECTED_RECOVERY_BASELINES[30].runId, '50687570583');
