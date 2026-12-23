@@ -12,6 +12,8 @@ const PRECACHE = [
   '/manifest.json',
   '/assets/vdsen-env.js',
   '/assets/vdsen-logo-official.jpg',
+  '/assets/brand/vdsen-logo-oscuro.svg',
+  '/assets/brand/vdsen-logo-claro.svg',
   '/assets/exercise-visual-catalog.js',
   '/assets/sra-context.js',
   '/assets/progression-auto-apply-shadow.js',

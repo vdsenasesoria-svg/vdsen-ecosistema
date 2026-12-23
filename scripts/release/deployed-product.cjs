@@ -55,6 +55,8 @@ const SERVED = [
   'assets/progression-equipment-resolver.js',
   'assets/progression-magnitude-policy.js',
   'assets/sra-context.js',
+  'assets/brand/vdsen-logo-claro.svg',
+  'assets/brand/vdsen-logo-oscuro.svg',
   'assets/vdsen-logo-official.jpg',
   'fonts/BigShouldersDisplay-800.ttf',
   'fonts/CourierPrime-Bold.ttf',
@@ -136,6 +138,9 @@ const CANDIDATE_ONLY = [
   'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-coach-expediente-ux.js',
   'assets/vdsen-env.js',
+  // T1455: official logos, not in production until a release regenerates the manifest.
+  'assets/brand/vdsen-logo-claro.svg',
+  'assets/brand/vdsen-logo-oscuro.svg',
 ];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));
