@@ -507,6 +507,23 @@
         padding-top: 10px;
       }
     }
+    /* T1453: el expediente del cliente es una PÁGINA completa (antes una ventana flotante). Mismos ids y misma lógica; cambia solo la presentación.
+       Desktop: ocupa el área de contenido y deja la barra lateral visible. Móvil: ocupa la pantalla y deja visible la navegación inferior. */
+    #clientModal.client-page { position: fixed; top: 0; right: 0; bottom: 0; left: 236px; z-index: 30; background: var(--bg-base); padding: 0; align-items: stretch; justify-content: flex-start; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+    #clientModal.client-page .modal-box { max-width: 1240px; width: 100%; max-height: none; overflow: visible; border: 0; border-radius: 0; background: transparent; padding: 20px 32px 48px; }
+    #clientModal .client-page-head { position: sticky; top: 0; z-index: 5; background: var(--bg-base); margin: 0 -2px 8px; padding: 6px 2px 10px; }
+    #clientModal .client-page-back { min-height: 44px; padding: 8px 14px; font-size: 13px; font-weight: 700; letter-spacing: .3px; white-space: nowrap; }
+    @media (max-width: 768px) {
+      #clientModal.client-page { left: 0; z-index: 36; }
+      #clientModal.client-page .modal-box { max-width: 100% !important; border-radius: 0; padding: 8px calc(12px + env(safe-area-inset-right, 0px)) calc(84px + env(safe-area-inset-bottom, 8px)) calc(12px + env(safe-area-inset-left, 0px)); max-height: none; }
+      #clientModal .client-page-head { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+      #clientModal .client-page-lead { display: contents; }
+      #clientModal .client-page-back { order: 1; }
+      #clientModal .client-page-head > div:last-child { order: 2; margin-left: auto; }
+      #clientModal .client-page-nav { order: 3; flex: 1 0 100%; }
+      #clientModal .client-page-nav h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; text-align: center; }
+      #clientModal .client-page-head button[onclick^="navClient"] { min-height: 44px; min-width: 44px; }
+    }
     /* ── Responsive menus (mobile bottom sheet + desktop viewport-clamped popover) ── */
     #vdsenMenuHost {
       position: fixed;
@@ -819,7 +836,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 <div class="sidebar">
   <!-- Logo brand sidebar -->
   <div style="padding:22px 18px 18px;border-bottom:1px solid var(--border)">
-    <div style="font-family:'Big Shoulders Display','Inter',sans-serif;font-size:26px;font-weight:800;letter-spacing:1.8px;color:var(--text-primary);line-height:1">VDSEN<span style="display:inline-block;width:7px;height:7px;background:var(--accent);transform:rotate(45deg);margin-left:6px;vertical-align:middle"></span></div>
+    <img src="/assets/brand/vdsen-logo-oscuro.svg" alt="VDSEN — El esfuerzo no es negociable" width="1755" height="403" style="display:block;width:172px;max-width:100%;height:auto">
     <div style="font-size:11px;letter-spacing:2px;color:var(--platinum);text-transform:uppercase;font-weight:700;margin-top:6px">Coach 3.0</div>
   </div>
   <nav aria-label="Navegación principal" style="padding:14px 12px;flex:1">
@@ -857,7 +874,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 </div>
 <!-- Header visible solo en mobile -->
 <div id="mobileHeader" style="display:none;position:-webkit-sticky;position:sticky;top:0;z-index:35;background:#0A0A0A;border-bottom:1px solid var(--border);padding:10px 14px;align-items:center;justify-content:space-between;min-height:52px">
-  <span style="font-family:'Big Shoulders Display','Inter',sans-serif;font-size:21px;font-weight:800;letter-spacing:1.6px;color:var(--text-primary)">VDSEN<span style="display:inline-block;width:6px;height:6px;background:var(--accent);transform:rotate(45deg);margin-left:5px;vertical-align:middle"></span></span>
+  <img src="/assets/brand/vdsen-logo-oscuro.svg" alt="VDSEN" width="1755" height="403" style="display:block;height:30px;width:auto;max-width:60vw">
   <div style="display:flex;align-items:center;gap:10px">
     <span id="mobileHeaderSection" style="font-size:11px;color:var(--platinum);font-weight:700;letter-spacing:1.2px;text-transform:uppercase"></span>
     <button type="button" onclick="createClientModal()" aria-label="Nuevo cliente" title="Nuevo cliente" style="min-width:36px;min-height:36px;border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--accent);border-radius:2px;font-size:18px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center">+</button>
@@ -1314,13 +1331,16 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
   </div>
 </div>
 
-<div id="clientModal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="modalClientName">
+<div id="clientModal" class="modal-overlay client-page" style="display:none;" role="region" aria-labelledby="modalClientName">
   <div class="modal-box">
-    <div class="flex justify-between items-center mb-2 flex-wrap gap-2" style="padding-bottom:10px;border-bottom:1px solid var(--border)">
-      <div class="flex items-center gap-2 min-w-0">
+    <div class="client-page-head flex justify-between items-center mb-2 flex-wrap gap-2" style="border-bottom:1px solid var(--border)">
+      <div class="client-page-lead flex items-center gap-2 min-w-0 flex-wrap">
+        <button type="button" onclick="closeClientModal()" class="btn-secondary client-page-back" title="Volver a la lista de clientes" aria-label="Volver a la lista de clientes">← Clientes</button>
+        <div class="client-page-nav flex items-center gap-2 min-w-0">
         <button type="button" onclick="navClient(-1)" class="btn-secondary" style="padding:4px 9px;min-height:34px" title="Cliente anterior" aria-label="Cliente anterior">◀</button>
         <h3 class="text-xl font-bold" id="modalClientName" style="font-family:'Big Shoulders Display','Inter',sans-serif;letter-spacing:.8px;text-transform:uppercase">—</h3>
         <button type="button" onclick="navClient(1)" class="btn-secondary" style="padding:4px 9px;min-height:34px" title="Siguiente cliente" aria-label="Siguiente cliente">▶</button>
+        </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap justify-end">
         <button id="modalExpedienteTxtBtn" type="button" style="display:none;padding:5px 10px;min-height:34px;border-radius:2px;border:1px solid rgba(198,255,0,.55);background:rgba(198,255,0,.10);color:#C6FF00;font-size:12px;font-weight:700;cursor:pointer" title="Descargar un único TXT: Ficha 360, biomecánica, antropometría y rendimiento">Expediente TXT</button>
@@ -1332,7 +1352,6 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
             <button id="modalDeleteClientBtn" type="button" style="display:none;width:100%;text-align:left;padding:9px 10px;border-radius:2px;border:1px solid rgba(201,59,59,.55);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;font-weight:700;cursor:pointer" title="Eliminar cliente">Eliminar cliente</button>
           </div>
         </div>
-        <button type="button" onclick="closeClientModal()" class="btn-secondary" style="padding:4px 10px;min-height:34px;font-size:15px;line-height:1" title="Cerrar expediente" aria-label="Cerrar expediente">✕</button>
       </div>
     </div>
     <div id="clientNavBar" class="flex gap-1 mb-3 overflow-x-auto pb-1"></div>
@@ -4182,7 +4201,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         // destruirlo. Reemplazar document.body de forma definitiva era lo que obligaba a recargar
         // para volver a ver el Coach tras iniciar sesión.
         _parkCoachShell();
-        document.body.innerHTML = `<div class="flex items-center justify-center h-screen" style="background:var(--bg-base);min-height:100vh"><div class="card p-6" style="max-width:380px;width:calc(100% - 32px)"><div style="text-align:center;margin-bottom:20px"><div style="font-family:'Big Shoulders Display','Inter',sans-serif;font-size:32px;font-weight:800;letter-spacing:2px;color:var(--text-primary)">VDSEN<span style="display:inline-block;width:7px;height:7px;background:var(--accent);transform:rotate(45deg);margin-left:6px;vertical-align:middle"></span></div><div style="font-size:11px;letter-spacing:2px;color:var(--platinum);text-transform:uppercase;margin-top:4px;font-weight:700">Coach 3.0</div></div>
+        document.body.innerHTML = `<div class="flex items-center justify-center h-screen" style="background:var(--bg-base);min-height:100vh"><div class="card p-6" style="max-width:380px;width:calc(100% - 32px)"><div style="text-align:center;margin-bottom:20px"><img src="/assets/brand/vdsen-logo-oscuro.svg" alt="VDSEN — El esfuerzo no es negociable" width="1755" height="403" style="display:block;width:min(260px,80%);height:auto;margin:0 auto"><div style="font-size:11px;letter-spacing:2px;color:var(--platinum);text-transform:uppercase;margin-top:4px;font-weight:700">Coach 3.0</div></div>
         <!-- LOGIN -->
         <div id="loginSection"><h2 class="text-base mb-3" style="letter-spacing:1.5px;text-transform:uppercase;color:var(--text-muted);font-weight:700">Iniciar sesión</h2><input id="loginEmail" class="input-field mb-2" placeholder="Email" autocomplete="username"><div style="position:relative" class="mb-3"><input id="loginPass" class="input-field" type="password" placeholder="Contraseña" autocomplete="current-password" style="padding-right:70px;width:100%;box-sizing:border-box"><button type="button" onclick="(function(b){var i=document.getElementById('loginPass');var s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ocultar':'Ver';})(this)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:var(--text-muted);font-size:11px;font-weight:700;text-transform:uppercase;cursor:pointer;padding:6px">Ver</button></div><button id="loginBtn" class="btn-primary w-full">Ingresar</button><div id="loginErr" class="text-sm mt-2" style="color:#E05A5A"></div><div class="text-center mt-4" style="display:flex;flex-direction:column;gap:8px"><a href="#" id="forgotBtn" class="text-xs" style="color:var(--text-muted);text-decoration:underline">¿Olvidaste tu contraseña?</a></div></div>
         </div></div>`;
@@ -7750,8 +7769,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     // Header
     doc.setFillColor(20, 20, 20);
     doc.rect(0, 0, W, 28, 'F');
-    doc.setFontSize(16); doc.setFont('helvetica','bold'); doc.setTextColor(10,10,10);
-    doc.text('VDSEN — Reporte de Mesociclo', margin, 12);
+    await _vdsenLogoPrep();
+    if (!_vdsenLogoDraw(doc, 'oscuro', margin, 5.5, 8.5)) { doc.setFontSize(16); doc.setFont('helvetica','bold'); doc.setTextColor(244,244,240); doc.text('VDSEN', margin, 12); }
+    doc.setFontSize(12); doc.setFont('helvetica','bold'); doc.setTextColor(244,244,240);
+    doc.text('Reporte de Mesociclo', W - margin, 12, { align: 'right' });
     doc.setFontSize(9); doc.setFont('helvetica','normal'); doc.setTextColor(180,180,180);
     doc.text(`Cliente: ${clientData.displayName || '—'}   |   Semana: ${currentWeek}/6   |   Generado: ${new Date().toLocaleDateString('es-MX')}`, margin, 20);
     y = 36;
@@ -7878,7 +7899,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
 
       // ═══ PORTADA ═══
       pdf.setFillColor(15,16,16); pdf.rect(0,0,W,42,'F');
-      pdf.setFontSize(20); pdf.setFont('helvetica','bold'); pdf.setTextColor(196,255,0); pdf.text('VDSEN', margin, 16);
+      await _vdsenLogoPrep();
+      if (!_vdsenLogoDraw(pdf, 'oscuro', margin, 7, 10)) { pdf.setFontSize(20); pdf.setFont('helvetica','bold'); pdf.setTextColor(196,255,0); pdf.text('VDSEN', margin, 16); }
       pdf.setFontSize(8); pdf.setTextColor(160); pdf.text('REPORTE INTEGRAL DE MESOCICLO', margin, 22);
       pdf.setFontSize(16); pdf.setFont('helvetica','bold'); pdf.setTextColor(232,224,208); pdf.text(client.displayName || 'Cliente', margin, 33);
       pdf.setFontSize(8); pdf.setFont('helvetica','normal'); pdf.setTextColor(140);
@@ -15399,6 +15421,25 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
   }
   window.loadPlanFromPastedAnalysis = loadPlanFromPastedAnalysis;
 
+  // T1455: official VDSEN logo (SVG) rasterized once for jsPDF. kind 'oscuro' = light letters (dark bands), 'claro' = dark letters (light paper).
+  var _vdsenLogoCache = null;
+  async function _vdsenLogoPrep() {
+    if (_vdsenLogoCache) return _vdsenLogoCache;
+    var out = {};
+    for (const kind of ['oscuro', 'claro']) {
+      try {
+        const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = '/assets/brand/vdsen-logo-' + kind + '.svg'; });
+        const W = 1200, H = Math.round(W * 403 / 1755), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        cv.getContext('2d').drawImage(img, 0, 0, W, H);
+        out[kind] = { data: cv.toDataURL('image/png'), ratio: 1755 / 403 };
+      } catch (_e) { out[kind] = null; }
+    }
+    _vdsenLogoCache = out; return out;
+  }
+  function _vdsenLogoDraw(doc, kind, x, y, h) {
+    var L = _vdsenLogoCache && _vdsenLogoCache[kind]; if (!L) return false;
+    try { doc.addImage(L.data, 'PNG', x, y, h * L.ratio, h); return true; } catch (_e) { return false; }
+  }
   // ========== PDF DEL PLAN (identidad VDSEN 2.0, jsPDF client-side) ==========
   const VDSEN_PDF = (() => {
     const OFFBLACK=[10,10,10], HUESO=[244,244,240], GRIS=[107,107,102], LIMA=[196,255,0], HAIR=[207,207,201];
@@ -15425,11 +15466,13 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       d.setFillColor(...PAPER); d.rect(0,0,PW,PH,'F');
       // marca de agua sutil
       try{ d.saveGraphicsState(); d.setGState(d.GState({opacity:0.05})); d.setFont(F_DISP,'normal'); d.setTextColor(...GRIS); d.setFontSize(110); d.text('VDSEN', PW/2, PH/2+16, {align:'center', angle:32}); if(_wmName){ d.setFontSize(22); d.text(_wmName.toUpperCase(), PW/2, PH/2+40, {align:'center', angle:32}); } d.restoreGraphicsState(); }catch(e){}
-      d.setFont(F_DISP,'normal'); d.setFontSize(15); d.setTextColor(...OFFBLACK);
-      d.text('VDSEN', ML, MT-6);
-      const ww=d.getTextWidth('VDSEN');
-      const cx=ML+ww+2.4, cy=MT-8, hs=1.5; d.setFillColor(...LIMA);
-      d.lines([[hs,hs],[-hs,hs],[-hs,-hs],[hs,-hs]], cx, cy-hs, [1,1],'F',true);
+      if(!_vdsenLogoDraw(d,'claro',ML,MT-13.2,8.4)){
+        d.setFont(F_DISP,'normal'); d.setFontSize(15); d.setTextColor(...OFFBLACK);
+        d.text('VDSEN', ML, MT-6);
+        const ww=d.getTextWidth('VDSEN');
+        const cx=ML+ww+2.4, cy=MT-8, hs=1.5; d.setFillColor(...LIMA);
+        d.lines([[hs,hs],[-hs,hs],[-hs,-hs],[hs,-hs]], cx, cy-hs, [1,1],'F',true);
+      }
       if(meta){ d.setFont(F_DATA,'normal'); d.setFontSize(8); d.setTextColor(...GRIS);
         d.text(meta, PW-MR, MT-6.5, {align:'right'}); }
       d.setDrawColor(...HAIR); d.setLineWidth(0.2); d.line(ML, MT-3.5, PW-MR, MT-3.5);
@@ -15515,7 +15558,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
       await _loadFonts(doc);
       const hm=[data.cliente||'', data.fecha||''].filter(Boolean).join(' · ');
-      _wmName = data.cliente || '';
+      _wmName = data.cliente || ''; await _vdsenLogoPrep();
       const s=_st(doc); _furniture(s, hm);
       sectionBand(s, 'Plan '+(data.tipo||'Integral')+' — '+(data.cliente||'Cliente'), data.fecha||'', hm); s.y+=1;
       const nu=data.nutrition;
@@ -15656,7 +15699,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const jsPDF = await _ensureJsPDF();
       const doc = new jsPDF({unit:'mm', format:'a4', compress:true});
       await _loadFonts(doc);
-      _wmName = nombre || '';
+      _wmName = nombre || ''; await _vdsenLogoPrep();
       const hm = [nombre||'', codigoDx||fechaDx||''].filter(Boolean).join(' · ');
       const s = _st(doc); _furniture(s, hm);
       const meta=(fot&&fot.metadata)||{}, cc=(fot&&fot.composicion_corporal)||{},
@@ -16409,6 +16452,8 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const title = document.getElementById("modalClientName");
     body.innerHTML = `<div class="loading-row"><span class="spinner"></span> Cargando datos...</div>`;
     modal.style.display = "flex";
+    modal.scrollTop = 0;
+    _pushClientPageHistory();
     const _expReset = document.getElementById('modalExportClientBtn');
     if (_expReset) { _expReset.style.display = 'none'; _expReset.onclick = null; }
     const _pdfReset = document.getElementById('modalExpedienteTxtBtn');
@@ -24637,29 +24682,8 @@ El esfuerzo no es negociable.
 
     // ── Tendencias de carga por ejercicio (S1 → sem actual)
     if (p && p.days && currentWeek > 1) {
-      // Recoger todos los nombres únicos de ejercicios del plan
-      const allExNames = [];
-      (p.days || []).forEach(day => {
-        (day.exercises || []).forEach((ex, ei) => {
-          const nm = ex.exerciseName || ex.name || `Ej ${ei+1}`;
-          if (!allExNames.find(e => e.name === nm)) allExNames.push({ name: nm, ei });
-        });
-      });
-      const sparklines = allExNames.map(({ name }) => {
-        const pts = [];
-        for (let w = 1; w <= currentWeek; w++) {
-          let maxLoad = 0;
-          Object.keys(entries).forEach(k => {
-            if (!k.startsWith('log_'+w+'_')) return;
-            const e = entries[k];
-            const c = parseFloat(e.carga);
-            if (e.done && !isNaN(c) && c > maxLoad) maxLoad = c;
-          });
-          if (maxLoad > 0) pts.push({ w, v: maxLoad });
-        }
-        if (pts.length < 2) return '';
-        return _buildMiniTrendChart(pts, name + ' — carga máx (kg)', '#C6FF00');
-      }).filter(Boolean);
+      // T1454: cada gráfica usa SOLO los registros de su propio ejercicio (día + posición en la clave log_{S}_{D}_{E}_s{N}); antes tomaba el máximo de toda la semana.
+      const sparklines = _loadTrendSeries(p, entries, currentWeek).map(({ name, pts }) => _buildMiniTrendChart(pts, name + ' — carga máx (kg)', '#C6FF00')).filter(Boolean);
       if (sparklines.length) {
         html += `<div class="text-xs text-[#888] mb-2 mt-3 uppercase tracking-wide font-semibold">Tendencia de carga por ejercicio</div>`;
         html += sparklines.join('');
@@ -25667,6 +25691,41 @@ El esfuerzo no es negociable.
   }
   window._deepLinkToExercise = _deepLinkToExercise;
 
+  // LOAD-TREND-START
+  // T1454: weekly max load PER EXERCISE. An exercise is a set of (dayIndex, position) places in the plan; a log key is log_{week}_{dayIndex}_{position}_s{set}.
+  // Same-name exercises in several days are joined; lb is converted to kg; sets not marked done are ignored. Needs >= 2 weeks of data to draw.
+  function _loadTrendSeries(plan, entries, currentWeek) {
+    var places = {}, order = [];
+    ((plan && plan.days) || []).forEach(function(day) {
+      (day.exercises || []).forEach(function(ex, ei) {
+        var nm = ex.exerciseName || ex.name || ('Ej ' + (ei + 1));
+        if (!places[nm]) { places[nm] = {}; order.push(nm); }
+        places[nm][day.dayIndex + '|' + ei] = true;
+      });
+    });
+    var byWeek = {};   // week -> place -> max kg
+    Object.keys(entries || {}).forEach(function(k) {
+      var m = /^log_(\d+)_(\d+)_(\d+)_s\d+$/.exec(k); if (!m) return;
+      var e = entries[k], c = parseFloat(e && e.carga);
+      if (!e || !e.done || isNaN(c) || c <= 0) return;
+      if (String(e.unit || 'kg').toLowerCase() === 'lb') c = Math.round(c / 2.2046 * 10) / 10;
+      var w = +m[1], place = m[2] + '|' + m[3];
+      byWeek[w] = byWeek[w] || {};
+      if (!(byWeek[w][place] >= c)) byWeek[w][place] = c;
+    });
+    var out = [];
+    order.forEach(function(nm) {
+      var pts = [];
+      for (var w = 1; w <= currentWeek; w++) {
+        var best = 0;
+        Object.keys(places[nm]).forEach(function(pl) { var v = byWeek[w] && byWeek[w][pl]; if (v > best) best = v; });
+        if (best > 0) pts.push({ w: w, v: best });
+      }
+      if (pts.length >= 2) out.push({ name: nm, pts: pts });
+    });
+    return out;
+  }
+  // LOAD-TREND-END
   function _buildMiniTrendChart(data, label, color) {
     if (!data || data.length < 2) return '';
     const W = 300, H = 72, pad = 14;
@@ -26392,7 +26451,35 @@ El esfuerzo no es negociable.
     document.getElementById("clientModal").style.display = "none";
     _detailClientId = null;
     if (typeof _updateActiveClientContextBar === 'function') _updateActiveClientContextBar();
+    await _popClientPageHistory();   // the next section rewrites the URL hash only after the browser has settled on the previous entry
   }
+
+  // T1453: the expediente is a page, so the phone's Back button must return to the list instead of leaving the app. One history entry while it is open.
+  var _clientPageEntry = false;
+  function _pushClientPageHistory() {
+    if (_clientPageEntry || typeof history === 'undefined' || typeof history.pushState !== 'function') return;
+    try { history.pushState({ vdsenClientPage: 1 }, '', location.href); _clientPageEntry = true; } catch (_) {}
+  }
+  function _popClientPageHistory() {
+    if (!_clientPageEntry) return Promise.resolve();
+    _clientPageEntry = false;
+    return new Promise(function(resolve) {
+      var done = false;
+      function fin() { if (done) return; done = true; window.removeEventListener('popstate', fin); resolve(); }
+      window.addEventListener('popstate', fin);
+      setTimeout(fin, 400);
+      try { if (history.state && history.state.vdsenClientPage) history.back(); else fin(); } catch (_) { fin(); }
+    });
+  }
+  window.addEventListener('popstate', function() {
+    var cm = document.getElementById('clientModal');
+    if (!_clientPageEntry || !cm || cm.style.display === 'none') { _clientPageEntry = false; return; }
+    _clientPageEntry = false;   // the browser already took the entry
+    Promise.resolve(closeClientModal()).then(function() {
+      // The coach declined to discard unsaved changes: the page stays, so it gets its entry back.
+      if (cm.style.display !== 'none') _pushClientPageHistory();
+    });
+  });
 
   async function navClient(dir) {
     if (!_clientIdList.length || !_detailClientId) return;
@@ -29922,6 +30009,12 @@ El esfuerzo no es negociable.
   async function showSection(sectionId, opts) {
     if (!sections.includes(sectionId)) return;
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
+    // T1453: the expediente is a page above the sections; moving to another section leaves it (respecting the unsaved-plan guard).
+    var _cpage = document.getElementById('clientModal');
+    if (_cpage && _cpage.style.display && _cpage.style.display !== 'none') {
+      await closeClientModal();
+      if (_cpage.style.display && _cpage.style.display !== 'none') return;
+    }
     // Guard: al salir de crearPlan con plan manual o JSON importado sin guardar
     if (sectionId !== 'crearPlan' && (manualPlan || window._importedPlan)) {
       const ok = await _askConfirm('Tienes un <strong>plan en edición o importado sin guardar</strong>.<br><span style="color:#888;font-size:12px">¿Salir sin guardar?</span>');
