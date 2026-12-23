@@ -254,7 +254,7 @@ test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 
   assert.equal(PROTECTED_RECOVERY_BASELINES[12].runId, '49130493572');
   assert.equal(PROTECTED_RECOVERY_BASELINES[11].runId, '49057404833');
   assert.equal(PROTECTED_RECOVERY_BASELINE.expectedLivePids, 811);
-  assert.equal(PROTECTED_RECOVERY_BASELINE.expectedHistoricalPids, 790);
+  assert.equal(PROTECTED_RECOVERY_BASELINE.expectedHistoricalPids, 808);
   assert.equal(findProtectedRecoveryBaseline('dpl_GccSiVTgaH19tcyFn1diLs5ZhSqj')?.runId, '48552304493');
   assert.equal(PROTECTED_RECOVERY_BASELINES[10].runId, '48552304493');
   assert.equal(PROTECTED_RECOVERY_BASELINES[9].runId, '48368300798');
