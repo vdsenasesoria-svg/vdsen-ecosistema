@@ -241,3 +241,45 @@ test('T1451.8 rounding UP never breaks the cap: 12 kg with a 5 % candidate would
     assert.equal(permit.appliedCount, 0);
   } finally { await app.delete(); }
 });
+
+test('T1457.1 a permit left stale by a new release (STOP epoch + runtime moved) is replaced in the next issue, with a trace; a permit that still matches keeps blocking', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner57-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    await ops.issue({ db, env: ENV(s), clock });
+    const pPath = 'releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete), lPath = 'releaseControl/numericPilot/individualLane/' + Permit.permitId(s.athlete);
+    // same epoch + same runtime: still blocks (nothing changes for a live permit)
+    await assert.rejects(() => ops.issue({ db, env: ENV(s), clock }), /PERMIT_ALREADY_ACTIVE/);
+    // a release moves the runtime and the provision bumps the epoch: the old permit is now unusable
+    const SHA2 = 'e'.repeat(40), DPL2 = 'dpl_T1457New';
+    await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 25 }, { merge: true });
+    await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: SHA2, deploymentId: DPL2 }, { merge: true });
+    const old = (await db.doc(pPath).get()).data(); assert.equal(old.revoked, false); assert.equal(old.stopEpoch, 24);
+    const env2 = ENV(s, { VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA2, VERCEL_DEPLOYMENT_ID: DPL2 });
+    const receipt = await ops.issue({ db, env: env2, clock });
+    assert.equal(receipt.status, 'ISSUED'); assert.equal(receipt.stopEpoch, 25);
+    const p = (await db.doc(pPath).get()).data(), l = (await db.doc(lPath).get()).data();
+    assert.equal(p.revoked, false); assert.equal(p.stopEpoch, 25); assert.equal(p.runtime.sha, SHA2); assert.equal(p.appliedCount, 0);
+    assert.equal(p.supersedes.stopEpoch, 24); assert.equal(p.supersedes.runtimeSha, SHA); assert.equal(p.supersedes.deploymentId, DPL); assert.equal(p.supersedes.appliedCount, 0);
+    assert.equal(l.enabled, true); assert.equal(l.stopEpoch, 25); assert.equal(l.runtimeSha, SHA2);
+    // the replacement is itself a live permit now: a third issue is refused again
+    await assert.rejects(() => ops.issue({ db, env: env2, clock }), /PERMIT_ALREADY_ACTIVE/);
+    // the control plane is untouched by issuing
+    const c = (await db.doc('releaseControl/autoCohortRenewalControl').get()).data(); assert.equal(c.stopped, true); assert.equal(c.enabled, false); assert.equal(c.stopEpoch, 25);
+  } finally { await app.delete(); }
+});
+
+test('T1457.2 a stale permit that belongs to ANOTHER owner is never replaced', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await seed(db, { owner: 'owner57b-' + crypto.randomBytes(3).toString('hex'), others: [] });
+    await ops.issue({ db, env: ENV(s), clock });
+    const pPath = 'releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete);
+    await db.doc(pPath).set({ ownerId: 'someone-else' }, { merge: true });
+    const SHA2 = 'f'.repeat(40), DPL2 = 'dpl_T1457Other';
+    await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 26 }, { merge: true });
+    await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: SHA2, deploymentId: DPL2 }, { merge: true });
+    await assert.rejects(() => ops.issue({ db, env: ENV(s, { VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA2, VERCEL_DEPLOYMENT_ID: DPL2 }), clock }), /PERMIT_ALREADY_ACTIVE/);
+    assert.equal((await db.doc(pPath).get()).data().ownerId, 'someone-else', 'untouched');
+  } finally { await app.delete(); }
+});
