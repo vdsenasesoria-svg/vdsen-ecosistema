@@ -406,6 +406,11 @@
       /* Evitar zoom en inputs móviles */
       input, select, textarea { font-size: 16px !important; }
       .btn-primary, .btn-secondary, .btn-danger { min-height: 44px; }
+      /* T1461: las acciones de cabecera quedan en una cuadricula ordenada (dos columnas, la primera de tres ocupa todo el ancho),
+         con la misma fuente y altura; antes, a 320 px, el segundo boton caia solo a una 2ª fila mas baja y con otro tamano de letra. */
+      .vdsen-page-header > .flex { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+      .vdsen-page-header > .flex > :first-child:nth-last-child(3), .vdsen-page-header > .flex > :only-child { grid-column: 1 / -1; }
+      .vdsen-page-header > .flex > .btn-primary, .vdsen-page-header > .flex > .btn-secondary { width: 100%; font-size: 13px; line-height: 1.2; padding-left: 10px; padding-right: 10px; }
       .section h2 { font-size: 20px !important; }
     }
 
