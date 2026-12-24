@@ -15,7 +15,7 @@ function loadCalc() {
   vm.runInContext(code + '\nthis.api = { navy: _navyBodyFat, extras: _navyCheckExtras, date: _navyCheckDate, today: _navyToday, inbody: _inbodyCheck, list: _NAVY_EXTRAS };', ctx);
   return ctx.api;
 }
-const NOW = Date.parse('2026-12-24T15:00:00');
+const NOW = new Date(2026, 11, 24, 15, 0, 0).getTime(); // instante inyectado: ninguna prueba lee el reloj real
 
 test('T1460-1 fecha: acepta hoy y pasado, rechaza futuro, formato malo y fechas imposibles', () => {
   const a = loadCalc();
