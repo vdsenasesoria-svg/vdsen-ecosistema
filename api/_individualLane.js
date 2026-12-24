@@ -143,9 +143,11 @@ async function issueIndividual({ db, coachId, request, runtime, clock = Date.now
       runtime: { sha: runtime.sha, deploymentId: runtime.deploymentId }, generation: 1, stopEpoch: control.stopEpoch });
     const pRef = permitRef(db, clientId), lRef = laneRef(db, clientId);
     const prior = snapData(await tx.get(pRef));
-    if (prior && prior.revoked === false && Date.parse(prior.expiresAt) > clock() && prior.appliedCount < prior.maxApplications) fail('PERMIT_ALREADY_ACTIVE');
+    const prev = permitLib.priorPermitDecision(prior, { coachId, stopEpoch: control.stopEpoch, runtime, nowMs: clock() });
+    if (prev.block) fail('PERMIT_ALREADY_ACTIVE');
     const issuedAt = new Date(clock()).toISOString();
     permit.issuedAt = issuedAt; permit.lane = 'INDIVIDUAL';
+    if (prev.supersedes) permit.supersedes = prev.supersedes;   // T1457: trace of the stale permit this one replaces (its lane state is overwritten by the new one in the same transaction)
     tx.set(pRef, permit);
     tx.set(lRef, buildLaneState({ permitId: permitLib.permitId(clientId), clientId, startsAt: permit.startsAt, expiresAt: permit.expiresAt, runtime, stopEpoch: control.stopEpoch, issuedAt }));
     return { status: 'ISSUED', permitId: permitLib.permitId(clientId), stopEpoch: control.stopEpoch };

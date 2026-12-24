@@ -112,7 +112,22 @@ function consume(permit, key, nowIso, extra) {
   return Object.assign({ appliedKeys: [...permit.appliedKeys, key], appliedCount: permit.appliedCount + 1, lastAppliedAt: nowIso }, extra && extra.loadContract ? { lastLoadContract: extra.loadContract } : {});
 }
 
-module.exports = { SCHEMA, POLICY_VERSION, PREFIX, permitId, buildPermit, verifyPermit, consume, structuralProblem };
+
+// T1457: what an earlier permit for the same athlete means for a NEW issue. A permit that is still unrevoked, unexpired and unused blocks the new one, EXCEPT when it is
+// provably stale: it was issued under another STOP epoch or another runtime than the ones being issued now. A stale permit can apply nothing (verifyPermit and the lane
+// deny every binding that moved), so replacing it grants no capability that did not exist; the owner no longer has to revoke it by hand after every release.
+// Closed by default: a prior permit whose epoch/runtime cannot be read, one owned by somebody else, or one that still matches the live epoch+runtime keeps blocking.
+function priorPermitDecision(old, { coachId, stopEpoch, runtime, nowMs }) {
+  if (!old) return { block: false, supersedes: null };
+  const open = old.revoked === false && Date.parse(old.expiresAt) > nowMs && old.appliedCount < old.maxApplications;
+  if (!open) return { block: false, supersedes: null };
+  const readable = old.ownerId === coachId && Number.isSafeInteger(old.stopEpoch) && old.runtime && typeof old.runtime.sha === 'string' && typeof old.runtime.deploymentId === 'string';
+  const stale = readable && (old.stopEpoch !== stopEpoch || old.runtime.sha !== (runtime && runtime.sha) || old.runtime.deploymentId !== (runtime && runtime.deploymentId));
+  if (!stale) return { block: true, supersedes: null };
+  return { block: false, supersedes: { stopEpoch: old.stopEpoch, runtimeSha: old.runtime.sha, deploymentId: old.runtime.deploymentId, issuedAt: old.issuedAt || null, startsAt: old.startsAt, expiresAt: old.expiresAt, appliedCount: old.appliedCount, maxApplications: old.maxApplications } };
+}
+
+module.exports = { SCHEMA, POLICY_VERSION, PREFIX, permitId, buildPermit, verifyPermit, consume, structuralProblem, priorPermitDecision };
 
 // ---- issuing and revoking (staging route; the actor is ALWAYS the verified Coach uid, and every identity/binding value is read from the live documents, never from the body) ----
 async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Date.now }) {
@@ -139,8 +154,10 @@ async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Da
       startsAt: request.startsAt, expiresAt: request.expiresAt, runtime: { sha: runtime && runtime.sha, deploymentId: runtime && runtime.deploymentId }, generation: co.fenceGeneration, stopEpoch: ctl.stopEpoch });
     const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(request.clientId));
     const prior = await tx.get(ref), old = prior.exists ? prior.data() : null;
-    if (old && old.revoked === false && Date.parse(old.expiresAt) > clock() && old.appliedCount < old.maxApplications) fail('PERMIT_ALREADY_ACTIVE');
+    const prev = priorPermitDecision(old, { coachId, stopEpoch: ctl.stopEpoch, runtime, nowMs: clock() });
+    if (prev.block) fail('PERMIT_ALREADY_ACTIVE');
     permit.issuedAt = new Date(clock()).toISOString(); permit.cohortId = cohortId;
+    if (prev.supersedes) permit.supersedes = prev.supersedes;   // T1457: trace of the stale permit this one replaces
     tx.set(ref, permit);
     return { status: 'ISSUED', permitId: permitId(request.clientId) };
   });
