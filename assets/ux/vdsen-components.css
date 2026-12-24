@@ -19,7 +19,7 @@ details > summary{min-height: var(--ux-tap-min);display: flex;align-items: cente
 .ux-home-kicker{font-family: var(--ux-font-mono);font-size: 11px;font-weight: 700;letter-spacing: 0.1em;color: var(--accent,var(--ux-accent));text-transform: uppercase;}
 .ux-home-grid{display: grid;grid-template-columns: repeat(auto-fit,minmax(140px,1fr));gap: 8px;}
 .ux-home-kv{padding: 8px 10px;background: var(--ux-plate);border: 1px solid var(--ux-rule);border-radius: var(--ux-radius-1);}
-.ux-home-k{font-family: var(--ux-font-mono);font-size: 10px;letter-spacing: 0.08em;color: var(--ux-muted);text-transform: uppercase;}
+.ux-home-k{font-family: var(--ux-font-mono);font-size: 11px;letter-spacing: 0.08em;color: var(--ux-muted);text-transform: uppercase;}
 .ux-home-v{font-size: 13px;font-weight: 700;color: var(--ux-ink);margin-top: 2px;}
 .ux-truth-banner{margin-top: 8px;padding: 8px 10px;background: rgba(106,172,238,0.10);border: 1px solid rgba(106,172,238,0.35);border-radius: var(--ux-radius-1);color: var(--ux-ink);font-size: 12px;line-height: 1.4;}
 .ux-history-scope{margin: 6px 0 10px;padding: 7px 10px;border-left: 3px solid var(--ux-info);background: var(--ux-plate);color: var(--ux-muted);font-size: 12px;line-height: 1.4;}
@@ -41,10 +41,10 @@ details > summary{min-height: var(--ux-tap-min);display: flex;align-items: cente
 .ux-sync-pill[data-sync-state="retryable"] .ux-sync-dot{background: var(--ux-warn);}
 .ux-sync-pill[data-sync-state="intervention"]{border-color: rgba(209,92,80,0.75);}
 .ux-sync-pill[data-sync-state="intervention"] .ux-sync-dot{background: var(--ux-danger);}
-.hdr .ux-sync-pill{font-size: 9.5px;padding: 2px 7px;min-height: 20px;margin-top: 2px;}
+.hdr .ux-sync-pill{font-size: 11px;padding: 2px 7px;min-height: 20px;margin-top: 2px;}
 @media (max-height: 560px){.workout-set-current{padding: 6px 8px !important;}
 .workout-set-current .sp-fields{gap: 4px !important;margin-bottom: 4px !important;}
-.workout-set-current .sp-fl{font-size: 10px !important;margin-bottom: 2px !important;}
+.workout-set-current .sp-fl{font-size: 11px !important;margin-bottom: 2px !important;}
 .workout-set-current .num-in{min-height: 44px !important;height: 44px !important;padding: 4px 6px !important;font-size: 17px !important;}
 .workout-set-current .sp-step,.workout-set-current .rir-row,.workout-set-current .pump-row{gap: 4px !important;margin-top: 2px !important;margin-bottom: 2px !important;}
 .workout-set-current .rirb,.workout-set-current .pumpb{min-height: 44px !important;padding: 2px 4px !important;font-size: 11px !important;}

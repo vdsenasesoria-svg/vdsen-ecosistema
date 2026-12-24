@@ -376,7 +376,13 @@ button[onclick^="setRestTimerDisabled"]::before,button[onclick^="toggleLightMode
 .done-session-btn{width:100%;padding:16px;background:var(--accent-fill);color:var(--on-accent);font-family:var(--font-display);font-weight:800;font-size:16px;letter-spacing:2.5px;text-transform:uppercase;border:none;border-radius:2px;cursor:pointer;margin-top:14px;-webkit-tap-highlight-color:transparent}
 .done-session-btn:active{opacity:.9;transform:scale(.98)}
 .pdf-btn{width:100%;padding:13px;background:transparent;color:var(--platinum);font-weight:700;font-size:13px;letter-spacing:1.5px;text-transform:uppercase;border:1px solid rgba(165,165,158,.4);border-radius:10px;cursor:pointer;margin-bottom:10px}
-.logout-btn{width:100%;min-height:44px;padding:12px;background:transparent;color:var(--mt);font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--border);border-radius:10px;cursor:pointer}
+.logout-btn{width:100%;min-height:48px;padding:12px;margin-top:28px;background:transparent;color:var(--tx);font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--rule-strong,var(--border));border-radius:10px;cursor:pointer}
+/* T1458: switches keep their look but get a 44 px touch area; date pickers follow the theme; check-in fields reach 44 px */
+button[role="switch"]{position:relative}
+button[role="switch"]::before{content:"";position:absolute;inset:-8px -5px}
+input[type="date"]{color-scheme:dark}
+:root.light-mode input[type="date"]{color-scheme:light}
+#tabCheckin input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),#tabCheckin select{min-height:44px}
 .logout-btn:hover,.logout-btn:active{border-color:var(--red);color:var(--red)}
 ::-webkit-scrollbar{width:2px}
 ::-webkit-scrollbar-thumb{background:var(--border)}
@@ -410,7 +416,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var
   /* radii: squared, editorial */
   --r-0:0;--r-1:2px;--r-2:4px;--r-pill:999px;
   /* type scale */
-  --fs-micro:10.5px;--fs-label:11.5px;--fs-small:12.5px;--fs-body:14.5px;--fs-lead:16px;--fs-title:22px;--fs-display:32px;--fs-hero:46px;
+  --fs-micro:11px;--fs-label:11.5px;--fs-small:12.5px;--fs-body:14.5px;--fs-lead:16px;--fs-title:22px;--fs-display:32px;--fs-hero:46px;
   /* touch / icon */
   --tap:44px;--tap-lg:56px;--ico:22px;
   /* surfaces */
@@ -944,7 +950,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .sp-note{font-size:12px;color:var(--mt);padding:8px 0 8px 10px;border-left:2px solid var(--rule-strong);margin:6px 0;line-height:1.5}
 #tabPerfil .card-title,#tabCheckin .card-title{font-size:19px}
 /* check-in: the floating save action is a full-width bar above the nav, never overlapping fields */
-.ci-float{left:0;right:0;bottom:calc(56px + env(safe-area-inset-bottom,0px));padding:10px 16px;background:linear-gradient(to top,var(--bg) 62%,transparent)}
+.ci-float{left:0;right:0;bottom:calc(76px + env(safe-area-inset-bottom,0px));padding:10px 16px;background:linear-gradient(to top,var(--bg) 62%,transparent)}
 .ci-float button{width:100%;min-height:52px;font-size:18px;letter-spacing:.12em;box-shadow:none;text-transform:uppercase}
 #ci_eng_row{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px!important;overflow:visible}
 #ci_eng_row>*{min-width:0;min-height:48px;width:100%!important;flex:none!important}
@@ -14268,7 +14274,7 @@ function buildCalorieAdjustWidget(kcalTarget) {
   ];
   var metaSelHtml = '<div style="display:flex;gap:6px;margin-bottom:12px">' + metaOpts.map(function(o) {
     var on = meta === o.v;
-    return '<button onclick="setMetaPeso(\''+o.v+'\')" style="flex:1;padding:9px 4px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid '+(on?'var(--gold)':'var(--bd)')+';background:'+(on?'var(--gdim)':'var(--bk)')+';color:'+(on?'var(--gold)':'var(--mt)')+'">'+o.l+'</button>';
+    return '<button onclick="setMetaPeso(\''+o.v+'\')" style="flex:1;min-height:44px;padding:9px 4px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid '+(on?'var(--gold)':'var(--bd)')+';background:'+(on?'var(--gdim)':'var(--bk)')+';color:'+(on?'var(--gold)':'var(--mt)')+'">'+o.l+'</button>';
   }).join('') + '</div>';
 
   var body;
@@ -15099,11 +15105,11 @@ function ciEnergia(val) {
 // ── Módulo E — Cuestionario Subjetivo Ehrenstein ────────────────
 function _cuestionarioScale(fieldId, n, labels) {
   var saved = (LOGS['ci_sem_'+CURRENT_WEEK] || {})[fieldId] || 0;
-  return '<div style="display:flex;gap:4px;flex-wrap:wrap">' +
+  return '<div style="display:flex;gap:' + (n > 6 ? '0' : '4px') + ';flex-wrap:wrap">' +
     Array.from({length:n}, function(_,i) {
       var v = i+1, sel = parseInt(saved) === v;
       return '<button onclick="setCISubj(\''+fieldId+'\','+v+')" id="csubj_'+fieldId+'_'+v+'" '+
-        'style="flex:1;min-width:36px;min-height:44px;padding:8px 4px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:800;'+
+        'style="flex:1;min-width:44px;min-height:44px;padding:8px 4px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:800;'+
         'border:2px solid '+(sel?'#C6FF00':'var(--border)')+';'+
         'background:'+(sel?'rgba(196,255,0,.15)':'var(--input-bg)')+';'+
         'color:'+(sel?'#C6FF00':'var(--mt)')+'">'+v+'</button>';
@@ -15931,13 +15937,13 @@ function _buildMiSeguimientoSection() {
   ];
   var trigBtns = triggers.map(function(t) {
     var on = d.trigger === t.id;
-    return '<button type="button" id="segTrigBtn_' + t.id + '" onclick="_setSegTrigger(\'' + t.id + '\')" style="padding:8px 10px;border-radius:6px;border:1px solid ' + (on ? 'var(--accent)' : 'var(--bd)') + ';background:' + (on ? 'rgba(198,255,0,.12)' : 'var(--dk)') + ';color:' + (on ? 'var(--accent)' : 'var(--mt)') + ';font-family:var(--ff);font-size:11px;font-weight:700;cursor:pointer">' + t.label + '</button>';
+    return '<button type="button" id="segTrigBtn_' + t.id + '" onclick="_setSegTrigger(\'' + t.id + '\')" style="min-height:44px;padding:8px 10px;border-radius:6px;border:1px solid ' + (on ? 'var(--accent)' : 'var(--bd)') + ';background:' + (on ? 'rgba(198,255,0,.12)' : 'var(--dk)') + ';color:' + (on ? 'var(--accent)' : 'var(--mt)') + ';font-family:var(--ff);font-size:11px;font-weight:700;cursor:pointer">' + t.label + '</button>';
   }).join('');
 
   function scaleRow(field, title, lowLbl, highLbl) {
     var btns = [1, 2, 3, 4, 5].map(function(v) {
       var on = d[field] === v;
-      return '<button type="button" id="segScale_' + field + '_' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '" onclick="_setSegScale(\'' + field + '\',' + v + ')" style="flex:1;min-height:42px;border-radius:6px;border:1px solid ' + (on ? 'var(--accent)' : 'var(--bd)') + ';background:' + (on ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (on ? 'var(--accent)' : 'var(--mt)') + ';font-family:var(--ff);font-size:15px;font-weight:800;cursor:pointer">' + v + '</button>';
+      return '<button type="button" id="segScale_' + field + '_' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '" onclick="_setSegScale(\'' + field + '\',' + v + ')" style="flex:1;min-height:44px;border-radius:6px;border:1px solid ' + (on ? 'var(--accent)' : 'var(--bd)') + ';background:' + (on ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (on ? 'var(--accent)' : 'var(--mt)') + ';font-family:var(--ff);font-size:15px;font-weight:800;cursor:pointer">' + v + '</button>';
     }).join('');
     return '<div style="margin-bottom:12px">' +
       '<div style="font-size:11px;font-family:var(--ff);color:var(--tx);letter-spacing:.8px;margin-bottom:5px">' + title + ' <span style="color:var(--mt);font-weight:400">(opcional)</span></div>' +
@@ -16009,7 +16015,7 @@ function _buildMiSeguimientoSection() {
         '<label for="seg_adherenciaNutricion" style="display:block;font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:4px">ADHERENCIA NUTRICIÓN</label>' +
         '<div style="display:flex;gap:6px">' +
           '<input id="seg_adherenciaNutricion" type="number" min="0" max="100" step="1" inputmode="numeric" ' + (d.nutricionNoAplica ? 'disabled ' : '') + 'value="' + _escHTml(String(d.adherenciaNutricion || '')) + '" placeholder="%" oninput="_onSegDraftInput(\'adherenciaNutricion\',this.value)" style="flex:1;min-width:0;box-sizing:border-box;background:var(--bk);border:1px solid var(--bd);color:var(--tx);font-family:var(--ff);font-size:15px;padding:10px;border-radius:6px">' +
-          '<button type="button" id="seg_nutriNABtn" onclick="_toggleSegNutriNA()" style="padding:0 10px;border-radius:6px;border:1px solid ' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--bd)') + ';background:' + (d.nutricionNoAplica ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--mt)') + ';font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap">N/A</button>' +
+          '<button type="button" id="seg_nutriNABtn" onclick="_toggleSegNutriNA()" style="min-height:44px;min-width:44px;padding:0 10px;border-radius:6px;border:1px solid ' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--bd)') + ';background:' + (d.nutricionNoAplica ? 'rgba(198,255,0,.14)' : 'var(--dk)') + ';color:' + (d.nutricionNoAplica ? 'var(--accent)' : 'var(--mt)') + ';font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap">N/A</button>' +
         '</div>' +
       '</div>' +
     '</div>' +
