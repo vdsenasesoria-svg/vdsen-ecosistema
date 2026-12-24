@@ -321,12 +321,12 @@ var syncInfo = computeCurrentSyncState();
 strip.innerHTML =
 '<div class="ux-home-strip-head">' +
 '<span class="ux-home-kicker">Resumen operativo · Semana ' + week + ' de ' + totalWeeks + '</span>' +
-'<span class="ux-sync-pill" data-sync-state="' + syncInfo.code + '"><span class="ux-sync-dot" aria-hidden="true"></span>' + escapeHtml(syncInfo.label) + '</span>' +
+(document.querySelector('.hdr-user') ? '' : '<span class="ux-sync-pill" data-sync-state="' + syncInfo.code + '"><span class="ux-sync-dot" aria-hidden="true"></span>' + escapeHtml(syncInfo.label) + '</span>') +
 '</div>' +
 '<div class="ux-home-grid">' +
 '<div class="ux-home-kv"><div class="ux-home-k">Qué toca hoy</div><div class="ux-home-v">' + escapeHtml(estadoHoy) + '</div></div>' +
 '<div class="ux-home-kv"><div class="ux-home-k">Nutrición diaria</div><div class="ux-home-v">' + escapeHtml(nuTxt) + '</div></div>' +
-'<div class="ux-home-kv"><div class="ux-home-k">Motor científico</div><div class="ux-home-v">' + (pendingOverlays > 0 ? 'En observación · ' + pendingOverlays + ' por revisar' : 'Solo observación (Apply OFF)') + '</div></div>' +
+'<div class="ux-home-kv"><div class="ux-home-k">Motor científico</div><div class="ux-home-v">' + (pendingOverlays > 0 ? 'En observación · ' + pendingOverlays + ' por revisar' : 'Observación activa') + '</div></div>' +
 '</div>' +
 '<div class="ux-truth-banner">Los ajustes automáticos permanecen desactivados (solo observación); tus marcas confirmadas conservan exactamente el objetivo vigente hasta revisión del coach.</div>';
 }
