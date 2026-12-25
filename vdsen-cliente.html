@@ -8076,6 +8076,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       if (_pi === ei) continue;
       var _pej = ejercicios[_pi];
       if (!_pej || String(_pej.supersetGroup||'').trim().toLowerCase() !== _ssGrp) continue;
+      if (!isTechniqueActive(_pej, CURRENT_WEEK)) continue;   // T1463: a hidden partner is never pending
       var _pNum = _pej.numSeries || (_pej.sets ? _pej.sets.length : 3);
       var _pDoneAll = true;
       for (var _ps = 0; _ps < _pNum; _ps++) {
@@ -8097,9 +8098,14 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         var _g2 = String(ej.supersetGroup).trim().toLowerCase();
         while (_nextEi < ejercicios.length && ejercicios[_nextEi] && String(ejercicios[_nextEi].supersetGroup||'').trim().toLowerCase() === _g2) _nextEi++;
       }
+      // T1463: exercises hidden this week (techniqueFromWeek) are not a destination and do not hide the close button.
+      while (_nextEi < ejercicios.length && !isTechniqueActive(ejercicios[_nextEi], CURRENT_WEEK)) _nextEi++;
+      var _prevEi = ei - 1;
+      while (_prevEi >= 0 && !isTechniqueActive(ejercicios[_prevEi], CURRENT_WEEK)) _prevEi--;
       var isLast = (_nextEi >= ejercicios.length);
-      var _prevBtn = ei > 0
-        ? '<button onclick="setEjActivo('+(ei-1)+')" style="'+
+      var _isClosed = !!LOGS['done_'+CURRENT_WEEK+'_'+di];   // T1463: markSessionDone() on a closed session reopens it
+      var _prevBtn = _prevEi >= 0
+        ? '<button onclick="setEjActivo('+_prevEi+')" style="'+
             'flex:0 0 auto;padding:14px 18px;border:1px solid var(--border);border-radius:10px;cursor:pointer;'+
             'background:var(--surface2);color:var(--mt);font-size:15px;font-weight:700">'+
             '← Anterior</button>'
@@ -8109,10 +8115,10 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div style="display:flex;gap:8px">'+
           _prevBtn+
           (isLast
-            ? '<button onclick="markSessionDone('+di+')" style="'+
+            ? '<button onclick="'+(_isClosed ? 'openSessionRecap(' : 'markSessionDone(')+di+')" style="'+
                 'flex:1;padding:14px;border:none;border-radius:10px;cursor:pointer;'+
                 'background:var(--gold-gradient);color:#0a0a0a;font-size:14px;font-weight:900;letter-spacing:.5px">'+
-                '🏁 FINALIZAR SESIÓN</button>'
+                (_isClosed ? '✓ Sesión cerrada · Ver resumen' : '🏁 FINALIZAR SESIÓN')+'</button>'
             : '<button onclick="setEjActivo('+_nextEi+')" style="'+
                 'flex:1;padding:14px;border:none;border-radius:10px;cursor:pointer;'+
                 'background:var(--gold-gradient);color:#0a0a0a;font-size:14px;font-weight:900;letter-spacing:.5px">'+
@@ -8940,13 +8946,16 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     var _ssGrpLow = grp.toLowerCase();
     var _nextEi = ssMembers[ssMembers.length-1] + 1;
     while (_nextEi < ejercicios.length && ejercicios[_nextEi] && String(ejercicios[_nextEi].supersetGroup||'').trim().toLowerCase() === _ssGrpLow) _nextEi++;
+    while (_nextEi < ejercicios.length && !isTechniqueActive(ejercicios[_nextEi], CURRENT_WEEK)) _nextEi++;   // T1463
     var _isLastEx = (_nextEi >= ejercicios.length);
     var _ssPrevEi = ssMembers[0] - 1;
+    while (_ssPrevEi >= 0 && !isTechniqueActive(ejercicios[_ssPrevEi], CURRENT_WEEK)) _ssPrevEi--;
+    var _ssClosed = !!LOGS['done_'+CURRENT_WEEK+'_'+di];
     var _ssPrevBtn = _ssPrevEi >= 0
       ? '<button onclick="setEjActivo('+_ssPrevEi+')" class=\"btn btn-ghost\">← ANTERIOR</button>'
       : '';
     html += '<div class="ss-nav">'+_ssPrevBtn+(_isLastEx
-      ? '<button onclick="markSessionDone('+di+')" class=\"btn btn-primary ss-cta\">FINALIZAR SESIÓN</button>'
+      ? '<button onclick="'+(_ssClosed ? 'openSessionRecap(' : 'markSessionDone(')+di+')" class=\"btn btn-primary ss-cta\">'+(_ssClosed ? 'VER RESUMEN' : 'FINALIZAR SESIÓN')+'</button>'
       : '<button onclick="setEjActivo('+_nextEi+')" class=\"btn btn-primary ss-cta\">SIGUIENTE EJERCICIO →</button>')+'</div>';
   } else {
     // ── UX paso a paso ────────────────────────────────────────────────────
