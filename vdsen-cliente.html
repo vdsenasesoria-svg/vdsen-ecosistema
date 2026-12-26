@@ -1815,6 +1815,7 @@ function _renderClientSra() {
   // instead of one card per exercise (a plan of 15 exercises pushed the session below 15 identical cards).
   var traces = [];
   getSesiones().forEach(function(day) { (day.exercises || []).forEach(function(ex) {
+    if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(ex)) return;   // T1469
     traces.push(window.VDSEN_SRA.buildContext({ clientId: USER.uid, prescriptionExerciseId: ex.prescriptionExerciseId, entries: e, planDoc: { days: getSesiones() } }));
   }); });
   if (!traces.length) return '';
@@ -6360,8 +6361,25 @@ function _coachRIR(ej, set) {
 // ── Activación condicional por semana de mesociclo (Y3T / SST) ──────────
 // Devuelve true si el ejercicio debe mostrarse en la semana actual.
 // SST se fuerza inactivo en la semana de deload (última semana del plan).
+// T1469 (pedido del Coach): la app del atleta ya no registra cardio ni muestra la rueda abdominal. El ejercicio sigue en el plan y conserva su posición (las claves de
+// registro son posicionales): no se muestra, no cuenta y no hace falta para cerrar la sesión. Los registros anteriores no se tocan.
+window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL = true;
+function _removedFromAthleteApp(ej) {
+  if (typeof window === 'undefined' || !window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL || !ej) return false;
+  if (_getExType(ej) === 'cardio') return true;
+  return /rueda\s*abdom|\bab[\s-]*wheel/i.test(String(ej.nombre || ej.exerciseName || ''));
+}
+
+// T1469: the number the athlete reads for an exercise counts only what they can see (log keys keep the plan position).
+function _athleteOrdinal(list, ei) {
+  var n = 0;
+  for (var i = 0; i <= ei; i++) if (!(typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(list && list[i]))) n++;
+  return n;
+}
+
 function isTechniqueActive(ej, week) {
   if (!ej) return true;
+  if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(ej)) return false;
   var totalW = (PLAN && PLAN.totalWeeks) ? PLAN.totalWeeks : 6;
   var tech = (ej.technique || '').toLowerCase();
   if ((tech === 'sst' || tech === 'sst_riv' || tech === 'fst7') && week >= totalW) return false;
@@ -6582,7 +6600,7 @@ function _buildExNav(ejercicios, di) {
     }
     return '<button onclick="setEjActivo('+ei+')" data-ei="'+ei+'" title="'+_escHTml(nombre)+'" aria-label="'+_escHTml(nombre)+': '+doneCount+' de '+numSeries+' series'+(isActive?' (activo)':'')+'"'+(isActive?' aria-current="true"':'')+
       ' class="xc'+(isActive?' on':'')+(allDone?' done':'')+(isSS?' ss':'')+'">'+
-      '<span class="xc-n">'+(allDone?'✓':(ei+1<10?'0'+(ei+1):ei+1))+'</span>'+
+      '<span class="xc-n">'+(allDone?'✓':String(typeof _athleteOrdinal === 'function' ? _athleteOrdinal(ejercicios, ei) : ei+1).padStart(2,'0'))+'</span>'+
       '<span class="xc-name">'+_escHTml(shortName)+'</span>'+
       (isSS ? '<span class="xc-tag">'+ssLabelTag+'</span>' : (_navChip ? '<span class="xc-tag">'+_navChip.label+'</span>' : ''))+
       (_chipNote ? '<span class="xc-note" aria-label="con nota">✎</span>' : '')+
@@ -7124,6 +7142,8 @@ function _buildExPanel(ejercicios, di) {
     }
   }
   var ej = ejercicios[ei];
+  // Only reachable on a day where every exercise is hidden (the navigator never selects a hidden one while another is visible).
+  if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(ej)) return '<section class="pf" data-ux-badges="none"><div class="kick">SIN NADA QUE REGISTRAR EN ESTA SESIÓN</div></section>';
   var grp = ej && ej.supersetGroup ? String(ej.supersetGroup).trim() : '';
 
   // ── Caso simple (sin superserie) ────────────────────────────────────────
@@ -7493,7 +7513,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
   var headerHtml =
     '<div class="xh">'+
       '<div class="xh-top">'+
-        '<span class="xh-idx" aria-hidden="true">'+(ei+1<10?'0'+(ei+1):(ei+1))+'</span>'+
+        '<span class="xh-idx" aria-hidden="true">'+String(typeof _athleteOrdinal === 'function' && typeof _EJERCICIOS_DIA !== 'undefined' ? _athleteOrdinal(_EJERCICIOS_DIA, ei) : ei+1).padStart(2,'0')+'</span>'+
         '<button type="button" class="exercise-name-trigger xh-name" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(nombre)+'">'+_escHTml(nombre)+' <span class="xh-ficha" aria-hidden="true">FICHA <svg class="ico sm"><use href="#i-chev-r"/></svg></span></button>'+
         '<div class="xopts">'+
           '<button class="tap-target xopts-btn" id="exOpts_'+di+'_'+ei+'" aria-label="Opciones del ejercicio" aria-haspopup="true" onclick="toggleExOpts('+di+','+ei+')"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-more"/></svg></button>'+
@@ -7940,8 +7960,9 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           if (_snBadge) _setSubLabel = ' <span style="font-size:11px;font-weight:900;letter-spacing:.5px;color:var(--rir);background:rgba(0,0,0,.25);padding:2px 6px;border-radius:4px">'+_snBadge+'</span>';
         }
       }
-      var _exNumStr = ((ei + 1) < 10 ? '0' : '') + (ei + 1);
-      var _exTotalStr = ejercicios.length < 10 ? '0' + ejercicios.length : String(ejercicios.length);
+      var _exNum = typeof _athleteOrdinal === 'function' ? _athleteOrdinal(ejercicios, ei) : ei + 1, _exTotal = typeof _athleteOrdinal === 'function' ? _athleteOrdinal(ejercicios, ejercicios.length - 1) : ejercicios.length;
+      var _exNumStr = (_exNum < 10 ? '0' : '') + _exNum;
+      var _exTotalStr = (_exTotal < 10 ? '0' : '') + _exTotal;
       var _activeSetContextHtml = '<div class="active-set-context">'+
         '<div class="active-set-ex-idx">EJERCICIO '+_exNumStr+' / '+_exTotalStr+'</div>'+
         '<div class="active-set-ex-title">'+_escHTml(nombre)+'</div>'+
@@ -12229,6 +12250,7 @@ async function markSessionDoneFromHistory(di) {
   var defaultRIR = getAdjustedRIR(2, CURRENT_WEEK);
 
   ejercicios.forEach(function(ej, ei) {
+    if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(ej)) return;   // T1469: nothing is filled in for an exercise the athlete cannot see
     // Auto-fill solo aplica a fuerza (que tiene hist\u00f3rico de carga/reps).
     // Cardio/circuito/calistenia/estaci\u00f3n los registra el cliente manualmente.
     if (_getExType(ej) !== 'fuerza') {

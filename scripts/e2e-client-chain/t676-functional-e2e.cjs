@@ -53,11 +53,13 @@ async function singleSession(page,real=4,post={}) {
     const denied=await b.page.evaluate(async uid=>{try {await FB.getDoc(FB.doc(FB.db,'logs',uid));return false;}catch(e){return e.code==='permission-denied';}},other.uid);
     must('emulator enforces Rules and denies another athlete log',denied);
     for(let ei=0;ei<7;ei++)for(let si=0;si<3;si++)await save(b.page,ei,si,{carga:specs[ei].w1?.load||20,reps:ei===3?[10,10,8][si]:10,rir:ei===0?4:ei===4?0:2,ics:ei===2?8:7,pump:1});
-    await b.page.evaluate(()=>{window.setEjActivo(7);const key='log_'+CURRENT_WEEK+'_0_7';document.getElementById('card_dur_'+key).value='20';document.getElementById('card_eff_'+key).value='6';window.completeCardio(key,0,7);});
+    // T1469: the athlete app no longer shows or records cardio; the exercise stays in the plan (position 7) and the session closes without it.
+    const cardioUi=await b.page.evaluate(()=>{window.setEjActivo(7);const key='log_'+CURRENT_WEEK+'_0_7';return {card:!!document.getElementById('card_dur_'+key),shown:/T676 Cardio|REGISTRO DE CARDIO/i.test(document.getElementById('tabEntr').innerText)};});
+    must('cardio is neither shown nor offered for logging',!cardioUi.card&&!cardioUi.shown,cardioUi);
     await b.page.evaluate(()=>window.__finish(0,{durationMinutes:60}));
     let m=await L.meso(a),root=await L.root_(a);
     const sourceKeys=Object.keys(m.entries).filter(k=>/^log_2_0_/.test(k));
-    must('A session saved and closed through real Client controls despite HTTP failures',!!m.entries.done_2_0&&sourceKeys.length===22&&sourceKeys.every(k=>sameEntry(m.entries[k],root.entries[k])),{done:!!m.entries.done_2_0,sourceKeys,unequal:sourceKeys.filter(k=>!sameEntry(m.entries[k],root.entries[k])),attempts});
+    must('A session saved and closed through real Client controls despite HTTP failures',!!m.entries.done_2_0&&sourceKeys.length===21&&!m.entries.log_2_0_7&&sourceKeys.every(k=>sameEntry(m.entries[k],root.entries[k])),{done:!!m.entries.done_2_0,sourceKeys,unequal:sourceKeys.filter(k=>!sameEntry(m.entries[k],root.entries[k])),attempts});
     must('no canonical application fabricated while delivery is unavailable',L.recordsOf(m).length===0&&L.overlaysOf(m).length===0);
     const pendingKey='vdsen_progression_pending_v1:'+a.uid+':'+a.planId;
     must('failed notification is durable across reload',await b.page.evaluate(k=>!!localStorage.getItem(k),pendingKey));
@@ -95,8 +97,7 @@ async function singleSession(page,real=4,post={}) {
     must('maintenance and insufficient evidence preserve prescription with explicit reasons',!L.ovFor(m,a.pids[5]).length&&!L.ovFor(m,a.pids[6]).length&&JSON.stringify(maintain).includes('NO_ADJUSTMENT_NEEDED')&&(JSON.stringify(insufficient).includes('NO_ADJUSTMENT_NEEDED')||JSON.stringify(insufficient).includes('INSUFFICIENT_COMPARABLE_EXPOSURES')),{maintain:maintain.map(L.slim),insufficient:insufficient.map(L.slim)});
     const monitoring=L.recFor(m,a.pids[0])[0]?.sraTrace?.inputEvidence?.sessionMonitoring;
     must('template context is persisted with real 60 min x sRPE 7; contextual only',monitoring?.sessions.some(s=>s.loadAU===420&&s.workingSets===21)&&monitoring.numericApplyEnabled===false,monitoring);
-    const c=m.entries.log_2_0_7;
-    must('cardio stores actual minutes and RPE once, with no invented strength series or decision',c?.exType==='cardio'&&Number(c.duracionMin)===20&&Number(c.rpe)===6&&!Object.keys(m.entries).some(k=>/^log_2_0_7_s/.test(k))&&!L.recFor(m,a.pids[7]).length,c);
+    must('hidden cardio stores nothing: no entry, no invented strength series or decision',!m.entries.log_2_0_7&&!Object.keys(m.entries).some(k=>/^log_2_0_7_s/.test(k))&&!L.recFor(m,a.pids[7]).length,m.entries.log_2_0_7);
     const views=[];
     for(let i=0;i<5;i++){const ov=L.ovFor(m,a.pids[i])[0];await until(async()=>{const v=await view(b.page,i);return v.week===3&&v.state==='APPLIED';});const v=await view(b.page,i);views.push(v);
       must('E live next prescription '+dimensions[i],v.sets.length===(i===2?4:3)&&(i===0?v.sets.every(s=>s.load===105):i===1?v.sets.every(s=>s.repsTarget===11):i===3?v.sets.every(s=>s.restSeconds===120):i===4?v.sets.every(s=>s.load===30):true),v);

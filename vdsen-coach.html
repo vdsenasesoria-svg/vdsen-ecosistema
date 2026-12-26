@@ -25343,8 +25343,8 @@ El esfuerzo no es negociable.
       var mnd = d && d.mandate;
       if (mnd) {
         var ml = mnd.limits || {};
-        lines.push('Mandato automático: ' + (mnd.state === 'ACTIVE' ? 'ACTIVO' : mnd.state === 'REVOKED' ? 'APAGADO' : 'DETENIDO') + ' · +' + ml.maxLoadPct + ' % y +' + ml.maxLoadAbs + ' kg como máximo · techo ' + ml.maxResultingLoad + ' kg por mano');
-        (mnd.changes || []).forEach(function(c) { lines.push('Cambio: ' + (c.exerciseName || 'ejercicio') + ' · Sem ' + c.week + ' · ' + c.from + ' → ' + c.to + ' kg · ' + _fmtAt(c.at)); });
+        lines.push('Mandato automático: ' + (mnd.state === 'ACTIVE' ? 'ACTIVO' : mnd.state === 'REVOKED' ? 'APAGADO' : 'DETENIDO') + ' · carga, reps, series y descanso en todo el equipo · +' + ml.maxLoadPct + ' % de carga como máximo · mancuerna hasta 40 kg por mano');
+        (mnd.changes || []).forEach(function(c) { var u = c.dimension === 'REPS' ? ' reps' : c.dimension === 'SETS' ? ' series' : c.dimension === 'REST' ? ' s de descanso' : ' ' + ((c.evidence && c.evidence.unit) || 'kg').toLowerCase(); lines.push('Cambio: ' + (c.exerciseName || 'ejercicio') + ' · Sem ' + c.week + ' · ' + c.from + ' → ' + c.to + u + ' · ' + _fmtAt(c.at)); });
       }
       var revokeBtn = p.state === 'ACTIVE' || (mnd && mnd.state === 'ACTIVE') ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">Revocar permiso</button>' : '';
       el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + revokeBtn + '</section>';

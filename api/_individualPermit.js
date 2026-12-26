@@ -30,6 +30,7 @@ function buildPermit(input) {
     ...(input.targetRange ? { targetRange: { fromWeek: input.targetRange.fromWeek, toWeek: input.targetRange.toWeek } } : { targetExposure: { week: input.targetExposure && input.targetExposure.week, dayIndex: input.targetExposure && input.targetExposure.dayIndex } }),
     startsAt: input.startsAt, expiresAt: input.expiresAt, runtime: { sha: input.runtime && input.runtime.sha, deploymentId: input.runtime && input.runtime.deploymentId },
     generation: input.generation, stopEpoch: input.stopEpoch, appliedKeys: [], appliedCount: 0,
+    ...(input.derivedFrom ? { derivedFrom: { mandateIssuedAt: input.derivedFrom.mandateIssuedAt } } : {}),
   };
   const bad = structuralProblem(p);
   if (bad) throw new Error('PERMIT_INVALID:' + bad);
@@ -47,7 +48,8 @@ function structuralProblem(p) {
   for (const k of ['maxResultingLoad', 'loadStep']) if (p.limits && p.limits[k] !== undefined && !(Number.isFinite(p.limits[k]) && p.limits[k] > 0)) return 'LIMIT_' + k;
   if (p.adjustmentTypes.includes('REPS') && !(Number.isSafeInteger(p.limits && p.limits.maxRepsDelta) && p.limits.maxRepsDelta > 0 && p.limits.maxRepsDelta <= 3)) return 'LIMIT_REPS';
   if (p.adjustmentTypes.includes('REST') && !(Number.isFinite(p.limits && p.limits.maxRestDeltaSeconds) && p.limits.maxRestDeltaSeconds > 0 && p.limits.maxRestDeltaSeconds <= 60)) return 'LIMIT_REST';
-  if (!posInt(p.maxApplications) || p.maxApplications > 5) return 'MAX_APPLICATIONS';
+  // T1468: a permit derived from a standing mandate covers a whole plan (still one change per exercise and week); a hand-issued one stays at 5.
+  if (!posInt(p.maxApplications) || p.maxApplications > (p.derivedFrom ? 40 : 5)) return 'MAX_APPLICATIONS';
   if (p.requiredLoadContract !== undefined && !Object.prototype.hasOwnProperty.call(loadContractLib.CONTRACTS, p.requiredLoadContract)) return 'LOAD_CONTRACT';
   if (p.targetRange !== undefined) {
     const r = p.targetRange;
@@ -105,6 +107,8 @@ function verifyPermit(permit, ctx) {
     if (permit.requireRepresentable && ctx.representable !== true) return deny('LOAD_NOT_REPRESENTABLE');
   } else if (ctx.dimension === 'REPS') {
     if (Math.abs(next - prev) > permit.limits.maxRepsDelta) return deny('REPS_LIMIT');
+  } else if (ctx.dimension === 'SETS') {
+    if (Math.abs(next - prev) > 1) return deny('SETS_LIMIT');
   } else if (ctx.dimension === 'REST') {
     if (Math.abs(next - prev) > permit.limits.maxRestDeltaSeconds) return deny('REST_LIMIT');
   }
