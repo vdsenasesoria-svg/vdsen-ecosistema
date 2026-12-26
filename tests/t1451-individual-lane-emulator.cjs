@@ -306,9 +306,10 @@ test('T1466.1 with only the mandate, finishing a session derives the permit and 
     assert.equal(await permitDocOf(db, s), undefined, 'the mandate alone issues no permit');
     assert.equal((await materializeAs(db, s)).result.status, 'MATERIALIZED');
     const p = await permitDocOf(db, s);
-    assert.deepEqual(p.limits, { maxLoadPct: 10, maxLoadAbs: 4, maxResultingLoad: 40, loadStep: 2 });
+    assert.deepEqual(p.limits, { maxLoadPct: 10, maxLoadAbs: 20, maxRepsDelta: 3, maxRestDeltaSeconds: 30 });
+    assert.deepEqual(p.adjustmentTypes, ['LOAD', 'REPS', 'REST', 'SETS']);
     assert.deepEqual(p.targetRange, { fromWeek: 2, toWeek: 4 }, 'next week up to 5, bounded by the length of this 4-week plan');
-    assert.deepEqual(p.pids, [s.pid]); assert.equal(p.derivedFrom.mandateIssuedAt, (await mandateDocOf(db, s)).issuedAt);
+    assert.ok(p.pids.includes(s.pid) && p.pids.length === 2, "every non-cardio exercise of the plan is covered, linked or not"); assert.equal(p.derivedFrom.mandateIssuedAt, (await mandateDocOf(db, s)).issuedAt);
     tickMs += 5000;
     assert.equal(written(await applyAs(db, s)), 1);
     const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
@@ -385,7 +386,7 @@ test('T1466.4 a release stops it (epoch or runtime moved) until the protected la
   } finally { await app.delete(); }
 });
 
-test('T1466.5 only the owner athlete; a manual permit still usable is never replaced; the caps deny 12 -> 14 kg (+16.7 %)', opts, async () => {
+test('T1466.5 only the owner athlete; a manual permit still usable is never replaced; 12 -> 14 kg (+16.7 %) is never written and progresses otherwise', opts, async () => {
   const { app, db } = setup(); tickMs = NOW0;
   try {
     let s = await mseed(db, 'm5', { others: ['c' + crypto.randomBytes(2).toString('hex')] });
@@ -398,10 +399,12 @@ test('T1466.5 only the owner athlete; a manual permit still usable is never repl
     await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
     await materializeAs(db, s); tickMs += 5000;
     const r = await applyAs(db, s);
-    assert.equal(written(r), 0); assert.match(JSON.stringify(r.result), /LOAD_PCT_LIMIT/);
-    s = await mseed(db, 'm7', { contract: { exercises: { 'sf-sd-dumbbells': { contract: 'TOTAL', confirmedBy: 'coach', confirmedAt: iso(NOW0) } } } });
-    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
-    assert.equal((await Mandate.deriveFromMandate({ db, clientId: s.athlete, planId: s.planId, runtime: RUNTIME, clock })).status, 'NO_ELIGIBLE_EXERCISE');
+    assert.equal(written(r), 1, JSON.stringify(r.result));
+    const ov = Object.values((await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data().nextExposureOverlays).find((o) => o.status === 'APPLIED');
+    assert.ok(ov.dimension === 'REPS' || ov.dimension === 'SETS', ov.dimension);
+    assert.equal(ov.appliedValue, ov.previousValue + 1);
+    const change = Object.values((await ledgerDocOf(db, s)).changes)[0];
+    assert.equal(change.dimension, ov.dimension);
   } finally { await app.delete(); }
 });
 

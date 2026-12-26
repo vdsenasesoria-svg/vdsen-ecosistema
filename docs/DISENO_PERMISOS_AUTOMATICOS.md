@@ -93,3 +93,22 @@ Hoy emitir permisos no es alcanzable desde el ejecutor. En la fase B el ejecutor
 ## Pruebas mínimas de la fase B
 
 Sin mandato no se deriva; revocado, época o runtime distintos deniegan; nunca supera 10 % ni 4 kg; no apunta a la semana 6; dos sesiones simultáneas producen una sola subida; otra cuenta no recibe nada; un cambio de `policyVersion` invalida.
+
+## T1468: todo el equipo y progresión por reps, series y descanso (en rama, sin publicar)
+
+El mandato pasa a `vdsen-standing-mandate-v2`: cubre todos los ejercicios del plan salvo cardio y autoriza LOAD, REPS, SETS y REST. Un mandato v1 (solo mancuernas) no se amplía solo: queda inválido y hay que emitir el nuevo al publicar.
+
+Carga: máximo +10 % por exposición en cualquier equipo, redondeando hacia lo prescrito con los incrementos configurados del equipo; si no hay, con el paso por defecto.
+
+| Equipo | Paso por defecto (KG / LB) | Tope absoluto por salto (KG / LB) |
+|---|---|---|
+| Mancuerna | 2 / 5 | 4 / 10 (techo 40 kg / 88 lb por mano) |
+| Barra | 2.5 / 5 | 10 / 20 |
+| Máquina | 5 / 10 | 10 / 20 |
+| Polea | 2.5 / 5 | 5 / 10 |
+| Lastre y otros | 2.5 / 5 | 5 / 10 |
+| Asistida | la carga no se sube | |
+
+Cuando ninguna carga alcanzable cabe en el tope: +1 repetición dentro del rango; en el techo del rango, +1 serie (sin pasar el máximo de series por fatiga ni el volumen semanal del músculo); si tampoco cabe, no se cambia nada. Sigue siendo un cambio por ejercicio y semana, la semana 6 (deload) nunca es objetivo y las reglas de dolor, técnica y fatiga no cambian.
+
+El tipo de equipo sale de la identidad configurada y, si falta, del nombre; solo decide el paso y el tope.

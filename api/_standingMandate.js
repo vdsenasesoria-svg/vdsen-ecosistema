@@ -4,21 +4,24 @@
 // never wider than the mandate, and the mandate itself is never wider than HARD_CAPS below, whatever its document says.
 //   - Written ONLY by the protected lane (issue / restamp). The executor may only read it, or switch it off (revocation can only reduce authority).
 //   - Bound to one STOP epoch, one runtime and the exact magnitude policy bytes: any of them moving disables it until the protected lane restamps or reissues it.
-//   - One load change per exercise and target week, kept in a ledger outside the permit so that replacing a permit never reopens a week already used.
+//   - One change (load, reps, sets or rest) per exercise and target week, kept in a ledger outside the permit so that replacing a permit never reopens a week already used.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const permitLib = require('./_individualPermit.js');
 const laneLib = require('./_individualLane.js');
 const eligibility = require('./_clientEligibility.js');
+const loadRules = require('./_loadProgression.js');
 
-const SCHEMA = 'vdsen-standing-mandate-v1';
-// Owner decision: dumbbells, +10 % per exposure, at most +4 kg, 2 kg steps, 40 kg per hand. Constants, not request fields.
-const HARD_CAPS = Object.freeze({ maxLoadPct: 10, maxLoadAbs: 4, maxResultingLoad: 40, loadStep: 2 });
-const CONTRACT = 'PER_HAND';
+const SCHEMA = 'vdsen-standing-mandate-v2';
+// Owner decision (T1468): every kind of equipment, progression by load, reps, sets or rest. +10 % load per exposure at most; the step and the absolute cap of each
+// kind of equipment live in _loadProgression.js (dumbbells stay at +4 kg, 2 kg steps and 40 kg per hand). Constants, not request fields.
+const HARD_CAPS = Object.freeze({ maxLoadPct: loadRules.MAX_LOAD_PCT, maxLoadAbs: 20, maxRepsDelta: 3, maxRestDeltaSeconds: 30 });
+const DIMENSIONS = Object.freeze(['LOAD', 'REPS', 'REST', 'SETS']);
+const MAX_DERIVED_APPLICATIONS = 40;
 const LAST_TARGET_WEEK = 5;   // week 6 is the deload: never a target
 const VALIDITY_MS = 14 * 24 * 3600 * 1000;
-const POLICY_FILES = ['progression-magnitude-policy.js', 'progression-structural-policy.js'];
+const POLICY_FILES = ['assets/progression-magnitude-policy.js', 'assets/progression-structural-policy.js', 'api/_loadProgression.js'];
 const COHORT_IDS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'].map((n) => 'cohort-' + n);
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
@@ -32,17 +35,15 @@ const changeKey = (planId, exerciseId, week) => 'w_' + sha256(planId + '|' + exe
 
 // The methodology the owner authorized is the one in these files. Line endings are normalized so the same commit hashes the same everywhere.
 function policyHash() {
-  return sha256(POLICY_FILES.map((f) => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8').replace(/\r\n/g, '\n')).join('\n'));
+  return sha256(POLICY_FILES.map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n')).join('\n'));
 }
 
 function mandateProblem(m) {
   if (!m || m.schema !== SCHEMA) return 'SCHEMA';
   if (typeof m.ownerId !== 'string' || !m.ownerId || m.clientId !== m.ownerId) return 'OWNER_ONLY';   // the Coach's own athlete account, never a client
   const l = m.limits || {};
-  for (const k of ['maxLoadPct', 'maxLoadAbs', 'maxResultingLoad']) if (!(Number.isFinite(l[k]) && l[k] > 0 && l[k] <= HARD_CAPS[k])) return 'LIMIT_' + k;
-  if (l.loadStep !== HARD_CAPS.loadStep) return 'LIMIT_loadStep';
-  if (!Array.isArray(m.adjustmentTypes) || m.adjustmentTypes.length !== 1 || m.adjustmentTypes[0] !== 'LOAD') return 'LOAD_ONLY';
-  if (m.requiredLoadContract !== CONTRACT || m.requireRepresentable !== true) return 'CONTRACT';
+  for (const k of Object.keys(HARD_CAPS)) if (!(Number.isFinite(l[k]) && l[k] > 0 && l[k] <= HARD_CAPS[k])) return 'LIMIT_' + k;
+  if (!Array.isArray(m.adjustmentTypes) || !m.adjustmentTypes.length || m.adjustmentTypes.some((t) => !DIMENSIONS.includes(t))) return 'ADJUSTMENT_TYPES';
   if (!Number.isSafeInteger(m.approvedStopEpoch) || m.approvedStopEpoch < 0) return 'EPOCH';
   if (!m.approvedRuntime || !/^[a-f0-9]{40}$/.test(m.approvedRuntime.sha || '') || !/^dpl_[A-Za-z0-9]+$/.test(m.approvedRuntime.deploymentId || '')) return 'RUNTIME';
   if (typeof m.policyHash !== 'string' || !/^[a-f0-9]{64}$/.test(m.policyHash)) return 'POLICY';
@@ -51,21 +52,10 @@ function mandateProblem(m) {
 }
 const revoked = (m) => m.enabled !== true || (m.revokedAt !== null && m.revokedAt !== undefined);
 
-// Exercises of the live plan that the mandate covers: linked, with a KG list of available loads and a Coach-CONFIRMED per-hand contract. Nothing is inferred.
-function eligiblePids({ plan, coach, clientId }) {
-  const equipmentContext = require('../assets/equipment-context.js');
-  const visualCatalog = require('../assets/exercise-visual-catalog.js');
-  const links = coach && coach.exerciseLinks && typeof coach.exerciseLinks === 'object' ? coach.exerciseLinks : {};
+// Every prescribed exercise of the live plan except cardio. Equipment only chooses the load step and cap, so an unidentified machine is covered too.
+function eligiblePids({ plan }) {
   const out = [];
-  for (const d of (plan.days || [])) for (const e of (d.exercises || [])) {
-    const pid = e.prescriptionExerciseId; if (!pid) continue;
-    const exerciseId = e.exerciseId || (typeof links[pid] === 'string' ? links[pid] : null); if (!exerciseId) continue;
-    let ref = null; try { ref = equipmentContext.equipmentRefForExercise({ catalog: visualCatalog, exerciseId, config: coach.equipmentIncrements }); } catch (_) { ref = null; }
-    const inc = ref && ref.loadIncrement;
-    if (!inc || inc.kind !== 'AVAILABLE_LOADS' || inc.unit !== 'KG') continue;
-    if (permitLib.loadContractFor({ coachDoc: coach, exerciseId, equipmentId: ref.equipmentId || null, clientId, recordedUnit: null }).contract !== CONTRACT) continue;
-    out.push(pid);
-  }
+  for (const d of (plan.days || [])) for (const e of (d.exercises || [])) if (e.prescriptionExerciseId && e.exerciseType !== 'cardio') out.push(e.prescriptionExerciseId);
   return [...new Set(out)].sort();
 }
 
@@ -120,7 +110,7 @@ async function deriveFromMandate({ db, clientId, planId, runtime, clock = Date.n
     const nowMs = clock();
     const prior = permitLib.priorPermitDecision(old, { coachId: m.ownerId, stopEpoch: control.stopEpoch, runtime, nowMs });
     if (prior.block && !old.derivedFrom) return none('MANUAL_PERMIT_ACTIVE');   // a permit issued by hand is never replaced while it can still be used
-    const pids = eligiblePids({ plan, coach, clientId });
+    const pids = eligiblePids({ plan });
     if (!pids.length) return none('NO_ELIGIBLE_EXERCISE');
     const authoritative = shadow.selectLogAuthority(meso, root, planId);
     const range = targetRangeFor({ entries: authoritative && authoritative.entries, plan });
@@ -130,11 +120,10 @@ async function deriveFromMandate({ db, clientId, planId, runtime, clock = Date.n
       && old.pids.join() === pids.join() && old.targetRange && old.targetRange.toWeek === range.toWeek && !permitLib.structuralProblem(old) && lane && !laneLib.laneStateProblem(lane)) return none('CURRENT');
     const startsAt = isoSeconds(nowMs - 1000), expiresAt = isoSeconds(nowMs - 1000 + VALIDITY_MS);
     const permit = permitLib.buildPermit({
-      ownerId: m.ownerId, clientId, planId, planRevision, planContentHash, pids, adjustmentTypes: ['LOAD'], limits: m.limits, requiredLoadContract: CONTRACT, requireRepresentable: true,
-      maxApplications: Math.min(5, pids.length * (range.toWeek - range.fromWeek + 1)), targetRange: range, startsAt, expiresAt,
+      ownerId: m.ownerId, clientId, planId, planRevision, planContentHash, pids, adjustmentTypes: m.adjustmentTypes, limits: m.limits, requireRepresentable: false,
+      maxApplications: Math.min(MAX_DERIVED_APPLICATIONS, pids.length * (range.toWeek - range.fromWeek + 1)), targetRange: range, startsAt, expiresAt, derivedFrom: { mandateIssuedAt: m.issuedAt },
       runtime: { sha: runtime.sha, deploymentId: runtime.deploymentId }, generation: 1, stopEpoch: control.stopEpoch });
     permit.issuedAt = new Date(nowMs).toISOString(); permit.lane = 'INDIVIDUAL';
-    permit.derivedFrom = { mandateIssuedAt: m.issuedAt };
     tx.set(pRef, permit);
     tx.set(lRef, laneLib.buildLaneState({ permitId: permitLib.permitId(clientId), clientId, startsAt, expiresAt, runtime, stopEpoch: control.stopEpoch, issuedAt: permit.issuedAt }));
     return none('DERIVED');
@@ -161,8 +150,8 @@ async function issueMandate({ db, coachId, clientId, runtime, clock = Date.now }
     if (!client || client.coachId !== coachId) throw new Error('NOT_YOUR_CLIENT');
     const bound = await liveBindings(db, tx, coachId, runtime);
     const at = new Date(clock()).toISOString();
-    const mandate = Object.assign({ schema: SCHEMA, enabled: true, revokedAt: null, ownerId: coachId, clientId, limits: Object.assign({}, HARD_CAPS), adjustmentTypes: ['LOAD'],
-      requiredLoadContract: CONTRACT, requireRepresentable: true, policyHash: policyHash(), issuedAt: at, stampedAt: at }, bound);
+    const mandate = Object.assign({ schema: SCHEMA, enabled: true, revokedAt: null, ownerId: coachId, clientId, limits: Object.assign({}, HARD_CAPS), adjustmentTypes: DIMENSIONS.slice(),
+      policyHash: policyHash(), issuedAt: at, stampedAt: at }, bound);
     const bad = mandateProblem(mandate); if (bad) throw new Error('MANDATE_INVALID:' + bad);
     tx.set(mandateRef(db, clientId), mandate);
     return { status: 'MANDATE_ISSUED', stopEpoch: bound.approvedStopEpoch };
