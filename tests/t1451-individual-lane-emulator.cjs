@@ -283,3 +283,137 @@ test('T1457.2 a stale permit that belongs to ANOTHER owner is never replaced', o
     assert.equal((await db.doc(pPath).get()).data().ownerId, 'someone-else', 'untouched');
   } finally { await app.delete(); }
 });
+
+// ---- T1466: standing mandate (the owner authorizes once; the trusted executor derives the permits) ----
+const Mandate = require('../api/_standingMandate.js');
+const MANDATE_ENV = (s, kind, over) => Object.assign(ENV(s), { PERMIT_REQUEST_JSON: JSON.stringify({ kind, clientId: s.athlete }) }, over || {});
+const permitDocOf = async (db, s) => (await db.doc('releaseControl/numericPilot/individualPermits/' + Permit.permitId(s.athlete)).get()).data();
+const mandateDocOf = async (db, s) => (await db.doc('releaseControl/numericPilot/standingMandates/' + Permit.permitId(s.athlete)).get()).data();
+const ledgerDocOf = async (db, s) => (await db.doc('releaseControl/numericPilot/mandateLedger/' + Permit.permitId(s.athlete)).get()).data();
+// Dumbbells are PER_HAND by the recorded owner decision; a Coach confirmation above it wins.
+const mseed = (db, tag, over) => seed(db, Object.assign({ owner: tag + '-' + crypto.randomBytes(3).toString('hex'), others: [] }, over || {}));
+const materializeAs = async (db, s) => run(db, s.athlete, { verb: 'materialize-progression', clientId: s.athlete, planId: s.planId, enforceActiveEligibility: false });
+const applyAs = async (db, s) => run(db, s.athlete, { verb: 'apply-pending', clientId: s.athlete, planId: s.planId });
+const written = (r) => r.result.filter((x) => x.written === true).length;
+
+test('T1466.1 with only the mandate, finishing a session derives the permit and applies 30 -> 32 kg per hand; STOP, cohort and members untouched; the change is logged', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'm1', { others: ['b' + crypto.randomBytes(2).toString('hex')] });
+    const cohortBefore = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data();
+    const receipt = await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    assert.equal(receipt.status, 'MANDATE_ISSUED'); assert.ok(!JSON.stringify(receipt).includes(s.athlete), 'no uid in the receipt');
+    assert.equal(await permitDocOf(db, s), undefined, 'the mandate alone issues no permit');
+    assert.equal((await materializeAs(db, s)).result.status, 'MATERIALIZED');
+    const p = await permitDocOf(db, s);
+    assert.deepEqual(p.limits, { maxLoadPct: 10, maxLoadAbs: 4, maxResultingLoad: 40, loadStep: 2 });
+    assert.deepEqual(p.targetRange, { fromWeek: 2, toWeek: 4 }, 'next week up to 5, bounded by the length of this 4-week plan');
+    assert.deepEqual(p.pids, [s.pid]); assert.equal(p.derivedFrom.mandateIssuedAt, (await mandateDocOf(db, s)).issuedAt);
+    tickMs += 5000;
+    assert.equal(written(await applyAs(db, s)), 1);
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    const ov = Object.values(meso.nextExposureOverlays || {}).find((o) => o.status === 'APPLIED');
+    assert.equal(ov.appliedValue, 32);
+    const changes = Object.values((await ledgerDocOf(db, s)).changes);
+    assert.equal(changes.length, 1); assert.equal(changes[0].from, 30); assert.equal(changes[0].to, 32); assert.equal(changes[0].week, 2); assert.equal(changes[0].derived, true);
+    const control = (await db.doc('releaseControl/autoCohortRenewalControl').get()).data();
+    assert.equal(control.stopped, true); assert.equal(control.stopEpoch, 24);
+    assert.deepEqual((await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data(), cohortBefore);
+    const o = s.others[0];
+    assert.ok(REFUSED.has((await run(db, o, { verb: 'materialize-progression', clientId: o, planId: 'plan-' + o })).result.status), 'another athlete gets nothing');
+    const st = await run(db, s.coach, { verb: 'individual-permit-status', clientId: s.athlete });
+    assert.equal(st.result.mandate.state, 'ACTIVE'); assert.equal(st.result.mandate.changes.length, 1);
+    // a second materialize keeps the same permit
+    tickMs += 5000; const issuedAt = (await permitDocOf(db, s)).issuedAt;
+    await materializeAs(db, s);
+    assert.equal((await permitDocOf(db, s)).issuedAt, issuedAt);
+  } finally { await app.delete(); }
+});
+
+test('T1466.2 one change per exercise and target week: a week already in the ledger is refused even with a fresh permit', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'm2');
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    await db.doc('releaseControl/numericPilot/mandateLedger/' + Permit.permitId(s.athlete)).set({ changes: { [Mandate.changeKey(s.planId, 'sf-sd-dumbbells', 2)]: { week: 2, from: 28, to: 30, at: iso(NOW0) } } });
+    await materializeAs(db, s); tickMs += 5000;
+    const r = await applyAs(db, s);
+    assert.equal(written(r), 0); assert.match(JSON.stringify(r.result), /ALREADY_CHANGED_THIS_WEEK/);
+  } finally { await app.delete(); }
+});
+
+test('T1466.3 the single switch: revoking turns off the mandate too and nothing is derived again', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'm3');
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    // no permit exists yet: the switch still works
+    const rv = await run(db, s.coach, { verb: 'individual-permit-revoke', clientId: s.athlete });
+    assert.equal(rv.result.status, 'REVOKED');
+    assert.equal((await mandateDocOf(db, s)).enabled, false);
+    assert.ok(REFUSED.has((await materializeAs(db, s)).result.status));
+    assert.equal(await permitDocOf(db, s), undefined);
+    await assert.rejects(() => ops.issue({ db, env: MANDATE_ENV(s, 'MANDATE_RESTAMP'), clock }), /MANDATE_REVOKED/);
+    // and after a permit was derived
+    tickMs += 5000;
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    tickMs += 5000; await materializeAs(db, s);
+    assert.equal((await permitDocOf(db, s)).revoked, false);
+    tickMs += 5000; await ops.issue({ db, env: MANDATE_ENV(s, 'MANDATE_REVOKE'), clock });
+    assert.equal((await mandateDocOf(db, s)).enabled, false); assert.equal((await permitDocOf(db, s)).revoked, true);
+    tickMs += 5000; assert.equal(written(await applyAs(db, s)), 0);
+  } finally { await app.delete(); }
+});
+
+test('T1466.4 a release stops it (epoch or runtime moved) until the protected lane restamps; then it derives again over the stale permit', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'm4');
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    await materializeAs(db, s);
+    const SHA2 = 'e'.repeat(40), DPL2 = 'dpl_T1466New', rt2 = { sha: SHA2, deploymentId: DPL2 };
+    await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 25 }, { merge: true });
+    await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: SHA2, deploymentId: DPL2 }, { merge: true });
+    const derive = () => Mandate.deriveFromMandate({ db, clientId: s.athlete, planId: s.planId, runtime: rt2, clock });
+    assert.equal((await derive()).status, 'STOP_EPOCH_CHANGED');
+    await ops.issue({ db, env: MANDATE_ENV(s, 'MANDATE_RESTAMP', { VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA2, VERCEL_DEPLOYMENT_ID: DPL2 }), clock });
+    assert.equal((await derive()).status, 'DERIVED');
+    const p = await permitDocOf(db, s); assert.equal(p.stopEpoch, 25); assert.equal(p.runtime.sha, SHA2);
+    assert.equal((await derive()).status, 'CURRENT');
+    await db.doc('releaseControl/numericPilot/standingMandates/' + Permit.permitId(s.athlete)).set({ policyHash: '0'.repeat(64) }, { merge: true });
+    assert.equal((await derive()).status, 'POLICY_CHANGED');
+  } finally { await app.delete(); }
+});
+
+test('T1466.5 only the owner athlete; a manual permit still usable is never replaced; the caps deny 12 -> 14 kg (+16.7 %)', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    let s = await mseed(db, 'm5', { others: ['c' + crypto.randomBytes(2).toString('hex')] });
+    await assert.rejects(() => Mandate.issueMandate({ db, coachId: s.coach, clientId: s.others[0], runtime: RUNTIME, clock }), /MANDATE_OWNER_ONLY/);
+    await ops.issue({ db, env: ENV(s), clock });   // hand-issued permit first
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    assert.equal((await Mandate.deriveFromMandate({ db, clientId: s.athlete, planId: s.planId, runtime: RUNTIME, clock })).status, 'MANUAL_PERMIT_ACTIVE');
+    assert.equal((await permitDocOf(db, s)).derivedFrom, undefined);
+    s = await mseed(db, 'm6', { load: 12 });
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    await materializeAs(db, s); tickMs += 5000;
+    const r = await applyAs(db, s);
+    assert.equal(written(r), 0); assert.match(JSON.stringify(r.result), /LOAD_PCT_LIMIT/);
+    s = await mseed(db, 'm7', { contract: { exercises: { 'sf-sd-dumbbells': { contract: 'TOTAL', confirmedBy: 'coach', confirmedAt: iso(NOW0) } } } });
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    assert.equal((await Mandate.deriveFromMandate({ db, clientId: s.athlete, planId: s.planId, runtime: RUNTIME, clock })).status, 'NO_ELIGIBLE_EXERCISE');
+  } finally { await app.delete(); }
+});
+
+test('T1466.6 the protected REST driver issues, restamps and revokes the mandate exactly as the workflow would', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'm8');
+    const restDb = require('../scripts/pilot/firestore-rest-protected-db.cjs').create(process.env);
+    assert.equal((await ops.issue({ db: restDb, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock })).status, 'MANDATE_ISSUED');
+    assert.equal((await ops.issue({ db: restDb, env: MANDATE_ENV(s, 'MANDATE_RESTAMP'), clock })).status, 'MANDATE_RESTAMPED');
+    assert.equal((await materializeAs(db, s)).result.status, 'MATERIALIZED');
+    assert.equal((await ops.issue({ db: restDb, env: MANDATE_ENV(s, 'MANDATE_REVOKE'), clock })).status, 'REVOKED');
+    assert.equal((await mandateDocOf(db, s)).enabled, false);
+  } finally { await app.delete(); }
+});
