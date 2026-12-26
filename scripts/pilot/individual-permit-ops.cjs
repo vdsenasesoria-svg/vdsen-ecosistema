@@ -10,8 +10,10 @@
 const crypto = require('node:crypto');
 const P = require('../../api/_individualPermit.js');
 const L = require('../../api/_individualLane.js');   // T1451: ventana por UID fuera de cohorte; no lee ni toca ninguna cohorte
+const M = require('../../api/_standingMandate.js');   // T1466: mandato permanente (solo la cuenta de atleta del propio Coach)
 
 const FIRST_PILOT_CAPS = Object.freeze({ maxPids: 1, maxApplications: 1, adjustmentTypes: ['LOAD'] });
+const MANDATE_KINDS = Object.freeze(['STANDING_MANDATE', 'MANDATE_RESTAMP', 'MANDATE_REVOKE']);
 const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex').slice(0, 12);
 
 function validateRequest(req) {
@@ -31,10 +33,19 @@ async function issue({ db, env, clock = Date.now }) {
   if (env.VDSEN_PERMIT_CHANNEL !== 'protected-lane') throw new Error('PERMIT_CHANNEL_NOT_PROTECTED');
   if (env.GITHUB_ACTIONS !== 'true' && env.VDSEN_PERMIT_TEST !== 'true') throw new Error('PERMIT_CHANNEL_NOT_IN_LANE');
   let request; try { request = JSON.parse(env.PERMIT_REQUEST_JSON || ''); } catch (_) { throw new Error('PERMIT_REQUEST_UNREADABLE'); }
-  validateRequest(request);
+  const kind = request && request.kind;
+  if (kind !== undefined && !MANDATE_KINDS.includes(kind)) throw new Error('PERMIT_REQUEST_KIND');
+  if (kind === undefined) validateRequest(request);
+  else if (typeof request.clientId !== 'string' || !request.clientId || Object.keys(request).some((k) => k !== 'kind' && k !== 'clientId')) throw new Error('PERMIT_REQUEST_MANDATE_FIELDS');   // limits are fixed in code
   const sha1 = env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA, dep = env.VERCEL_DEPLOYMENT_ID;
   if (!/^[0-9a-f]{40}$/.test(sha1 || '') || !dep) throw new Error('PERMIT_RUNTIME_UNBOUND');
-  const out = await L.issueIndividual({ db, coachId: env.PERMIT_COACH_ID || env.INPUT_COACH, request, runtime: { sha: sha1, deploymentId: dep }, clock });
+  const coachId = env.PERMIT_COACH_ID || env.INPUT_COACH, runtime = { sha: sha1, deploymentId: dep };
+  if (kind !== undefined) {
+    const input = { db, coachId, clientId: request.clientId, runtime, clock };
+    const done = kind === 'STANDING_MANDATE' ? await M.issueMandate(input) : kind === 'MANDATE_RESTAMP' ? await M.restampMandate(input) : await P.revokePermit(input);
+    return { status: done.status, mandate: sha(P.permitId(request.clientId)), runtime: sha(sha1), ...(done.stopEpoch === undefined ? {} : { stopEpoch: done.stopEpoch }) };
+  }
+  const out = await L.issueIndividual({ db, coachId, request, runtime, clock });
   return { status: out.status, permit: sha(out.permitId), validityHours: Math.round((Date.parse(request.expiresAt) - Date.parse(request.startsAt)) / 3600000), exercises: request.pids.length,
     maxApplications: request.maxApplications, contract: request.requiredLoadContract, runtime: sha(sha1), stopEpoch: out.stopEpoch, lane: 'INDIVIDUAL' };
 }

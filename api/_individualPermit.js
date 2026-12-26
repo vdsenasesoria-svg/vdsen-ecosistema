@@ -22,7 +22,7 @@ function buildPermit(input) {
     schema: SCHEMA, policyVersion: POLICY_VERSION, status: 'APPROVED', revoked: false,
     ownerId: input.ownerId, clientId: input.clientId, planId: input.planId, planRevision: input.planRevision, planContentHash: input.planContentHash,
     pids: [...new Set(input.pids || [])].sort(), adjustmentTypes: [...new Set(input.adjustmentTypes || [])].sort(),
-    limits: Object.fromEntries(['maxLoadPct', 'maxLoadAbs', 'maxRepsDelta', 'maxRestDeltaSeconds'].filter((k) => input.limits && input.limits[k] !== undefined).map((k) => [k, input.limits[k]])),   // no undefined: it must be storable as is
+    limits: Object.fromEntries(['maxLoadPct', 'maxLoadAbs', 'maxResultingLoad', 'loadStep', 'maxRepsDelta', 'maxRestDeltaSeconds'].filter((k) => input.limits && input.limits[k] !== undefined).map((k) => [k, input.limits[k]])),   // no undefined: it must be storable as is
     requireRepresentable: input.requireRepresentable !== false, maxApplications: input.maxApplications,
     // Optional binding: LOAD may be applied only when the Coach-confirmed contract of THIS exercise/equipment is exactly this one (e.g. PER_HAND = the logged load is ONE dumbbell).
     ...(input.requiredLoadContract ? { requiredLoadContract: input.requiredLoadContract } : {}),
@@ -44,6 +44,7 @@ function structuralProblem(p) {
   if (!Array.isArray(p.adjustmentTypes) || !p.adjustmentTypes.length || p.adjustmentTypes.some((t) => !DIMENSIONS.includes(t))) return 'ADJUSTMENT_TYPES';
   if (p.adjustmentTypes.includes('LOAD') && !(Number.isFinite(p.limits && p.limits.maxLoadPct) && p.limits.maxLoadPct > 0 && p.limits.maxLoadPct <= 20)) return 'LIMIT_LOAD_PCT';
   if (p.adjustmentTypes.includes('LOAD') && !(p.limits.maxLoadAbs === undefined || (Number.isFinite(p.limits.maxLoadAbs) && p.limits.maxLoadAbs > 0))) return 'LIMIT_LOAD_ABS';
+  for (const k of ['maxResultingLoad', 'loadStep']) if (p.limits && p.limits[k] !== undefined && !(Number.isFinite(p.limits[k]) && p.limits[k] > 0)) return 'LIMIT_' + k;
   if (p.adjustmentTypes.includes('REPS') && !(Number.isSafeInteger(p.limits && p.limits.maxRepsDelta) && p.limits.maxRepsDelta > 0 && p.limits.maxRepsDelta <= 3)) return 'LIMIT_REPS';
   if (p.adjustmentTypes.includes('REST') && !(Number.isFinite(p.limits && p.limits.maxRestDeltaSeconds) && p.limits.maxRestDeltaSeconds > 0 && p.limits.maxRestDeltaSeconds <= 60)) return 'LIMIT_REST';
   if (!posInt(p.maxApplications) || p.maxApplications > 5) return 'MAX_APPLICATIONS';
@@ -93,6 +94,9 @@ function verifyPermit(permit, ctx) {
     if (prev <= 0) return deny('LOAD_BASE_INVALID');
     if (Math.abs(next - prev) / prev * 100 > permit.limits.maxLoadPct + 1e-9) return deny('LOAD_PCT_LIMIT');
     if (permit.limits.maxLoadAbs !== undefined && Math.abs(next - prev) > permit.limits.maxLoadAbs + 1e-9) return deny('LOAD_ABS_LIMIT');
+    // T1466: absolute ceiling and step of the resulting load (set by permits derived from a standing mandate; absent on hand-issued ones).
+    if (permit.limits.maxResultingLoad !== undefined && next > permit.limits.maxResultingLoad + 1e-9) return deny('LOAD_CEILING');
+    if (permit.limits.loadStep !== undefined && Math.abs(next / permit.limits.loadStep - Math.round(next / permit.limits.loadStep)) > 1e-9) return deny('LOAD_STEP');
     if (permit.requiredLoadContract) {   // the meaning of the logged number must be confirmed by the Coach and be the one this permit was issued for; nothing is inferred from the equipment type
       const lc = ctx.loadContract;
       if (!lc || !lc.contract) return deny((lc && lc.reason) || 'LOAD_CONTRACT_UNCONFIRMED');
@@ -166,12 +170,17 @@ async function issuePermit({ db, coachId, cohortId, request, runtime, clock = Da
 async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
   const ref = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(clientId));
   return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref); if (!snap.exists) throw new Error('PERMIT_ABSENT');
-    if (snap.data().ownerId !== coachId) throw new Error('NOT_YOUR_PERMIT');
+    const snap = await tx.get(ref);
+    // T1466: the same single switch also turns off the standing mandate, so nothing is derived again after a revocation.
+    const mRef = db.collection('releaseControl').doc('numericPilot').collection('standingMandates').doc(permitId(clientId)), mSnap = await tx.get(mRef);
+    const mandate = mSnap && mSnap.exists === true ? mSnap.data() : null;
+    if (!snap.exists && !mandate) throw new Error('PERMIT_ABSENT');
+    if ((snap.exists && snap.data().ownerId !== coachId) || (mandate && mandate.ownerId !== coachId)) throw new Error('NOT_YOUR_PERMIT');
     // T1451: the individual lane's state (if any) is closed in the same transaction, so a revoked permit can never leave an open lane behind.
     const laneDoc = db.collection('releaseControl').doc('numericPilot').collection('individualLane').doc(permitId(clientId)), laneSnap = await tx.get(laneDoc);
     const at = new Date(clock()).toISOString();
-    tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: at, revokedBy: coachId }, { merge: true });
+    if (snap.exists) tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: at, revokedBy: coachId }, { merge: true });
+    if (mandate) tx.set(mRef, { enabled: false, revokedAt: at, revokedBy: coachId }, { merge: true });
     if (laneSnap.exists) tx.set(laneDoc, { enabled: false, revokedAt: at, revokedBy: coachId }, { merge: true });   // T1431: the audit trail names the verified actor (the owner, checked above)
     return { status: 'REVOKED' };
   });
@@ -201,7 +210,9 @@ async function supervisionStatus({ db, coachId, clientId, clock = Date.now }) {
   const snap = await db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(permitId(clientId)).get();
   const ctl = await db.collection('releaseControl').doc('autoCohortRenewalControl').get(), c = ctl.exists ? ctl.data() : null;
   const engine = { stopped: !(c && c.enabled === true && c.stopped === false), stopEpoch: c && Number.isSafeInteger(c.stopEpoch) ? c.stopEpoch : null };
-  if (!snap.exists) return { permit: { state: 'ABSENT' }, engine };
+  const mandate = await require('./_standingMandate.js').mandateStatus({ db, coachId, clientId });   // T1466
+  const extra = mandate ? { mandate } : {};
+  if (!snap.exists) return { permit: { state: 'ABSENT' }, engine, ...extra };
   const p = snap.data(), now = clock();
   let state = 'ACTIVE';
   if (p.revoked === true) state = 'REVOKED';
@@ -209,6 +220,6 @@ async function supervisionStatus({ db, coachId, clientId, clock = Date.now }) {
   else if (Date.parse(p.startsAt) > now) state = 'NOT_STARTED';
   else if ((p.appliedCount || 0) >= (p.maxApplications || 1)) state = 'USED';
   return { permit: { state, pids: p.pids, adjustmentTypes: p.adjustmentTypes, limits: p.limits, targetExposure: p.targetExposure || null, targetRange: p.targetRange || null, requireRepresentable: p.requireRepresentable,
-    appliedCount: p.appliedCount || 0, maxApplications: p.maxApplications, startsAt: p.startsAt, expiresAt: p.expiresAt, revokedAt: p.revokedAt || null }, engine };
+    appliedCount: p.appliedCount || 0, maxApplications: p.maxApplications, startsAt: p.startsAt, expiresAt: p.expiresAt, revokedAt: p.revokedAt || null }, engine, ...extra };
 }
 module.exports.supervisionStatus = supervisionStatus;

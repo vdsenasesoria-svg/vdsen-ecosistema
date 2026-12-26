@@ -17,6 +17,7 @@ var evidenceEvaluator = require('./_evidenceEvaluator.js');
 var numericPilot = require('./_numericPilotContract.js');
 var individualPermit = require('./_individualPermit.js');
 var individualLane = require('./_individualLane.js');
+var standingMandate = require('./_standingMandate.js');
 var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
@@ -554,7 +555,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         // a unit mismatch) is NOT a reason to withhold the progression: the athlete gets an advisory target and records the load they really use.
         if (!equipmentResolution || equipmentResolution.resolutionState !== 'RESOLVED') equipmentResolution = equipment.resolveAdvisoryLoad({ magnitude: precord.magnitude });
       }
-      var permitRef = null, permitDoc = null;
+      var permitRef = null, permitDoc = null, ledger = null;
       if (requireIndividualPermit) {
         // T1340: every binding is re-read INSIDE this transaction; anything absent or different writes nothing. The reads precede the first write of the transaction.
         permitRef = db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(individualPermit.permitId(clientId));
@@ -580,6 +581,14 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
           runtime: lane && lane.runtime, generation: opDoc && opDoc.fenceGeneration, stopEpoch: controlDoc && controlDoc.stopEpoch, key: key,
           previous: pprev, applied: papplied, representable: repr, evidence: evid, loadContract: loadContractCtx });
         if (!verdict.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + verdict.reason };
+        // T1466: one load change per exercise and target week in the individual lane. A permit derived from a standing mandate is refused a second one, whichever permit made the first.
+        if (useDynamic && evalApp.individual && pdim === 'LOAD') {
+          var ledgerDocRef = standingMandate.ledgerRef(db, clientId), ledgerDoc = _data(await tx.get(ledgerDocRef));
+          var changeId = standingMandate.changeKey(planId, linkedId || precord.prescriptionExerciseId, precord.nextExposure.week);
+          if (permitDoc.derivedFrom && ledgerDoc && ledgerDoc.changes && ledgerDoc.changes[changeId]) return { written: false, reason: 'INDIVIDUAL_PERMIT_ALREADY_CHANGED_THIS_WEEK' };
+          ledger = { ref: ledgerDocRef, id: changeId, entry: { exerciseName: pex && pex.exerciseName || null, week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex,
+            from: pprev, to: papplied, recordKey: key, rule: cand.ruleId || precord.magnitude.ruleId || null, evidence: precord.magnitude.evidence || null, derived: Boolean(permitDoc.derivedFrom) } };
+        }
       }
       // The consumer was written against the web SDK, where `snap.exists` is a
       // function; Admin snapshots expose a boolean. Adapt rather than touch the module.
@@ -591,6 +600,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
       }, useDynamic && evalApp.individual ? { canaryScope: evalApp.canaryScope } : {}) }, { isCurrent: function() { return true; }, trustedServerNumericApply: true });
       if (appRes && appRes.written === true) {
         if (permitRef) tx.set(permitRef, individualPermit.consume(permitDoc, key, _now(clock), { loadContract: loadContractCtx && loadContractCtx.contract ? { contract: loadContractCtx.contract, scope: loadContractCtx.scope } : null }), { merge: true });
+        if (ledger) tx.set(ledger.ref, { changes: { [ledger.id]: Object.assign({ at: _now(clock) }, ledger.entry) } }, { merge: true });
         var appliedKeys = Array.isArray(opDoc.appliedRecordKeys) ? opDoc.appliedRecordKeys.slice() : [];
         if (appliedKeys.indexOf(key) < 0) appliedKeys.push(key);
         var hist = Array.isArray(opDoc.history) ? opDoc.history.slice() : [];
