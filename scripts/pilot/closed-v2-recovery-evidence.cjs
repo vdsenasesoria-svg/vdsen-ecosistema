@@ -824,9 +824,29 @@ const PROTECTED_RECOVERY_BASELINES = Object.freeze([
     reportArtifact: Object.freeze({ id: '17889745745', digest: 'sha256:87a14ef144d2b9b86263ba927d28261aeb85d07bb701bf7e888f06e51fd38c3e' }),
     claimArtifact: Object.freeze({ id: '17889486309', digest: 'sha256:d7d074d471ae875e3f6fe6d7e0903638eebce601d3fc293aba315a92effecb36' }),
   }),
+  Object.freeze({
+    runId: '51897423187',
+    stageRunId: '51897066674',
+    runtimeSha: 'a683cee5398ffcee59e78296498c9a08eef0c0a0',
+    packageTree: '2263ab0393ea1e06ffc09deccdb9f364a29e1c52',
+    verifiedExportFiles: 1537,
+    deployment: 'dpl_HYBgTRFEZcjmnc3Pm9sLMfpYD6WC',
+    previousDeployment: 'dpl_sJXNsDZXAhVeBCBdZQqh3TgRtwMK',
+    operationId: 'v2-closed-stage-a683cee5-20261226-01',
+    seal: 'b43c94e8517440b19273e939b9c732b3446305e8baa83c5a47527aa87ff1aa9d',
+    shardSetDigest: '9baca2ad9da19fb3310389eeba942f0f9624ff22a9912c051733a94c11d04065',
+    readerVersion: 1,
+    expectedLivePids: 808,
+    expectedHistoricalPids: 808,
+    rollbackSafe: true,
+    scope: 'PROTECTED_CLOSED_V2_RECOVERY_PROMOTE',
+    stageArtifact: Object.freeze({ id: '17891094543', digest: 'sha256:41440fc5bf39ee3eb099c98b50c709350fbf7bc94fb051f6c723044e059690c4' }),
+    reportArtifact: Object.freeze({ id: '17891868905', digest: 'sha256:701b770dc70b9c7c9419381f4f33061e5f2f42c8b14df67f07e4f59e29ba9a00' }),
+    claimArtifact: Object.freeze({ id: '17892386169', digest: 'sha256:0fc5801fffd36401b701847cfcdbf178cc7375c8afdedd6f30e5e3c5e4f50130' }),
+  }),
 ]);
 
-const PROTECTED_RECOVERY_BASELINE = PROTECTED_RECOVERY_BASELINES[40];
+const PROTECTED_RECOVERY_BASELINE = PROTECTED_RECOVERY_BASELINES[41];
 
 function findProtectedRecoveryBaseline(deploymentId) {
   return PROTECTED_RECOVERY_BASELINES.find(entry => entry.deployment === deploymentId) || null;
