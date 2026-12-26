@@ -18,6 +18,23 @@ var numericPilot = require('./_numericPilotContract.js');
 var individualPermit = require('./_individualPermit.js');
 var individualLane = require('./_individualLane.js');
 var standingMandate = require('./_standingMandate.js');
+var loadRules = require('./_loadProgression.js');
+
+// T1468: the prescribed exercise, its equipment and the KIND that picks the load step and cap.
+function _exerciseEquipment(planDoc, coachDoc, clientId, pid) {
+  var pex = null;
+  ((planDoc && planDoc.days) || []).forEach(function(d) { (d.exercises || []).forEach(function(e) { if (!pex && e.prescriptionExerciseId === pid) pex = e; }); });
+  var links = coachDoc && coachDoc.exerciseLinks && typeof coachDoc.exerciseLinks === 'object' ? coachDoc.exerciseLinks : null;
+  var linkedId = pex ? (pex.exerciseId || (links && typeof links[pex.prescriptionExerciseId] === 'string' ? links[pex.prescriptionExerciseId] : null)) : null;
+  var ref = linkedId ? equipmentContext.equipmentRefForExercise({ catalog: visualCatalog, exerciseId: linkedId, config: coachDoc && coachDoc.equipmentIncrements }) : null;
+  var contract = individualPermit.loadContractFor({ coachDoc: coachDoc, exerciseId: linkedId, equipmentId: ref && ref.equipmentId || null, clientId: clientId, recordedUnit: null }).contract;
+  return { pex: pex, linkedId: linkedId, ref: ref, kind: loadRules.kindOf({ ref: ref, name: pex && pex.exerciseName, contract: contract }) };
+}
+
+function _planMandateLoad(eq, magnitude) {
+  var c = (magnitude.candidates || []).find(function(x) { return x && x.dimension === 'LOAD'; });
+  return loadRules.planLoad({ ref: eq.ref, kind: eq.kind, unit: magnitude.evidence && magnitude.evidence.unit, current: Number(c && c.previousValue), raw: Number(c && c.rawCandidate), direction: magnitude.direction });
+}
 var stopControl = require('./_stopControl.js');
 var { PROGRESSION_STAGES } = require('./_progressionDiagnostics');
 // T586: same reason for the structural / fatigue rules (loaded lazily by the magnitude policy through a literal require).
@@ -361,6 +378,12 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       }
     }
     var verifiedInterventions = effective.withServerDecisionTimes(client.coachInterventions, decisionTimes);
+    // T1468: read before any write. Only a permit derived from a standing mandate changes how a new load decision is turned into a record.
+    var derivedPermit = null;
+    if (dynamic && dynamic.individual) {
+      var dp = _data(await tx.get(db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(individualPermit.permitId(clientId))));
+      derivedPermit = dp && dp.derivedFrom ? dp : null;
+    }
     var out = shadow.materializeRecords({
       clientId: clientId, planId: requestedPlanId, activePlanId: client.activePlanId,
       plan: plan, interventions: verifiedInterventions, entries: cleanEntries,
@@ -388,6 +411,15 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       return true;
     });
     out.changed = out.created.length > 0 || out.staled.length > 0;
+    // T1468: a load that this equipment cannot reach inside the caps is progressed by reps, then sets, instead of being lost.
+    if (derivedPermit) out.created.forEach(function(key) {
+      var record = out.records[key], mag = record.magnitude;
+      if (!mag || mag.direction !== 'UP' || record.state !== shadow.STATES.PENDING || !(mag.candidates || []).some(function(c) { return c && c.dimension === 'LOAD'; })) return;
+      var eq = _exerciseEquipment(plan, coachData, clientId, record.prescriptionExerciseId), planned = _planMandateLoad(eq, mag);
+      if (planned.ok) return;
+      var next = loadRules.fallbackRecord({ record: record, reason: planned.reason, prescription: eq.pex, plan: plan, entries: cleanEntries });
+      if (next) out.records[key] = next;
+    });
     var sessionMonitoring = out.created.length ? sra.sessionMonitoring({ clientId: clientId, planDoc: plan, entries: cleanEntries }) : null;
     // T899: the request that created a recommendation is kept beside it, so the diagnostic log line and the stored
     // record are joined by cause and not by timestamps. A random request id: no person, plan or session data.
@@ -554,6 +586,15 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         // T582: verified equipment, when it fully resolves, still gives the machine-exact load. Anything else (no id, no increment, a tie, a configured limit,
         // a unit mismatch) is NOT a reason to withhold the progression: the athlete gets an advisory target and records the load they really use.
         if (!equipmentResolution || equipmentResolution.resolutionState !== 'RESOLVED') equipmentResolution = equipment.resolveAdvisoryLoad({ magnitude: precord.magnitude });
+        // T1468: under a standing mandate the load comes only from the mandate's own step and caps; with none reachable nothing is written.
+        if (requireIndividualPermit) {
+          var derivedDoc = _data(await tx.get(db.collection('releaseControl').doc('numericPilot').collection('individualPermits').doc(individualPermit.permitId(clientId))));
+          if (derivedDoc && derivedDoc.derivedFrom) {
+            var planned = _planMandateLoad(_exerciseEquipment(planDoc, coachDoc, clientId, precord.prescriptionExerciseId), precord.magnitude);
+            if (!planned.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + planned.reason };
+            equipmentResolution = planned.resolution;
+          }
+        }
       }
       var permitRef = null, permitDoc = null, ledger = null;
       if (requireIndividualPermit) {
@@ -581,12 +622,13 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
           runtime: lane && lane.runtime, generation: opDoc && opDoc.fenceGeneration, stopEpoch: controlDoc && controlDoc.stopEpoch, key: key,
           previous: pprev, applied: papplied, representable: repr, evidence: evid, loadContract: loadContractCtx });
         if (!verdict.ok) return { written: false, reason: 'INDIVIDUAL_PERMIT_' + verdict.reason };
-        // T1466: one load change per exercise and target week in the individual lane. A permit derived from a standing mandate is refused a second one, whichever permit made the first.
-        if (useDynamic && evalApp.individual && pdim === 'LOAD') {
+        // T1466/T1468: one change per exercise and target week in the individual lane. A permit derived from a standing mandate is refused a second one, whichever permit made the first.
+        if (useDynamic && evalApp.individual) {
+          var lex = _exerciseEquipment(planDoc, coachDoc, clientId, precord.prescriptionExerciseId);
           var ledgerDocRef = standingMandate.ledgerRef(db, clientId), ledgerDoc = _data(await tx.get(ledgerDocRef));
-          var changeId = standingMandate.changeKey(planId, linkedId || precord.prescriptionExerciseId, precord.nextExposure.week);
+          var changeId = standingMandate.changeKey(planId, lex.linkedId || precord.prescriptionExerciseId, precord.nextExposure.week);
           if (permitDoc.derivedFrom && ledgerDoc && ledgerDoc.changes && ledgerDoc.changes[changeId]) return { written: false, reason: 'INDIVIDUAL_PERMIT_ALREADY_CHANGED_THIS_WEEK' };
-          ledger = { ref: ledgerDocRef, id: changeId, entry: { exerciseName: pex && pex.exerciseName || null, week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex,
+          ledger = { ref: ledgerDocRef, id: changeId, entry: { exerciseName: lex.pex && lex.pex.exerciseName || null, dimension: pdim, week: precord.nextExposure.week, dayIndex: precord.nextExposure.dayIndex,
             from: pprev, to: papplied, recordKey: key, rule: cand.ruleId || precord.magnitude.ruleId || null, evidence: precord.magnitude.evidence || null, derived: Boolean(permitDoc.derivedFrom) } };
         }
       }

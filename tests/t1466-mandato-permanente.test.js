@@ -10,18 +10,17 @@ const M = require('../api/_standingMandate.js');
 const P = require('../api/_individualPermit.js');
 const ops = require('../scripts/pilot/individual-permit-ops.cjs');
 
-const mandate = (over) => Object.assign({ schema: M.SCHEMA, enabled: true, revokedAt: null, ownerId: 'owner', clientId: 'owner', limits: Object.assign({}, M.HARD_CAPS), adjustmentTypes: ['LOAD'],
-  requiredLoadContract: 'PER_HAND', requireRepresentable: true, approvedStopEpoch: 1, approvedRuntime: { sha: 'a'.repeat(40), deploymentId: 'dpl_x' }, policyHash: M.policyHash(),
-  issuedAt: '2026-10-01T00:00:00.000Z' }, over || {});
+const mandate = (over) => Object.assign({ schema: M.SCHEMA, enabled: true, revokedAt: null, ownerId: 'owner', clientId: 'owner', limits: Object.assign({}, M.HARD_CAPS), adjustmentTypes: ['LOAD', 'REPS', 'REST', 'SETS'],
+  approvedStopEpoch: 1, approvedRuntime: { sha: 'a'.repeat(40), deploymentId: 'dpl_x' }, policyHash: M.policyHash(), issuedAt: '2026-10-01T00:00:00.000Z' }, over || {});
 
-test('T1466 the caps are the owner decision, fixed in code: a mandate document can never be wider', () => {
-  assert.deepEqual(Object.assign({}, M.HARD_CAPS), { maxLoadPct: 10, maxLoadAbs: 4, maxResultingLoad: 40, loadStep: 2 });
+test('T1466/T1468 the caps are fixed in code: a mandate document can never be wider', () => {
+  assert.deepEqual(Object.assign({}, M.HARD_CAPS), { maxLoadPct: 10, maxLoadAbs: 20, maxRepsDelta: 3, maxRestDeltaSeconds: 30 });
   assert.equal(M.mandateProblem(mandate()), null);
-  for (const [k, v] of [['maxLoadPct', 11], ['maxLoadAbs', 4.5], ['maxResultingLoad', 42], ['loadStep', 1], ['loadStep', 4]])
+  for (const [k, v] of [['maxLoadPct', 11], ['maxLoadAbs', 25], ['maxRepsDelta', 4], ['maxRestDeltaSeconds', 60]])
     assert.equal(M.mandateProblem(mandate({ limits: Object.assign({}, M.HARD_CAPS, { [k]: v }) })), 'LIMIT_' + k, k + '=' + v);
   assert.equal(M.mandateProblem(mandate({ clientId: 'a-real-client' })), 'OWNER_ONLY');
-  assert.equal(M.mandateProblem(mandate({ adjustmentTypes: ['LOAD', 'SETS'] })), 'LOAD_ONLY');
-  assert.equal(M.mandateProblem(mandate({ requiredLoadContract: 'TOTAL' })), 'CONTRACT');
+  assert.equal(M.mandateProblem(mandate({ adjustmentTypes: ['DELOAD'] })), 'ADJUSTMENT_TYPES');
+  assert.equal(M.mandateProblem(mandate({ schema: 'vdsen-standing-mandate-v1' })), 'SCHEMA', 'the dumbbell-only mandate is not silently widened');
 });
 
 const permit = (limits) => P.buildPermit({ ownerId: 'o', clientId: 'o', planId: 'p', planRevision: 'r', planContentHash: 'h', pids: ['x'], adjustmentTypes: ['LOAD'], limits, maxApplications: 1,
@@ -29,8 +28,8 @@ const permit = (limits) => P.buildPermit({ ownerId: 'o', clientId: 'o', planId: 
 const verify = (p, previous, applied) => P.verifyPermit(p, { nowMs: Date.parse('2026-10-02T00:00:00.000Z'), ownerId: 'o', clientId: 'o', planId: 'p', planRevision: 'r', planContentHash: 'h', pid: 'x',
   dimension: 'LOAD', target: { week: 2, dayIndex: 0 }, runtime: { sha: 's', deploymentId: 'd' }, generation: 1, stopEpoch: 1, key: 'k', previous, applied, representable: true }).reason;
 
-test('T1466 +10 % per exposure, +4 kg at most, 2 kg steps, 40 kg per hand: each one denies on its own', () => {
-  const p = permit(M.HARD_CAPS);
+test('T1466 each optional permit limit denies on its own', () => {
+  const p = permit({ maxLoadPct: 10, maxLoadAbs: 4, maxResultingLoad: 40, loadStep: 2 });
   assert.equal(verify(p, 20, 22), null);
   assert.equal(verify(p, 38, 40), null);
   assert.equal(verify(p, 12, 14), 'LOAD_PCT_LIMIT');
