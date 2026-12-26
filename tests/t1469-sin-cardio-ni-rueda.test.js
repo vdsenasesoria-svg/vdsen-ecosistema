@@ -31,3 +31,22 @@ test('T1469 the switch belongs to the athlete app: without it (server engine) no
 test('T1469 auto-finalize never fills in a hidden exercise', () => {
   assert.match(html, /_removedFromAthleteApp\(ej\)\) return;   \/\/ T1469: nothing is filled in/);
 });
+
+test('T1470 an entry that combines the ab wheel with other work stays; only the wheel part is not read', () => {
+  const ctx = { window: { VDSEN_HIDE_CARDIO_AND_AB_WHEEL: true }, _getExType: (e) => e.exerciseType || 'fuerza' };
+  vm.createContext(ctx);
+  vm.runInContext(fn('_removedFromAthleteApp') + '\n' + fn('_athleteName'), ctx);
+  const cases = [
+    ['Plancha con lastre 45 s + rueda abdominal', false, 'Plancha con lastre 45 s'],
+    ['Rueda abdominal + elevaciones de piernas colgado', false, 'Elevaciones de piernas colgado'],
+    ['Rueda abdominal', true, 'Rueda abdominal'],
+    ['Rueda abdominal (de rodillas + banda)', true, 'Rueda abdominal (de rodillas + banda)'],
+    ['Press militar + encogimientos', false, 'Press militar + encogimientos']
+  ];
+  for (const [nombre, hidden, read] of cases) {
+    assert.equal(ctx._removedFromAthleteApp({ nombre }), hidden, nombre);
+    assert.equal(ctx._athleteName(nombre), read, nombre);
+  }
+  ctx.window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL = false;
+  assert.equal(ctx._athleteName(cases[0][0]), cases[0][0]);
+});

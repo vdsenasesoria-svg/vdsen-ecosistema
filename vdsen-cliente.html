@@ -4818,7 +4818,7 @@ function buildHistorialWidget() {
 
     return '<div style="background:var(--card);border:1px solid var(--bd);padding:12px;margin-bottom:8px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
-      + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+name+'</div>'
+      + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+_athleteName(name)+'</div>'
       + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+loadDelta+' kg'+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
       + '</div>'
       + '<div style="display:flex;gap:2px;align-items:flex-end;margin-bottom:6px">' + barsHtml + '</div>'
@@ -6367,7 +6367,20 @@ window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL = true;
 function _removedFromAthleteApp(ej) {
   if (typeof window === 'undefined' || !window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL || !ej) return false;
   if (_getExType(ej) === 'cardio') return true;
-  return /rueda\s*abdom|\bab[\s-]*wheel/i.test(String(ej.nombre || ej.exerciseName || ''));
+  // T1470: only an entry that is nothing but the ab wheel is hidden; "plank + ab wheel" keeps the plank.
+  var wheel = /rueda\s*abdom|\bab[\s-]*wheel/i;
+  return String(ej.nombre || ej.exerciseName || '').split(/\+(?![^()]*\))/).every(function(part) { return wheel.test(part); });
+}
+
+// T1470: what the athlete READS for a combined entry: the ab wheel part is left out. Display only: logs, history and plan keep the plan's name.
+function _athleteName(name) {
+  var s = String(name == null ? '' : name);
+  var wheel = /rueda\s*abdom|\bab[\s-]*wheel/i;
+  if (typeof window === 'undefined' || !window.VDSEN_HIDE_CARDIO_AND_AB_WHEEL || !wheel.test(s)) return s;
+  var kept = s.split(/\+(?![^()]*\))/).map(function(p) { return p.trim(); }).filter(function(p) { return p && !wheel.test(p); });
+  if (!kept.length) return s;
+  var out = kept.join(' + ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
 // T1469: the number the athlete reads for an exercise counts only what they can see (log keys keep the plan position).
@@ -6575,7 +6588,7 @@ function _buildExNav(ejercicios, di) {
     var isActive = ei === EJ_ACTIVO;
     var _navSub = LOGS['exsub_'+CURRENT_WEEK+'_'+di+'_'+ei] || null;
     var nombre = (_navSub && _navSub.nombre) ? _navSub.nombre : (ej.nombre || ej.exerciseName || ('Ej '+(ei+1)));
-    var shortName = nombre;
+    var shortName = _athleteName(nombre);
     var _chipNote = _getExNote(di, ei);
     var machine = getMachineForExercise(nombre);
     var catData = _getCatalogData(nombre);
@@ -6598,7 +6611,7 @@ function _buildExNav(ejercicios, di) {
     } else {
       _dots = '<b>' + doneCount + '/' + numSeries + '</b>';
     }
-    return '<button onclick="setEjActivo('+ei+')" data-ei="'+ei+'" title="'+_escHTml(nombre)+'" aria-label="'+_escHTml(nombre)+': '+doneCount+' de '+numSeries+' series'+(isActive?' (activo)':'')+'"'+(isActive?' aria-current="true"':'')+
+    return '<button onclick="setEjActivo('+ei+')" data-ei="'+ei+'" title="'+_escHTml(_athleteName(nombre))+'" aria-label="'+_escHTml(_athleteName(nombre))+': '+doneCount+' de '+numSeries+' series'+(isActive?' (activo)':'')+'"'+(isActive?' aria-current="true"':'')+
       ' class="xc'+(isActive?' on':'')+(allDone?' done':'')+(isSS?' ss':'')+'">'+
       '<span class="xc-n">'+(allDone?'✓':String(typeof _athleteOrdinal === 'function' ? _athleteOrdinal(ejercicios, ei) : ei+1).padStart(2,'0'))+'</span>'+
       '<span class="xc-name">'+_escHTml(shortName)+'</span>'+
@@ -6975,7 +6988,7 @@ function openExerciseVisualSheet(di, ei) {
   var catData = _resolveExerciseVisualCatalog(exercise, di, ei);
   _exerciseSheetPreviousFocus = document.activeElement;
   _exerciseSheetPreviousBodyOverflow = document.body.style.overflow || '';
-  title.textContent = exercise.exerciseName || exercise.nombre || 'Ejercicio';
+  title.textContent = _athleteName(exercise.exerciseName || exercise.nombre || 'Ejercicio');
   body.innerHTML = _buildExerciseVisualSheetHtml(exercise, catData);
   overlay.classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -7122,7 +7135,7 @@ function _buildSupersetPartnerHtml(ejercicios, di, ei) {
       '<span style="font-size:12px;font-weight:800;letter-spacing:1.5px;color:var(--tx);background:var(--rule-strong);padding:4px 10px;border-radius:var(--r-1)">SUPERSERIE · GRUPO '+grp.toUpperCase()+'</span>'+
     '</div>'+
     '<div style="font-size:13px;color:var(--tx);line-height:1.55;margin-bottom:10px;font-weight:600">Encadena <span style="color:var(--accent);font-weight:800">SIN DESCANSO</span> con:</div>'+
-    '<div style="font-size:15px;color:var(--tx);line-height:1.4;margin-bottom:6px;font-weight:800;padding:8px 12px;background:var(--plate-lo);border-left:3px solid var(--accent);border-radius:var(--r-1)">▸ '+partnerList+'</div>'+
+    '<div style="font-size:15px;color:var(--tx);line-height:1.4;margin-bottom:6px;font-weight:800;padding:8px 12px;background:var(--plate-lo);border-left:3px solid var(--accent);border-radius:var(--r-1)">▸ '+_athleteName(partnerList)+'</div>'+
     '<div style="font-size:11px;color:var(--mt);line-height:1.5">El partner aparece abajo en esta misma pantalla. Registra ambos sets antes de descansar — el temporizador solo arranca al cerrar la pareja.</div>'+
   '</div>';
 }
@@ -7177,7 +7190,7 @@ function _buildExPanel(ejercicios, di) {
 
   // Flujo para el header: A1 Nombre → A2 Nombre → Descanso
   var flowHtml = memberNames.map(function(n, i) {
-    return '<span class="ss-fl"><b>'+ssLabel(i)+'</b> '+n+'</span>';
+    return '<span class="ss-fl"><b>'+ssLabel(i)+'</b> '+_athleteName(n)+'</span>';
   }).join('<span class="ss-ar" aria-hidden="true">→</span>')+
     '<span class="ss-ar" aria-hidden="true">→</span><span class="ss-fl rest">DESCANSO</span>';
 
@@ -7514,7 +7527,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
     '<div class="xh">'+
       '<div class="xh-top">'+
         '<span class="xh-idx" aria-hidden="true">'+String(typeof _athleteOrdinal === 'function' && typeof _EJERCICIOS_DIA !== 'undefined' ? _athleteOrdinal(_EJERCICIOS_DIA, ei) : ei+1).padStart(2,'0')+'</span>'+
-        '<button type="button" class="exercise-name-trigger xh-name" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(nombre)+'">'+_escHTml(nombre)+' <span class="xh-ficha" aria-hidden="true">FICHA <svg class="ico sm"><use href="#i-chev-r"/></svg></span></button>'+
+        '<button type="button" class="exercise-name-trigger xh-name" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(_athleteName(nombre))+'">'+_escHTml(_athleteName(nombre))+' <span class="xh-ficha" aria-hidden="true">FICHA <svg class="ico sm"><use href="#i-chev-r"/></svg></span></button>'+
         '<div class="xopts">'+
           '<button class="tap-target xopts-btn" id="exOpts_'+di+'_'+ei+'" aria-label="Opciones del ejercicio" aria-haspopup="true" onclick="toggleExOpts('+di+','+ei+')"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-more"/></svg></button>'+
           '<div id="exOptsMenu_'+di+'_'+ei+'" class="xmenu" style="display:none">'+
@@ -7965,7 +7978,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       var _exTotalStr = (_exTotal < 10 ? '0' : '') + _exTotal;
       var _activeSetContextHtml = '<div class="active-set-context">'+
         '<div class="active-set-ex-idx">EJERCICIO '+_exNumStr+' / '+_exTotalStr+'</div>'+
-        '<div class="active-set-ex-title">'+_escHTml(nombre)+'</div>'+
+        '<div class="active-set-ex-title">'+_escHTml(_athleteName(nombre))+'</div>'+
       '</div>';
       setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
         _activeSetContextHtml+
@@ -8195,7 +8208,7 @@ function _perfHeader(ej, di, ei, chip, specHtml) {
   return '<div class="xh pf-h">'+
       (chip ? '<div class="xh-tags"><span class="chip idle">'+chip.label+'</span></div>' : '')+
       '<div class="xh-top" style="margin-top:10px">'+
-        '<button type="button" class="exercise-name-trigger xh-name" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(nombre)+'">'+_escHTml(nombre)+' <span class="xh-ficha" aria-hidden="true">FICHA <svg class="ico sm"><use href="#i-chev-r"/></svg></span></button>'+
+        '<button type="button" class="exercise-name-trigger xh-name" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(_athleteName(nombre))+'">'+_escHTml(_athleteName(nombre))+' <span class="xh-ficha" aria-hidden="true">FICHA <svg class="ico sm"><use href="#i-chev-r"/></svg></span></button>'+
       '</div>'+
       (specHtml || '')+
       (_exNoteInline
@@ -8931,7 +8944,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
   });
 
   var namesFlow = memberNames.map(function(n,i) {
-    return '<span class="ss-fl"><b>'+ssLabel(i)+'</b> '+n+'</span>';
+    return '<span class="ss-fl"><b>'+ssLabel(i)+'</b> '+_athleteName(n)+'</span>';
   }).join('<span class="ss-ar" aria-hidden="true">→</span>');
 
   var html =
@@ -8952,7 +8965,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       var cDisp = cRaw > 0 ? cRaw.toFixed(1)+' '+uShow+' × ' : '';
       html +=
         '<div class="ss-done-i">' +
-          '<div class="sp-fl">'+ssLabel(i)+' '+memberNames[i].toUpperCase()+'</div>'+
+          '<div class="sp-fl">'+ssLabel(i)+' '+_athleteName(memberNames[i]).toUpperCase()+'</div>'+
           '<div class="setdone-v">'+cDisp+entry.reps+' reps</div>'+
         '</div>';
     });
@@ -9051,7 +9064,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
 
     html +=
       '<div class="setpanel ss-cur">'+
-        '<div class="kick">REGISTRO · '+ssLabel(curMIdx)+' '+memberNames[curMIdx].toUpperCase()+'</div>'+
+        '<div class="kick">REGISTRO · '+ssLabel(curMIdx)+' '+_athleteName(memberNames[curMIdx]).toUpperCase()+'</div>'+
         '<div class="sp-fields" style="margin-top:12px">'+
           '<div class="sp-f">'+
             '<label class="sp-fl" for="xss_carga_'+di+'_'+curIdx+'">'+_cLbl+'</label>'+
@@ -9072,7 +9085,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       var nextName  = memberNames[curMIdx + 1];
       html += '<button onclick="ssMoveNextMember('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+state.round+','+curMIdx+')" '+
         'class="btn btn-primary ss-cta">'+
-        'SIN DESCANSO → '+nextLabel+' '+nextName.toUpperCase()+'</button>';
+        'SIN DESCANSO → '+nextLabel+' '+_athleteName(nextName).toUpperCase()+'</button>';
     } else if (!isLastRound) {
       html += '<button onclick="ssCompleteRound('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+state.round+','+curMIdx+')" '+
         'class="btn btn-primary ss-cta">'+
@@ -9426,7 +9439,7 @@ function showExSubModal(di, ei) {
   var restoreHtml = (_exSubData && _exSubData.original && _exSubData.original !== currentNombre)
     ? (function() {
         var safeO = originalNombre.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-        return '<button onclick="applyExSub('+di+','+ei+',\''+safeO+'\',\''+safeO+'\')" style="display:block;width:100%;text-align:center;padding:10px;background:none;border:1px solid rgba(220,60,60,.4);border-radius:8px;color:#e05555;font-size:12px;cursor:pointer;margin-top:8px">↺ Restaurar original: '+_escHTml(originalNombre)+'</button>';
+        return '<button onclick="applyExSub('+di+','+ei+',\''+safeO+'\',\''+safeO+'\')" style="display:block;width:100%;text-align:center;padding:10px;background:none;border:1px solid rgba(220,60,60,.4);border-radius:8px;color:#e05555;font-size:12px;cursor:pointer;margin-top:8px">↺ Restaurar original: '+_athleteName(_escHTml(originalNombre))+'</button>';
       })()
     : '';
 
@@ -9434,7 +9447,7 @@ function showExSubModal(di, ei) {
   if (!content) return;
   content.innerHTML =
     '<div style="font-size:11px;font-weight:700;color:var(--gold);letter-spacing:2px;margin-bottom:4px">CAMBIAR EJERCICIO</div>'+
-    '<div style="font-size:15px;font-weight:700;color:var(--tx);margin-bottom:8px">'+_escHTml(currentNombre)+'</div>'+
+    '<div style="font-size:15px;font-weight:700;color:var(--tx);margin-bottom:8px">'+_athleteName(_escHTml(currentNombre))+'</div>'+
     (motorPattern && !patternSelectorHtml
       ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'+
           '<span style="font-size:11px;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.25);color:var(--accent);padding:2px 8px;border-radius:5px">'+motorPattern+'</span>'+
@@ -9488,7 +9501,7 @@ function showExSubModalWithPattern(di, ei, pattern) {
   content.innerHTML =
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">'+
       '<button onclick="showExSubModal('+di+','+ei+')" style="background:none;border:1px solid var(--border);border-radius:6px;color:var(--mt);font-size:12px;padding:4px 10px;cursor:pointer">← Volver</button>'+
-      '<span style="font-size:13px;font-weight:700;color:var(--tx)">'+_escHTml(currentNombre)+'</span>'+
+      '<span style="font-size:13px;font-weight:700;color:var(--tx)">'+_athleteName(_escHTml(currentNombre))+'</span>'+
     '</div>'+
     '<div style="font-size:11px;color:var(--accent);font-weight:700;margin-bottom:12px">Patrón: '+pattern+' · '+alts.length+' alternativas</div>'+
     '<div style="margin-bottom:14px">'+
@@ -10701,11 +10714,11 @@ function buildBoostcampExercise(ej, di, ei) {
     '<div style="display:flex;align-items:center;gap:12px;padding:14px 14px 10px">'+
       // Exercise initials badge
       '<div style="width:40px;height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(107,107,102,.1);border:1px solid rgba(107,107,102,.2);border-radius:10px;font-size:14px;font-weight:900;color:var(--gold)">'+
-        (ej.nombre||'E').substring(0,2).toUpperCase()+
+        _athleteName(ej.nombre||'E').substring(0,2).toUpperCase()+
       '</div>'+
       '<div style="flex:1;min-width:0">'+
         '<div style="font-size:15px;font-weight:700;color:var(--tx);line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
-          '<button type="button" class="exercise-name-trigger" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(ej.nombre || 'Ejercicio')+'" style="width:auto;flex:0 1 auto;font-size:15px;font-weight:700;color:var(--tx)">'+_escHTml(ej.nombre || 'Ejercicio')+' <span aria-hidden="true" style="font-size:11px;color:var(--accent)">↗</span></button>'+
+          '<button type="button" class="exercise-name-trigger" onclick="openExerciseVisualSheet('+di+','+ei+')" aria-label="Abrir ficha técnica de '+_escHTml(_athleteName(ej.nombre || 'Ejercicio'))+'" style="width:auto;flex:0 1 auto;font-size:15px;font-weight:700;color:var(--tx)">'+_escHTml(_athleteName(ej.nombre || 'Ejercicio'))+' <span aria-hidden="true" style="font-size:11px;color:var(--accent)">↗</span></button>'+
           (ej.rezagado?'<span style="font-size:11px;background:rgba(107,107,102,.15);border:1px solid rgba(107,107,102,.4);color:var(--accent);padding:2px 7px;border-radius:10px;letter-spacing:1px;font-weight:700">★ REZAGADO</span>':'')+
           _getNivelMedioBadge(ej.nivel_medio)+
         '</div>'+
@@ -10916,7 +10929,7 @@ function showPRCelebration(exDisplayName, load, unit, reps) {
     '<div style="position:absolute;inset:0;overflow:hidden;pointer-events:none">'+confetti+'</div>'+
     '<div style="font-size:72px;animation:prPop .4s cubic-bezier(.34,1.56,.64,1) forwards">🏆</div>'+
     '<div style="font-family:var(--font-display);font-size:13px;letter-spacing:4px;color:var(--mt);font-weight:700">NUEVO RÉCORD PERSONAL</div>'+
-    '<div style="font-family:var(--font-display);font-size:28px;font-weight:900;color:var(--accent);letter-spacing:1px;text-align:center;max-width:280px">'+exDisplayName+'</div>'+
+    '<div style="font-family:var(--font-display);font-size:28px;font-weight:900;color:var(--accent);letter-spacing:1px;text-align:center;max-width:280px">'+_athleteName(exDisplayName)+'</div>'+
     '<div style="font-size:22px;font-weight:800;color:var(--tx)">'+_fmtLoadForUi(load)+' '+unit+' × '+reps+' reps</div>'+
     '<div style="font-size:11px;color:var(--mt);margin-top:4px">Toca para continuar</div>';
   document.body.appendChild(el);
@@ -11648,6 +11661,7 @@ function _renderNextWorkoutAction(action) {
   } else if (action && action.type === 'SESSION_DONE') {
     kick = ''; title = action.label || '';
   } else { title = action ? (action.label || '') : ''; }
+  title = typeof _athleteName === 'function' ? _athleteName(title) : title;
   if (action && (action.type === 'NEXT_SET' || (action.type === 'NEXT_EXERCISE' && action.kind !== 'cardio')) && action.reps !== undefined && action.reps !== null && action.reps !== '') {
     targets = action.reps + ' reps' + ((action.rir !== undefined && action.rir !== null && action.rir !== '') ? ' · RIR ' + action.rir : '');
   } else if (action && action.kind === 'cardio') { targets = 'Registra duración / zona al terminar'; }
@@ -11664,8 +11678,8 @@ function _renderNextWorkoutAction(action) {
   });
   // the minimized pill also says what is next (it only said "Toca para ver")
   var pt = document.querySelector('#timerPill .rt-ptxt');
-  if (pt) pt.textContent = (action && action.type === 'NEXT_SET') ? ('Sig: S' + action.setNo + ' · ' + (action.title || ''))
-    : (action && action.type === 'NEXT_EXERCISE') ? ('Sig: ' + (action.title || '')) : 'Toca para ver';
+  if (pt) pt.textContent = (action && action.type === 'NEXT_SET') ? ('Sig: S' + action.setNo + ' · ' + _athleteName(action.title || ''))
+    : (action && action.type === 'NEXT_EXERCISE') ? ('Sig: ' + _athleteName(action.title || '')) : 'Toca para ver';
 }
 window._renderNextWorkoutAction = _renderNextWorkoutAction;
 
@@ -11716,7 +11730,7 @@ function startRestTimer(seconds, lastSetKey) {
       try { cn = getEffectiveSets(cej, _restCtx.week, getTotalWeeks()).length || (cej.sets ? cej.sets.length : 0); } catch (_e) { cn = cej.sets ? cej.sets.length : 0; }
       var ck = document.createElement('div'); ck.className = 'rt-cur-k';
       ck.textContent = 'DESCANSANDO DE' + (_km && cn ? ' · SERIE ' + (_lastSi + 1) + ' DE ' + cn : '');
-      var ct = document.createElement('div'); ct.className = 'rt-cur-t'; ct.textContent = cname;
+      var ct = document.createElement('div'); ct.className = 'rt-cur-t'; ct.textContent = typeof _athleteName === 'function' ? _athleteName(cname) : cname;
       curEl.appendChild(ck); curEl.appendChild(ct);
     }
   }
@@ -12254,7 +12268,7 @@ async function markSessionDoneFromHistory(di) {
     // Auto-fill solo aplica a fuerza (que tiene hist\u00f3rico de carga/reps).
     // Cardio/circuito/calistenia/estaci\u00f3n los registra el cliente manualmente.
     if (_getExType(ej) !== 'fuerza') {
-      sinReferencia.push((ej.nombre || ej.exerciseName || ('Ej '+(ei+1))) + ' (registro manual)');
+      sinReferencia.push(_athleteName(ej.nombre || ej.exerciseName || ('Ej '+(ei+1))) + ' (registro manual)');
       return;
     }
     var exName = (ej.nombre || ej.exerciseName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -12285,7 +12299,7 @@ async function markSessionDoneFromHistory(di) {
       }
     }
 
-    if (!refLoad) { sinReferencia.push(ej.nombre || ej.exerciseName || ('Ej '+(ei+1))); return; }
+    if (!refLoad) { sinReferencia.push(_athleteName(ej.nombre || ej.exerciseName || ('Ej '+(ei+1)))); return; }
 
     // Rellenar todos los sets del ejercicio (que no estén ya registrados)
     for (var s = 0; s < numSeries; s++) {
@@ -16465,7 +16479,7 @@ function renderPerfil() {
         var name = k.replace(/-/g,' ').replace(/\b\w/g,function(c){return c.toUpperCase();});
         var date = v.updatedAt ? new Date(v.updatedAt).toLocaleDateString('es-MX',{day:'numeric',month:'short'}) : '';
         return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(244,244,240,.05)">'
-          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+name+'</div>'
+          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_athleteName(name)+'</div>'
           + (date?'<div style="font-size:11px;color:var(--mt)">'+date+'</div>':'')+'</div>'
           + '<div style="text-align:right;flex-shrink:0"><div style="font-family:var(--ff);font-size:15px;color:var(--gold);font-weight:900">'+_fmtLoadForUi(v.load)+' '+(v.unit||'KG')+'</div>'
           + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null?' · RIR '+v.rir:'')+'</div></div>'
@@ -18274,6 +18288,7 @@ function _recapCollect(di, week) {
   exs.forEach(function(ej, ei) {
     if (typeof isTechniqueActive === 'function' && !isTechniqueActive(ej, week)) return;
     var sub = LOGS['exsub_' + week + '_' + di + '_' + ei], name = (sub && sub.nombre) || ej.nombre || ej.exerciseName || ('Ejercicio ' + (ei + 1));
+    if (typeof _athleteName === 'function') name = _athleteName(name);   // T1470
     var sets = [];
     var exType = _getExType(ej);
     if (exType === 'cardio' || exType === 'circuito') {
@@ -18725,7 +18740,7 @@ function showExHistory(di, ei) {
     + '<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px">'
     +   '<div>'
     +     '<div style="font-size:11px;font-weight:800;letter-spacing:2px;color:var(--mt2);margin-bottom:2px">HISTORIAL · ÚLTIMAS '+Math.max(exposures.length,1)+'</div>'
-    +     '<div style="font-size:19px;font-weight:900;color:var(--tx);text-transform:uppercase;line-height:1.2;max-width:220px">'+_escHTml(nombre)+'</div>'
+    +     '<div style="font-size:19px;font-weight:900;color:var(--tx);text-transform:uppercase;line-height:1.2;max-width:220px">'+_escHTml(_athleteName(nombre))+'</div>'
     +   '</div>'
     +   '<div style="display:flex;flex-direction:column;align-items:center;gap:2px;min-width:60px">'
     +     '<span style="font-size:24px;font-weight:900;color:'+tc.color+'">'+tc.icon+'</span>'
