@@ -111,6 +111,7 @@ function createIsolatedOperationalExecutor({
     let result;
     let evidence = null;
     let authority = null;
+    let mandate = null;
     if (verb === 'activate-plan') {
       assert.ok(ID_RE.test(request.coachId || ''), 'EXECUTOR_COACH_INVALID');
       assert.equal(actorUid, request.coachId, 'EXECUTOR_COACH_IDENTITY_MISMATCH');
@@ -172,6 +173,13 @@ function createIsolatedOperationalExecutor({
       assert.ok(client && ID_RE.test(client.coachId || ''), 'EXECUTOR_CLIENT_NOT_FOUND');
       assert.ok(actorUid === client.coachId || actorUid === clientId, 'EXECUTOR_TENANT_ISOLATION_DENIED');
 
+      // T1466: a standing mandate (the Coach's own athlete account) may derive the permit this evaluation needs. Any failure derives nothing.
+      if (verb === 'materialize-progression') {
+        try { mandate = (await require('../../api/_standingMandate.js').deriveFromMandate({ db, clientId, planId, runtime, clock: numericClock })).status; }
+        catch (_) { mandate = 'DERIVE_FAILED'; }
+        if (mandate === 'NO_MANDATE') mandate = null;
+      }
+
       // T1451: a client holding an OPEN individual lane is evaluated ONLY through that lane (its permit is its whole authority); everyone else goes through the cohort lane exactly as before.
       const useIndividual = await individualLane.hasLane(db, clientId, numericClock());
       const laneOpts = useIndividual ? { individualLane: authorityOpts } : { operationalAuthority: authorityOpts };
@@ -203,6 +211,7 @@ function createIsolatedOperationalExecutor({
         actorRef: require('node:crypto').createHash('sha256').update(String(actorUid)).digest('hex').slice(0, 16),
         runtimeSha: runtime.sha,
         deploymentId: runtime.deploymentId,
+        ...(mandate ? { mandate } : {}),   // one fixed word
       });
     }
     return { verb, result, evidence, authority };

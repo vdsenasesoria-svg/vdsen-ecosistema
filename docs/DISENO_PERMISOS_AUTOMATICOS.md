@@ -1,6 +1,23 @@
-# Permisos y progresión automáticos (diseño, sin implementar)
+# Permisos y progresión automáticos
 
-Estado: propuesta. No cambia código, datos ni producción.
+Estado: fase B implementada en rama, **sin publicar**. No hay ningún mandato escrito en ningún entorno real.
+
+## Como quedó implementado
+
+- Código: `api/_standingMandate.js`. El ejecutor deriva el permiso al materializar (cierre de sesión), en su propia transacción, justo antes de evaluar.
+- Topes fijos en código (`HARD_CAPS`): +10 %, +4 kg, resultado máximo 40 kg por mano, múltiplos de 2 kg, solo carga, `PER_HAND`, carga representable. Un documento más amplio se rechaza.
+- Solo si `clientId === ownerId`: no puede existir para un cliente real.
+- "Versión de política" = huella de `progression-magnitude-policy.js` y `progression-structural-policy.js`. Cualquier cambio en esos archivos (incluso un comentario) exige emitir el mandato de nuevo.
+- Un cambio de carga por ejercicio y semana objetivo, guardado en `releaseControl/numericPilot/mandateLedger/{id}` junto con lectura y regla usadas.
+- Un permiso emitido a mano que todavía se puede usar no se reemplaza.
+- Apagar: el botón de revocar del panel del Coach apaga permiso, carril y mandato a la vez. Solo una emisión nueva lo vuelve a activar.
+- Canal: el mismo secreto y la misma acción protegida `issue-individual-permit`, sin cambios en el workflow. Cuerpo: `{"kind":"STANDING_MANDATE" | "MANDATE_RESTAMP" | "MANDATE_REVOKE","clientId":"..."}`.
+
+## Al publicar
+
+1. Publicar por la cadena protegida (imagen nueva del ejecutor y web).
+2. Tras `provision`: emitir el mandato una vez (`STANDING_MANDATE`). En publicaciones posteriores, `MANDATE_RESTAMP` como último paso.
+3. La herramienta privada de publicación todavía no hace el paso 2 sola: hay que añadirlo.
 
 ## Objetivo
 

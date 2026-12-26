@@ -25340,12 +25340,18 @@ El esfuerzo no es negociable.
           + ' · aplicaciones ' + (p.appliedCount || 0) + '/' + (p.maxApplications || 1) + (p.requireRepresentable ? ' · carga representable exigida' : ''));
         lines.push('Exposición objetivo: ' + (p.targetExposure ? 'Sem ' + p.targetExposure.week + ' · Día ' + (p.targetExposure.dayIndex + 1) : '—') + ' · vence ' + _fmtAt(p.expiresAt) + (p.revokedAt ? ' · revocado ' + _fmtAt(p.revokedAt) : ''));
       }
-      var revokeBtn = p.state === 'ACTIVE' ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">Revocar permiso</button>' : '';
+      var mnd = d && d.mandate;
+      if (mnd) {
+        var ml = mnd.limits || {};
+        lines.push('Mandato automático: ' + (mnd.state === 'ACTIVE' ? 'ACTIVO' : mnd.state === 'REVOKED' ? 'APAGADO' : 'DETENIDO') + ' · +' + ml.maxLoadPct + ' % y +' + ml.maxLoadAbs + ' kg como máximo · techo ' + ml.maxResultingLoad + ' kg por mano');
+        (mnd.changes || []).forEach(function(c) { lines.push('Cambio: ' + (c.exerciseName || 'ejercicio') + ' · Sem ' + c.week + ' · ' + c.from + ' → ' + c.to + ' kg · ' + _fmtAt(c.at)); });
+      }
+      var revokeBtn = p.state === 'ACTIVE' || (mnd && mnd.state === 'ACTIVE') ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">Revocar permiso</button>' : '';
       el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + revokeBtn + '</section>';
       var rb = el.querySelector('[data-permit-revoke]');
       if (rb) rb.onclick = async function() {
         // T1431: protected revocation (staging route only). Explicit confirmation; the SERVER revokes and writes the audit trail; the browser only asks.
-        if (!window.confirm('¿Revocar el permiso numérico individual de este cliente? Ninguna aplicación pendiente se ejecutará con ese permiso.')) return;
+        if (!window.confirm('¿Revocar el permiso numérico individual de este cliente? Ninguna aplicación pendiente se ejecutará con ese permiso' + (mnd && mnd.state === 'ACTIVE' ? ' y el mandato automático queda apagado.' : '.'))) return;
         rb.disabled = true;
         try {
           var t2 = await user.getIdToken();
