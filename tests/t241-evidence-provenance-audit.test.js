@@ -88,7 +88,8 @@ ok(COACH.includes('var _EXERCISE_CANONICAL_METADATA = {'), 'the canonical exerci
 // ─────────────────────────────────────────────────────────────────────────────
 
 ok(CLIENT.includes("ts: Date.now()") && CLIENT.includes("var postKey = 'postsession_'+CURRENT_WEEK+'_'+di;"), 'postsession_{W}_{D}.ts is a real Date.now() stamped at submit time (submitPostSession)');
-ok(CLIENT.includes("d.fecha  = new Date().toISOString().split('T')[0];"), 'ci_sem_{W}.fecha is a real (day-granularity) ISO date stamped at guardarCI time, not fabricated');
+// T1476: local day, not UTC.
+ok(CLIENT.includes("d.fecha  = new Date().toLocaleDateString('en-CA');"), 'ci_sem_{W}.fecha is a real (day-granularity) ISO date stamped at guardarCI time, not fabricated');
 ok(COACH.includes("const entry = { ts: Date.now(), fecha: document.getElementById('inb_fecha')?.value || '' };"), 'clients/{uid}.inbodyResults[].ts is a real Date.now() at InBody entry time');
 
 // ─────────────────────────────────────────────────────────────────────────────

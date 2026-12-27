@@ -4811,7 +4811,10 @@ function _buildExerciseWeekMap() {
         }
         if (setsData.length > 0) {
           if (!exerciseMap[nombre]) exerciseMap[nombre] = { weeks: {} };
-          var loads = setsData.map(function(s){ return parseFloat(s.carga)||0; });
+          // T1476: one unit per week (the last logged set's); sets logged in the other unit are converted, never mislabelled.
+          var lastSet = setsData[setsData.length - 1];
+          var unit = String(lastSet.unit || (typeof getExUnit === 'function' ? getExUnit(di, ei) : 'KG') || 'KG').toUpperCase();
+          var loads = setsData.map(function(s){ var c = typeof _convertCarga === 'function' ? _convertCarga(String(s.carga||0), s.unit || unit, unit) : s.carga; return parseFloat(c)||0; });
           var reps = setsData.map(function(s){ return parseFloat(s.reps)||0; });
           var icsVals = setsData.map(function(s){ return parseFloat(s.ics)||0; }).filter(function(v){ return v > 0; });   // T546: an absent ICS is not a 0
           // T1474: a substituted exposure belongs to another exercise; the same name on two days keeps the week's best.
@@ -4821,6 +4824,7 @@ function _buildExerciseWeekMap() {
           if (prevE1rm > e1rm) e1rm = prevE1rm;
           exerciseMap[nombre].weeks[w] = {
             bestE1rm: e1rm,
+            unit: unit,
             maxLoad: Math.max.apply(null, loads),
             avgLoad: _avgArr(loads),
             avgReps: _avgArr(reps),
@@ -4851,6 +4855,13 @@ function buildHistorialWidget() {
     var data = exerciseMap[name];
     var weekNums = Object.keys(data.weeks).map(Number).sort();
     if (weekNums.length < 1) return '';
+
+    // T1476: weeks logged in the other unit are converted to the latest one, so loads are compared and labelled correctly.
+    var unit = data.weeks[weekNums[weekNums.length-1]].unit || 'KG';
+    weekNums.forEach(function(w) {
+      var wk = data.weeks[w];
+      if (wk.unit && wk.unit !== unit && typeof _convertCarga === 'function') wk.maxLoad = parseFloat(_convertCarga(String(wk.maxLoad), wk.unit, unit)) || 0;
+    });
 
     // Calcular tendencia
     var first = data.weeks[weekNums[0]];
@@ -4890,7 +4901,7 @@ function buildHistorialWidget() {
     return '<div style="background:var(--card);border:1px solid var(--bd);padding:12px;margin-bottom:8px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
       + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+(typeof _escHTml === 'function' ? _escHTml(_athleteName(name)) : _athleteName(name))+'</div>'
-      + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+loadDelta+' kg'+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
+      + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+(Math.round(loadDelta*100)/100)+' '+unit.toLowerCase()+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
       + '</div>'
       + '<div style="display:flex;gap:2px;align-items:flex-end;margin-bottom:6px">' + barsHtml + '</div>'
       + '<div style="display:flex;gap:12px;font-size:11px;color:var(--mt)">'
@@ -14583,7 +14594,8 @@ function buildCalorieAdjustWidget(kcalTarget) {
 // comparado contra el objetivo del plan (kcal/prot/carb/gras).
 // Guardado por día (no por semana) en LOGS['nutrilog_YYYY-MM-DD'].
 // ══════════════════════════════════════════════════════
-function _todayKey() { return new Date().toISOString().split('T')[0]; }
+// T1476: the athlete's LOCAL calendar day (YYYY-MM-DD, en-CA). toISOString() is UTC and dated evening records tomorrow.
+function _todayKey() { return new Date().toLocaleDateString('en-CA'); }
 
 function nutriLogSet(campo, val) {
   var k = 'nutrilog_'+_todayKey();
@@ -14688,7 +14700,7 @@ function buildNutriAdherenceWidget(kcalTarget) {
   for (var i = 6; i >= 0; i--) {
     var dt = new Date();
     dt.setDate(dt.getDate() - i);
-    var ds = dt.toISOString().split('T')[0];
+    var ds = dt.toLocaleDateString('en-CA');
     var log = LOGS['nutrilog_'+ds];
     if (log && (log.kcal || log.prot)) {
       days.push({ ds: ds, kcal: parseFloat(log.kcal)||0, prot: parseFloat(log.prot)||0 });
@@ -15430,7 +15442,7 @@ async function guardarCI() {
     d.ics[key] = parseFloat(el.value) || el.value;
   });
   d.semana = CURRENT_WEEK;
-  d.fecha  = new Date().toISOString().split('T')[0];
+  d.fecha  = new Date().toLocaleDateString('en-CA');
   // ── Calcular adherencia semanal ──────────────────────────────────
   try {
     var sesiones = getSesiones ? getSesiones() : [];
@@ -15838,7 +15850,7 @@ function _initSeguimientoDraft() {
     trigger: defaultTrigger,
     requestId: pendingReq ? pendingReq.id : null,
     pesoKg: '',
-    fechaMedicion: new Date().toISOString().slice(0, 10),
+    fechaMedicion: new Date().toLocaleDateString('en-CA'),
     energia: null,
     recuperacion: null,
     sueno: null,
@@ -16060,7 +16072,7 @@ async function saveSeguimientoClient() {
     trigger: d.trigger || (pendingReq ? pendingReq.trigger : 'voluntary'),
     requestId: reqIdToFulfill || null,
     pesoKg: (d.pesoKg !== '' && d.pesoKg != null && !isNaN(parseFloat(d.pesoKg))) ? parseFloat(d.pesoKg) : null,
-    fechaMedicion: d.fechaMedicion || new Date(nowMs).toISOString().slice(0, 10),
+    fechaMedicion: d.fechaMedicion || new Date(nowMs).toLocaleDateString('en-CA'),
     energia: d.energia != null ? Number(d.energia) : (d.energiaRendimiento != null ? Number(d.energiaRendimiento) : null),
     recuperacion: d.recuperacion != null ? Number(d.recuperacion) : null,
     sueno: d.sueno != null ? Number(d.sueno) : null,
@@ -16558,6 +16570,35 @@ function renderCheckin() {
 }
 
 
+// T1476: history keys are prescription ids, never athlete-facing text. The name comes from the active plan; an id that is
+// no longer in the plan has no name to show and is left out. One row per exercise, with its personal best (not its last load).
+function _personalRecordRows() {
+  var names = {};
+  ((PLAN && PLAN.entrenamiento && PLAN.entrenamiento.sesiones) || []).forEach(function(ses) {
+    (ses.exercises || []).forEach(function(ex) {
+      if (ex && ex.prescriptionExerciseId) names['__pid__' + ex.prescriptionExerciseId] = ex.nombre || ex.exerciseName || '';
+    });
+  });
+  var byName = {};
+  var keys = Object.keys(EXERCISE_HISTORY || {}).sort(function(a, b) { return (b.indexOf('__pid__') === 0) - (a.indexOf('__pid__') === 0); });
+  keys.forEach(function(k) {
+    var isPid = k.indexOf('__pid__') === 0;
+    var name = isPid ? names[k] : k.replace(/-/g, ' ').replace(/(^|\s)(\S)/g, function(m, sp, c) { return sp + c.toUpperCase(); });
+    if (!name) return;
+    if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp({ nombre: name })) return;
+    var best = _historyPersonalBest(EXERCISE_HISTORY[k]);
+    var kg = parseFloat(_convertCarga(best.load, best.unit || 'KG', 'KG')) || 0;
+    if (!(kg > 0)) return;
+    var id = name.toLowerCase().replace(/[-\s]+/g, ' ').trim();
+    var prev = byName[id];
+    if (prev && !isPid) return;   // the plan-bound record wins over a legacy name-keyed one
+    if (!prev || kg > prev.kg) byName[id] = { name: name, kg: kg, best: best };
+  });
+  return Object.keys(byName).map(function(id) { return byName[id]; })
+    .sort(function(a, b) { return (b.best.updatedAt || 0) - (a.best.updatedAt || 0); })
+    .slice(0, 12);
+}
+
 function renderPerfil() {
   if (!PLAN) return;
   var cont = document.getElementById('tabPerfil');
@@ -16684,20 +16725,16 @@ function renderPerfil() {
     </div>
 
     ${(function() {
-      var prEntries = Object.entries(EXERCISE_HISTORY || {})
-        .filter(function(e){ return e[1] && e[1].load && parseFloat(e[1].load) > 0; })
-        .sort(function(a,b){ return (b[1].updatedAt||0)-(a[1].updatedAt||0); })
-        .slice(0, 12);
+      var prEntries = _personalRecordRows();
       if (!prEntries.length) return '';
       var rows = prEntries.map(function(e){
-        var k = e[0], v = e[1];
-        var name = k.replace(/-/g,' ').replace(/\b\w/g,function(c){return c.toUpperCase();});
+        var name = e.name, v = e.best;
         var date = v.updatedAt ? new Date(v.updatedAt).toLocaleDateString('es-MX',{day:'numeric',month:'short'}) : '';
         return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(244,244,240,.05)">'
-          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_athleteName(name)+'</div>'
+          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_escHTml(_athleteName(name))+'</div>'
           + (date?'<div style="font-size:11px;color:var(--mt)">'+date+'</div>':'')+'</div>'
           + '<div style="text-align:right;flex-shrink:0"><div style="font-family:var(--ff);font-size:15px;color:var(--gold);font-weight:900">'+_fmtLoadForUi(v.load)+' '+(v.unit||'KG')+'</div>'
-          + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null?' · RIR '+v.rir:'')+'</div></div>'
+          + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null && v.rir!=='' ?' · RIR '+v.rir:'')+'</div></div>'
           + '</div>';
       }).join('');
       return '<div style="margin-top:14px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px">'

@@ -96,7 +96,7 @@ const HA = require(harnessAPath);
 // ── Harness B: guardarCI / guardarNutriLog (nutrition + check-in). ────────
 const NUTRI_CI_DECLS = [
   'function ciKey() { return \'ci_sem_\' + CURRENT_WEEK; }',
-  'function _todayKey() { return new Date().toISOString().split(\'T\')[0]; }',
+  'function _todayKey() { return new Date().toLocaleDateString(\'en-CA\'); }',   // T1476: local day, not UTC
   'async function guardarNutriLog() {',
   'async function guardarCI() {',
 ].map(function(decl) { return extractFunction(CLIENT, decl); }).join('\n');
@@ -216,7 +216,7 @@ try {
     HB.reset({ fields: [{ id: 'nl_kcal', value: '2400' }, { id: 'nl_prot', value: '180' }, { id: 'nl_carb', value: '250' }, { id: 'nl_gras', value: '70' }] });
     await HB.guardarNutriLog();
     var st = HB.getState();
-    var today = new Date().toISOString().split('T')[0];
+    var today = new Date().toLocaleDateString('en-CA');   // T1476: local day, not UTC
     var k = 'nutrilog_' + today;
     eq(st.LOGS[k].kcal, '2400', 'CASE E: real macro log persisted');
     ok(st.toasts.some(function(t){ return /guardado/i.test(t.msg) && !t.isError; }), 'CASE E: real success toast shown');
