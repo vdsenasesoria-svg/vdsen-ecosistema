@@ -44,6 +44,15 @@
     throw new Error('La referencia de imagen debe ser un objeto gestionado o un asset local válido.');
   }
 
+  // T1471: technique video. Only https YouTube links; '' clears it.
+  var YOUTUBE_RE = /^https:\/\/(?:(?:(?:www|m)\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/)|youtu\.be\/)[A-Za-z0-9_-]{11}(?=$|[?&#\/])/i;
+  function youTubeUrl(value) {
+    var v = trim(value);
+    if (!v) return '';
+    if (v.length <= 500 && !/[\s"'<>`\\]/.test(v) && YOUTUBE_RE.test(v)) return v;
+    throw new Error('El video debe ser un enlace https de YouTube (youtube.com/watch?v=, youtu.be/, /shorts/ o /embed/).');
+  }
+
   function text(value, label) {
     var v = trim(value);
     if (v.length > MAX) throw new Error(label + ' supera el límite permitido.');
@@ -70,7 +79,7 @@
   }
   function buildPatch(input) {
     var source = input || {};
-    return {
+    var patch = {
       gym: text(source.gym, 'La sede'),
       equipment: text(source.equipment, 'El equipo'),
       // assetRef uses its own validator; imageUrl keeps the strict HTTPS/asset rule.
@@ -83,9 +92,12 @@
       commonErrors: list(source.commonErrors, 'Los errores comunes'),
       variants: variants(source.variants)
     };
+    // Only when the caller has the field: a caller without it must not clear a stored video.
+    if (source.videoUrl !== undefined) patch.videoUrl = youTubeUrl(source.videoUrl);
+    return patch;
   }
   root.VDSEN_VISUAL_METADATA_EDITOR = {
-    buildPatch: buildPatch, mediaUrl: mediaUrl, assetRef: assetRef, isStorageRef: isStorageRef,
+    buildPatch: buildPatch, mediaUrl: mediaUrl, assetRef: assetRef, isStorageRef: isStorageRef, youTubeUrl: youTubeUrl,
   };
   if (typeof module === 'object' && module.exports) module.exports = root.VDSEN_VISUAL_METADATA_EDITOR;
 })(typeof window !== 'undefined' ? window : globalThis);

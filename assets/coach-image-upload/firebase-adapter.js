@@ -27,7 +27,7 @@
   // (coachId, id, exerciseId, prescriptionExerciseId, createdAt, ...) is dropped by construction.
   var ALLOWED_VISUAL_FIELDS = [
     'gym', 'equipment', 'assetRef', 'imageUrl',
-    'instructions', 'setup', 'execution', 'technicalObjective', 'commonErrors', 'variants',
+    'instructions', 'setup', 'execution', 'technicalObjective', 'commonErrors', 'variants', 'videoUrl',
   ];
 
   function createAdapter(sdk) {
