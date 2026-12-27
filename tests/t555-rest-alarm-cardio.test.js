@@ -65,7 +65,9 @@ test('T555.8 the DESCANSO TERMINADO announcement does NOT wait for the write ack
 // ---------------- 2. alarm: the persistent background alarm was REVERTED (T556) ----------------
 test('T555.9 (T556) the persistent background alarm is gone: no keep-alive audio, no worker notification scheduling, no Perfil alarm switch / permission prompt', () => {
   for (const f of ['_bgAlarmEnabled', '_bgKeepAliveStart', '_bgAlarmRing', '_bgStop', '_swRestSchedule', '_swRestCancel', 'setBgAlarm', 'testBgAlarm', 'askNotifPermission']) assert.ok(!SRC.includes(f), f + ' removed');
-  assert.ok(!/Notification\.requestPermission/.test(SRC) && !/vdsen_bg_alarm/.test(SRC));
+  // T1474 (owner request): the only permission request is the athlete's own tap in Perfil; the reverted background alarm stays gone.
+  assert.equal(SRC.split('Notification.requestPermission(').length - 1, 1);
+  assert.ok(fnSrc('_askRestNotifPermission').includes('Notification.requestPermission(') && !/vdsen_bg_alarm/.test(SRC));
   assert.ok(!/VDSEN_REST_SCHEDULE|VDSEN_REST_CANCEL|addEventListener\('message'/.test(SW), 'service worker back to caching only');
 });
 test('T555.10 (T556) the rest alert is the original one: vibration + beep + a notification only if the browser already granted permission', () => {
