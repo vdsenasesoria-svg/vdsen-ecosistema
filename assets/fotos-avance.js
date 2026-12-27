@@ -394,7 +394,7 @@
     function shell() {
       var days = groupByDate(view.items, clientId, deps.coachId);
       var select = function (which, label, value) {
-        return '<label style="flex:1;min-width:140px;font-size:11px;color:var(--text-muted)">' + label
+        return '<label style="flex:1;min-width:210px;font-size:11px;color:var(--text-muted)">' + label
           + '<select class="input-field" data-pp-date="' + which + '" style="width:100%;min-height:44px">' + days.map(function (d) {
             return '<option value="' + esc(d.key) + '"' + (d.key === value ? ' selected' : '') + '>' + esc(fmtDate(d.at) + ' · Semana ' + Number(d.week || 1)) + '</option>';
           }).join('') + '</select></label>';
