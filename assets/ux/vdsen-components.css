@@ -57,7 +57,7 @@ details > summary{min-height: var(--ux-tap-min);display: flex;align-items: cente
 }
 #clientModal .client-quick-pills,#clientModal [data-ux-quick-pills]{display: flex !important;flex-wrap: wrap !important;gap: 6px !important;overflow-x: visible !important;max-width: 100% !important;}
 #clientModal #clientDetailTabs,#clientModal .client-tabs-bar,#clientModal [role="tablist"]{display: flex !important;flex-wrap: wrap !important;gap: 6px !important;overflow-x: visible !important;max-width: 100% !important;}
-#clientModal .client-tab-btn,#clientModal .vdsen-tab-btn,#clientModal button[id^="ctab_"]{flex: 1 1 calc(50% - 6px) !important;min-height: 44px !important;white-space: normal !important;text-align: center !important;line-height: 1.2 !important;}
+#clientModal .client-tab-btn,#clientModal .vdsen-tab-btn,#clientModal button[id^="ctab_"]{flex: 1 1 calc(33% - 6px) !important;min-height: 44px !important;white-space: normal !important;text-align: center !important;line-height: 1.2 !important;}
 #clientDetailTabContent,#clientDetailTabContent *{--ux-min-muted: #B2B2AA;}
 #clientDetailTabContent [style*="color:#666"],#clientDetailTabContent [style*="color: #666"],#clientDetailTabContent [style*="color:#666666"],#clientDetailTabContent [style*="color: #666666"],#clientDetailTabContent [style*="color:#555"],#clientDetailTabContent [style*="color: #555"]{color: #B2B2AA !important;}
 .ux-renewal-photos{margin: 0 0 18px;padding: 14px 16px;border: 1px solid var(--ux-rule-strong);border-left: 3px solid var(--ux-accent);border-radius: var(--ux-radius-2);background: var(--ux-surface);}
@@ -183,3 +183,12 @@ body.ux-rest-mini-open #tabRes,body.ux-rest-mini-open #tabResumen,body.ux-rest-m
 #exPanel input,#exPanel .set-save-primary,#formView input,#formView textarea,#formView #send,#clientSearchInput,#inicioQuickSearch,#newClientBtn{scroll-margin-top: 168px;scroll-margin-bottom: 112px;}
 body.ux-rest-mini-open .ux-net-banner{top: calc(4px + env(safe-area-inset-top,0px));}
 .ux-photo-lightbox-bar button{max-width: 100%;}
+/* T1476 */
+@media (min-width: 768px){#clientModal .vdsen-tab-btn,#clientModal button[id^="ctab_"]{flex: 1 1 0 !important;}}
+/* Filter chips keep their own width and the row scrolls; a 44px min-width let them shrink under their label and overlap. */
+.vdsen-filter-bar>.vdsen-chip{flex: 0 0 auto;}
+#exFilterPattern,#exFilterMuscle,#exFilterEquip,#exFilterPhoto{min-width: 150px !important;}
+.ux-ex-row{flex-wrap: wrap;}
+.ux-ex-actions{display: flex;gap: 6px;margin-left: auto;}
+.ux-ex-actions button{min-height: 44px;min-width: 56px;border: 1px solid var(--ux-rule);border-radius: var(--ux-radius-1);}
+@media (max-width: 599px){.ux-ex-actions{width: 100%;justify-content: flex-end;}}

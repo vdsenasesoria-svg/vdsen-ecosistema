@@ -893,7 +893,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .nu-log{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-size:var(--fs-micro);font-weight:800;letter-spacing:.14em;color:var(--accent);text-decoration:none}
 :root.light-mode .nu-log{color:#245500}
 #tabNutr>div:last-child{padding:16px 16px 96px!important}
-.nu-panel{padding:0 0 4px;margin-bottom:20px}
+.nu-panel{padding:14px 12px 10px;margin-bottom:20px}
 .nu-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}
 .nu-kcal{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .nu-kcal b{font-size:52px;color:var(--tx);line-height:.9}
@@ -933,7 +933,13 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .mt-k{font-size:12.5px;color:var(--mt);margin-right:6px}.mt-k b{font-family:var(--font-num);font-size:22px;color:var(--tx);margin-right:3px}
 /* ══ SECONDARY: profile, supplements, check-in ══ */
 .prof-sec{margin:22px 0 4px;padding-top:14px;border-top:2px solid var(--tx)}
-.sup-blk{margin:0 0 18px}
+.sup-blk{margin:0 0 18px;padding:12px 12px 4px}
+/* T1476: the saved-trainings disclosure looked like a loose line of text. */
+.ux-saved-history{margin:12px 16px 0;border:1px solid var(--rule);border-radius:var(--r-2);background:var(--plate)}
+.ux-saved-history>summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding:8px 14px;cursor:pointer;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mt)}
+.ux-saved-history>summary::after{content:'▾'}
+.ux-saved-history[open]>summary::after{content:'▴'}
+.ux-saved-history>div{padding:0 14px 12px}
 .sup-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:0 0 8px;border-bottom:1px solid var(--rule-strong)}
 .sup-h h3{font-family:var(--font-display);font-size:19px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--tx)}
 .sup-h span{font-size:var(--fs-micro);letter-spacing:.14em;color:var(--mt);font-weight:700;text-transform:uppercase}
@@ -10118,6 +10124,7 @@ function _renderSavedTrainingHistory(container) {
   const uid = USER.uid;
   const panel = document.createElement('details');
   const title = document.createElement('summary');
+  panel.className = 'ux-saved-history';
   title.textContent = 'Entrenamientos guardados';
   const content = document.createElement('div');
   panel.append(title, content);
