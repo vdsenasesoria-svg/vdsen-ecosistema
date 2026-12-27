@@ -2851,7 +2851,7 @@ function showPlanLoadError(user, err) {
   var body = offline
     ? 'Tu plan ya está guardado. Vuelve a intentarlo cuando recuperes la señal.'
     : (isPerm
-      ? 'No tenés permisos para acceder a este plan. Cerrá sesión o contactá a tu coach.'
+      ? 'No tienes permisos para acceder a este plan. Cierra sesión o contacta a tu coach.'
       : (isAuth
         ? 'Tu sesión perdió validez. Cerrá sesión y volvé a ingresar.'
         : 'Es un problema temporal de carga. Tu plan y tus series registradas están a salvo.'));
@@ -12152,13 +12152,13 @@ function submitReadiness(di) {
   if (d === 1 && m === 1) {
     advisory = 'Tienes molestias y poca motivación hoy — considera bajar 1 serie por ejercicio o el peso si lo sientes pesado. Esto no cambia tu plan automáticamente, es una sugerencia para ti.';
   } else if (d === 1) {
-    advisory = 'Prestá atención a la técnica hoy — tenés molestias. Si algo duele, avisale a tu coach.';
+    advisory = 'Presta atención a la técnica hoy — tienes molestias. Si algo duele, avísale a tu coach.';
   } else if (m === 1) {
     advisory = 'Motivación baja hoy — arrancá tranquilo, el cuerpo suele responder bien una vez en movimiento.';
   }
   LOGS['readiness_'+CURRENT_WEEK+'_'+di] = { dolor:d, motivacion:m, advisory:advisory, completed:true, ts: Date.now() };
   saveLogs();
-  showToast(advisory ? '✓ Registrado — revisá el aviso' : '✓ Buen día para entrenar 💪');
+  showToast(advisory ? '✓ Registrado — revisa el aviso' : '✓ Buen día para entrenar 💪');
   _readinessTemp = {};
   renderEntrenamiento();
 }
@@ -12321,7 +12321,7 @@ async function skipSession(di, reason) {
   // tell their coach (the existing contract this ticket may not extend is the
   // coach-side Monitor UI, so the signal stays visible where the client is,
   // stored on the reason field for any future/manual coach review of raw logs).
-  showToast(reason === 'PAIN' ? '⏸ Sesión omitida (dolor/molestia) — avisale a tu coach' : '⏸ Sesión omitida · puedes reabrirla');
+  showToast(reason === 'PAIN' ? '⏸ Sesión omitida (dolor/molestia) — avísale a tu coach' : '⏸ Sesión omitida · puedes reabrirla');
   _autoAdvanceDia();
   renderEntrenamiento();
   renderResumen();
@@ -12358,7 +12358,7 @@ async function skipExercise(di, ei, reason) {
     showToast('⚠ NO SE GUARDÓ — revisa conexión. Reintenta.', true);
     return;
   }
-  showToast(reason === 'PAIN' ? '⏸ Ejercicio omitido (dolor/molestia) — avisale a tu coach' : '⏸ Ejercicio omitido');
+  showToast(reason === 'PAIN' ? '⏸ Ejercicio omitido (dolor/molestia) — avísale a tu coach' : '⏸ Ejercicio omitido');
   // Advance to the next active, not-yet-done exercise (same shape as completeSet's own advance).
   for (var _n = ei + 1; _n < (_EJERCICIOS_DIA || []).length; _n++) {
     var _o = _EJERCICIOS_DIA[_n];
@@ -14543,7 +14543,7 @@ function buildCalorieAdjustWidget(kcalTarget) {
   if (!meta) {
     body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Elige tu objetivo actual para que la app compare tu tendencia real de peso y te avise si conviene ajustar las calorías.</div>';
   } else if (slope === null) {
-    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Necesitás al menos 3 check-ins semanales con peso cargado para calcular tu tendencia real.</div>';
+    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Necesitas al menos 3 check-ins semanales con peso registrado para calcular tu tendencia real.</div>';
   } else {
     var pctPerWeek = pesoActual ? (slope / pesoActual) * 100 : 0;
     // Rangos saludables aproximados (%peso corporal/semana)
@@ -14555,13 +14555,13 @@ function buildCalorieAdjustWidget(kcalTarget) {
     var stepUp   = Math.round(kcalTarget*0.07/25)*25 || 125;
 
     if (pctPerWeek < rg.lo) {
-      if (meta === 'bajar') { status='Bajando más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Subí ~'+stepUp+' kcal para preservar masa muscular.'; }
-      else if (meta === 'mantener') { status='Peso bajando — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Subí ~'+stepUp+' kcal.'; }
-      else { status='No estás subiendo — muy por debajo del objetivo'; statusCol='var(--red)'; sugerencia='Subí ~'+stepUp+' kcal.'; }
+      if (meta === 'bajar') { status='Bajando más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Sube ~'+stepUp+' kcal para preservar masa muscular.'; }
+      else if (meta === 'mantener') { status='Peso bajando — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Sube ~'+stepUp+' kcal.'; }
+      else { status='No estás subiendo — muy por debajo del objetivo'; statusCol='var(--red)'; sugerencia='Sube ~'+stepUp+' kcal.'; }
     } else if (pctPerWeek > rg.hi) {
-      if (meta === 'subir') { status='Subiendo más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Bajá ~'+stepDown+' kcal para minimizar grasa ganada.'; }
-      else if (meta === 'mantener') { status='Peso subiendo — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Bajá ~'+stepDown+' kcal.'; }
-      else { status='No estás bajando — por encima del objetivo'; statusCol='var(--red)'; sugerencia='Bajá ~'+stepDown+' kcal.'; }
+      if (meta === 'subir') { status='Subiendo más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Baja ~'+stepDown+' kcal para minimizar grasa ganada.'; }
+      else if (meta === 'mantener') { status='Peso subiendo — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Baja ~'+stepDown+' kcal.'; }
+      else { status='No estás bajando — por encima del objetivo'; statusCol='var(--red)'; sugerencia='Baja ~'+stepDown+' kcal.'; }
     } else {
       status='✓ En rango esperado para tu objetivo'; statusCol='var(--grn)';
     }
@@ -14603,7 +14603,7 @@ async function guardarNutriLog() {
     if (!_el || _el.value === '') continue;
     var _v = parseFloat(_el.value);
     if (isNaN(_v) || _v < 0) {
-      showToast('⚠ Valor inválido — ingresá un número igual o mayor a 0', true);
+      showToast('⚠ Valor inválido — ingresa un número igual o mayor a 0', true);
       if (_nlBtn) { _nlBtn.disabled = false; _nlBtn.textContent = '✓ GUARDAR REGISTRO'; }
       return;
     }

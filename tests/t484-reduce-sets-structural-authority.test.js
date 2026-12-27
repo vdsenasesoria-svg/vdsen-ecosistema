@@ -128,7 +128,7 @@ test('T484.14 explicit safety mechanisms exist and never depend on the legacy re
     assert.ok(!/reduce_sets|newSets|_getProgRecForExercise|_isFreshPidProgRec|record\.magnitude/.test(body), fn + ' is independent of progression recommendations');
   }
   const skip = topLevelFn(client, 'skipExercise');
-  assert.ok(skip.includes("'exskip_'") && skip.includes("'PAIN'") && skip.includes('avisale a tu coach'), 'the explicit pain/injury skip still records exskip_ with its reason');
+  assert.ok(skip.includes("'exskip_'") && skip.includes("'PAIN'") && skip.includes('avísale a tu coach'), 'the explicit pain/injury skip still records exskip_ with its reason');
 });
 
 test('T484.15 the recommendation stays informational', () => {
