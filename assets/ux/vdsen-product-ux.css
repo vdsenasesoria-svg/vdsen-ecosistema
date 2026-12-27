@@ -71,7 +71,7 @@
 .ux-prio-item[data-severity="medium"] { border-left-color: var(--ux-warn); }
 .ux-prio-item[data-severity="info"] { border-left-color: var(--ux-info); }
 .ux-prio-tag {
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;
   padding: 2px 6px; border: 1px solid var(--ux-rule-strong); border-radius: var(--ux-radius-1);
 }
 

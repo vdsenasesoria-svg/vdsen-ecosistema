@@ -138,7 +138,8 @@ test('T548.9 haptic / audio failure never throws and degrades to visual-only', (
   const r = run({ vibThrows: true, audioThrows: true, action: { type: 'NEXT_SET', label: 'x' } });
   assert.equal(r.calls.announce.length, 1, 'visual alert still shown'); assert.equal(r.calls.scroll, 1);
   const noNav = sandbox(); delete noNav.ctx.navigator.vibrate; noNav.ctx._restFeedback(); // unsupported => silent
-  assert.ok(!/Notification\.requestPermission/.test(SRC), 'no notification permission request');   // T556: the T555 background alarm was reverted
+  // T556 reverted the background alarm; T1474 adds one tap-only request in Perfil, never from the rest timer itself.
+  assert.ok(!/requestPermission|_askRestNotifPermission/.test(['startRestTimer', '_restFeedback', '_restFinishFlow', '_onTimerFinished', '_notifyRestDone'].map(f => fnSrc(f)).join('')), 'the rest flow never asks for permission');
   assert.ok(!/new Audio\(|\.mp3|\.wav|\.ogg/.test(fnSrc('playTimerBeep') + fnSrc('_restFeedback')), 'programmatic tone only, no assets');
 });
 test('T548.10 timer lifecycle: ctx captured at start, invalidated by stop / replace; reload restore never navigates', () => {

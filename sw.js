@@ -69,6 +69,16 @@ function purgePrivateEntries() {
   return caches.open(CACHE).then(c => c.keys().then(requests => Promise.all(requests.filter(r => !isStorableEntry(r)).map(r => c.delete(r)))));
 }
 
+// T1474: tapping the rest-finished notification returns to the app that is already open.
+self.addEventListener('notificationclick', e => {
+  if (e.notification.tag !== 'vdsen-rest-timer') return;
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const open = list.find(c => /\/(cliente|vdsen-cliente\.html)/.test(c.url));
+    return open ? open.focus() : self.clients.openWindow('/cliente');
+  }));
+});
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);

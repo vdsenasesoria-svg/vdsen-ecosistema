@@ -1602,6 +1602,15 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
   <div id="exerciseLightboxStage" style="display:flex;align-items:center;justify-content:center;max-width:96vw;max-height:82dvh"></div>
 </div>
 
+<!-- T1471 — VIDEO DE TÉCNICA -->
+<div class="exercise-photo-lightbox" id="techVideoModal" role="dialog" aria-modal="true" aria-labelledby="techVideoTitle" tabindex="-1" onclick="if(event.target===this)closeTechniqueVideo()">
+  <div style="width:min(96vw,860px);display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+    <div id="techVideoTitle" style="font-family:var(--font-display);font-size:20px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#F4F4F0">Video de técnica</div>
+    <button type="button" class="exercise-lightbox-close" id="techVideoClose" onclick="closeTechniqueVideo()" aria-label="Cerrar video">×</button>
+  </div>
+  <div id="techVideoStage" style="width:min(96vw,860px)"></div>
+</div>
+
 <script src="assets/exercise-visual-catalog.js"></script>
 <script>
 /* T758/T759: VDSEN Autonomous Progression — Variant Identity (browser runtime) */
@@ -3643,6 +3652,7 @@ async function loadPlan(user) {
             equipment: ex.equipment || '',
             variant: ex.variant || '',
             imageUrl: ex.imageUrl || null,
+            videoUrl: ex.videoUrl || null,   // T1471: technique video (YouTube)
             assetRef: ex.assetRef || ex.imageAssetRef || null,
             imageStatus: ex.imageStatus || null,
             fatigueCost: ex.fatigueCost || 3,
@@ -4724,6 +4734,60 @@ function buildRezagadosWidget() {
 // ══════════════════════════════════════════════════
 // HISTORIAL — Progreso semana a semana
 // ══════════════════════════════════════════════════
+// T1474 — 1RM estimado (la misma fórmula Epley de las pistas de cada serie: carga × (1 + reps/30)), siempre en kg.
+// No aplica a peso corporal / asistidos / isométricos (la carga anotada no es la carga levantada) ni a ejercicios ocultos.
+function _e1rmApplies(nombre, ej) {
+  if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp(ej || { nombre: nombre })) return false;
+  if (ej && typeof _getExType === 'function' && _getExType(ej) !== 'fuerza') return false;
+  if (String((ej && ej.technique) || '').toLowerCase() === 'iso-hold') return false;
+  var n = String(nombre || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return !/^(dominad|fondo|plancha|burpee|abdominal|crunch(?! en polea)|rueda abdomin|elevacion de piernas (colgad|libre)|push.?up|flexion(?!(es)? (de (rodilla|pierna|cadera|codo)|plantar))|muscle.?up|pull.?up|hollow)|isometric|hollow|l[- ]?sit|wall sit|asistid/.test(n);
+}
+function _bestE1rmKg(sets, defaultUnit) {
+  var best = null;
+  (sets || []).forEach(function(s) {
+    if (!s || !s.done || s.autoFilled || s.warmup) return;
+    var load = parseFloat(s.carga), reps = parseInt(s.reps, 10);
+    if (!(load > 0) || !(reps > 0)) return;
+    if (String(s.unit || defaultUnit || 'KG').toUpperCase() === 'LB') load = load * 0.453592;
+    var e1rm = load * (1 + reps / 30);
+    if (best === null || e1rm > best) best = e1rm;
+  });
+  return best;
+}
+// Gráfica por ejercicio: un punto por semana con dato; necesita al menos 2. Ancho fijo por punto (el texto no se escala).
+function _e1rmChartHtml(data) {
+  var pts = Object.keys(data.weeks).map(Number).sort(function(a, b) { return a - b; })
+    .filter(function(w) { return data.weeks[w].bestE1rm > 0; })
+    .map(function(w) { return { w: w, v: Math.round(data.weeks[w].bestE1rm * 10) / 10 }; });
+  if (pts.length < 2) return '';
+  var fmt = function(v) { return String(Math.round(v * 10) / 10).replace('.', ','); };
+  var vals = pts.map(function(p) { return p.v; });
+  var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+  var step = 52, width = pts.length * step;
+  var xy = pts.map(function(p, i) {
+    return { x: i * step + step / 2, y: max === min ? 40 : Math.round(56 - ((p.v - min) / (max - min)) * 32), p: p };
+  });
+  var delta = Math.round((pts[pts.length - 1].v - pts[0].v) * 10) / 10;
+  var summary = pts.map(function(p) { return 'semana ' + p.w + ': ' + fmt(p.v) + ' kg'; }).join(', ');
+  return '<div data-e1rm="1" style="margin-top:10px;border-top:1px solid var(--bd);padding-top:8px">'
+    + '<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--mt)">'
+    + '<span style="font-weight:700;letter-spacing:1px">1RM ESTIMADO (KG)</span>'
+    + '<span style="font-family:var(--ff);color:var(--tx)">' + (delta > 0 ? '+' : '') + fmt(delta) + ' kg</span>'
+    + '</div>'
+    + '<div style="overflow-x:auto">'
+    + '<svg width="' + width + '" height="82" viewBox="0 0 ' + width + ' 82" role="img" aria-label="1RM estimado, ' + summary + '" style="display:block">'
+    + '<polyline fill="none" stroke-width="2" style="stroke:var(--accent)" points="' + xy.map(function(c) { return c.x + ',' + c.y; }).join(' ') + '"/>'
+    + xy.map(function(c) {
+      return '<circle cx="' + c.x + '" cy="' + c.y + '" r="3.5" style="fill:var(--accent)"/>'
+        + '<text x="' + c.x + '" y="' + (c.y - 9) + '" text-anchor="middle" font-size="12" style="fill:var(--tx);font-family:var(--ff)">' + fmt(c.p.v) + '</text>'
+        + '<text x="' + c.x + '" y="78" text-anchor="middle" font-size="11" style="fill:var(--mt)">S' + c.p.w + '</text>';
+    }).join('')
+    + '</svg></div>'
+    + '<div style="font-size:11px;color:var(--mt)">Mejor serie de cada semana (fórmula Epley). Es una estimación, no un máximo probado.</div>'
+    + '</div>';
+}
+
 // Recopila datos por ejercicio por semana (carga/reps/ICS/tonelaje) parseando `ses.contenido`.
 // Compartido por buildHistorialWidget() y buildMesocicloReportWidget().
 function _buildExerciseWeekMap() {
@@ -4750,7 +4814,13 @@ function _buildExerciseWeekMap() {
           var loads = setsData.map(function(s){ return parseFloat(s.carga)||0; });
           var reps = setsData.map(function(s){ return parseFloat(s.reps)||0; });
           var icsVals = setsData.map(function(s){ return parseFloat(s.ics)||0; }).filter(function(v){ return v > 0; });   // T546: an absent ICS is not a 0
+          // T1474: a substituted exposure belongs to another exercise; the same name on two days keeps the week's best.
+          var e1rm = null, ej = (ses.exercises || [])[ei];
+          if (typeof _bestE1rmKg === 'function' && !LOGS['exsub_'+w+'_'+di+'_'+ei] && _e1rmApplies(nombre, ej)) e1rm = _bestE1rmKg(setsData, typeof getExUnit === 'function' ? getExUnit(di, ei) : 'KG');
+          var prevE1rm = exerciseMap[nombre].weeks[w] ? exerciseMap[nombre].weeks[w].bestE1rm : null;
+          if (prevE1rm > e1rm) e1rm = prevE1rm;
           exerciseMap[nombre].weeks[w] = {
+            bestE1rm: e1rm,
             maxLoad: Math.max.apply(null, loads),
             avgLoad: _avgArr(loads),
             avgReps: _avgArr(reps),
@@ -4772,7 +4842,8 @@ function buildHistorialWidget() {
   if (!sesiones.length) return '';
 
   var exerciseMap = _buildExerciseWeekMap();
-  var exNames = Object.keys(exerciseMap);
+  // T1474: a hidden exercise stays hidden in the history too (display only; its logs are untouched).
+  var exNames = Object.keys(exerciseMap).filter(function(n){ return !(typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp({ nombre: n })); });
   if (!exNames.length) return '';
 
   // ── 2) Construir HTML del historial por ejercicio ──
@@ -4818,7 +4889,7 @@ function buildHistorialWidget() {
 
     return '<div style="background:var(--card);border:1px solid var(--bd);padding:12px;margin-bottom:8px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
-      + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+_athleteName(name)+'</div>'
+      + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+(typeof _escHTml === 'function' ? _escHTml(_athleteName(name)) : _athleteName(name))+'</div>'
       + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+loadDelta+' kg'+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
       + '</div>'
       + '<div style="display:flex;gap:2px;align-items:flex-end;margin-bottom:6px">' + barsHtml + '</div>'
@@ -4828,6 +4899,7 @@ function buildHistorialWidget() {
       + '<span>ICS: '+(last.avgICS === null ? '—' : last.avgICS.toFixed(1))+'</span>'
       + '<span style="color:var(--gold)">Vol: '+Math.round(last.volume)+'</span>'
       + '</div>'
+      + (typeof _e1rmChartHtml === 'function' ? _e1rmChartHtml(data) : '')
       + '</div>';
   }).join('');
 
@@ -6170,17 +6242,51 @@ function _restAnnounce(primary, secondary) {
 // el soporte es limitado — solo funciona mientras la PWA siga activa.
 function _notifyRestDone() {
   if (!window.Notification || Notification.permission !== 'granted') return;
-  try {
-    var n = new Notification('⏱ VDSEN — Descanso terminado', {
-      body: 'Lista la siguiente serie 💪',
-      tag: 'vdsen-rest-timer',
-      renotify: true,
-      silent: false
+  var title = '⏱ VDSEN — Descanso terminado';
+  var opts = { body: 'Lista la siguiente serie 💪', tag: 'vdsen-rest-timer', renotify: true, silent: false };
+  var direct = function() {
+    try {
+      var n = new Notification(title, opts);
+      n.onclick = function() { try { window.focus(); } catch(e) {} n.close(); };
+      setTimeout(function(){ try { n.close(); } catch(e) {} }, 10000);
+    } catch(e) {}
+  };
+  // T1474: Android Chrome throws on `new Notification()`; the service worker registration shows it there. Exactly one channel is used.
+  var sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : null;
+  if (!sw || typeof sw.getRegistration !== 'function') { direct(); return; }
+  sw.getRegistration().then(function(reg) {
+    if (!reg || typeof reg.showNotification !== 'function') { direct(); return; }
+    return reg.showNotification(title, opts).then(function() {
+      setTimeout(function() {
+        if (typeof reg.getNotifications !== 'function') return;
+        reg.getNotifications({ tag: opts.tag }).then(function(list) { list.forEach(function(x) { x.close(); }); }).catch(function() {});
+      }, 10000);
     });
-    n.onclick = function() { try { window.focus(); } catch(e) {} n.close(); };
-    setTimeout(function(){ try { n.close(); } catch(e) {} }, 10000);
-  } catch(e) {}
+  }).catch(direct);
 }
+
+// T1474 — the permission is requested ONLY from the athlete's tap on this Perfil row (never on load, never from the timer).
+function _restNotifRowHtml() {
+  if (typeof window === 'undefined' || !window.Notification || typeof window.Notification.requestPermission !== 'function') return '';
+  var p = window.Notification.permission;
+  var msg = p === 'granted'
+    ? 'Aviso de descanso activado. Solo llega mientras la app siga abierta: en segundo plano puede retrasarse, y si el teléfono la cierra o la suspende no llega.'
+    : p === 'denied'
+      ? 'Las notificaciones de este sitio están bloqueadas. Para recibir el aviso, permítelas en los ajustes del navegador.'
+      : 'Te manda una notificación al terminar el descanso. Solo funciona mientras la app siga abierta.';
+  return '<div id="restNotifRow" style="margin-top:10px">'
+    + (p === 'granted' || p === 'denied' ? '' : '<button type="button" onclick="_askRestNotifPermission()" style="width:100%;min-height:44px;margin-bottom:6px;background:transparent;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-family:var(--ff);font-size:13px;font-weight:700;letter-spacing:1px;cursor:pointer">Activar aviso de descanso</button>')
+    + '<div role="status" style="font-size:11px;color:var(--mt);line-height:1.4">' + msg + '</div>'
+    + '</div>';
+}
+function _askRestNotifPermission() {
+  var done = function() { var row = document.getElementById('restNotifRow'); if (row) row.outerHTML = _restNotifRowHtml(); };
+  try {
+    var r = window.Notification.requestPermission(done);   // old Safari takes a callback, everyone else returns a promise
+    if (r && typeof r.then === 'function') r.then(done, done);
+  } catch (e) { done(); }
+}
+window._askRestNotifPermission = _askRestNotifPermission;
 
 // Timestamp del último 'hidden' para decidir si recargar logs al volver
 var _lastHiddenAt = 0;
@@ -6854,6 +6960,108 @@ function _buildExerciseMediaHtml(ej) {
     '</div>';
 }
 
+// ── T1471 — video de técnica (YouTube) por ejercicio ─────────────────────
+function _youTubeVideoId(value) {
+  var raw = String(value == null ? '' : value).trim();
+  if (!raw || raw.length > 500 || /[\s"'<>`\\]/.test(raw)) return '';
+  var m = raw.match(/^https:\/\/(?:(?:(?:www|m)\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?=$|[?&#\/])/i);
+  return m ? m[1] : '';
+}
+
+// The athlete's gym first, then entries without gym, then another gym (the Coach metadata editor always stores a gym,
+// and a technique video still applies). Two different videos in the same tier are ambiguous: show none.
+function _techVideoPick(entries) {
+  var tiers = [[], [], []];
+  entries.forEach(function(entry) {
+    var scoped = _catalogEntryHasGymScope(entry);
+    tiers[!scoped ? 1 : (_catalogEntryMatchesGym(entry) ? 0 : 2)].push(entry);
+  });
+  for (var t = 0; t < tiers.length; t++) {
+    var ids = tiers[t].map(function(e){ return _youTubeVideoId(e.videoUrl); }).filter(Boolean);
+    if (ids.length) return ids.every(function(id){ return id === ids[0]; }) ? ids[0] : '';
+  }
+  return '';
+}
+
+// Same identity order as the technical sheet: variant/equipment, then exerciseId, then exact name or alias.
+function _resolveTechniqueVideoId(exercise) {
+  if (!exercise) return '';
+  if (exercise.mediaClientVisible === true && _youTubeVideoId(exercise.videoUrl)) return _youTubeVideoId(exercise.videoUrl);
+  var entries = typeof EXERCISE_CATALOG_ENTRIES !== 'undefined' && Array.isArray(EXERCISE_CATALOG_ENTRIES) ? EXERCISE_CATALOG_ENTRIES : [];
+  if (!entries.length) return '';
+  var variantMatch = _findVariantEquipmentCatalogMatch(exercise);
+  var found = variantMatch ? _youTubeVideoId(variantMatch.videoUrl) : '';
+  var exerciseId = exercise.exerciseId ? String(exercise.exerciseId) : '';
+  if (!found && exerciseId) found = _techVideoPick(entries.filter(function(e){ return String(e.exerciseId || '') === exerciseId; }));
+  var key = _normalizeExerciseCatalogKey(exercise.exerciseName || exercise.nombre || '');
+  if (!found && key) found = _techVideoPick(entries.filter(function(e){
+    return [e.name, e.exerciseName].concat(e.aliases || []).some(function(n){ return _normalizeExerciseCatalogKey(n) === key; });
+  }));
+  return found;
+}
+
+// The exercise on screen (a substitute never inherits the original's identity or video).
+function _techVideoExerciseAt(di, ei) {
+  return _getPlanExerciseAt(di, ei) || (typeof _EJERCICIOS_DIA !== 'undefined' && _EJERCICIOS_DIA[ei]) || null;
+}
+
+function _techVideoButton(di, ei) {
+  return '<div style="margin:10px 0"><button type="button" class="tech-video-btn" onclick="openTechniqueVideo('+Number(di)+','+Number(ei)+')" style="min-height:44px;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--border);border-radius:4px;background:none;color:var(--accent);font-size:12px;font-weight:800;cursor:pointer"><span aria-hidden="true">▶</span> Ver técnica</button></div>';
+}
+
+// Workout cards: no second button when the plan already shows its own visible video link (_buildExerciseMediaHtml).
+function _buildTechniqueVideoButtonHtml(ej, di, ei) {
+  if (ej && ej.mediaClientVisible === true && _safeClientMediaUrl(ej.videoUrl)) return '';
+  return _resolveTechniqueVideoId(_techVideoExerciseAt(di, ei) || ej) ? _techVideoButton(di, ei) : '';
+}
+
+var _techVideoPreviousFocus = null;
+var _techVideoPreviousBodyOverflow = '';
+
+function openTechniqueVideo(di, ei) {
+  var modal = document.getElementById('techVideoModal');
+  var stage = document.getElementById('techVideoStage');
+  var id = _resolveTechniqueVideoId(_techVideoExerciseAt(di, ei));
+  if (!modal || !stage || !id) return;
+  _techVideoPreviousFocus = document.activeElement;
+  _techVideoPreviousBodyOverflow = document.body.style.overflow || '';
+  stage.innerHTML = (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ? '<div role="status" style="padding:24px 16px;text-align:center;font-size:14px;line-height:1.5;color:#F4F4F0">Sin conexión: el video de técnica necesita internet. Vuelve a abrirlo cuando tengas señal.</div>'
+    : '<iframe src="https://www.youtube-nocookie.com/embed/'+id+'?rel=0&amp;playsinline=1" title="Video de técnica" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="display:block;width:100%;aspect-ratio:16/9;max-height:82dvh;border:0"></iframe>';
+  modal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  setTimeout(function(){ var close = document.getElementById('techVideoClose'); if (close && typeof close.focus === 'function') close.focus(); }, 0);
+}
+
+// Removing the iframe is what stops playback.
+function closeTechniqueVideo() {
+  var modal = document.getElementById('techVideoModal');
+  if (!modal || !modal.classList || !modal.classList.contains('open')) return;
+  modal.classList.remove('open');
+  var stage = document.getElementById('techVideoStage');
+  if (stage) stage.innerHTML = '';
+  document.body.style.overflow = _techVideoPreviousBodyOverflow;
+  if (_techVideoPreviousFocus && typeof _techVideoPreviousFocus.focus === 'function') _techVideoPreviousFocus.focus();
+  _techVideoPreviousFocus = null;
+}
+
+// Capture phase: while the video is open, Escape and Tab never reach the sheet underneath.
+function _handleTechniqueVideoKeydown(event) {
+  var modal = document.getElementById('techVideoModal');
+  if (!modal || !modal.classList || !modal.classList.contains('open')) return;
+  if (event.key !== 'Escape' && event.key !== 'Tab') return;
+  event.stopImmediatePropagation();
+  if (event.key === 'Escape') { event.preventDefault(); closeTechniqueVideo(); return; }
+  var close = document.getElementById('techVideoClose');
+  if (close && (event.shiftKey || document.activeElement !== close)) { event.preventDefault(); close.focus(); }
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', _handleTechniqueVideoKeydown, true);
+if (typeof window !== 'undefined') {
+  window.openTechniqueVideo = openTechniqueVideo;
+  window.closeTechniqueVideo = closeTechniqueVideo;
+}
+
 var _exerciseSheetPreviousFocus = null;
 var _exerciseSheetPreviousBodyOverflow = '';
 var _exerciseLightboxPreviousFocus = null;
@@ -6975,6 +7183,7 @@ function _getPlanExerciseAt(di, ei) {
   delete displayed.exerciseId;
   delete displayed.equipment;
   delete displayed.variant;
+  delete displayed.videoUrl;   // T1471: the plan video belongs to the original exercise
   return displayed;
 }
 
@@ -6989,13 +7198,15 @@ function openExerciseVisualSheet(di, ei) {
   _exerciseSheetPreviousFocus = document.activeElement;
   _exerciseSheetPreviousBodyOverflow = document.body.style.overflow || '';
   title.textContent = _athleteName(exercise.exerciseName || exercise.nombre || 'Ejercicio');
-  body.innerHTML = _buildExerciseVisualSheetHtml(exercise, catData);
+  body.innerHTML = (typeof _resolveTechniqueVideoId === 'function' && _resolveTechniqueVideoId(exercise) ? _techVideoButton(di, ei) : '') +
+    _buildExerciseVisualSheetHtml(exercise, catData);
   overlay.classList.add('open');
   document.body.style.overflow = 'hidden';
   setTimeout(function(){ var close = document.getElementById('exerciseSheetClose'); if (close) close.focus(); }, 0);
 }
 
 function closeExerciseVisualSheet() {
+  if (typeof closeTechniqueVideo === 'function') closeTechniqueVideo();
   if (typeof _closeExercisePhotoLightbox === 'function') _closeExercisePhotoLightbox();
   var overlay = document.getElementById('exerciseSheetOverlay');
   if (!overlay || !overlay.classList.contains('open')) return;
@@ -7431,7 +7642,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
   var _exSubKey = 'exsub_'+CURRENT_WEEK+'_'+di+'_'+ei;
   var _exSubData = LOGS[_exSubKey] || null;
   var _originalNombre = ej.nombre || ej.exerciseName || '';
-  if (_exSubData && _exSubData.nombre) ej = Object.assign({}, ej, { nombre: _exSubData.nombre, exerciseName: _exSubData.nombre });
+  if (_exSubData && _exSubData.nombre) ej = Object.assign({}, ej, { nombre: _exSubData.nombre, exerciseName: _exSubData.nombre, videoUrl: null });   // T1471: a substitute never shows the original's video
   var _vi = typeof window !== 'undefined' ? window.VDSEN_VARIANT_IDENTITY : null;
   var _execId = _vi ? _vi.deriveExecutionId(ej.prescriptionExerciseId, _exSubData ? _exSubData.nombre : null, ej.alternatives, _originalNombre) : ej.prescriptionExerciseId;
   var _isUnauthSub = _vi && _vi.parseExecutionId(_execId).isAuthorized === false;
@@ -7580,6 +7791,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         ? '<button type="button" id="exnote_inline_'+di+'_'+ei+'" onclick="toggleUserNote('+di+','+ei+')" class="xh-mynote" title="Editar nota del ejercicio"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-note"/></svg> '+_escHTml(_exNoteInline)+'</button>'
         : '')+
       _buildExerciseMediaHtml(ej)+
+      (typeof _buildTechniqueVideoButtonHtml === 'function' ? _buildTechniqueVideoButtonHtml(ej, di, ei) : '')+
       '<div class="xh-tools">'+
         '<button class="tap-target chipbtn" onclick="toggleExUnit('+di+','+ei+')" aria-label="Cambiar unidad, actual '+unit+'">'+unit+' <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-swap"/></svg></button>'+
         _exSkipLinkHtml+
@@ -8218,6 +8430,7 @@ function _perfHeader(ej, di, ei, chip, specHtml) {
         '<button class="tap-target chipbtn pf-note" onclick="toggleUserNote('+di+','+ei+')" aria-label="'+(_exNoteInline?'Editar':'Añadir')+' nota del ejercicio"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-note"/></svg> '+(_exNoteInline?'Nota':'Añadir nota')+'</button>'+
       '</div>'+
       _buildExerciseMediaHtml(ej)+
+      (typeof _buildTechniqueVideoButtonHtml === 'function' ? _buildTechniqueVideoButtonHtml(ej, di, ei) : '')+
       _buildExerciseGuideHtml(ej, _getCatalogDataForExercise(ej), di, ei)+
     '</div>';
 }
@@ -10737,6 +10950,7 @@ function buildBoostcampExercise(ej, di, ei) {
 
     // Warm-up section (collapsible)
     wuHtml+
+    (typeof _buildTechniqueVideoButtonHtml === 'function' ? '<div style="padding:0 14px 8px">'+_buildTechniqueVideoButtonHtml(ej, di, ei)+'</div>' : '')+
 
     // Technique instructions (same as _buildExCard)
     '<div style="padding:0 14px 2px">'+_buildTechniqueAndInstructionsHtml(ej, catData, di, ei)+'</div>'+
@@ -16449,6 +16663,7 @@ function renderPerfil() {
           <span style="position:absolute;top:2px;left:${isRestTimerDisabled()?'2px':'24px'};width:24px;height:24px;border-radius:50%;background:${isRestTimerDisabled()?'var(--mt)':'#0a0a0a'};transition:all .18s;box-shadow:0 1px 3px rgba(0,0,0,.4)"></span>
         </button>
       </div>
+      ${typeof _restNotifRowHtml === 'function' ? _restNotifRowHtml() : ''}
       <div style="display:flex;align-items:center;gap:12px;margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
         <svg class="ico lg" style="flex-shrink:0;color:var(--mt)" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>
         <div style="flex:1;min-width:0">

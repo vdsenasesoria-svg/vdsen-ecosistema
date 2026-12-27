@@ -55,6 +55,7 @@
         instructions: opts.read('vm-instructions'),
         commonErrors: opts.read('vm-errors'),
         variants: opts.read('vm-variants'),
+        videoUrl: opts.read('vm-video'),
       });
     }
 
