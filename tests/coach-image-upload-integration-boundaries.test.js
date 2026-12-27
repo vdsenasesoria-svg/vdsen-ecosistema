@@ -126,10 +126,10 @@ test('the adapter refuses ownership and arbitrary fields', async () => {
   }
 });
 
-test('the allow-list is exactly the ten visual fields and is exported for review', () => {
+test('the allow-list is exactly the ten visual fields plus the technique video (T1471) and is exported for review', () => {
   assert.deepEqual(ADAPTER.ALLOWED_VISUAL_FIELDS.slice().sort(), [
     'assetRef', 'commonErrors', 'equipment', 'execution', 'gym', 'imageUrl',
-    'instructions', 'setup', 'technicalObjective', 'variants',
+    'instructions', 'setup', 'technicalObjective', 'variants', 'videoUrl',
   ]);
 });
 
