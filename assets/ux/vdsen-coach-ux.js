@@ -461,7 +461,7 @@ cntEl.hidden = true;
 emptyEl.hidden = true;
 return;
 }
-cntEl.hidden = false;
+cntEl.hidden = !!document.getElementById('clientListCount');
 cntEl.textContent = formatCoachFilterCount(visible, total);
 emptyEl.hidden = !shouldShowCoachEmptySearch(visible, total, q);
 }

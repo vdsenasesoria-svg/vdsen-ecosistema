@@ -839,7 +839,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .rt-arc{stroke:var(--accent-fill);stroke-linecap:butt;transition:stroke-dashoffset .9s linear}
 .rt-arc[data-state="done"]{stroke:var(--tx)}
 .rt-read{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
-.rt-num{font-family:var(--font-num);font-size:40px;font-weight:800;line-height:.9;letter-spacing:.01em;color:var(--tx);font-variant-numeric:tabular-nums}
+.rt-num{font-family:var(--font-num);font-size:32px;font-weight:800;line-height:.9;letter-spacing:.01em;color:var(--tx);font-variant-numeric:tabular-nums}
 .rt-num[data-state="warn"]{color:var(--accent)}
 .rt-num[data-state="done"]{color:var(--accent)}
 :root.light-mode .rt-num[data-state="warn"],:root.light-mode .rt-num[data-state="done"]{color:#245500}
@@ -893,7 +893,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .nu-log{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-size:var(--fs-micro);font-weight:800;letter-spacing:.14em;color:var(--accent);text-decoration:none}
 :root.light-mode .nu-log{color:#245500}
 #tabNutr>div:last-child{padding:16px 16px 96px!important}
-.nu-panel{padding:0 0 4px;margin-bottom:20px}
+.nu-panel{padding:14px 12px 10px;margin-bottom:20px}
 .nu-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}
 .nu-kcal{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .nu-kcal b{font-size:52px;color:var(--tx);line-height:.9}
@@ -933,7 +933,13 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .mt-k{font-size:12.5px;color:var(--mt);margin-right:6px}.mt-k b{font-family:var(--font-num);font-size:22px;color:var(--tx);margin-right:3px}
 /* ══ SECONDARY: profile, supplements, check-in ══ */
 .prof-sec{margin:22px 0 4px;padding-top:14px;border-top:2px solid var(--tx)}
-.sup-blk{margin:0 0 18px}
+.sup-blk{margin:0 0 18px;padding:12px 12px 4px}
+/* T1476: the saved-trainings disclosure looked like a loose line of text. */
+.ux-saved-history{margin:12px 16px 0;border:1px solid var(--rule);border-radius:var(--r-2);background:var(--plate)}
+.ux-saved-history>summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding:8px 14px;cursor:pointer;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mt)}
+.ux-saved-history>summary::after{content:'▾'}
+.ux-saved-history[open]>summary::after{content:'▴'}
+.ux-saved-history>div{padding:0 14px 12px}
 .sup-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:0 0 8px;border-bottom:1px solid var(--rule-strong)}
 .sup-h h3{font-family:var(--font-display);font-size:19px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--tx)}
 .sup-h span{font-size:var(--fs-micro);letter-spacing:.14em;color:var(--mt);font-weight:700;text-transform:uppercase}
@@ -1011,7 +1017,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
   .rir-row{gap:4px}
   .spec-v{font-size:26px}
   .sp-row{grid-template-columns:96px minmax(0,1fr)}
-  .rt-num{font-size:36px}
+  .rt-num{font-size:30px}
   .rt-ring{width:104px;height:104px}
 }
 @media (min-width:600px){
@@ -2851,7 +2857,7 @@ function showPlanLoadError(user, err) {
   var body = offline
     ? 'Tu plan ya está guardado. Vuelve a intentarlo cuando recuperes la señal.'
     : (isPerm
-      ? 'No tenés permisos para acceder a este plan. Cerrá sesión o contactá a tu coach.'
+      ? 'No tienes permisos para acceder a este plan. Cierra sesión o contacta a tu coach.'
       : (isAuth
         ? 'Tu sesión perdió validez. Cerrá sesión y volvé a ingresar.'
         : 'Es un problema temporal de carga. Tu plan y tus series registradas están a salvo.'));
@@ -4811,7 +4817,10 @@ function _buildExerciseWeekMap() {
         }
         if (setsData.length > 0) {
           if (!exerciseMap[nombre]) exerciseMap[nombre] = { weeks: {} };
-          var loads = setsData.map(function(s){ return parseFloat(s.carga)||0; });
+          // T1476: one unit per week (the last logged set's); sets logged in the other unit are converted, never mislabelled.
+          var lastSet = setsData[setsData.length - 1];
+          var unit = String(lastSet.unit || (typeof getExUnit === 'function' ? getExUnit(di, ei) : 'KG') || 'KG').toUpperCase();
+          var loads = setsData.map(function(s){ var c = typeof _convertCarga === 'function' ? _convertCarga(String(s.carga||0), s.unit || unit, unit) : s.carga; return parseFloat(c)||0; });
           var reps = setsData.map(function(s){ return parseFloat(s.reps)||0; });
           var icsVals = setsData.map(function(s){ return parseFloat(s.ics)||0; }).filter(function(v){ return v > 0; });   // T546: an absent ICS is not a 0
           // T1474: a substituted exposure belongs to another exercise; the same name on two days keeps the week's best.
@@ -4821,6 +4830,7 @@ function _buildExerciseWeekMap() {
           if (prevE1rm > e1rm) e1rm = prevE1rm;
           exerciseMap[nombre].weeks[w] = {
             bestE1rm: e1rm,
+            unit: unit,
             maxLoad: Math.max.apply(null, loads),
             avgLoad: _avgArr(loads),
             avgReps: _avgArr(reps),
@@ -4851,6 +4861,13 @@ function buildHistorialWidget() {
     var data = exerciseMap[name];
     var weekNums = Object.keys(data.weeks).map(Number).sort();
     if (weekNums.length < 1) return '';
+
+    // T1476: weeks logged in the other unit are converted to the latest one, so loads are compared and labelled correctly.
+    var unit = data.weeks[weekNums[weekNums.length-1]].unit || 'KG';
+    weekNums.forEach(function(w) {
+      var wk = data.weeks[w];
+      if (wk.unit && wk.unit !== unit && typeof _convertCarga === 'function') wk.maxLoad = parseFloat(_convertCarga(String(wk.maxLoad), wk.unit, unit)) || 0;
+    });
 
     // Calcular tendencia
     var first = data.weeks[weekNums[0]];
@@ -4890,7 +4907,7 @@ function buildHistorialWidget() {
     return '<div style="background:var(--card);border:1px solid var(--bd);padding:12px;margin-bottom:8px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
       + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+(typeof _escHTml === 'function' ? _escHTml(_athleteName(name)) : _athleteName(name))+'</div>'
-      + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+loadDelta+' kg'+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
+      + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+(Math.round(loadDelta*100)/100)+' '+unit.toLowerCase()+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
       + '</div>'
       + '<div style="display:flex;gap:2px;align-items:flex-end;margin-bottom:6px">' + barsHtml + '</div>'
       + '<div style="display:flex;gap:12px;font-size:11px;color:var(--mt)">'
@@ -5468,7 +5485,7 @@ function _buildBodyMapWidgetNow() {
 
   return '<div class="card" style="margin-top:8px">'+
     '<div class="card-title">MAPA DE ESTÍMULO SEMANAL</div>'+
-    '<div style="font-size:11px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Tocá un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
+    '<div style="font-size:11px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Toca un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
     svg +
     '<div style="font-size:11px;color:var(--mt);text-align:center;margin-top:6px">Diagrama esquemático · grupos secundarios en la tabla de abajo</div>'+
   '</div>';
@@ -10118,6 +10135,7 @@ function _renderSavedTrainingHistory(container) {
   const uid = USER.uid;
   const panel = document.createElement('details');
   const title = document.createElement('summary');
+  panel.className = 'ux-saved-history';
   title.textContent = 'Entrenamientos guardados';
   const content = document.createElement('div');
   panel.append(title, content);
@@ -12150,15 +12168,15 @@ function submitReadiness(di) {
   var d = _readinessTemp.dolor, m = _readinessTemp.motivacion;
   var advisory = null;
   if (d === 1 && m === 1) {
-    advisory = 'Tenés molestias y poca motivación hoy — considerá bajar 1 serie por ejercicio o el peso si lo sentís pesado. Esto no cambia tu plan automáticamente, es una sugerencia para vos.';
+    advisory = 'Tienes molestias y poca motivación hoy — considera bajar 1 serie por ejercicio o el peso si lo sientes pesado. Esto no cambia tu plan automáticamente, es una sugerencia para ti.';
   } else if (d === 1) {
-    advisory = 'Prestá atención a la técnica hoy — tenés molestias. Si algo duele, avisale a tu coach.';
+    advisory = 'Presta atención a la técnica hoy — tienes molestias. Si algo duele, avísale a tu coach.';
   } else if (m === 1) {
     advisory = 'Motivación baja hoy — arrancá tranquilo, el cuerpo suele responder bien una vez en movimiento.';
   }
   LOGS['readiness_'+CURRENT_WEEK+'_'+di] = { dolor:d, motivacion:m, advisory:advisory, completed:true, ts: Date.now() };
   saveLogs();
-  showToast(advisory ? '✓ Registrado — revisá el aviso' : '✓ Buen día para entrenar 💪');
+  showToast(advisory ? '✓ Registrado — revisa el aviso' : '✓ Buen día para entrenar 💪');
   _readinessTemp = {};
   renderEntrenamiento();
 }
@@ -12321,7 +12339,7 @@ async function skipSession(di, reason) {
   // tell their coach (the existing contract this ticket may not extend is the
   // coach-side Monitor UI, so the signal stays visible where the client is,
   // stored on the reason field for any future/manual coach review of raw logs).
-  showToast(reason === 'PAIN' ? '⏸ Sesión omitida (dolor/molestia) — avisale a tu coach' : '⏸ Sesión omitida · puedes reabrirla');
+  showToast(reason === 'PAIN' ? '⏸ Sesión omitida (dolor/molestia) — avísale a tu coach' : '⏸ Sesión omitida · puedes reabrirla');
   _autoAdvanceDia();
   renderEntrenamiento();
   renderResumen();
@@ -12358,7 +12376,7 @@ async function skipExercise(di, ei, reason) {
     showToast('⚠ NO SE GUARDÓ — revisa conexión. Reintenta.', true);
     return;
   }
-  showToast(reason === 'PAIN' ? '⏸ Ejercicio omitido (dolor/molestia) — avisale a tu coach' : '⏸ Ejercicio omitido');
+  showToast(reason === 'PAIN' ? '⏸ Ejercicio omitido (dolor/molestia) — avísale a tu coach' : '⏸ Ejercicio omitido');
   // Advance to the next active, not-yet-done exercise (same shape as completeSet's own advance).
   for (var _n = ei + 1; _n < (_EJERCICIOS_DIA || []).length; _n++) {
     var _o = _EJERCICIOS_DIA[_n];
@@ -14541,9 +14559,9 @@ function buildCalorieAdjustWidget(kcalTarget) {
 
   var body;
   if (!meta) {
-    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Elegí tu objetivo actual para que la app compare tu tendencia real de peso y te avise si conviene ajustar las calorías.</div>';
+    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Elige tu objetivo actual para que la app compare tu tendencia real de peso y te avise si conviene ajustar las calorías.</div>';
   } else if (slope === null) {
-    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Necesitás al menos 3 check-ins semanales con peso cargado para calcular tu tendencia real.</div>';
+    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Necesitas al menos 3 check-ins semanales con peso registrado para calcular tu tendencia real.</div>';
   } else {
     var pctPerWeek = pesoActual ? (slope / pesoActual) * 100 : 0;
     // Rangos saludables aproximados (%peso corporal/semana)
@@ -14555,13 +14573,13 @@ function buildCalorieAdjustWidget(kcalTarget) {
     var stepUp   = Math.round(kcalTarget*0.07/25)*25 || 125;
 
     if (pctPerWeek < rg.lo) {
-      if (meta === 'bajar') { status='Bajando más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Subí ~'+stepUp+' kcal para preservar masa muscular.'; }
-      else if (meta === 'mantener') { status='Peso bajando — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Subí ~'+stepUp+' kcal.'; }
-      else { status='No estás subiendo — muy por debajo del objetivo'; statusCol='var(--red)'; sugerencia='Subí ~'+stepUp+' kcal.'; }
+      if (meta === 'bajar') { status='Bajando más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Sube ~'+stepUp+' kcal para preservar masa muscular.'; }
+      else if (meta === 'mantener') { status='Peso bajando — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Sube ~'+stepUp+' kcal.'; }
+      else { status='No estás subiendo — muy por debajo del objetivo'; statusCol='var(--red)'; sugerencia='Sube ~'+stepUp+' kcal.'; }
     } else if (pctPerWeek > rg.hi) {
-      if (meta === 'subir') { status='Subiendo más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Bajá ~'+stepDown+' kcal para minimizar grasa ganada.'; }
-      else if (meta === 'mantener') { status='Peso subiendo — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Bajá ~'+stepDown+' kcal.'; }
-      else { status='No estás bajando — por encima del objetivo'; statusCol='var(--red)'; sugerencia='Bajá ~'+stepDown+' kcal.'; }
+      if (meta === 'subir') { status='Subiendo más rápido de lo recomendado'; statusCol='var(--gold)'; sugerencia='Baja ~'+stepDown+' kcal para minimizar grasa ganada.'; }
+      else if (meta === 'mantener') { status='Peso subiendo — desviación de mantenimiento'; statusCol='var(--gold)'; sugerencia='Baja ~'+stepDown+' kcal.'; }
+      else { status='No estás bajando — por encima del objetivo'; statusCol='var(--red)'; sugerencia='Baja ~'+stepDown+' kcal.'; }
     } else {
       status='✓ En rango esperado para tu objetivo'; statusCol='var(--grn)';
     }
@@ -14583,7 +14601,8 @@ function buildCalorieAdjustWidget(kcalTarget) {
 // comparado contra el objetivo del plan (kcal/prot/carb/gras).
 // Guardado por día (no por semana) en LOGS['nutrilog_YYYY-MM-DD'].
 // ══════════════════════════════════════════════════════
-function _todayKey() { return new Date().toISOString().split('T')[0]; }
+// T1476: the athlete's LOCAL calendar day (YYYY-MM-DD, en-CA). toISOString() is UTC and dated evening records tomorrow.
+function _todayKey() { return new Date().toLocaleDateString('en-CA'); }
 
 function nutriLogSet(campo, val) {
   var k = 'nutrilog_'+_todayKey();
@@ -14603,7 +14622,7 @@ async function guardarNutriLog() {
     if (!_el || _el.value === '') continue;
     var _v = parseFloat(_el.value);
     if (isNaN(_v) || _v < 0) {
-      showToast('⚠ Valor inválido — ingresá un número igual o mayor a 0', true);
+      showToast('⚠ Valor inválido — ingresa un número igual o mayor a 0', true);
       if (_nlBtn) { _nlBtn.disabled = false; _nlBtn.textContent = '✓ GUARDAR REGISTRO'; }
       return;
     }
@@ -14671,7 +14690,7 @@ function buildNutriLogWidget(kcalTarget, protTarget, carbTarget, grasTarget) {
     +   '<div style="font-family:var(--ff);font-size:13px;letter-spacing:2px;color:var(--gold);font-weight:800">REGISTRO DE HOY</div>'
     +   '<div style="font-size:11px;color:var(--mt)">'+_todayKey()+'</div>'
     + '</div>'
-    + '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;line-height:1.4">Cargá lo que realmente comiste hoy para comparar contra tu objetivo</div>'
+    + '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;line-height:1.4">Registra lo que realmente comiste hoy para comparar contra tu objetivo</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">'
     +   field('nl_kcal', 'KCAL', kcalVal, kcalTarget, '#6b6b66')
     +   field('nl_prot', 'PROTEÍNA (g)', protVal, protTarget, 'var(--info)')
@@ -14688,7 +14707,7 @@ function buildNutriAdherenceWidget(kcalTarget) {
   for (var i = 6; i >= 0; i--) {
     var dt = new Date();
     dt.setDate(dt.getDate() - i);
-    var ds = dt.toISOString().split('T')[0];
+    var ds = dt.toLocaleDateString('en-CA');
     var log = LOGS['nutrilog_'+ds];
     if (log && (log.kcal || log.prot)) {
       days.push({ ds: ds, kcal: parseFloat(log.kcal)||0, prot: parseFloat(log.prot)||0 });
@@ -15430,7 +15449,7 @@ async function guardarCI() {
     d.ics[key] = parseFloat(el.value) || el.value;
   });
   d.semana = CURRENT_WEEK;
-  d.fecha  = new Date().toISOString().split('T')[0];
+  d.fecha  = new Date().toLocaleDateString('en-CA');
   // ── Calcular adherencia semanal ──────────────────────────────────
   try {
     var sesiones = getSesiones ? getSesiones() : [];
@@ -15528,7 +15547,8 @@ async function guardarCI() {
       try {
         await FB.setDoc(histDocRef, checkinDoc);
       } catch(histErr) {
-        _coachHistoryPending = true;
+        // T1476: the rules refuse this legacy mirror and nothing reads it (the Coach reads the check-in from logs, confirmed above), so that refusal is not a pending sync.
+        _coachHistoryPending = !(histErr && histErr.code === 'permission-denied');
         console.warn('check-in history sync failed:', histErr && histErr.message);
       }
     }
@@ -15838,7 +15858,7 @@ function _initSeguimientoDraft() {
     trigger: defaultTrigger,
     requestId: pendingReq ? pendingReq.id : null,
     pesoKg: '',
-    fechaMedicion: new Date().toISOString().slice(0, 10),
+    fechaMedicion: new Date().toLocaleDateString('en-CA'),
     energia: null,
     recuperacion: null,
     sueno: null,
@@ -16060,7 +16080,7 @@ async function saveSeguimientoClient() {
     trigger: d.trigger || (pendingReq ? pendingReq.trigger : 'voluntary'),
     requestId: reqIdToFulfill || null,
     pesoKg: (d.pesoKg !== '' && d.pesoKg != null && !isNaN(parseFloat(d.pesoKg))) ? parseFloat(d.pesoKg) : null,
-    fechaMedicion: d.fechaMedicion || new Date(nowMs).toISOString().slice(0, 10),
+    fechaMedicion: d.fechaMedicion || new Date(nowMs).toLocaleDateString('en-CA'),
     energia: d.energia != null ? Number(d.energia) : (d.energiaRendimiento != null ? Number(d.energiaRendimiento) : null),
     recuperacion: d.recuperacion != null ? Number(d.recuperacion) : null,
     sueno: d.sueno != null ? Number(d.sueno) : null,
@@ -16399,12 +16419,16 @@ function renderCheckin() {
       + _escHTml(String(v))+'</textarea></div>';
   }
 
+  // T1476: the weekly check-in is the routine task and opens first; the periodic follow-up goes on top only while the coach is asking for it.
+  var segFirst = (typeof _seguimientoRequests !== 'undefined' && _seguimientoRequests || []).some(function(r) { return r && r.status === 'pending'; });
+  var segHtml = _buildMiSeguimientoSection();
+
   cont.innerHTML =
     // Botón flotante de guardar
     '<div id="ciFloatSave" class="ci-float">'
     +   '<button onclick="guardarCI()">GUARDAR CHECK-IN</button>'
     + '</div>'
-    + _buildMiSeguimientoSection()
+    + (segFirst ? segHtml : '')
     + _buildCheckinComparisonCard(sem, d)
     + '<div class="sec-kicker">CHECK-IN SEM ' + sem + '</div>'
     + '<div style="font-size:11px;font-weight:700;letter-spacing:1px;color:var(--mt);margin-bottom:12px">SEMANA ' + CURRENT_WEEK + ' DE ' + getTotalWeeks() + '</div>'
@@ -16552,11 +16576,41 @@ function renderCheckin() {
     + _buildCheckinHistory()
 
     // ── GUARDAR ───────────────────────────────────────
-    + '<button onclick="guardarCI()" style="width:100%;padding:15px;background:var(--accent-fill);border:none;color:var(--on-accent);font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:3px;cursor:pointer;margin-bottom:80px;border-radius:4px">'
+    + '<button onclick="guardarCI()" style="width:100%;padding:15px;background:var(--accent-fill);border:none;color:var(--on-accent);font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:3px;cursor:pointer;margin-bottom:' + (segFirst ? 80 : 18) + 'px;border-radius:4px">'
     + '✓ GUARDAR CHECK-IN SEM ' + sem
-    + '</button>';
+    + '</button>'
+    + (segFirst ? '' : segHtml + '<div style="height:80px" aria-hidden="true"></div>');
 }
 
+
+// T1476: history keys are prescription ids, never athlete-facing text. The name comes from the active plan; an id that is
+// no longer in the plan has no name to show and is left out. One row per exercise, with its personal best (not its last load).
+function _personalRecordRows() {
+  var names = {};
+  ((PLAN && PLAN.entrenamiento && PLAN.entrenamiento.sesiones) || []).forEach(function(ses) {
+    (ses.exercises || []).forEach(function(ex) {
+      if (ex && ex.prescriptionExerciseId) names['__pid__' + ex.prescriptionExerciseId] = ex.nombre || ex.exerciseName || '';
+    });
+  });
+  var byName = {};
+  var keys = Object.keys(EXERCISE_HISTORY || {}).sort(function(a, b) { return (b.indexOf('__pid__') === 0) - (a.indexOf('__pid__') === 0); });
+  keys.forEach(function(k) {
+    var isPid = k.indexOf('__pid__') === 0;
+    var name = isPid ? names[k] : k.replace(/-/g, ' ').replace(/(^|\s)(\S)/g, function(m, sp, c) { return sp + c.toUpperCase(); });
+    if (!name) return;
+    if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp({ nombre: name })) return;
+    var best = _historyPersonalBest(EXERCISE_HISTORY[k]);
+    var kg = parseFloat(_convertCarga(best.load, best.unit || 'KG', 'KG')) || 0;
+    if (!(kg > 0)) return;
+    var id = name.toLowerCase().replace(/[-\s]+/g, ' ').trim();
+    var prev = byName[id];
+    if (prev && !isPid) return;   // the plan-bound record wins over a legacy name-keyed one
+    if (!prev || kg > prev.kg) byName[id] = { name: name, kg: kg, best: best };
+  });
+  return Object.keys(byName).map(function(id) { return byName[id]; })
+    .sort(function(a, b) { return (b.best.updatedAt || 0) - (a.best.updatedAt || 0); })
+    .slice(0, 12);
+}
 
 function renderPerfil() {
   if (!PLAN) return;
@@ -16684,20 +16738,16 @@ function renderPerfil() {
     </div>
 
     ${(function() {
-      var prEntries = Object.entries(EXERCISE_HISTORY || {})
-        .filter(function(e){ return e[1] && e[1].load && parseFloat(e[1].load) > 0; })
-        .sort(function(a,b){ return (b[1].updatedAt||0)-(a[1].updatedAt||0); })
-        .slice(0, 12);
+      var prEntries = _personalRecordRows();
       if (!prEntries.length) return '';
       var rows = prEntries.map(function(e){
-        var k = e[0], v = e[1];
-        var name = k.replace(/-/g,' ').replace(/\b\w/g,function(c){return c.toUpperCase();});
+        var name = e.name, v = e.best;
         var date = v.updatedAt ? new Date(v.updatedAt).toLocaleDateString('es-MX',{day:'numeric',month:'short'}) : '';
         return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(244,244,240,.05)">'
-          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_athleteName(name)+'</div>'
+          + '<div style="flex:1;min-width:0"><div style="font-size:12px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_escHTml(_athleteName(name))+'</div>'
           + (date?'<div style="font-size:11px;color:var(--mt)">'+date+'</div>':'')+'</div>'
           + '<div style="text-align:right;flex-shrink:0"><div style="font-family:var(--ff);font-size:15px;color:var(--gold);font-weight:900">'+_fmtLoadForUi(v.load)+' '+(v.unit||'KG')+'</div>'
-          + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null?' · RIR '+v.rir:'')+'</div></div>'
+          + '<div style="font-size:11px;color:var(--mt)">'+(v.reps?v.reps+' reps':'')+(v.rir!=null && v.rir!=='' ?' · RIR '+v.rir:'')+'</div></div>'
           + '</div>';
       }).join('');
       return '<div style="margin-top:14px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px">'
@@ -18072,7 +18122,7 @@ function _showStaleSessionRecovery(staleInfo) {
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
   ov.innerHTML = '<div class="dlg" role="dialog" aria-modal="true">'
     + '<div class="kick stale" style="margin-bottom:12px">SESIÓN ANTERIOR SIN CERRAR</div>'
-    + '<p style="color:var(--tx);font-size:14px;line-height:1.5;margin:0 0 18px">Tenés "'+_escHTml(label)+'" sin cerrar desde hace '+daysAgo+' día'+(daysAgo!==1?'s':'')+'. Podés continuarla o cerrarla como parcial conservando lo ya registrado.</p>'
+    + '<p style="color:var(--tx);font-size:14px;line-height:1.5;margin:0 0 18px">Tienes "'+_escHTml(label)+'" sin cerrar desde hace '+daysAgo+' día'+(daysAgo!==1?'s':'')+'. Puedes continuarla o cerrarla como parcial conservando lo ya registrado.</p>'
     + '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">'
     + '<button id="_ssr_partial" class="btn btn-ghost">TERMINAR COMO PARCIAL</button>'
     + '<button id="_ssr_continue" class="btn btn-primary">CONTINUAR</button>'

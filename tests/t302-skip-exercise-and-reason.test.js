@@ -18,7 +18,7 @@
  * (4 buttons + "omit without a reason" + cancel). Cancelling aborts the
  * skip entirely in both _skipSessionWithReason and _skipExerciseWithReason.
  *
- * PAIN reason: kept as a client-visible safety nudge ("avisale a tu coach")
+ * PAIN reason: kept as a client-visible safety nudge ("avísale a tu coach")
  * on both skip paths; NOT wired into the coach-side Monitor UI, since that
  * would require touching Coach app presentation, which this ticket
  * explicitly puts out of scope. Documented, not a defect.
@@ -65,7 +65,7 @@ ok(!CLIENT.includes("if (LOGS['exskip_") || !/_sessionHasRealLoggedSets[\s\S]{0,
 const skipSessionSrc = extractFunction(CLIENT, 'async function skipSession(di, reason) {');
 ok(skipSessionSrc.includes("if (reason && ['TIME','EQUIPMENT','PAIN','OTHER'].indexOf(reason) !== -1) entry.reason = reason;"), 'skipSession accepts the same 4 optional reason codes');
 ok(skipSessionSrc.includes('skipped: true'), 'skipSession still sets skipped:true -- fully backward compatible with the existing SKIPPED lifecycle resolution (T300)');
-ok(skipSessionSrc.includes("reason === 'PAIN'") && skipSessionSrc.includes('avisale a tu coach'), 'a PAIN reason keeps a client-visible safety nudge on the session skip path');
+ok(skipSessionSrc.includes("reason === 'PAIN'") && skipSessionSrc.includes('avísale a tu coach'), 'a PAIN reason keeps a client-visible safety nudge on the session skip path');
 
 // ── Reason picker: exactly 4 codes, explicit cancel path, not a questionnaire. ──
 const pickReasonSrc = extractFunction(CLIENT, 'function _pickSkipReason(title) {');

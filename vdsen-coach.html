@@ -4003,7 +4003,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           'auth/invalid-credential':   'Contraseña actual incorrecta.',
           'auth/too-many-requests':    'Demasiados intentos. Espera un momento.',
           'auth/weak-password':        'La nueva contraseña es demasiado débil.',
-          'auth/requires-recent-login':'Sesión expirada. Cerrá sesión, volvé a entrar e intentá de nuevo.',
+          'auth/requires-recent-login':'Sesión expirada. Cierra sesión, vuelve a entrar e intenta de nuevo.',
         };
         setMsg(map[e.code] || e.message, false);
       } finally {
@@ -5219,7 +5219,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         <input id="exSearchInput" class="input-field mb-2" placeholder="🔍 Buscar ejercicio..." oninput="_filterExercisesAdv()" style="width:100%">
         <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
           <select id="exFilterPattern" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px">
-            <option value="">Todos los patrones</option>${patOpts}
+            <option value="">Patrón: todos</option>${patOpts}
           </select>
           <select id="exFilterMuscle" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:100px;font-size:12px">
             <option value="">Tipo muscular</option>
@@ -5278,7 +5278,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const fcDots = "●".repeat(ex.fatigueCost || 3) + "○".repeat(5 - (ex.fatigueCost || 3));
         const curveLabel = ex.resistanceCurve === "elongated" ? "Elon." : ex.resistanceCurve === "shortened" ? "Cort." : "Med.";
         const _exRow = document.createElement('div');
-        _exRow.className = 'card p-3 mb-2 flex justify-between items-center gap-2';
+        _exRow.className = 'card p-3 mb-2 flex justify-between items-center gap-2 ux-ex-row';
+        const _exActions = document.createElement('span');
+        _exActions.className = 'ux-ex-actions';
         const _exInfo = document.createElement('span');
         _exInfo.style.cssText = 'flex:1;min-width:0';
         const _exNameEl = document.createElement('b');
@@ -5310,14 +5312,17 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _visualBtn.textContent = 'Visual';
         _visualBtn.title = 'Editar metadata visual';
         _visualBtn.onclick = () => openVisualMetadataEditor(ex);
-        _exRow.appendChild(_visualBtn);
+        _exActions.appendChild(_visualBtn);
         const _incBtn = document.createElement('button');
         _incBtn.className = 'text-lime-300 hover:text-white px-2 text-xs';
         _incBtn.textContent = ex.loadIncrement ? 'Incr. ✓' : 'Incr.';
         _incBtn.title = 'Configurar incremento de carga (equipo)';
         _incBtn.onclick = () => openLoadIncrementEditor(ex);
-        _exRow.appendChild(_incBtn);
-        _exRow.appendChild(_exInfo); _exRow.appendChild(_delBtn);
+        _exActions.appendChild(_incBtn);
+        _delBtn.title = 'Eliminar ejercicio';
+        _delBtn.setAttribute('aria-label', 'Eliminar ' + (ex.name || 'ejercicio'));
+        _exActions.appendChild(_delBtn);
+        _exRow.appendChild(_exInfo); _exRow.appendChild(_exActions);
         container.appendChild(_exRow);
       });
     }
@@ -5451,7 +5456,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#f4f4f0">Metadata visual</h3><button id="visualMetaClose" class="btn-secondary">Cerrar</button></div>' +
       '<p style="color:#888;font-size:12px">Identidad protegida · ' + _escH(exercise.name || '') + (exercise.prescriptionExerciseId ? ' · PID: ' + _escH(exercise.prescriptionExerciseId) : '') + '</p>' +
       '<label>Video de técnica (YouTube)<input id="vm-video" type="url" inputmode="url" class="input-field w-full" placeholder="https://youtu.be/... (vacío = sin video)"></label>' +
-      '<label>Sede<select id="vm-gym" class="input-field w-full">' + gyms.map(function (g) { return '<option>' + _escH(g) + '</option>'; }).join('') + '</select></label>' +
+      '<label>Sede<select id="vm-gym" class="input-field w-full"><option value="">Todas las sedes</option>' + gyms.map(function (g) { return '<option>' + _escH(g) + '</option>'; }).join('') + '</select></label>' +
       '<label>Equipo<input id="vm-equipment" list="vm-equipment-options" class="input-field w-full"><datalist id="vm-equipment-options">' + ((window.VDSEN_EXERCISE_VISUAL_CATALOG && window.VDSEN_EXERCISE_VISUAL_CATALOG.functionalEquipment) || []).map(function (x) { return '<option value="' + _escH(x.name) + '">'; }).join('') + '</datalist></label>' +
       '<label>Asset local<input id="vm-asset" class="input-field w-full" placeholder="assets/exercises/pending-license.svg"></label>' +
       '<label>URL HTTPS<input id="vm-image" class="input-field w-full" placeholder="https://..."></label>' +
@@ -5463,7 +5468,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       '<label>Variantes <small>(JSON opcional)</small><textarea id="vm-variants" class="input-field w-full" rows="4"></textarea></label>' +
       '<button id="visualMetaSave" class="btn-primary mt-3">Guardar metadata visual</button><span id="visualMetaStatus" style="margin-left:10px;color:#f08080"></span></div>';
     document.body.appendChild(ov);
-    document.getElementById('vm-gym').value = exercise.gym || gyms[0];
+    document.getElementById('vm-gym').value = exercise.gym || '';
     document.getElementById('vm-equipment').value = exercise.equipment || '';
     document.getElementById('vm-asset').value = exercise.assetRef || '';
     document.getElementById('vm-video').value = exercise.videoUrl || '';
@@ -9401,7 +9406,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión' + (typeof _logInitReasonSuffix === 'function' && e && e.clientId ? _logInitReasonSuffix(e.clientId, e.planId) : '') + '. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
     if (code === 'JOURNAL_UNAVAILABLE') return '⚠️ No se puede conservar el intento de activación en este dispositivo. No se guardó nada; revisa el almacenamiento antes de reintentar.';
     if (code === 'CONFLICT') return '⚠️ El plan activo de este cliente cambió mientras confirmabas (otra pestaña o dispositivo). NO se guardó nada: vuelve a abrir al cliente y repite la operación.';
-    if (code === 'NOT_OWNER') return '❌ No tenés permiso sobre este cliente. No se guardó nada.';
+    if (code === 'NOT_OWNER') return '❌ No tienes permiso sobre este cliente. No se guardó nada.';
     if (code === 'CLIENT_NOT_FOUND') return 'Cliente no encontrado en Firestore. No se guardó nada.';
     // ambiguous (network / timeout): the commit may or may not have happened — never claim either; the retry recognises an already-assigned plan
     return '⚠️ No se pudo confirmar la asignación del plan (' + ((e && (e.code || e.message)) || 'error') + '). Puede que SÍ se haya guardado: reintenta, es seguro. Si ya estaba asignado se reconocerá y NO se duplicará.';
@@ -14301,7 +14306,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }) || null;
       if (mobWarn) {
         items.push({ module: 'TRAINING', type: 'mobility', blockingStatus: 'non_blocking', text: mobWarn,
-          note: 'Evaluación formal no disponible. Revisá si las restricciones actuales son suficientes para este plan.' });
+          note: 'Evaluación formal no disponible. Revisa si las restricciones actuales son suficientes para este plan.' });
       }
       warnings.filter(function(w){
         return /entren|ejercic|patr[oó]n|volum|ses[ió]n/i.test(w) && w !== mobWarn && !trainMeds.includes(w);
@@ -15213,7 +15218,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const code = err && err.code;
     const msg = (err && err.message) || '';
     if (code === 'permission-denied' || /Missing or insufficient permissions|evaluation error/i.test(msg)) {
-      return 'No tenés permiso para operar sobre este cliente o plan (permission-denied). No se guardó ningún cambio.';
+      return 'No tienes permiso para operar sobre este cliente o plan (permission-denied). No se guardó ningún cambio.';
     }
     if (code === 'unauthenticated') {
       return 'Tu sesión de coach expiró. Vuelve a iniciar sesión e inténtalo de nuevo.';
@@ -16963,7 +16968,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       return;
     }
     if (Object.keys(entry).length <= 2) {
-      showToast('Ingresá al menos un valor', true);
+      showToast('Ingresa al menos un valor', true);
       _savingInbody = false;
       if (_btn) { _btn.disabled = false; _btn.textContent = 'Guardar medición'; }
       return;
@@ -17202,7 +17207,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     _savingNavy = true;
     const btn = document.getElementById('navySaveBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
-    const entry = { ts: Date.now(), fecha: i.fecha || new Date().toISOString().slice(0, 10), metodo: 'us_navy', sexo: i.sexo, estatura: i.estatura, cuello: i.cuello, cintura: i.cintura, pbf: r.pbf };
+    const entry = { ts: Date.now(), fecha: i.fecha || new Date().toLocaleDateString('en-CA'), metodo: 'us_navy', sexo: i.sexo, estatura: i.estatura, cuello: i.cuello, cintura: i.cintura, pbf: r.pbf };
     if (i.sexo === 'mujer') entry.cadera = i.cadera;
     if (i.peso != null) { entry.peso = i.peso; entry.masa_grasa = Math.round(i.peso * r.pbf) / 100; entry.masa_magra = Math.round(i.peso * (100 - r.pbf)) / 100; }
     Object.assign(entry, xchk.values);
@@ -17334,7 +17339,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     return `¡Hola ${nombre}! 👋
 
-Registré tu medición InBody Dial H30. Acá están tus resultados:
+Registré tu medición InBody Dial H30. Aquí están tus resultados:
 
 ━━━━━━━━━━━━━
 📏 MEDICIÓN · ${fecha}
@@ -17448,7 +17453,7 @@ El esfuerzo no es negociable.
     ctx.fillStyle = '#C6FF00'; ctx.fillRect(0,0,W,4);
 
     const cname = c.displayName || c.email || 'Cliente';
-    function _fmtD(r) { const iso = r.fecha || new Date(r.ts).toISOString().slice(0,10); const [y,mo,d] = iso.split('-'); return `${d}/${mo}/${y}`; }
+    function _fmtD(r) { const iso = r.fecha || new Date(r.ts).toLocaleDateString('en-CA'); const [y,mo,d] = iso.split('-'); return `${d}/${mo}/${y}`; }
     ctx.fillStyle = '#C6FF00'; ctx.font = '600 10px sans-serif';
     ctx.fillText('COMPOSICIÓN CORPORAL · INBODY DIAL H30', PAD, 26);
     ctx.fillStyle = '#F4F4F0'; ctx.font = '700 20px sans-serif'; ctx.fillText(cname, PAD, 52);
@@ -17514,7 +17519,7 @@ El esfuerzo no es negociable.
     if (!cv) { showToast('Se necesitan al menos 2 mediciones para exportar', true); return; }
     const cname = c.displayName || c.email || 'Cliente';
     const a = document.createElement('a');
-    a.download = `InBody_${cname.replace(/\s+/g,'_')}_${new Date().toISOString().slice(0,10)}.png`;
+    a.download = `InBody_${cname.replace(/\s+/g,'_')}_${new Date().toLocaleDateString('en-CA')}.png`;
     a.href = cv.toDataURL('image/png', 1.0); a.click();
     showToast('📥 Imagen descargada');
   }
@@ -17889,7 +17894,7 @@ El esfuerzo no es negociable.
     var res = _calcVMEVMR(f);
     var calibData = {
       schema_version: 'ehrenstein-v1',
-      fecha_calibracion: new Date().toISOString().slice(0,10),
+      fecha_calibracion: new Date().toLocaleDateString('en-CA'),
       factores: f,
       resultados: {
         VME_base: 6, VME_ajuste: res.adjVME, VME_individual: res.VME,
@@ -18011,7 +18016,7 @@ El esfuerzo no es negociable.
           ${_inp('pct_grasa','% Grasa','number',ren.pct_grasa,'18.0','step="0.1" min="3" max="60"')}
           ${_inp('smm','SMM (kg)','number',ren.smm,'35.0','step="0.1" min="10" max="80"')}
         </div>
-        ${_inp('fecha_medicion','Fecha de medición','date',ren.fecha_medicion||new Date().toISOString().slice(0,10),'')}
+        ${_inp('fecha_medicion','Fecha de medición','date',ren.fecha_medicion||new Date().toLocaleDateString('en-CA'),'')}
       </div>
 
       <div style="background:rgba(244,244,240,.025);border:1px solid rgba(244,244,240,.07);border-radius:8px;padding:14px;margin-bottom:12px">
@@ -26883,7 +26888,7 @@ El esfuerzo no es negociable.
         </div>
       </div>
       <div class="exsets mb-2" data-field="setsList" style="display:${_isCard?'none':'grid'};gap:4px">${setRowsHtml}</div>
-      <div class="grid gap-2 mb-2" style="grid-template-columns:60px 1fr 1fr 2fr">
+      <div class="grid gap-2 mb-2 ux-exmeta-grid" style="grid-template-columns:60px 1fr 1fr 2fr">
         <div>
           <div class="text-[11px] uppercase tracking-wide mb-1" style="color:#cc66aa">Biserie</div>
           <input class="input-field w-full text-xs py-1 text-center font-bold" placeholder="A / B…" maxlength="4" data-field="supersetGroup" value="${ssVal}" oninput="markEditorDirty&&markEditorDirty();this.closest('.exrow-item').style.border=this.value.trim()?'1px solid rgba(204,102,170,.4)':'1px solid rgba(255,255,255,.08)'">
