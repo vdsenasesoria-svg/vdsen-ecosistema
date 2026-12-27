@@ -4003,7 +4003,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           'auth/invalid-credential':   'Contraseña actual incorrecta.',
           'auth/too-many-requests':    'Demasiados intentos. Espera un momento.',
           'auth/weak-password':        'La nueva contraseña es demasiado débil.',
-          'auth/requires-recent-login':'Sesión expirada. Cerrá sesión, volvé a entrar e intentá de nuevo.',
+          'auth/requires-recent-login':'Sesión expirada. Cierra sesión, vuelve a entrar e intenta de nuevo.',
         };
         setMsg(map[e.code] || e.message, false);
       } finally {
@@ -5219,7 +5219,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         <input id="exSearchInput" class="input-field mb-2" placeholder="🔍 Buscar ejercicio..." oninput="_filterExercisesAdv()" style="width:100%">
         <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap">
           <select id="exFilterPattern" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px">
-            <option value="">Todos los patrones</option>${patOpts}
+            <option value="">Patrón: todos</option>${patOpts}
           </select>
           <select id="exFilterMuscle" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:100px;font-size:12px">
             <option value="">Tipo muscular</option>
@@ -5278,7 +5278,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const fcDots = "●".repeat(ex.fatigueCost || 3) + "○".repeat(5 - (ex.fatigueCost || 3));
         const curveLabel = ex.resistanceCurve === "elongated" ? "Elon." : ex.resistanceCurve === "shortened" ? "Cort." : "Med.";
         const _exRow = document.createElement('div');
-        _exRow.className = 'card p-3 mb-2 flex justify-between items-center gap-2';
+        _exRow.className = 'card p-3 mb-2 flex justify-between items-center gap-2 ux-ex-row';
+        const _exActions = document.createElement('span');
+        _exActions.className = 'ux-ex-actions';
         const _exInfo = document.createElement('span');
         _exInfo.style.cssText = 'flex:1;min-width:0';
         const _exNameEl = document.createElement('b');
@@ -5310,14 +5312,17 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _visualBtn.textContent = 'Visual';
         _visualBtn.title = 'Editar metadata visual';
         _visualBtn.onclick = () => openVisualMetadataEditor(ex);
-        _exRow.appendChild(_visualBtn);
+        _exActions.appendChild(_visualBtn);
         const _incBtn = document.createElement('button');
         _incBtn.className = 'text-lime-300 hover:text-white px-2 text-xs';
         _incBtn.textContent = ex.loadIncrement ? 'Incr. ✓' : 'Incr.';
         _incBtn.title = 'Configurar incremento de carga (equipo)';
         _incBtn.onclick = () => openLoadIncrementEditor(ex);
-        _exRow.appendChild(_incBtn);
-        _exRow.appendChild(_exInfo); _exRow.appendChild(_delBtn);
+        _exActions.appendChild(_incBtn);
+        _delBtn.title = 'Eliminar ejercicio';
+        _delBtn.setAttribute('aria-label', 'Eliminar ' + (ex.name || 'ejercicio'));
+        _exActions.appendChild(_delBtn);
+        _exRow.appendChild(_exInfo); _exRow.appendChild(_exActions);
         container.appendChild(_exRow);
       });
     }
@@ -9401,7 +9406,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     if (code === 'LOG_INIT_PENDING') return '⚠️ El plan ya está activo, pero la bitácora requiere revisión' + (typeof _logInitReasonSuffix === 'function' && e && e.clientId ? _logInitReasonSuffix(e.clientId, e.planId) : '') + '. No se creó otro plan; conserva este intento y no repitas la asignación hasta resolverla.';
     if (code === 'JOURNAL_UNAVAILABLE') return '⚠️ No se puede conservar el intento de activación en este dispositivo. No se guardó nada; revisa el almacenamiento antes de reintentar.';
     if (code === 'CONFLICT') return '⚠️ El plan activo de este cliente cambió mientras confirmabas (otra pestaña o dispositivo). NO se guardó nada: vuelve a abrir al cliente y repite la operación.';
-    if (code === 'NOT_OWNER') return '❌ No tenés permiso sobre este cliente. No se guardó nada.';
+    if (code === 'NOT_OWNER') return '❌ No tienes permiso sobre este cliente. No se guardó nada.';
     if (code === 'CLIENT_NOT_FOUND') return 'Cliente no encontrado en Firestore. No se guardó nada.';
     // ambiguous (network / timeout): the commit may or may not have happened — never claim either; the retry recognises an already-assigned plan
     return '⚠️ No se pudo confirmar la asignación del plan (' + ((e && (e.code || e.message)) || 'error') + '). Puede que SÍ se haya guardado: reintenta, es seguro. Si ya estaba asignado se reconocerá y NO se duplicará.';
@@ -14301,7 +14306,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }) || null;
       if (mobWarn) {
         items.push({ module: 'TRAINING', type: 'mobility', blockingStatus: 'non_blocking', text: mobWarn,
-          note: 'Evaluación formal no disponible. Revisá si las restricciones actuales son suficientes para este plan.' });
+          note: 'Evaluación formal no disponible. Revisa si las restricciones actuales son suficientes para este plan.' });
       }
       warnings.filter(function(w){
         return /entren|ejercic|patr[oó]n|volum|ses[ió]n/i.test(w) && w !== mobWarn && !trainMeds.includes(w);
@@ -15213,7 +15218,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
     const code = err && err.code;
     const msg = (err && err.message) || '';
     if (code === 'permission-denied' || /Missing or insufficient permissions|evaluation error/i.test(msg)) {
-      return 'No tenés permiso para operar sobre este cliente o plan (permission-denied). No se guardó ningún cambio.';
+      return 'No tienes permiso para operar sobre este cliente o plan (permission-denied). No se guardó ningún cambio.';
     }
     if (code === 'unauthenticated') {
       return 'Tu sesión de coach expiró. Vuelve a iniciar sesión e inténtalo de nuevo.';
@@ -16963,7 +16968,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       return;
     }
     if (Object.keys(entry).length <= 2) {
-      showToast('Ingresá al menos un valor', true);
+      showToast('Ingresa al menos un valor', true);
       _savingInbody = false;
       if (_btn) { _btn.disabled = false; _btn.textContent = 'Guardar medición'; }
       return;
@@ -17334,7 +17339,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
 
     return `¡Hola ${nombre}! 👋
 
-Registré tu medición InBody Dial H30. Acá están tus resultados:
+Registré tu medición InBody Dial H30. Aquí están tus resultados:
 
 ━━━━━━━━━━━━━
 📏 MEDICIÓN · ${fecha}
@@ -26883,7 +26888,7 @@ El esfuerzo no es negociable.
         </div>
       </div>
       <div class="exsets mb-2" data-field="setsList" style="display:${_isCard?'none':'grid'};gap:4px">${setRowsHtml}</div>
-      <div class="grid gap-2 mb-2" style="grid-template-columns:60px 1fr 1fr 2fr">
+      <div class="grid gap-2 mb-2 ux-exmeta-grid" style="grid-template-columns:60px 1fr 1fr 2fr">
         <div>
           <div class="text-[11px] uppercase tracking-wide mb-1" style="color:#cc66aa">Biserie</div>
           <input class="input-field w-full text-xs py-1 text-center font-bold" placeholder="A / B…" maxlength="4" data-field="supersetGroup" value="${ssVal}" oninput="markEditorDirty&&markEditorDirty();this.closest('.exrow-item').style.border=this.value.trim()?'1px solid rgba(204,102,170,.4)':'1px solid rgba(255,255,255,.08)'">
