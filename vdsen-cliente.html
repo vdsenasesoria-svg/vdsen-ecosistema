@@ -61,7 +61,7 @@ window.addEventListener('appinstalled', function() {
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, sendPasswordResetEmail, setPersistence, browserLocalPersistence, verifyBeforeUpdateEmail, EmailAuthProvider, reauthenticateWithCredential }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { initializeFirestore, persistentLocalCache, doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs, addDoc, orderBy, limit, onSnapshot, runTransaction, waitForPendingWrites, deleteField, FieldPath, serverTimestamp }
+import { initializeFirestore, persistentLocalCache, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, addDoc, orderBy, limit, onSnapshot, runTransaction, waitForPendingWrites, deleteField, FieldPath, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 // ══════════════════════════════════════════════════
@@ -75,7 +75,20 @@ const auth = getAuth(app);
 const db = initializeFirestore(app, { localCache: persistentLocalCache() });
 
 setPersistence(auth, browserLocalPersistence).catch(() => {});
-window._fb = { auth, db, signInWithEmailAndPassword, signOut, onAuthStateChanged,
+// T1473: Storage is loaded only when progress photos are used, so the app never depends on it to start.
+function progressPhotoStorage() {
+  return import('https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js').then(function (m) {
+    const storage = m.getStorage(app);
+    storage.maxUploadRetryTime = 60000;
+    storage.maxOperationRetryTime = 30000;
+    return {
+      upload: (path, blob, meta) => m.uploadBytes(m.ref(storage, path), blob, meta),
+      blob: path => m.getBlob(m.ref(storage, path)),
+      remove: path => m.deleteObject(m.ref(storage, path))
+    };
+  });
+}
+window._fb = { auth, db, signInWithEmailAndPassword, signOut, onAuthStateChanged, deleteDoc, progressPhotoStorage,
                sendPasswordResetEmail, verifyBeforeUpdateEmail, EmailAuthProvider, reauthenticateWithCredential,
                doc, getDoc, getDocFromServer, setDoc, updateDoc, collection, query, where, getDocs,
                addDoc, orderBy, limit, onSnapshot, runTransaction, waitForPendingWrites, deleteField, FieldPath, serverTimestamp };
@@ -1735,6 +1748,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 <script src="assets/ux/vdsen-training-ergonomics.js"></script>
 <script src="assets/ux/vdsen-workout-flow.js"></script>
 <script src="assets/ux/vdsen-nutrition-checkin.js"></script>
+<script src="assets/fotos-avance.js"></script>
 <script>
 // ══════════════════════════════════════════════════
 // STATE
@@ -3038,6 +3052,7 @@ async function doLogout() {
   // callbacks that fire after unsub() see USER===null and abort early.
   USER = null;
   if (typeof _clearHistoricalView === 'function') _clearHistoricalView();
+  if (typeof _resetProgressPhotos === 'function') _resetProgressPhotos();
   _clearLiveListeners();
   await FB.signOut(FB.auth);
   _authSessionGen++;
@@ -15092,6 +15107,33 @@ function toggleMeal(id) {
 
 function ciKey() { return 'ci_sem_' + CURRENT_WEEK; }
 
+// T1473: fotos de avance (assets/fotos-avance.js). Own index and files only; rules enforce it.
+var _progressPhotos = null;
+function _mountProgressPhotos() {
+  var lib = window.VDSEN_PROGRESS_PHOTOS, host = document.getElementById('progressPhotosHost');
+  if (!lib || !host) return;
+  if (!_progressPhotos) _progressPhotos = lib.createAthlete({
+    context: function() {
+      return USER && PLAN ? { uid: USER.uid, coachId: PLAN.coachId || '', planId: PLAN.id || '', week: CURRENT_WEEK } : null;
+    },
+    store: {
+      list: async function(uid) {
+        var snap = await FB.getDocs(FB.collection(FB.db, 'clients', uid, 'progress_photos'));
+        var out = [];
+        snap.forEach(function(d) { out.push(Object.assign({}, d.data(), { id: d.id })); });
+        return out;
+      },
+      create: function(uid, id, record) { return FB.setDoc(FB.doc(FB.db, 'clients', uid, 'progress_photos', id), record); },
+      remove: function(uid, id) { return FB.deleteDoc(FB.doc(FB.db, 'clients', uid, 'progress_photos', id)); }
+    },
+    storage: function() { return FB.progressPhotoStorage(); },
+    timestamp: function() { return FB.serverTimestamp(); },
+    online: function() { return typeof navigator === 'undefined' || navigator.onLine !== false; }
+  });
+  _progressPhotos.mount(host);
+}
+function _resetProgressPhotos() { if (_progressPhotos) _progressPhotos.reset(); }
+
 var _ciAutoSaveTimer = null;
 var _ciAutoSaveWeek  = null; // week captured when timer was scheduled — guards stale-week writes
 function _scheduleCISave() {
@@ -16246,6 +16288,9 @@ function renderCheckin() {
     + '</div>'
     + '</details>'
 
+    // ── FOTOS DE AVANCE (T1473) ──────────────────────
+    + '<div id="progressPhotosHost"></div>'
+
     + _buildWeightSparkline()
 
     // ── ENERGÍA ──────────────────────────────────────
@@ -16341,6 +16386,7 @@ function renderCheckin() {
     + '<button onclick="guardarCI()" style="width:100%;padding:15px;background:var(--accent-fill);border:none;color:var(--on-accent);font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:3px;cursor:pointer;margin-bottom:80px;border-radius:4px">'
     + '✓ GUARDAR CHECK-IN SEM ' + sem
     + '</button>';
+  if (typeof _mountProgressPhotos === 'function') _mountProgressPhotos();
 }
 
 

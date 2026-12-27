@@ -83,6 +83,8 @@ const SERVED = [
   'assets/engine-diagnostics.js',
   // T942: coach client list contract.
   'assets/coach-client-list.js',
+  // T1473: guided progress photos (athlete upload, coach comparison).
+  'assets/fotos-avance.js',
   // T969-T985: Antigravity UX, performance, ergonomics and accessibility modules.
   'assets/ux/vdsen-tokens.css',
   'assets/ux/vdsen-components.css',
@@ -141,6 +143,8 @@ const CANDIDATE_ONLY = [
   // T1455: official logos, not in production until a release regenerates the manifest.
   'assets/brand/vdsen-logo-claro.svg',
   'assets/brand/vdsen-logo-oscuro.svg',
+  // T1473: not in production; the Firestore and Storage rules must be published first.
+  'assets/fotos-avance.js',
 ];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));

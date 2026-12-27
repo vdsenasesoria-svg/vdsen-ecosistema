@@ -91,6 +91,34 @@ service firebase.storage {
         && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
     }
 
+    // T1473: athlete progress photos. progress-photos/{coachId}/{clientId}/{photoId}/{fileName}
+    // Only that athlete and the coach who currently owns it; other athletes of the same coach are denied.
+    function isProgressCoach(coachId, clientId) {
+      return isCoachOwner(coachId)
+        && firestore.get(/databases/(default)/documents/clients/$(clientId)).data.get('coachId', '') == coachId;
+    }
+
+    // The index document (written first, under firestore.rules) must name exactly this object.
+    function indexedProgressPhoto(coachId, clientId, photoId, fileName) {
+      let data = firestore.get(/databases/(default)/documents/clients/$(clientId)/progress_photos/$(photoId)).data;
+      return data.get('coachId', '') == coachId
+        && data.get('clientId', '') == clientId
+        && data.get('path', '') == 'progress-photos/' + coachId + '/' + clientId + '/' + photoId + '/' + fileName;
+    }
+
+    match /progress-photos/{coachId}/{clientId}/{photoId}/{fileName} {
+      allow read, delete: if request.auth != null && isImageName(fileName)
+        && (request.auth.uid == clientId || isProgressCoach(coachId, clientId));
+      // CREATE-ONCE (see above), by the athlete only, JPEG only (the app re-encodes, which drops EXIF), 512 KiB ceiling.
+      allow create: if resource == null
+        && request.auth != null && request.auth.uid == clientId
+        && isImageName(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= 512 * 1024
+        && request.resource.contentType == 'image/jpeg'
+        && indexedProgressPhoto(coachId, clientId, photoId, fileName);
+    }
+
     match /exercise-media/{coachId}/clients/{clientId}/{photoId}/{fileName} {
       allow read: if isCoachOwner(coachId) || isOwnerClientOfCoach(coachId, clientId);
       allow create: if resource == null

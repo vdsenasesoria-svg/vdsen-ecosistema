@@ -391,5 +391,30 @@ service cloud.firestore {
         && request.resource.data.clientId == clientId;
       allow delete: if ownsClient(clientId);
     }
+    // T1473: index of the athlete's own progress photos (front / side / back). Written once by the athlete with its explicit
+    // consent; readable and removable only by that athlete and its owner coach. The file path is bound to this document.
+    match /clients/{clientId}/progress_photos/{photoId} {
+      allow read: if isSelfOrOwnerCoach(clientId);
+      allow create: if request.auth != null && request.auth.uid == clientId
+        && photoId.matches('^[a-f0-9]{24}$')
+        && request.resource.data.keys().hasOnly(['coachId', 'clientId', 'planId', 'week', 'angle', 'path', 'consentAt', 'createdAt'])
+        && request.resource.data.keys().hasAll(['coachId', 'clientId', 'planId', 'week', 'angle', 'path', 'consentAt', 'createdAt'])
+        && request.resource.data.clientId == clientId
+        && request.resource.data.coachId is string && request.resource.data.coachId != ''
+        && request.resource.data.coachId == get(/databases/$(database)/documents/clients/$(clientId)).data.get('coachId', '')
+        && request.resource.data.planId is string && request.resource.data.planId.size() <= 128
+        && request.resource.data.week is int && request.resource.data.week >= 1 && request.resource.data.week <= 104
+        && request.resource.data.angle in ['frente', 'lado', 'espalda']
+        && request.resource.data.path is string
+        && request.resource.data.path.split('/').size() == 5
+        && request.resource.data.path.split('/')[0] == 'progress-photos'
+        && request.resource.data.path.split('/')[1] == request.resource.data.coachId
+        && request.resource.data.path.split('/')[2] == clientId
+        && request.resource.data.path.split('/')[3] == photoId
+        && request.resource.data.path.split('/')[4].matches('^image-[a-f0-9]{16}$')
+        && request.resource.data.consentAt == request.time
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isSelfOrOwnerCoach(clientId);
+    }
   }
 }

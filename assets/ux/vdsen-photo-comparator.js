@@ -130,7 +130,14 @@
     function onClick(e) {
       var btn = e.target && e.target.closest ? e.target.closest('button') : null;
       if (!btn || !hostEl.contains(btn)) return;
-      if (btn.dataset.pcAngle) { state.angle = btn.dataset.pcAngle; paint(); }
+      if (btn.dataset.pcAngle) {
+        // T1473: keep "reference = oldest, comparison = newest" for the new angle (otherwise both panes fell back to the oldest).
+        state.angle = btn.dataset.pcAngle;
+        var shown = filterPhotosByAngle(state.items, state.angle);
+        state.leftId = (shown[0] && shown[0].id) || '';
+        state.rightId = (shown[shown.length - 1] && shown[shown.length - 1].id) || '';
+        paint();
+      }
       else if (btn.dataset.pcZoom) { state.zoom = clampZoom(state.zoom + Number(btn.dataset.pcZoom)); paint(); }
       else if (btn.dataset.pcGrid) { state.grid = !state.grid; paint(); }
       else if (btn.dataset.pcFull) { state.fullscreen = !state.fullscreen; paint(); }

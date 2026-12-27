@@ -2501,6 +2501,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
   <script src="assets/ux/vdsen-coach-ux.js"></script>
   <script src="assets/ux/vdsen-coach-priorities.js"></script>
   <script src="assets/ux/vdsen-photo-comparator.js"></script>
+  <script src="assets/fotos-avance.js"></script>
   <script src="assets/ux/vdsen-coach-expediente-ux.js"></script>
   <script src="assets/coach-client-list.js"></script>
   <script type="module">
@@ -4172,6 +4173,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       // client/plan/ficha/logs data) until they happened to open a client themselves.
       currentCoach = null;
       if (window.VDSENCoachRenewals) window.VDSENCoachRenewals.stop();
+      if (typeof _closeProgressPhotos === 'function') _closeProgressPhotos();
       _detailClientId = null;
       _detailClientData = null;
       _detailPlanData = null;
@@ -5035,6 +5037,8 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       try { await deleteDoc(doc(db, 'logs', uid)); } catch(e){ console.warn('deleteClient: logs delete failed:', e.message); }
       // Renewal photographs, open renewal links and validity go first (they need the client doc to still exist).
       try { if (window.VDSENCoachRenewals) await window.VDSENCoachRenewals.forget(uid); } catch(e){ console.warn('deleteClient: renewal cleanup failed:', e.message); }
+      // T1473: progress photos too, while the client doc still grants access to their files.
+      try { if (window.VDSEN_PROGRESS_PHOTOS) await window.VDSEN_PROGRESS_PHOTOS.removeAllForClient(uid, _progressPhotoDeps()); } catch(e){ console.warn('deleteClient: progress photo cleanup failed:', e.message); }
       // Delete per-client particular exercise photos subcollection before removing client doc
       try {
         const epSnap = await getDocs(collection(db, 'clients', uid, 'exercise_photos'));
@@ -16711,6 +16715,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       markEditorClean();
     }
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
+    if (typeof _closeProgressPhotos === 'function') _closeProgressPhotos();
     _detailActiveTab = targetTab;
     ['ficha','plan','seguimiento','mediciones','monitor'].forEach(t => {
       const btn = document.getElementById('ctab_' + t);
@@ -17072,13 +17077,42 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       <div role="group" aria-label="Ir a una medición" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px">
         <button type="button" class="btn-secondary" style="min-height:44px" onclick="document.getElementById('medicionesInBodyPanel').scrollIntoView({behavior:'smooth',block:'start'})">InBody</button>
         <button type="button" class="btn-secondary" style="min-height:44px" onclick="document.getElementById('medicionesNavyPanel').scrollIntoView({behavior:'smooth',block:'start'})">Circunferencias US Navy</button>
+        <button type="button" class="btn-secondary" style="min-height:44px" onclick="document.getElementById('medicionesFotosPanel').scrollIntoView({behavior:'smooth',block:'start'})">Fotos de avance</button>
       </div>
       <div id="medicionesInBodyPanel" style="padding-top:6px"><div style="font-size:13px;font-weight:800;color:#F4F4F0;letter-spacing:1px;margin-bottom:10px">INBODY</div><div id="medicionesInBodyBody"></div></div>
-      <div id="medicionesNavyPanel" style="margin-top:26px;padding-top:18px;border-top:1px solid var(--border)"></div>`;
+      <div id="medicionesNavyPanel" style="margin-top:26px;padding-top:18px;border-top:1px solid var(--border)"></div>
+      <div id="medicionesFotosPanel" style="margin-top:26px;padding-top:18px;border-top:1px solid var(--border)">
+        <div style="font-size:13px;font-weight:800;color:#F4F4F0;letter-spacing:1px;margin-bottom:6px">FOTOS DE AVANCE</div>
+        <div style="font-size:12px;color:#8A8A84;line-height:1.5;margin-bottom:10px">Las sube el atleta con su consentimiento. Compara dos fechas por ángulo; la comparación es solo visual.</div>
+        <button type="button" class="btn-secondary" style="min-height:44px;margin-bottom:10px" onclick="_openProgressPhotos()">Ver fotos de avance</button>
+        <div id="medicionesFotosBody"></div>
+      </div>`;
     _renderClientTabInBody(document.getElementById('medicionesInBodyBody'));
     _renderNavyPanel(document.getElementById('medicionesNavyPanel'));
   }
   window._renderClientTabMediciones = _renderClientTabMediciones;
+
+  // T1473: fotos de avance (assets/fotos-avance.js). Bytes only, never a download link.
+  function _progressPhotoDeps() {
+    return {
+      coachId: currentCoach && currentCoach.uid,
+      list: async cid => (await getDocs(collection(db, 'clients', cid, 'progress_photos'))).docs.map(d => Object.assign({}, d.data(), { id: d.id })),
+      removeDoc: (cid, id) => deleteDoc(doc(db, 'clients', cid, 'progress_photos', id)),
+      storage: {
+        blob: path => getBlob(storageRef(getStorage(app), path)),
+        remove: path => deleteObject(storageRef(getStorage(app), path))
+      },
+      comparator: window.VDSEN_PHOTO_COMPARATOR,
+      confirm: _askConfirm
+    };
+  }
+  function _openProgressPhotos() {
+    const host = document.getElementById('medicionesFotosBody');
+    if (!host || !window.VDSEN_PROGRESS_PHOTOS || !_detailClientId || !currentCoach) return;
+    void window.VDSEN_PROGRESS_PHOTOS.openCoach(host, _detailClientId, _progressPhotoDeps());
+  }
+  window._openProgressPhotos = _openProgressPhotos;
+  function _closeProgressPhotos() { if (window.VDSEN_PROGRESS_PHOTOS) window.VDSEN_PROGRESS_PHOTOS.closeCoach(); }
 
   function _renderNavyPanel(cont) {
     const clientId = _detailClientId;
@@ -18778,6 +18812,7 @@ El esfuerzo no es negociable.
 
   window._openEvaluacionForClient = function(clientId) {
     // Close modal and navigate to Evaluación with this client pre-selected
+    if (typeof _closeProgressPhotos === 'function') _closeProgressPhotos();
     document.getElementById('clientModal').style.display = 'none';
     showSection('evaluacion');
     setTimeout(() => {
@@ -26566,6 +26601,7 @@ El esfuerzo no es negociable.
     if (window._vdsenMenu) window._vdsenMenu.closeAll({ restoreFocus: false });
     if (typeof _toggleClientModalMoreMenu === 'function') _toggleClientModalMoreMenu(true);
     if (typeof window._togglePlanMoreMenu === 'function') window._togglePlanMoreMenu(true);
+    if (typeof _closeProgressPhotos === 'function') _closeProgressPhotos();
     document.getElementById("clientModal").style.display = "none";
     _detailClientId = null;
     if (typeof _updateActiveClientContextBar === 'function') _updateActiveClientContextBar();
