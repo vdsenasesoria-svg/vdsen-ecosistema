@@ -5468,7 +5468,7 @@ function _buildBodyMapWidgetNow() {
 
   return '<div class="card" style="margin-top:8px">'+
     '<div class="card-title">MAPA DE ESTÍMULO SEMANAL</div>'+
-    '<div style="font-size:11px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Tocá un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
+    '<div style="font-size:11px;color:var(--mt);margin-bottom:6px;letter-spacing:1px">Toca un músculo para el detalle · azul=bajo MEV · verde=óptimo · dorado=cerca MRV · naranja=sobre MRV</div>'+
     svg +
     '<div style="font-size:11px;color:var(--mt);text-align:center;margin-top:6px">Diagrama esquemático · grupos secundarios en la tabla de abajo</div>'+
   '</div>';
@@ -12150,7 +12150,7 @@ function submitReadiness(di) {
   var d = _readinessTemp.dolor, m = _readinessTemp.motivacion;
   var advisory = null;
   if (d === 1 && m === 1) {
-    advisory = 'Tenés molestias y poca motivación hoy — considerá bajar 1 serie por ejercicio o el peso si lo sentís pesado. Esto no cambia tu plan automáticamente, es una sugerencia para vos.';
+    advisory = 'Tienes molestias y poca motivación hoy — considera bajar 1 serie por ejercicio o el peso si lo sientes pesado. Esto no cambia tu plan automáticamente, es una sugerencia para ti.';
   } else if (d === 1) {
     advisory = 'Prestá atención a la técnica hoy — tenés molestias. Si algo duele, avisale a tu coach.';
   } else if (m === 1) {
@@ -14541,7 +14541,7 @@ function buildCalorieAdjustWidget(kcalTarget) {
 
   var body;
   if (!meta) {
-    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Elegí tu objetivo actual para que la app compare tu tendencia real de peso y te avise si conviene ajustar las calorías.</div>';
+    body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Elige tu objetivo actual para que la app compare tu tendencia real de peso y te avise si conviene ajustar las calorías.</div>';
   } else if (slope === null) {
     body = '<div style="font-size:11px;color:var(--mt);line-height:1.5">Necesitás al menos 3 check-ins semanales con peso cargado para calcular tu tendencia real.</div>';
   } else {
@@ -14671,7 +14671,7 @@ function buildNutriLogWidget(kcalTarget, protTarget, carbTarget, grasTarget) {
     +   '<div style="font-family:var(--ff);font-size:13px;letter-spacing:2px;color:var(--gold);font-weight:800">REGISTRO DE HOY</div>'
     +   '<div style="font-size:11px;color:var(--mt)">'+_todayKey()+'</div>'
     + '</div>'
-    + '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;line-height:1.4">Cargá lo que realmente comiste hoy para comparar contra tu objetivo</div>'
+    + '<div style="font-size:11px;color:var(--mt);margin-bottom:12px;line-height:1.4">Registra lo que realmente comiste hoy para comparar contra tu objetivo</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">'
     +   field('nl_kcal', 'KCAL', kcalVal, kcalTarget, '#6b6b66')
     +   field('nl_prot', 'PROTEÍNA (g)', protVal, protTarget, 'var(--info)')
@@ -16399,12 +16399,16 @@ function renderCheckin() {
       + _escHTml(String(v))+'</textarea></div>';
   }
 
+  // T1476: the weekly check-in is the routine task and opens first; the periodic follow-up goes on top only while the coach is asking for it.
+  var segFirst = (typeof _seguimientoRequests !== 'undefined' && _seguimientoRequests || []).some(function(r) { return r && r.status === 'pending'; });
+  var segHtml = _buildMiSeguimientoSection();
+
   cont.innerHTML =
     // Botón flotante de guardar
     '<div id="ciFloatSave" class="ci-float">'
     +   '<button onclick="guardarCI()">GUARDAR CHECK-IN</button>'
     + '</div>'
-    + _buildMiSeguimientoSection()
+    + (segFirst ? segHtml : '')
     + _buildCheckinComparisonCard(sem, d)
     + '<div class="sec-kicker">CHECK-IN SEM ' + sem + '</div>'
     + '<div style="font-size:11px;font-weight:700;letter-spacing:1px;color:var(--mt);margin-bottom:12px">SEMANA ' + CURRENT_WEEK + ' DE ' + getTotalWeeks() + '</div>'
@@ -16552,9 +16556,10 @@ function renderCheckin() {
     + _buildCheckinHistory()
 
     // ── GUARDAR ───────────────────────────────────────
-    + '<button onclick="guardarCI()" style="width:100%;padding:15px;background:var(--accent-fill);border:none;color:var(--on-accent);font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:3px;cursor:pointer;margin-bottom:80px;border-radius:4px">'
+    + '<button onclick="guardarCI()" style="width:100%;padding:15px;background:var(--accent-fill);border:none;color:var(--on-accent);font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:3px;cursor:pointer;margin-bottom:' + (segFirst ? 80 : 18) + 'px;border-radius:4px">'
     + '✓ GUARDAR CHECK-IN SEM ' + sem
-    + '</button>';
+    + '</button>'
+    + (segFirst ? '' : segHtml + '<div style="height:80px" aria-hidden="true"></div>');
 }
 
 
@@ -18072,7 +18077,7 @@ function _showStaleSessionRecovery(staleInfo) {
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
   ov.innerHTML = '<div class="dlg" role="dialog" aria-modal="true">'
     + '<div class="kick stale" style="margin-bottom:12px">SESIÓN ANTERIOR SIN CERRAR</div>'
-    + '<p style="color:var(--tx);font-size:14px;line-height:1.5;margin:0 0 18px">Tenés "'+_escHTml(label)+'" sin cerrar desde hace '+daysAgo+' día'+(daysAgo!==1?'s':'')+'. Podés continuarla o cerrarla como parcial conservando lo ya registrado.</p>'
+    + '<p style="color:var(--tx);font-size:14px;line-height:1.5;margin:0 0 18px">Tienes "'+_escHTml(label)+'" sin cerrar desde hace '+daysAgo+' día'+(daysAgo!==1?'s':'')+'. Puedes continuarla o cerrarla como parcial conservando lo ya registrado.</p>'
     + '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">'
     + '<button id="_ssr_partial" class="btn btn-ghost">TERMINAR COMO PARCIAL</button>'
     + '<button id="_ssr_continue" class="btn btn-primary">CONTINUAR</button>'

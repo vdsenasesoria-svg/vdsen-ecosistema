@@ -14301,7 +14301,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       }) || null;
       if (mobWarn) {
         items.push({ module: 'TRAINING', type: 'mobility', blockingStatus: 'non_blocking', text: mobWarn,
-          note: 'Evaluación formal no disponible. Revisá si las restricciones actuales son suficientes para este plan.' });
+          note: 'Evaluación formal no disponible. Revisa si las restricciones actuales son suficientes para este plan.' });
       }
       warnings.filter(function(w){
         return /entren|ejercic|patr[oó]n|volum|ses[ió]n/i.test(w) && w !== mobWarn && !trainMeds.includes(w);
@@ -16963,7 +16963,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       return;
     }
     if (Object.keys(entry).length <= 2) {
-      showToast('Ingresá al menos un valor', true);
+      showToast('Ingresa al menos un valor', true);
       _savingInbody = false;
       if (_btn) { _btn.disabled = false; _btn.textContent = 'Guardar medición'; }
       return;
