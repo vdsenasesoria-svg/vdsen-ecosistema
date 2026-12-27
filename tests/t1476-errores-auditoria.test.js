@@ -53,3 +53,8 @@ test('T1476.4 the visual editor offers "Todas las sedes" and does not assign a g
   assert.ok(COACH.includes('<option value="">Todas las sedes</option>'));
   assert.ok(COACH.includes("document.getElementById('vm-gym').value = exercise.gym || '';"));
 });
+
+test('T1476.5 the refused legacy mirror does not tell the athlete the Coach has not received the check-in', () => {
+  assert.ok(SRC.includes("_coachHistoryPending = !(histErr && histErr.code === 'permission-denied');"));
+  assert.ok(!/match \/expedientes/.test(fs.readFileSync('firestore.rules', 'utf8')), 'if the path is ever allowed, revisit this');
+});

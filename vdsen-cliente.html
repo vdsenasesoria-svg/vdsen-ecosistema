@@ -15540,7 +15540,8 @@ async function guardarCI() {
       try {
         await FB.setDoc(histDocRef, checkinDoc);
       } catch(histErr) {
-        _coachHistoryPending = true;
+        // T1476: the rules refuse this legacy mirror and nothing reads it (the Coach reads the check-in from logs, confirmed above), so that refusal is not a pending sync.
+        _coachHistoryPending = !(histErr && histErr.code === 'permission-denied');
         console.warn('check-in history sync failed:', histErr && histErr.message);
       }
     }
