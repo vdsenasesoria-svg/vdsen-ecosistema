@@ -1203,6 +1203,23 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .tr-title{font-size:clamp(30px,9vw,38px);line-height:.94}
 .tr-acts{margin-top:16px}
 .set-save-primary{min-height:64px;letter-spacing:.14em}
+.workout-set-current .sp-target{margin:6px 0;padding:6px 10px}
+.workout-set-current .sp-target b{font-size:18px}
+.workout-set-current .ics-help{display:none}
+.workout-set-current .ux-suggest-note{display:none}
+.workout-set-current .pw-ex{display:none}
+.workout-set-current .sp-target strong{font-size:11px;letter-spacing:.1em}
+.workout-set-current .sp-history-reference{display:flex;flex-wrap:wrap;gap:2px 8px;margin:4px 0;font-size:11px}
+.q-same{margin:0 0 8px;font-size:12px;color:var(--mt)}
+.num-in.same::placeholder{font-size:36px;letter-spacing:0;opacity:.45}
+.q-last{margin-top:18px}
+.q-ics{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.qi{min-height:44px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--tx);font-family:var(--font-num);font-size:18px;font-weight:800;cursor:pointer}
+.qi.on{border-color:var(--accent);background:rgba(var(--accent-rgb),.1)}
+.q-more{margin-top:10px;font-size:12px;color:var(--mt)}
+.q-more>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.q-week{margin:0 0 8px;padding:0 14px}
+.q-toggle{display:block;width:100%;min-height:44px;padding:0;background:none;border:0;text-align:left;font-weight:700;cursor:pointer}
 .bnav{background:var(--bg)}
 .nb{min-height:60px}
 .nb.on{background:var(--plate-lo)}
@@ -7551,6 +7568,16 @@ function _prevWeekReuse(entries, c, setIndex) {
   return null;   // the corresponding prior set does not exist: nothing is manufactured, no fan-out
 }
 function _prevWeekKeyParts(key) { var m = /^log_(\d+)_(\d+)_(\d+)_s(\d+)$/.exec(key || ''); return m ? { week: +m[1], di: +m[2], ei: +m[3], si: +m[4] } : null; }
+// Grey hint of the FIRST set (display only until the athlete taps): applied VDSEN load, else the same set of last week; reps follow the current target.
+// No suggestion on the final week (deload), nor when last week's reps differ from today's target: the reference with its warning stays visible instead.
+function _firstSetHint(spec, authority, entries, ctx, unit, week) {
+  var target = spec && /^\d+$/.test(String(spec.repsTarget)) && Number(spec.repsTarget) !== 999 ? String(spec.repsTarget) : '';
+  var applied = authority && authority.hasAppliedLoad && Number(spec && spec.load) > 0 ? String(Number(spec.load)) : '';
+  if (applied) return target ? { c: applied, r: target, from: 'lo ajustado para hoy' } : null;
+  var last = week < getTotalWeeks() ? _prevWeekReuse(entries, ctx, 0) : null;
+  if (!last || last.reps === null || (target && String(last.reps) !== target)) return null;
+  return { c: last.load === null ? '' : String(_convertCarga(last.load, last.unit, unit)), r: target || String(last.reps), from: 'la carga de la semana pasada' };
+}
 // Secondary, explicit action shown inside the ACTIVE set: tapping it only fills the editable draft (see _prevWeekUse).
 function _prevWeekReuseHtml(key, unit) {
   var k = _prevWeekKeyParts(key); if (!k || k.week !== CURRENT_WEEK) return '';
@@ -7582,6 +7609,10 @@ function _prevWeekHtml(di, ei) {
   return '<div class="pw" id="pw_' + di + '_' + ei + '"><div class="pw-h">ÚLTIMA SEMANA <span class="pw-w">· SEM ' + r.week + '</span></div><div class="pw-m">Referencia de tu sesión anterior</div><ul class="pw-l">' + rows + '</ul>' +
     (r.sets.length > 6 ? '<button type="button" class="pw-more" aria-expanded="false" onclick="togglePrevWeek(' + di + ',' + ei + ')">Ver todas (' + r.sets.length + ')</button>' : '') +
     '</div>';
+}
+function _prevWeekBlock(di, ei) {
+  var html = _prevWeekHtml(di, ei);
+  return html ? '<details class="q-more q-week"><summary>Ver la semana pasada</summary>' + html + '</details>' : '';
 }
 function togglePrevWeek(di, ei) {
   var box = document.getElementById('pw_' + di + '_' + ei); if (!box) return;
@@ -8169,6 +8200,13 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       //   3) HISTORIAL (último mesociclo) → badge azul pequeño, sólo si NO hay sem anterior
       var refHtml = _buildSetReferenceHtml(null, null, s, unit, baseRIR, CURRENT_WEEK, _isY3T ? numSeries : undefined, key);   // T551: PID-exact reuse only
       var prevRefHtml = refHtml;
+      var _lastSet = s === numSeries - 1;
+      // Grey values: the previous set of this session; on the first set, the applied adjustment load / planned reps, or the same set of last week.
+      var _simpleSet = (_techLower === '' || _techLower === 'straight') && !_isY3T && !_isHeteroSets && !setIsDrop;
+      var _same = null;
+      if (_simpleSet && _hasPrevSes && _prevSesReps) _same = { c: String(_prevSesCarga || ''), r: String(_prevSesReps), from: 'la serie anterior' };
+      else if (_simpleSet && _prefill && s === 0) _same = _firstSetHint(setSpec, _authority, LOGS, _exNoteCtx(di, ei), unit, CURRENT_WEEK);
+      var _oneTap = !!_same && !!_same.r && (!!_same.c || isBodyweight || isIsometric);
 
       // Etiqueta de sub-fase por set: Y3T (S1/S2/S3/SST) / FST-7 (N/7) / PARCIALES (AMRAP)
       var _setSubLabel = '';
@@ -8209,61 +8247,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="active-set-ex-idx">EJERCICIO '+_exNumStr+' / '+_exTotalStr+'</div>'+
         '<div class="active-set-ex-title">'+_escHTml(_athleteName(nombre))+'</div>'+
       '</div>';
-      setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
-        _activeSetContextHtml+
-        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
-          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+_setSubLabel+_getZonaBadge(_psReps || repsTarget)+'</div>'+
-          '<div class="pw-ex">TU EJECUCIÓN</div>'+
-        '</div>'+
-        (setSpecBlock ? setSpecBlock : '')+
-        prevRefHtml+
-        // Inputs — adaptados a tipo de ejercicio
-        //   isometric → CARGA opcional + SEGUNDOS (en lugar de REPS)
-        //   bodyweight → LASTRE opcional (+kg/lb sobre peso corporal) + REPS
-        //   normal → CARGA + REPS
-        (function(){
-          var cargaLabel = isIsometric ? 'LASTRE (opc, '+unit+')' : (isBodyweight ? 'LASTRE +'+unit+' (opc)' : 'CARGA ('+unit+')');
-          var cargaPh    = isBodyweight ? '0' : unit;
-          var repsLabel  = isIsometric ? 'SEGUNDOS' : 'REPS';
-          var repsPh     = isIsometric ? 'seg' : 'reps';
-          var _stepCargaHtml = (!isBodyweight && !isIsometric)
-            ? '<div class="stepper">'+
-                '<button type="button" onclick="adjCarga(\''+key+'\',-2.5)" aria-label="Restar 2.5 a la carga">−2.5</button>'+
-                '<button type="button" onclick="adjCarga(\''+key+'\',2.5)" aria-label="Sumar 2.5 a la carga">+2.5</button>'+
-              '</div>'
-            : '';
-          var _stepRepsHtml = '<div class="stepper">'+
-                '<button type="button" onclick="adjReps(\''+key+'\',-1)" aria-label="Restar 1 rep">−1</button>'+
-                '<button type="button" onclick="adjReps(\''+key+'\',1)" aria-label="Sumar 1 rep">+1</button>'+
-              '</div>';
-          return '<div class="sp-fields">'+
-            '<div class="sp-f">'+
-              '<label class="sp-fl" for="carga_'+key+'">'+cargaLabel+'</label>'+
-              '<input id="carga_'+key+'" type="number" value="'+(carga||'')+'" placeholder="'+cargaPh+'" step="0.5" inputmode="decimal" class="num-in"'+
-              ' oninput="bcProgHint(\''+key+'\')" onfocus="this.select()">'+
-              _stepCargaHtml+
-            '</div>'+
-            '<div class="sp-f">'+
-              '<label class="sp-fl'+(isIsometric?' hot':'')+'" for="reps_'+key+'">'+repsLabel+'</label>'+
-              '<input id="reps_'+key+'" type="number" value="'+(reps||'')+'" placeholder="'+repsPh+'" inputmode="numeric" class="num-in"'+
-              ' oninput="bcProgHint(\''+key+'\')" onfocus="this.select()">'+
-              _stepRepsHtml+
-            '</div>'+
-          '</div>';
-        })()+
-        '<div class="sp-grp" role="group" aria-label="RIR real">'+
-          '<div class="sp-gl"><span>RIR REAL</span><small>reps que te quedaban</small></div>'+
-          '<input type="hidden" id="rir_'+key+'" value="'+(rirReal||'')+'">'+
-          '<div class="rir-row">'+
-            (function(){return[0,1,2,3,4].map(function(rv){
-              var _rs=(rirReal!==''&&rirReal!=null&&parseInt(rirReal)===rv);
-              var _rl=rv===0?'Fallo':rv===4?'Fácil':(rv===1?'1 rep':rv+' reps');
-              return'<button type="button" onclick="setRirReal(\''+key+'\','+rv+')" id="rir_btn_'+key+'_'+rv+'" class="rirb'+(_rs?' on':'')+'" aria-pressed="'+(_rs?'true':'false')+'" aria-label="RIR real '+rv+(rv===4?' o más':'')+': '+_rl+'">'+
-                '<b>'+rv+(rv===4?'+':'')+'</b><small>'+_rl+'</small></button>';
-            }).join('');})()+
-          '</div>'+
-        '</div>'+
-        // ICS
+      var _qualityHtml =
         '<div class="sp-row">'+
           '<div class="sp-f sp-ics">'+
             _icsLabelHtml('ics_'+key)+
@@ -8289,19 +8273,75 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '</div>'+
           '</div>'+
         '</div>'+
+        '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
+          [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
+        '</div>';
+      setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
+        _activeSetContextHtml+
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
+          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+_setSubLabel+_getZonaBadge(_psReps || repsTarget)+'</div>'+
+          '<div class="pw-ex">TU EJECUCIÓN</div>'+
+        '</div>'+
+        (setSpecBlock ? setSpecBlock : '')+
+        (_oneTap ? '<div class="q-same">En gris: ' + _same.from + '. Si hiciste eso, solo toca tu RIR.</div>' : prevRefHtml)+
+        // Inputs — adaptados a tipo de ejercicio
+        //   isometric → CARGA opcional + SEGUNDOS (en lugar de REPS)
+        //   bodyweight → LASTRE opcional (+kg/lb sobre peso corporal) + REPS
+        //   normal → CARGA + REPS
+        (function(){
+          var cargaLabel = isIsometric ? 'LASTRE (opc, '+unit+')' : (isBodyweight ? 'LASTRE +'+unit+' (opc)' : 'CARGA ('+unit+')');
+          var cargaPh    = isBodyweight ? '0' : unit;
+          var repsLabel  = isIsometric ? 'SEGUNDOS' : 'REPS';
+          var repsPh     = isIsometric ? 'seg' : 'reps';
+          var _stepCargaHtml = (!isBodyweight && !isIsometric)
+            ? '<div class="stepper">'+
+                '<button type="button" onclick="adjCarga(\''+key+'\',-2.5)" aria-label="Restar 2.5 a la carga">−2.5</button>'+
+                '<button type="button" onclick="adjCarga(\''+key+'\',2.5)" aria-label="Sumar 2.5 a la carga">+2.5</button>'+
+              '</div>'
+            : '';
+          var _stepRepsHtml = '<div class="stepper">'+
+                '<button type="button" onclick="adjReps(\''+key+'\',-1)" aria-label="Restar 1 rep">−1</button>'+
+                '<button type="button" onclick="adjReps(\''+key+'\',1)" aria-label="Sumar 1 rep">+1</button>'+
+              '</div>';
+          return '<div class="sp-fields">'+
+            '<div class="sp-f">'+
+              '<label class="sp-fl" for="carga_'+key+'">'+cargaLabel+'</label>'+
+              '<input id="carga_'+key+'" type="number" value="'+(carga||'')+'" placeholder="'+(_same&&_same.c?_escHTml(_same.c):cargaPh)+'"'+(_same&&_same.c?' data-same="'+_escHTml(_same.c)+'"':'')+' step="0.5" inputmode="decimal" class="num-in'+(_same&&_same.c?' same':'')+'"'+
+              ' oninput="bcProgHint(\''+key+'\')" onfocus="this.select()">'+
+              _stepCargaHtml+
+            '</div>'+
+            '<div class="sp-f">'+
+              '<label class="sp-fl'+(isIsometric?' hot':'')+'" for="reps_'+key+'">'+repsLabel+'</label>'+
+              '<input id="reps_'+key+'" type="number" value="'+(reps||'')+'" placeholder="'+(_same?_escHTml(_same.r):repsPh)+'"'+(_same?' data-same="'+_escHTml(_same.r)+'"':'')+' inputmode="numeric" class="num-in'+(_same?' same':'')+'"'+
+              ' oninput="bcProgHint(\''+key+'\')" onfocus="this.select()">'+
+              _stepRepsHtml+
+            '</div>'+
+          '</div>';
+        })()+
+        // Technique / pump always come before the RIR row (which can save): open on the last set, collapsed and optional on the others.
+        (_lastSet ? '<div class="sp-gl q-last"><span>ÚLTIMA SERIE · TÉCNICA Y PUMP</span><small>opcional, antes del RIR</small></div>' + _qualityHtml
+          : '<button type="button" class="q-more q-toggle" aria-expanded="false" onclick="toggleQuality(this)">Técnica o pump de esta serie (opcional)</button><div hidden>' + _qualityHtml + '</div>')+
+        '<div class="sp-grp" role="group" aria-label="RIR real"'+(_oneTap ? ' data-onetap="1"' : '')+'>'+
+          '<div class="sp-gl"><span>RIR REAL</span><small>'+(_oneTap ? 'tócalo y se guarda' : 'reps que te quedaban')+'</small></div>'+
+          '<input type="hidden" id="rir_'+key+'" value="'+(rirReal||'')+'">'+
+          '<div class="rir-row">'+
+            (function(){return[0,1,2,3,4].map(function(rv){
+              var _rs=(rirReal!==''&&rirReal!=null&&parseInt(rirReal)===rv);
+              var _rl=rv===0?'Fallo':rv===4?'Fácil':(rv===1?'1 rep':rv+' reps');
+              return'<button type="button" onclick="setRirReal(\''+key+'\','+rv+')" id="rir_btn_'+key+'_'+rv+'" class="rirb'+(_rs?' on':'')+'" aria-pressed="'+(_rs?'true':'false')+'" aria-label="RIR real '+rv+(rv===4?' o más':'')+': '+_rl+'">'+
+                '<b>'+rv+(rv===4?'+':'')+'</b><small>'+_rl+'</small></button>';
+            }).join('');})()+
+          '</div>'+
+        '</div>'+
         // Actions (T554: sticky inside the current set card so GUARDAR stays reachable above the bottom nav without scrolling back)
         '<div class="set-actions" style="display:flex;gap:8px">'+
-          (s > 0
-            ? '<button onclick="copiarSerie(\''+key+'\','+s+','+di+','+ei+')" style="'+
-                'flex:0 0 auto;padding:12px 16px;border:1px solid var(--border);border-radius:10px;'+
-                'background:var(--input-bg);color:var(--mt);font-size:13px;font-weight:700;cursor:pointer">= Copiar</button>'
-            : '')+
           '<button onclick="completeSet(\''+key+'\','+di+','+ei+','+s+',\''+unit+'\')" class="set-save-primary" style="flex:1">'+
             '✓ GUARDAR '+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+
           '</button>'+
         '</div>'+
         '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:11px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
         '<div id="plates_'+key+'" style="font-size:11px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
+        (_oneTap && prevRefHtml ? '<details class="q-more"><summary>Usar lo de la semana pasada</summary>' + prevRefHtml + '</details>' : '')+
       '</div>';
     } else if (sessionDone) {
       // ── SET SIN DATOS (sesión cerrada, set no registrado) ────────────
@@ -8321,7 +8361,12 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '<div style="font-size:13px;font-weight:700;color:var(--mt)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+'</div>'+
           '<div style="margin-left:auto;font-size:11px;color:var(--mt)">'+(function(){ var _rt=setSpec?setSpec.repsTarget:repsTarget; return _rt==='SST-PROTOCOL'?'Ver protocolo SST':(_rt==='SST-RIV-PROTOCOL'?'SST-RIV · 8 sets':(_rt===999?'AMRAP':_rt)); }())+' reps · RIR '+(setSpec&&setSpec.rirTarget!==undefined?setSpec.rirTarget:baseRIR)+'</div>'+
         '</div>'+
-        (setSpecBlock ? '<div style="margin-top:6px;margin-left:38px">'+setSpecBlock+'</div>' : '')+
+        // The line above already says reps and RIR: the full target block stays in the card but is only shown for an applied adjustment.
+        (_ovEff ? '<div style="margin-top:6px;margin-left:38px">'+setSpecBlock+'</div>'
+          : '<div hidden>'+_setTargetHtml+'</div>'+
+            ((_setInstrHtml || setSpecBadges || setNote) ? '<div style="margin-top:6px;margin-left:38px;font-size:11px;color:var(--mt2)">'+_setInstrHtml+setSpecBadges+
+              (setNote && SET_NOTE_LABELS[setNote] ? '<span style="color:var(--accent);font-weight:600">· '+getSetNoteBadge(setNote)+'</span>' : '')+
+              _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])+'</div>' : ''))+
       '</div>';
     }
   }
@@ -8419,7 +8464,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
 
   var expressTipHtml = '';
   var techInstrHtml = _buildTechniqueAndInstructionsHtml(ej, visualCatData || catData, di, ei);
-  return machineHtml + headerHtml + techInstrHtml + notaHtml + closedBannerHtml + expressTipHtml + wuHtml + _prevWeekHtml(di, ei) + setsHtml + completedBlockHtml;
+  return machineHtml + headerHtml + techInstrHtml + notaHtml + closedBannerHtml + expressTipHtml + wuHtml + _prevWeekBlock(di, ei) + setsHtml + completedBlockHtml;
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -12021,7 +12066,7 @@ window.maximizeTimer = maximizeTimer;
 function adjCarga(key, delta) {
   var el = document.getElementById('carga_'+key);
   if (!el) return;
-  var v = (parseFloat(el.value) || 0) + delta;
+  var v = (parseFloat(el.value || (el.dataset && el.dataset.same)) || 0) + delta;
   if (v < 0) v = 0;
   el.value = v % 1 === 0 ? v : v.toFixed(1);
   try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { bcProgHint(key); }
@@ -12031,13 +12076,36 @@ window.adjCarga = adjCarga;
 function adjReps(key, delta) {
   var el = document.getElementById('reps_'+key);
   if (!el) return;
-  var v = Math.round((parseFloat(el.value) || 0) + delta);
+  var v = Math.round((parseFloat(el.value || (el.dataset && el.dataset.same)) || 0) + delta);
   if (v < 0) v = 0;
   el.value = v;
   try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { bcProgHint(key); }
 }
 window.adjReps = adjReps;
 
+// Runs before the GUARDAR handler: blank carga / reps take the grey "same as previous set" value the athlete is looking at.
+function _fillSameFields(panel) {
+  panel.querySelectorAll('input[data-same]').forEach(function(i) { if (!i.value) i.value = i.getAttribute('data-same'); });
+}
+document.addEventListener('click', function(e) {
+  var b = e.target && e.target.closest && e.target.closest('.set-save-primary');
+  var panel = b && b.closest('.workout-set-current');
+  if (panel) _fillSameFields(panel);
+}, true);
+function toggleQuality(btn) {
+  var box = btn.nextElementSibling;
+  box.hidden = !box.hidden;
+  btn.setAttribute('aria-expanded', String(!box.hidden));
+}
+window.toggleQuality = toggleQuality;
+function setIcsQuick(key, v) {
+  var el = document.getElementById('ics_' + key); if (!el) return;
+  el.value = v;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  var row = document.getElementById('setrow_' + key);
+  if (row) row.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(v)); });
+}
+window.setIcsQuick = setIcsQuick;
 function setRirReal(key, val) {
   if (navigator.vibrate) navigator.vibrate(12);
   var hidden = document.getElementById('rir_'+key);
@@ -12049,8 +12117,20 @@ function setRirReal(key, val) {
     btn.classList.toggle('on', sel);
     btn.setAttribute('aria-pressed', sel ? 'true' : 'false');
   }
+  _oneTapSave(key);
 }
 window.setRirReal = setRirReal;
+
+// One tap: with carga and reps left blank the athlete is confirming the grey values, so choosing the RIR saves the set. Anything typed keeps the GUARDAR button.
+var _oneTapAt = 0;
+function _oneTapSave(key) {
+  var hidden = document.getElementById('rir_' + key), panel = hidden && hidden.closest && hidden.closest('.workout-set-current');
+  if (!panel || !panel.querySelector('[data-onetap]')) return;
+  var c = document.getElementById('carga_' + key), r = document.getElementById('reps_' + key), save = panel.querySelector('.set-save-primary');
+  if (!c || !r || c.value || r.value || !save || Date.now() - _oneTapAt < 1500) return;   // a double tap never saves the next set
+  _oneTapAt = Date.now();
+  save.click();
+}
 
 
 function adjustRestTimer(delta) {
