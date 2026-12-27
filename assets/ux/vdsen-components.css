@@ -192,3 +192,5 @@ body.ux-rest-mini-open .ux-net-banner{top: calc(4px + env(safe-area-inset-top,0p
 .ux-ex-actions{display: flex;gap: 6px;margin-left: auto;}
 .ux-ex-actions button{min-height: 44px;min-width: 56px;border: 1px solid var(--ux-rule);border-radius: var(--ux-radius-1);}
 @media (max-width: 599px){.ux-ex-actions{width: 100%;justify-content: flex-end;}}
+/* Plan editor on phones: four columns left "straight" reading "st". */
+@media (max-width: 599px){.ux-exmeta-grid{grid-template-columns: 1fr 1fr !important;}.ux-exmeta-grid>div:last-child{grid-column: 1 / -1;}}
