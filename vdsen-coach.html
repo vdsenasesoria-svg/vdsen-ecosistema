@@ -28596,7 +28596,10 @@ El esfuerzo no es negociable.
             id: x.c.id, displayName: x.c.displayName || x.c.nombre || x.c.email || 'Cliente', archived: x.c.archived === true,
             hasPlan: !!x.c.activePlanId, activePlanId: x.c.activePlanId || null,
             renewalDueSoon: !!x.mesoRenew, hasPendingReview: x.segPending > 0,
-            lastLogAtMs: (x.hasActivity && typeof x.daysSince === 'number' && isFinite(x.daysSince)) ? (now - x.daysSince * DAY) : 0
+            lastLogAtMs: (x.hasActivity && typeof x.daysSince === 'number' && isFinite(x.daysSince)) ? (now - x.daysSince * DAY) : 0,
+            // T1472: stall / low adherence are derived from the plan and log already in memory (no extra reads).
+            training: x.logReadError ? null : { plan: planMap[x.c.id] || (rowDataMap[x.c.id] || {}).planData || null, entries: (logsMap[x.c.id] || {}).entries || {}, currentWeek: x.week,
+              mesoDone: !!(x.sysAlert && x.sysAlert.type === 'mesoEnd'), isY3T: typeof window._isY3TExerciseMirror === 'function' ? window._isY3TExerciseMirror : null }
           }));
           const queue = PQ.buildPriorityQueue(prioInput, now);
           const shown = queue.slice(0, 8);
