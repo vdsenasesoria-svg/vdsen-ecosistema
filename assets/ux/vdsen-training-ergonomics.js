@@ -249,7 +249,7 @@ d.innerHTML = '<summary>Nota técnica: ' + escapeHtml(preview) + '</summary><div
 nEl.replaceWith(d);
 }
 }
-if (!scope.querySelector('details.ux-disclosure') && mergedEx) {
+if (!scope.querySelector('details.ux-disclosure, .cnote-w') && mergedEx) {
 var fullNote = String(mergedEx.coachNote || mergedEx.techniqueNote || mergedEx.nota || '').trim();
 if (fullNote.length > 110) {
 var dNote = document.createElement('details');

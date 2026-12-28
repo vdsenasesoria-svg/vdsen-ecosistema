@@ -43,7 +43,7 @@ async function trigger(a, port = 5200) {
 // The real Client advances the week in BOTH log documents; moving only the root left the newer meso document (and its currentWeek) as log authority, so the athlete stayed in week 3.
 async function week(a, n) { await db.doc('logs/' + a.uid).update({ currentWeek: n }); await db.doc('logs/' + a.uid + '/mesos/' + a.planId).update({ currentWeek: n }); }
 const snapshot = page => page.evaluate(() => {
-  window.setEjActivo(0); const row = document.querySelector('.workout-set-current'), ex = getSesiones()[0].exercises[0];
+  window.setEjActivo(0); document.querySelectorAll('#exPanel .xmore-btn[aria-expanded="false"]').forEach((m) => m.click()); const row = document.querySelector('.workout-set-current'), ex = getSesiones()[0].exercises[0];
   return { target: row && row.querySelector('[data-effective-target]')?.innerText, authority: row && row.querySelector('.sp-authority')?.innerText,
     state: row && row.querySelector('[data-progression-state]')?.dataset.progressionState, history: row && row.querySelector('.sp-history-reference')?.innerText,
     effective: ex.sets, count: ex.numSeries, rows: document.querySelectorAll('[data-effective-target]').length, copy: row && row.querySelector('.pw-use')?.innerText,
