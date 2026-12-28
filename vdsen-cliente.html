@@ -1211,6 +1211,17 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .workout-set-current .sp-target strong{font-size:11px;letter-spacing:.1em}
 .workout-set-current .sp-history-reference{display:flex;flex-wrap:wrap;gap:2px 8px;margin:4px 0;font-size:11px}
 .q-same{margin:0 0 8px;font-size:12px;color:var(--mt)}
+.xmore-btn{display:block;width:100%;min-height:44px;margin:0;padding:0;background:none;border:0;text-align:left;font-size:12px;color:var(--mt);cursor:pointer}
+.xmore-btn b{color:var(--accent)}
+.xh .xmore-btn+div,.xh .xmore:empty{margin:0}
+.workout-set-current.lean .active-set-context{display:none}
+.q-goal{margin-left:auto;font-size:13px;font-weight:800;color:var(--tx);white-space:nowrap}
+.cnote-w{cursor:pointer}
+#exPanel .xh .ux-badge-meta{display:none}
+@media (min-height:700px){#tabEntr .workout-set-current.lean{scroll-margin-top:108px}}
+.cnote-w.clamp .cnote-l{display:none}
+.cnote-w.clamp .cnote-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cnote-w.clamp .cnote-t::before{content:'Coach: ';font-weight:800}
 .num-in.same::placeholder{font-size:36px;letter-spacing:0;opacity:.45}
 .q-last{margin-top:18px}
 .q-ics{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
@@ -7612,7 +7623,7 @@ function _prevWeekHtml(di, ei) {
 }
 function _prevWeekBlock(di, ei) {
   var html = _prevWeekHtml(di, ei);
-  return html ? '<details class="q-more q-week"><summary>Ver la semana pasada</summary>' + html + '</details>' : '';
+  return html ? _xm(di, ei, '<details class="q-more q-week"><summary>Ver la semana pasada</summary>' + html + '</details>') : '';
 }
 function togglePrevWeek(di, ei) {
   var box = document.getElementById('pw_' + di + '_' + ei); if (!box) return;
@@ -7676,6 +7687,24 @@ function _exTypeChip(t) {
 }
 
 // ── Card individual de un ejercicio (originalmente _buildExPanel) ──
+// "Ver más": routine detail stays in its place in the card, hidden until asked; open state survives the re-render after each save.
+var _exMoreOpen = {};
+function _xmOpen(di, ei) { return '<div class="xmore" data-x="' + di + '_' + ei + '"' + (_exMoreOpen[di + '_' + ei] ? '' : ' hidden') + '>'; }
+function _xm(di, ei, html) { return html ? _xmOpen(di, ei) + html + '</div>' : ''; }
+function toggleExMore(di, ei) {
+  var id = di + '_' + ei, open = !_exMoreOpen[id];
+  _exMoreOpen[id] = open;
+  document.querySelectorAll('[data-x="' + id + '"]').forEach(function(el) { el.hidden = !open; });
+  var btn = document.getElementById('xmorebtn_' + id);
+  if (btn) { btn.setAttribute('aria-expanded', String(open)); btn.firstChild.textContent = open ? 'Ver menos' : 'Ver más'; }
+}
+window.toggleExMore = toggleExMore;
+function _exMoreBtnHtml(di, ei) {
+  var open = !!_exMoreOpen[di + '_' + ei];
+  return '<button type="button" id="xmorebtn_' + di + '_' + ei + '" class="xmore-btn" aria-expanded="' + open + '" onclick="toggleExMore(' + di + ',' + ei + ')"><b>' + (open ? 'Ver menos' : 'Ver más') + '</b> <span>objetivo, historial y opciones</span></button>';
+}
+
+// ── Card individual de fuerza ──
 function _buildExCard(ejercicios, di, ei, isPartner) {
   if (!ejercicios.length) return '';
   var ej = ejercicios[ei];
@@ -7796,6 +7825,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '</div>'+
         '</div>'+
       '</div>'+
+      _exMoreBtnHtml(di, ei)+
+      (_exSubData ? '<div>' : _xmOpen(di, ei))+
       ((catData && catData.motorPattern) || _exSubData || _exNoteInline
         ? '<div class="xh-tags">'+
             (catData && catData.motorPattern ? '<span class="chip idle">'+catData.motorPattern+'</span>' : '')+
@@ -7803,6 +7834,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             (_exNoteInline?'<span class="chip idle">Nota</span>':'')+
           '</div>'
         : '')+
+      '</div>'+
+      _xmOpen(di, ei)+
       (!_isY3T && numSeries > 0
         ? (function(){
             var _cells = [
@@ -7822,6 +7855,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '</div>';
           })()
         : '')+
+      '</div>'+
       _autoAdjustHtml(ej)+
       (function(){
         if (!_isY3T || !_y3tPhase) return '';
@@ -7834,15 +7868,18 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '</div>';
       })()+
       // FASE 18 — Coach note visible al cliente durante workout (inmutable, solo lectura)
-      _coachNoteHtml(ej.coachNote)+
+      (_coachNoteHtml(ej.coachNote) ? '<div class="cnote-w clamp" role="button" tabindex="0" aria-label="Nota del coach, toca para verla completa" onclick="this.classList.toggle(\'clamp\')">'+_coachNoteHtml(ej.coachNote)+'</div>' : '')+
       (_exNoteInline
         ? '<button type="button" id="exnote_inline_'+di+'_'+ei+'" onclick="toggleUserNote('+di+','+ei+')" class="xh-mynote" title="Editar nota del ejercicio"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-note"/></svg> '+_escHTml(_exNoteInline)+'</button>'
         : '')+
+      (_exSkipEntry ? _exSkipLinkHtml : '')+
+      _xmOpen(di, ei)+
       _buildExerciseMediaHtml(ej)+
       (typeof _buildTechniqueVideoButtonHtml === 'function' ? _buildTechniqueVideoButtonHtml(ej, di, ei) : '')+
       '<div class="xh-tools">'+
         '<button class="tap-target chipbtn" onclick="toggleExUnit('+di+','+ei+')" aria-label="Cambiar unidad, actual '+unit+'">'+unit+' <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-swap"/></svg></button>'+
-        _exSkipLinkHtml+
+        (_exSkipEntry ? '' : _exSkipLinkHtml)+
+      '</div>'+
       '</div>'+
       // Nota de sustitución (si existe)
       (_exSubData && _exSubData.nota
@@ -7872,7 +7909,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         _escHTml(_noteVal||'')+
       '</textarea>'+
     '</div>'+
-    _exNoteHistoryHtml(di, ei);
+    _xm(di, ei, _exNoteHistoryHtml(di, ei));
 
   // ── D. Warm-up ─────────────────────────────────────────────────────────
   // Solo en el primer ejercicio del día; Core/Cardio nunca calientan.
@@ -8157,10 +8194,20 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         _instrLines.join('<br>')+
       '</div>';
     }
+    // Grey values: the previous set of this session; on the first set, the applied adjustment load / planned reps, or the same set of last week.
+    var _simpleSet = (_techLower === '' || _techLower === 'straight') && !_isY3T && !_isHeteroSets && !setIsDrop;
+    var _same = null;
+    if (_simpleSet && _hasPrevSes && _prevSesReps) _same = { c: String(_prevSesCarga || ''), r: String(_prevSesReps), from: 'la serie anterior' };
+    else if (_simpleSet && _prefill && s === 0) _same = _firstSetHint(setSpec, _authority, LOGS, _exNoteCtx(di, ei), unit, CURRENT_WEEK);
+    var _oneTap = !!_same && !!_same.r && (!!_same.c || isBodyweight || isIsometric);
+    // Only what changes how this set is done stays in sight: an applied adjustment, a warning or an authority state, and the reference when nothing is shown in grey.
+    var _isActive = !saved.done && s === activeSi;
+    var _quietAuthority = (!_authority || _authority.state === 'NO_AUTHORIZED_ADJUSTMENT') && !((_authority && _authority.reasons) || []).some(function(x) { return /SAFETY|PAIN/.test(x); });
     var setSpecBlock = (setNote || setSpecBadges || _setTargetHtml || _historyReferenceHtml || _setInstrHtml)
       ? '<div style="margin-bottom:8px;font-size:11px;color:var(--mt2);line-height:1.5">'+
-          _setTargetHtml+
-          _historyReferenceHtml+_seriesAuthorityHtml(_authority, s)+
+          (_isActive && !_ovEff ? _xm(di, ei, _setTargetHtml) : _setTargetHtml)+
+          (_isActive && _oneTap ? _xmOpen(di, ei) : '<div>')+
+          _historyReferenceHtml+'</div>'+(_isActive && _quietAuthority ? _xm(di, ei, _seriesAuthorityHtml(_authority, s)) : _seriesAuthorityHtml(_authority, s))+
           _setInstrHtml+
           setSpecBadges+
           (setNote && SET_NOTE_LABELS[setNote] ? '<span style="color:var(--accent);font-weight:600">· '+getSetNoteBadge(setNote)+'</span>' : '')+
@@ -8201,12 +8248,6 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       var refHtml = _buildSetReferenceHtml(null, null, s, unit, baseRIR, CURRENT_WEEK, _isY3T ? numSeries : undefined, key);   // T551: PID-exact reuse only
       var prevRefHtml = refHtml;
       var _lastSet = s === numSeries - 1;
-      // Grey values: the previous set of this session; on the first set, the applied adjustment load / planned reps, or the same set of last week.
-      var _simpleSet = (_techLower === '' || _techLower === 'straight') && !_isY3T && !_isHeteroSets && !setIsDrop;
-      var _same = null;
-      if (_simpleSet && _hasPrevSes && _prevSesReps) _same = { c: String(_prevSesCarga || ''), r: String(_prevSesReps), from: 'la serie anterior' };
-      else if (_simpleSet && _prefill && s === 0) _same = _firstSetHint(setSpec, _authority, LOGS, _exNoteCtx(di, ei), unit, CURRENT_WEEK);
-      var _oneTap = !!_same && !!_same.r && (!!_same.c || isBodyweight || isIsometric);
 
       // Etiqueta de sub-fase por set: Y3T (S1/S2/S3/SST) / FST-7 (N/7) / PARCIALES (AMRAP)
       var _setSubLabel = '';
@@ -8276,10 +8317,13 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
           [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
         '</div>';
-      setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
+      var _goalReps = setSpec ? setSpec.repsTarget : repsTarget;
+      var _goal = (_goalReps === 'SST-PROTOCOL' ? 'SST' : (_goalReps === 'SST-RIV-PROTOCOL' ? 'SST-RIV' : (_goalReps === 999 ? 'AMRAP' : _goalReps + (isIsometric ? ' seg' : ' reps')))) + ' · RIR ' + (_psRir !== null ? _psRir : baseRIR);
+      setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current lean" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
         _activeSetContextHtml+
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
-          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+_setSubLabel+_getZonaBadge(_psReps || repsTarget)+'</div>'+
+          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+' de '+numSeries+_setSubLabel+_getZonaBadge(_psReps || repsTarget)+'</div>'+
+          '<div class="q-goal" data-quick-target="1">'+_escHTml(_goal)+'</div>'+
           '<div class="pw-ex">TU EJECUCIÓN</div>'+
         '</div>'+
         (setSpecBlock ? setSpecBlock : '')+
@@ -8341,7 +8385,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '</div>'+
         '<div id="hint_'+key+'" data-base-rir="'+baseRIR+'" style="font-size:11px;color:var(--grn);min-height:12px;margin-top:2px"></div>'+
         '<div id="plates_'+key+'" style="font-size:11px;color:var(--blue);min-height:0;margin-top:1px"></div>'+
-        (_oneTap && prevRefHtml ? '<details class="q-more"><summary>Usar lo de la semana pasada</summary>' + prevRefHtml + '</details>' : '')+
+        (_oneTap ? _xm(di, ei, prevRefHtml) : '')+
       '</div>';
     } else if (sessionDone) {
       // ── SET SIN DATOS (sesión cerrada, set no registrado) ────────────
@@ -8464,6 +8508,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
 
   var expressTipHtml = '';
   var techInstrHtml = _buildTechniqueAndInstructionsHtml(ej, visualCatData || catData, di, ei);
+  if (!ej.technique || String(ej.technique).toLowerCase() === 'straight') techInstrHtml = _xm(di, ei, techInstrHtml);
+  wuHtml = _xm(di, ei, wuHtml);
   return machineHtml + headerHtml + techInstrHtml + notaHtml + closedBannerHtml + expressTipHtml + wuHtml + _prevWeekBlock(di, ei) + setsHtml + completedBlockHtml;
 }
 

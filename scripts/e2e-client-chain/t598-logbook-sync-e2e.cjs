@@ -38,7 +38,7 @@ function launch(port) {
 }
 // page helpers (identical in both browsers)
 const PAGE = `
-window.__ref = (ei) => { window.setEjActivo(ei); const cur = document.querySelector('.workout-set-current'); if (!cur) return null; const r = cur.querySelector('.sp-history-reference'), t = cur.querySelector('[data-effective-target]'), f = cur.querySelector('.sp-fields');
+window.__ref = (ei) => { window.setEjActivo(ei); document.querySelectorAll('#exPanel .xmore-btn[aria-expanded="false"]').forEach((m) => m.click()); const cur = document.querySelector('.workout-set-current'); if (!cur) return null; const r = cur.querySelector('.sp-history-reference'), t = cur.querySelector('[data-effective-target]'), f = cur.querySelector('.sp-fields');
   const inp = [...cur.querySelectorAll('input')].find((i) => /^carga_/.test(i.id));
   return { set: cur.id, kind: r && r.dataset.loadReference, text: r && r.innerText, refTop: r && r.getBoundingClientRect().top, fieldsTop: f && f.getBoundingClientRect().top, target: t && t.innerText, hasPlanLoadText: /no prescrita/i.test(cur.innerText),
     input: inp ? { id: inp.id, value: inp.value, disabled: inp.disabled, readOnly: inp.readOnly, insideRef: !!(r && r.contains(inp)) } : null }; };
