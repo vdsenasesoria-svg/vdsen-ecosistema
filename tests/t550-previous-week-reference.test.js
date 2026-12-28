@@ -98,7 +98,8 @@ test('T550.13 many sets compact with expansion; V3 tokens only (no gradient / gl
   const css = (SRC.match(/\.pw[a-z-]*\{[^}]*\}/g) || []).join(' '); assert.ok(css.length > 60 && !/gradient|box-shadow|text-shadow|accent/.test(css));
 });
 test('T550.14 DISPLAY ONLY: wired before the sets, never prefills inputs, never feeds progression / prescription', () => {
-  assert.ok(/wuHtml \+ _prevWeekHtml\(di, ei\) \+ setsHtml/.test(SRC.replace(/\s+/g, ' ')), 'rendered next to the set controls');
-  const body = fnSrc('_prevWeekRef') + fnSrc('_prevWeekHtml'); for (const bad of ['LOGS[', '.value', 'saveLogs', 'setDoc', 'updateDoc', 'progrec', 'PLAN', 'getEffectiveSets', 'prefill']) assert.ok(!body.includes(bad), bad);
+  assert.ok(/wuHtml \+ _prevWeekBlock\(di, ei\) \+ setsHtml/.test(SRC.replace(/\s+/g, ' ')), 'rendered next to the set controls, collapsed');
+  assert.ok(fnSrc('_prevWeekBlock').includes('_prevWeekHtml(di, ei)'), 'the collapsed block shows the same read-only reference');
+  const body = fnSrc('_prevWeekRef') + fnSrc('_prevWeekHtml') + fnSrc('_prevWeekBlock'); for (const bad of ['LOGS[', '.value', 'saveLogs', 'setDoc', 'updateDoc', 'progrec', 'PLAN', 'getEffectiveSets', 'prefill']) assert.ok(!body.includes(bad), bad);
   assert.ok(!/NUMERIC_APPLY_ENABLED\s*=\s*true/.test(SRC));
 });
