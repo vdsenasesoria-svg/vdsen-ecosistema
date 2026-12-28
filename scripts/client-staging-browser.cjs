@@ -77,7 +77,7 @@ async function restGet(cfg, email, password, docPath) {
       // ---- execution: load / reps / observed RIR (Per-set detailed mode)
       const cargaEl = await p.waitForSelector('input[id^="carga_"]', { timeout: 10000 });
       const key = (await cargaEl.getAttribute('id')).replace('carga_', '');
-      await p.fill('#carga_' + key, '82.5'); await p.fill('#reps_' + key, '6'); await p.click('#rir_btn_' + key + '_2'); await p.fill('#ics_' + key, '8'); await p.click('#pump_' + key + '_1');
+      await p.fill('#carga_' + key, '82.5'); await p.fill('#reps_' + key, '6'); await p.click('#rir_btn_' + key + '_2'); await p.evaluate(k => { const b = document.querySelector('#setrow_' + k + ' .q-toggle'); if (b) b.click(); }, key); await p.fill('#ics_' + key, '8'); await p.click('#pump_' + key + '_1');
       check('OBSERVED_RIR_SELECTED', (await p.getAttribute('#rir_btn_' + key + '_2', 'aria-pressed')) === 'true' && (await p.inputValue('#rir_' + key)) === '2'); await S('08-set-filled');
       await p.click('.set-save-primary');
       await p.waitForSelector('#restTimerOverlay', { state: 'visible', timeout: 10000 }).catch(() => {});

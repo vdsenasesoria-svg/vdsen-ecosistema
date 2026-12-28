@@ -14,7 +14,7 @@
     const fields = [...cur.querySelectorAll('input,[id^=rir_btn],[id^=pump_],label,.rir-wrap,.sp-gl')].filter((e) => !btn.contains(e) && !e.contains(btn) && R(e).w > 2 && R(e).h > 2);
     const lastField = fields.reduce((m, e) => Math.max(m, R(e).b), 0);
     const out = { viewport: innerWidth + 'x' + innerHeight, position: cs.position, steps: [], navTop: nav ? Math.round(R(nav).t) : null };
-    const max = sc.scrollHeight - sc.clientHeight, ys = [0, Math.round(max * 0.25), Math.round(max * 0.5), Math.round(max * 0.75), max];
+    const max = sc.scrollHeight - sc.clientHeight, ys = []; for (let y = 0; y < max; y += 120) ys.push(y); ys.push(max);   // every 120px, so a shorter card cannot slip between samples
     for (const y of ys) {
       sc.scrollTop = y; await sleep(250); document.getAnimations().forEach((an) => { try { an.finish(); } catch (e) { /* infinite animations cannot finish */ } });   // a background / hidden pane can leave the tab entrance animation half-way (a 5px translate): measure the settled layout
       const b = R(btn), hit = fields.filter((e) => inter(b, R(e))).map((e) => e.id || e.tagName), step = { y, btnTop: Math.round(b.t), btnBottom: Math.round(b.b), hitsFields: hit.length, hits: hit.slice(0, 4) };
