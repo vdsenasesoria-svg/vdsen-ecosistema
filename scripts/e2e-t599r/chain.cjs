@@ -83,7 +83,7 @@ async function session(label, port) {
     async shot(file) { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); const r = await send('Page.captureScreenshot', { format: 'jpeg', quality: 55 }); fs.writeFileSync(path.join(SHOTS, file), Buffer.from(r.result.data, 'base64')); } };
 }
 const PAGE = `
-window.__view = async (ei) => { window.setEjActivo(ei); await new Promise((r) => setTimeout(r, 600)); const txt = (e) => e ? e.innerText.replace(/\\s+/g, ' ').trim() : null;
+window.__view = async (ei) => { window.setEjActivo(ei); await new Promise((r) => setTimeout(r, 600)); document.querySelectorAll('#exPanel .xmore-btn[aria-expanded="false"]').forEach((m) => m.click()); const txt = (e) => e ? e.innerText.replace(/\\s+/g, ' ').trim() : null;
   const rows = [...document.querySelectorAll('[id^="setrow_log_"]')].filter((e) => new RegExp('^setrow_log_\\\\d+_0_' + ei + '_s\\\\d+$').test(e.id));
   const cur = document.querySelector('.workout-set-current'), adj = document.querySelector('[data-autoadjust]'), tg = [...document.querySelectorAll('[data-effective-target]')];
   const chips = adj ? [...adj.querySelectorAll('.chip')].map((c) => c.innerText) : [];

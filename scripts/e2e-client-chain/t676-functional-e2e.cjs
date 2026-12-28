@@ -24,7 +24,7 @@ async function boot(browser,label,intercept) {
   await page.waitForFunction(()=>typeof window.selDia==='function'); await training(page); return {ctx,page};
 }
 async function training(page) { await page.evaluate(()=>{ const b=[...document.querySelectorAll('button')].find(x=>/Ahora no/i.test(x.textContent)&&x.offsetParent);b&&b.click();window.goTab(1);window.setEjActivo(0);}); }
-async function view(page,ei=0) { return page.evaluate(i=>{window.setEjActivo(i);const e=getSesiones()[0].exercises[i];return {week:CURRENT_WEEK,sets:e.sets,numSeries:e.numSeries,targets:[...document.querySelectorAll('[data-effective-target]')].map(x=>x.innerText),state:document.querySelector('[data-progression-state]')?.dataset.progressionState};},ei); }
+async function view(page,ei=0) { return page.evaluate(i=>{window.setEjActivo(i);document.querySelectorAll('#exPanel .xmore-btn[aria-expanded="false"]').forEach(m=>m.click());const e=getSesiones()[0].exercises[i];return {week:CURRENT_WEEK,sets:e.sets,numSeries:e.numSeries,targets:[...document.querySelectorAll('[data-effective-target]')].map(x=>x.innerText),state:document.querySelector('[data-progression-state]')?.dataset.progressionState};},ei); }
 async function save(page,ei,si,v) { await page.evaluate(async x=>{window.stopRestTimer();return window.__logSet(0,x.ei,x.si,x.v);},{ei,si,v}); }
 async function singleSession(page,real=4,post={}) {
   for(let s=0;s<3;s++)await save(page,0,s,{carga:100,reps:10,rir:real,ics:7,pump:1});
