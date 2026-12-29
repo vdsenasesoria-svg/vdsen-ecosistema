@@ -1231,6 +1231,10 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .q-icsbar,.q-pump{margin-top:14px}
 .q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
 .q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
+.q-ics-other{position:relative;display:block;min-width:0}
+.q-ics-ph{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:18px;color:var(--mt);pointer-events:none}
+.q-ics .num-in.dup:not(:focus){color:transparent}
+.q-ics .num-in.dup:not(:focus)+.q-ics-ph{display:flex}
 .spec-grid.five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .spec-grid.five .spec-c{padding-left:1px;padding-right:1px}
 .spec-grid.five .spec-l{font-size:11px;letter-spacing:0}
@@ -8316,8 +8320,9 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="sp-f sp-ics q-icsbar">'+
           _icsLabelHtml('ics_'+key)+
           '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
-            '<input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-              ' class="num-in sm'+((parseInt(_icsVal)&&parseInt(_icsVal)<7)?' low':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+
+            '<span class="q-ics-other"><input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="1–5" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
+              ' class="num-in sm'+((parseInt(_icsVal)&&parseInt(_icsVal)<7)?' low':'')+(Number(_icsVal)>=6?' dup':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+
+            '<span class="q-ics-ph" aria-hidden="true">1–5</span></span>'+
             [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
           '</div>'+
           _icsHelpHtml('ics_'+key)+
@@ -11763,6 +11768,9 @@ function updateICSColor(key) {
   if (!el) return;
   var val = parseInt(el.value);
   el.classList.toggle('low', !isNaN(val) && val < 7);   // ICS < 7 = technique flag (amber, not error-red)
+  el.classList.toggle('dup', val >= 6 && val <= 10);    // 6-10 has its own button: the free box does not show it twice
+  var grp = el.closest ? el.closest('.q-ics') : null;
+  if (grp) grp.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(val)); });
 }
 
 function toggleNota(id) {

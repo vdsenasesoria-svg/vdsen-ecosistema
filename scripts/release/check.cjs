@@ -170,7 +170,11 @@ function check(runtime = process.env.RUNTIME_SHA) {
   assert.equal(hash(git('show', rulesSha + ':firestore.rules')), state.rules_transition.target_sha256);
   const indexes = JSON.parse(git('show', runtime + ':firestore.indexes.json'));
   assert.deepEqual(indexes.indexes, [state.required_index]);
-  assert.deepEqual(indexes.fieldOverrides, []);
+  // T1483: only the declared exemptions of the large training maps (they are never queried); anything else is rejected.
+  for (const o of indexes.fieldOverrides) {
+    assert.ok(/^(mesos\.(progressionApplications|entries|exerciseHistory)|logs\.(entries|exerciseHistory))$/.test(o.collectionGroup + '.' + o.fieldPath), 'Unexpected field override');
+    assert.deepEqual(o.indexes, []);
+  }
   assert.deepEqual(JSON.parse(git('show', runtime + ':package.json')), json('package.json'));
   for (const module of ['progression-effective-prescription', 'progression-application-consumer', 'progression-auto-apply-shadow', 'progression-magnitude-policy']) {
     assert.equal(require('../../assets/' + module + '.js').NUMERIC_APPLY_ENABLED, false, module);

@@ -19,5 +19,11 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "mesos", "fieldPath": "progressionApplications", "indexes": [] },
+    { "collectionGroup": "mesos", "fieldPath": "entries", "indexes": [] },
+    { "collectionGroup": "mesos", "fieldPath": "exerciseHistory", "indexes": [] },
+    { "collectionGroup": "logs", "fieldPath": "entries", "indexes": [] },
+    { "collectionGroup": "logs", "fieldPath": "exerciseHistory", "indexes": [] }
+  ]
 }
