@@ -1231,6 +1231,7 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .q-icsbar,.q-pump{margin-top:14px}
 .q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
 .q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
+.q-copy{display:block;width:100%;min-height:44px;margin:0 0 8px;border:1px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-size:13px;font-weight:800}
 .q-ics-other{position:relative;display:block;min-width:0}
 .q-ics-ph{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:18px;color:var(--mt);pointer-events:none}
 .q-ics .num-in.dup:not(:focus){color:transparent}
@@ -8353,6 +8354,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '<div class="pw-ex">TU EJECUCIÓN</div>'+
         '</div>'+
         (setSpecBlock ? setSpecBlock : '')+
+        (_hasPrevSes ? '<button type="button" class="q-copy" onclick="copiarSerie(\''+key+'\','+s+','+di+','+ei+')">= Copiar serie anterior</button>' : '')+
         (_oneTap ? _xm(di, ei, '<div class="q-same">En gris: ' + _same.from + '. Si hiciste eso, solo toca tu RIR.</div>') : prevRefHtml)+
         // Inputs — adaptados a tipo de ejercicio
         //   isometric → CARGA opcional + SEGUNDOS (en lugar de REPS)
@@ -11129,9 +11131,9 @@ function copiarSerie(key, s, di, ei) {
   var prevKey = 'log_'+CURRENT_WEEK+'_'+di+'_'+ei+'_s'+(s-1);
   var prevSaved = LOGS[prevKey] || {};
   var carga, reps, rir, ics, pump;
-  if (prevSaved.carga) {
+  if (prevSaved.carga || prevSaved.reps) {
     // Serie anterior ya completada — usar valores guardados
-    carga = prevSaved.carga;
+    carga = prevSaved.carga ? _convertCarga(prevSaved.carga, prevSaved.unit, getExUnit(di, ei)) : '';
     reps  = prevSaved.reps  || '';
     rir   = prevSaved.rir_real || '';
     ics   = prevSaved.ics   || '';
@@ -11144,14 +11146,14 @@ function copiarSerie(key, s, di, ei) {
     ics   = document.getElementById('ics_'+prevKey)?.value   || '';
     pump  = (LOGS[prevKey] || {}).pump || null;
   }
-  if (!carga) return; // Nada que copiar
+  if (!carga && !reps) return; // Nada que copiar
   var cargaEl = document.getElementById('carga_'+key);
   var repsEl  = document.getElementById('reps_'+key);
   var rirEl   = document.getElementById('rir_'+key);
   var icsEl   = document.getElementById('ics_'+key);
-  if (cargaEl) { cargaEl.value = carga; cargaEl.style.borderColor = 'var(--accent)'; setTimeout(function(){ cargaEl.style.borderColor=''; }, 800); }
+  if (cargaEl && carga) { cargaEl.value = carga; cargaEl.style.borderColor = 'var(--accent)'; setTimeout(function(){ cargaEl.style.borderColor=''; }, 800); }
   if (repsEl)  { repsEl.value  = reps; }
-  if (rirEl) { rirEl.value = rir; if (rir !== '' && !isNaN(parseInt(rir))) { setRirReal(key, parseInt(rir)); } }
+  if (rirEl) { rirEl.value = rir; if (rir !== '' && !isNaN(parseInt(rir))) { setRirReal(key, parseInt(rir), true); } }
   if (icsEl && ics)  { icsEl.value = ics; updateICSColor(key); }
   if (pump)          { setPump(key, pump); }
   bcProgHint(key);
@@ -12181,7 +12183,7 @@ function setIcsQuick(key, v) {
   if (row) row.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(v)); });
 }
 window.setIcsQuick = setIcsQuick;
-function setRirReal(key, val) {
+function setRirReal(key, val, draft) {   // draft: filled by "copiar serie", the athlete still confirms
   if (navigator.vibrate) navigator.vibrate(12);
   var hidden = document.getElementById('rir_'+key);
   if (hidden) hidden.value = val;
@@ -12195,7 +12197,7 @@ function setRirReal(key, val) {
   // If the tap below cannot save (a value is missing, or the write fails) the button is there to finish it.
   var row = hidden && hidden.closest && hidden.closest('.workout-set-current'), actions = row && row.querySelector('.set-actions');
   if (actions) actions.hidden = false;
-  _oneTapSave(key);
+  if (!draft) _oneTapSave(key);
 }
 window.setRirReal = setRirReal;
 
