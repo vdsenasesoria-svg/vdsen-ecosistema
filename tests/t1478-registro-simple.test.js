@@ -1,5 +1,5 @@
 'use strict';
-// Simple set logging: same data as before with fewer taps; technique / pump asked on the last set and optional on the rest.
+// Simple set logging: same data as before with fewer taps; the RIR saves; technique / pump are optional, behind Ver más.
 const test = require('node:test'); const assert = require('node:assert/strict'); const fs = require('node:fs'); const vm = require('node:vm');
 const SRC = fs.readFileSync('vdsen-cliente.html', 'utf8').replace(/\r\n/g, '\n');
 const fn = (head) => { const a = SRC.indexOf(head); assert.ok(a >= 0, head); return SRC.slice(a, SRC.indexOf('\n}\n', a) + 3); };
@@ -19,12 +19,10 @@ test('the steppers start from the grey value', () => {
   assert.equal(els.carga_k.value, '122.5'); assert.equal(els.reps_k.value, 7);
 });
 
-test('technique and pump: before the RIR row and GUARDAR; open on the last set, collapsed and optional on the others', () => {
+test('technique and pump: before the RIR row; behind Ver más unless the set already has them', () => {
   const card = fn('function _buildExCard(');
-  const last = card.indexOf("(_lastSet ? '<div class=\"sp-gl q-last\">"), actions = card.indexOf("'<div class=\"set-actions\"", last);
-  assert.ok(last > 0 && last < actions, 'last set asks before saving');
-  assert.ok(card.indexOf(": '<button type=\"button\" class=\"q-more q-toggle\"", last) < card.indexOf('aria-label="RIR real"', last), 'collapsed on the other sets, still before the RIR row');
-  assert.ok(card.includes('var _lastSet = s === numSeries - 1;'));
+  const quality = card.indexOf('(saved.ics || saved.pump ? _qualityBlock : _xm(di, ei, _qualityBlock))+');
+  assert.ok(quality > 0 && quality < card.indexOf('aria-label="RIR real"', quality), 'asked before the row that saves');
 });
 
 function tap(fields, onetap) {
@@ -35,12 +33,25 @@ function tap(fields, onetap) {
   ctx.f('k'); ctx.f('k');
   return saved;
 }
+const field = (value, same, optional) => ({ value, getAttribute: (n) => n === 'data-same' ? same : n === 'data-optional' ? optional : null });
 
-test('one tap: choosing the RIR saves only when both fields are left blank, once even on a double tap', () => {
-  assert.equal(tap({ carga_k: input(''), reps_k: input('') }, true), 1);
-  assert.equal(tap({ carga_k: input('125'), reps_k: input('') }, true), 0, 'a typed load keeps the GUARDAR button');
-  assert.equal(tap({ carga_k: input(''), reps_k: input('9') }, true), 0);
-  assert.equal(tap({ carga_k: input(''), reps_k: input('') }, false), 0, 'without grey values nothing is saved');
+test('choosing the RIR saves whenever load and reps are there, typed or grey, once even on a double tap', () => {
+  assert.equal(tap({ carga_k: field('', '120'), reps_k: field('', '8') }, true), 1, 'grey values');
+  assert.equal(tap({ carga_k: field('125'), reps_k: field('', '8') }, true), 1, 'typed load, grey reps');
+  assert.equal(tap({ carga_k: field('125'), reps_k: field('9') }, true), 1, 'both typed');
+  assert.equal(tap({ carga_k: field(''), reps_k: field('9') }, true), 0, 'no load: nothing is saved');
+  assert.equal(tap({ carga_k: field(''), reps_k: field('9', undefined), }, true), 0);
+  assert.equal(tap({ carga_k: field('', undefined, '1'), reps_k: field('12') }, true), 1, 'bodyweight load is optional');
+  assert.equal(tap({ carga_k: field('125'), reps_k: field('') }, true), 0, 'no reps: nothing is saved');
+  assert.equal(tap({ carga_k: field('125'), reps_k: field('9') }, false), 0, 'a correction keeps its button');
+});
+
+test('the save button stays out of sight until a RIR tap, except on a correction', () => {
+  const card = fn('function _buildExCard(');
+  assert.ok(card.includes('var _rirSaves = _prefill;'));
+  assert.ok(card.includes("'<div class=\"set-actions\"'+(_rirSaves ? ' hidden' : '')+"));
+  assert.ok(fn('function setRirReal(key, val)').includes('actions.hidden = false;'), 'a tap that cannot save shows the button');
+  assert.ok(SRC.includes('.set-actions[hidden]{display:none!important}'));
 });
 
 test('first set hint: applied load, else last week when its reps match the target, never on the deload week', () => {

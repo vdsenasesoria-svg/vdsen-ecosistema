@@ -1215,10 +1215,14 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .xmore-btn b{color:var(--accent)}
 .xh .xmore-btn+div,.xh .xmore:empty{margin:0}
 .workout-set-current.lean .active-set-context{display:none}
+#tabEntr #uxSessionProgressBar{position:static}
+#tabEntr #uxSessionProgressBar:not([data-ux-complete]){display:none}
+.set-actions[hidden]{display:none!important}
+.sess-copy{margin:4px 16px 8px}
 .q-goal{margin-left:auto;font-size:13px;font-weight:800;color:var(--tx);white-space:nowrap}
 .cnote-w{cursor:pointer}
 #exPanel .xh .ux-badge-meta{display:none}
-@media (min-height:700px){#tabEntr .workout-set-current.lean{scroll-margin-top:108px}}
+@media (min-height:700px){#tabEntr .workout-set-current.lean{scroll-margin-top:8px}}
 .cnote-w.clamp .cnote-l{display:none}
 .cnote-w.clamp .cnote-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cnote-w.clamp .cnote-t::before{content:'Coach: ';font-weight:800}
@@ -7699,9 +7703,9 @@ function toggleExMore(di, ei) {
   if (btn) { btn.setAttribute('aria-expanded', String(open)); btn.firstChild.textContent = open ? 'Ver menos' : 'Ver más'; }
 }
 window.toggleExMore = toggleExMore;
-function _exMoreBtnHtml(di, ei) {
+function _exMoreBtnHtml(di, ei, hasNote) {
   var open = !!_exMoreOpen[di + '_' + ei];
-  return '<button type="button" id="xmorebtn_' + di + '_' + ei + '" class="xmore-btn" aria-expanded="' + open + '" onclick="toggleExMore(' + di + ',' + ei + ')"><b>' + (open ? 'Ver menos' : 'Ver más') + '</b> <span>objetivo, historial y opciones</span></button>';
+  return '<button type="button" id="xmorebtn_' + di + '_' + ei + '" class="xmore-btn" aria-expanded="' + open + '" onclick="toggleExMore(' + di + ',' + ei + ')"><b>' + (open ? 'Ver menos' : 'Ver más') + '</b> <span>' + (hasNote ? 'nota del coach, técnica e historial' : 'técnica, historial y opciones') + '</span></button>';
 }
 
 // ── Card individual de fuerza ──
@@ -7825,7 +7829,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '</div>'+
         '</div>'+
       '</div>'+
-      _exMoreBtnHtml(di, ei)+
+      _exMoreBtnHtml(di, ei, (ej.sets || []).some(function(x) { return !!_plainSetNote(ej, x && x.setNote); }))+
       (_exSubData ? '<div>' : _xmOpen(di, ei))+
       ((catData && catData.motorPattern) || _exSubData || _exNoteInline
         ? '<div class="xh-tags">'+
@@ -8202,7 +8206,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
     var _oneTap = !!_same && !!_same.r && (!!_same.c || isBodyweight || isIsometric);
     // Only what changes how this set is done stays in sight: an applied adjustment, a warning or an authority state, and the reference when nothing is shown in grey.
     var _isActive = !saved.done && s === activeSi;
-    var _quietAuthority = (!_authority || _authority.state === 'NO_AUTHORIZED_ADJUSTMENT') && !((_authority && _authority.reasons) || []).some(function(x) { return /SAFETY|PAIN/.test(x); });
+    var _quietAuthority = !(_authority && _authority.applied) && !((_authority && _authority.reasons) || []).some(function(x) { return /SAFETY|PAIN/.test(x); });
     var setSpecBlock = (setNote || setSpecBadges || _setTargetHtml || _historyReferenceHtml || _setInstrHtml)
       ? '<div style="margin-bottom:8px;font-size:11px;color:var(--mt2);line-height:1.5">'+
           (_isActive && !_ovEff ? _xm(di, ei, _setTargetHtml) : _setTargetHtml)+
@@ -8211,7 +8215,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           _setInstrHtml+
           setSpecBadges+
           (setNote && SET_NOTE_LABELS[setNote] ? '<span style="color:var(--accent);font-weight:600">· '+getSetNoteBadge(setNote)+'</span>' : '')+
-          _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])+
+          (_isActive ? _xm(di, ei, _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])) : _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : []))+
         '</div>'
       : '';
 
@@ -8247,7 +8251,6 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       //   3) HISTORIAL (último mesociclo) → badge azul pequeño, sólo si NO hay sem anterior
       var refHtml = _buildSetReferenceHtml(null, null, s, unit, baseRIR, CURRENT_WEEK, _isY3T ? numSeries : undefined, key);   // T551: PID-exact reuse only
       var prevRefHtml = refHtml;
-      var _lastSet = s === numSeries - 1;
 
       // Etiqueta de sub-fase por set: Y3T (S1/S2/S3/SST) / FST-7 (N/7) / PARCIALES (AMRAP)
       var _setSubLabel = '';
@@ -8317,17 +8320,19 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
           [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
         '</div>';
+      var _qualityBlock = '<div class="sp-gl q-last"><span>TÉCNICA Y PUMP</span><small>opcional, antes del RIR</small></div>' + _qualityHtml;
+      var _rirSaves = _prefill;   // a set that already has data is a correction: it keeps its button
       var _goalReps = setSpec ? setSpec.repsTarget : repsTarget;
       var _goal = (_goalReps === 'SST-PROTOCOL' ? 'SST' : (_goalReps === 'SST-RIV-PROTOCOL' ? 'SST-RIV' : (_goalReps === 999 ? 'AMRAP' : _goalReps + (isIsometric ? ' seg' : ' reps')))) + ' · RIR ' + (_psRir !== null ? _psRir : baseRIR);
       setsHtml += '<div id="setrow_'+key+'" class="workout-set workout-set-current lean" data-exname="'+_escHTml(nombre)+'" data-pending="1" style="padding:14px;margin-bottom:8px">'+
         _activeSetContextHtml+
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
-          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+' de '+numSeries+_setSubLabel+_getZonaBadge(_psReps || repsTarget)+'</div>'+
+          '<div class="sp-hd-l" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--accent)">'+(_ejTechLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+' de '+numSeries+_setSubLabel+_xm(di, ei, _getZonaBadge(_psReps || repsTarget))+'</div>'+
           '<div class="q-goal" data-quick-target="1">'+_escHTml(_goal)+'</div>'+
           '<div class="pw-ex">TU EJECUCIÓN</div>'+
         '</div>'+
         (setSpecBlock ? setSpecBlock : '')+
-        (_oneTap ? '<div class="q-same">En gris: ' + _same.from + '. Si hiciste eso, solo toca tu RIR.</div>' : prevRefHtml)+
+        (_oneTap ? _xm(di, ei, '<div class="q-same">En gris: ' + _same.from + '. Si hiciste eso, solo toca tu RIR.</div>') : prevRefHtml)+
         // Inputs — adaptados a tipo de ejercicio
         //   isometric → CARGA opcional + SEGUNDOS (en lugar de REPS)
         //   bodyweight → LASTRE opcional (+kg/lb sobre peso corporal) + REPS
@@ -8350,7 +8355,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           return '<div class="sp-fields">'+
             '<div class="sp-f">'+
               '<label class="sp-fl" for="carga_'+key+'">'+cargaLabel+'</label>'+
-              '<input id="carga_'+key+'" type="number" value="'+(carga||'')+'" placeholder="'+(_same&&_same.c?_escHTml(_same.c):cargaPh)+'"'+(_same&&_same.c?' data-same="'+_escHTml(_same.c)+'"':'')+' step="0.5" inputmode="decimal" class="num-in'+(_same&&_same.c?' same':'')+'"'+
+              '<input id="carga_'+key+'" type="number"'+(isBodyweight||isIsometric ? ' data-optional="1"' : '')+' value="'+(carga||'')+'" placeholder="'+(_same&&_same.c?_escHTml(_same.c):cargaPh)+'"'+(_same&&_same.c?' data-same="'+_escHTml(_same.c)+'"':'')+' step="0.5" inputmode="decimal" class="num-in'+(_same&&_same.c?' same':'')+'"'+
               ' oninput="bcProgHint(\''+key+'\')" onfocus="this.select()">'+
               _stepCargaHtml+
             '</div>'+
@@ -8362,11 +8367,10 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '</div>'+
           '</div>';
         })()+
-        // Technique / pump always come before the RIR row (which can save): open on the last set, collapsed and optional on the others.
-        (_lastSet ? '<div class="sp-gl q-last"><span>ÚLTIMA SERIE · TÉCNICA Y PUMP</span><small>opcional, antes del RIR</small></div>' + _qualityHtml
-          : '<button type="button" class="q-more q-toggle" aria-expanded="false" onclick="toggleQuality(this)">Técnica o pump de esta serie (opcional)</button><div hidden>' + _qualityHtml + '</div>')+
-        '<div class="sp-grp" role="group" aria-label="RIR real"'+(_oneTap ? ' data-onetap="1"' : '')+'>'+
-          '<div class="sp-gl"><span>RIR REAL</span><small>'+(_oneTap ? 'tócalo y se guarda' : 'reps que te quedaban')+'</small></div>'+
+        // Technique / pump come before the RIR row (which saves). Optional: behind Ver más unless this set already has them.
+        (saved.ics || saved.pump ? _qualityBlock : _xm(di, ei, _qualityBlock))+
+        '<div class="sp-grp" role="group" aria-label="RIR real"'+(_rirSaves ? ' data-onetap="1"' : '')+'>'+
+          '<div class="sp-gl"><span>RIR REAL</span><small>'+(_rirSaves ? 'tócalo y se guarda' : 'reps que te quedaban')+'</small></div>'+
           '<input type="hidden" id="rir_'+key+'" value="'+(rirReal||'')+'">'+
           '<div class="rir-row">'+
             (function(){return[0,1,2,3,4].map(function(rv){
@@ -8378,7 +8382,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '</div>'+
         '</div>'+
         // Actions (T554: sticky inside the current set card so GUARDAR stays reachable above the bottom nav without scrolling back)
-        '<div class="set-actions" style="display:flex;gap:8px">'+
+        '<div class="set-actions"'+(_rirSaves ? ' hidden' : '')+' style="display:flex;gap:8px">'+
           '<button onclick="completeSet(\''+key+'\','+di+','+ei+','+s+',\''+unit+'\')" class="set-save-primary" style="flex:1">'+
             '✓ GUARDAR '+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+
           '</button>'+
@@ -8410,7 +8414,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           : '<div hidden>'+_setTargetHtml+'</div>'+
             ((_setInstrHtml || setSpecBadges || setNote) ? '<div style="margin-top:6px;margin-left:38px;font-size:11px;color:var(--mt2)">'+_setInstrHtml+setSpecBadges+
               (setNote && SET_NOTE_LABELS[setNote] ? '<span style="color:var(--accent);font-weight:600">· '+getSetNoteBadge(setNote)+'</span>' : '')+
-              _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])+'</div>' : ''))+
+              _xm(di, ei, _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : []))+'</div>' : ''))+
       '</div>';
     }
   }
@@ -10648,7 +10652,6 @@ function renderEntrenamiento() {
               ? '<button onclick="_endSessionAsPartial('+DIA_ACTIVO+')" class="sess-hdr-btn sess-partial" title="Terminar la sesión ahora conservando lo ya registrado">◐ Terminar por hoy</button>'
               : '') +
             (CURRENT_WEEK === REAL_WEEK ? '<button onclick="_skipSessionWithReason('+DIA_ACTIVO+')" class="sess-hdr-btn sess-pending" title="Omitir esta sesión y avanzar al siguiente día"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-skip"/></svg> Saltar</button>' : '') +
-            (CURRENT_WEEK > 1 ? '<button onclick="markSessionDoneFromHistory('+DIA_ACTIVO+')" class="sess-hdr-btn sess-pending" title="Copia los datos de la semana anterior en todos los sets y marca la sesión como completada"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> Copiar sem. anterior</button>' : '') +
             '</div>')+
     '</div>'+
     // Session dashboard stats (FASE 8)
@@ -10668,6 +10671,7 @@ function renderEntrenamiento() {
     // above and pushed the set form down by ~130px from the second session of a week on)
     _buildWeekPerfSummary()+
     // Referencia y cierre de semana: secundarios, debajo del ejercicio activo
+    (CURRENT_WEEK > 1 && !isDone && !_isPartialClosed && !_isSkipped ? '<button onclick="markSessionDoneFromHistory('+DIA_ACTIVO+')" class="sess-hdr-btn sess-pending sess-copy" title="Copia los datos de la semana anterior en todos los sets y marca la sesión como completada"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-history"/></svg> Copiar sem. anterior</button>' : '')+
     closeWeekBanner+
     // Glosario RIR + ICS (colapsable)
     '<details class="gloss">'+
@@ -12138,12 +12142,6 @@ document.addEventListener('click', function(e) {
   var panel = b && b.closest('.workout-set-current');
   if (panel) _fillSameFields(panel);
 }, true);
-function toggleQuality(btn) {
-  var box = btn.nextElementSibling;
-  box.hidden = !box.hidden;
-  btn.setAttribute('aria-expanded', String(!box.hidden));
-}
-window.toggleQuality = toggleQuality;
 function setIcsQuick(key, v) {
   var el = document.getElementById('ics_' + key); if (!el) return;
   el.value = v;
@@ -12163,17 +12161,21 @@ function setRirReal(key, val) {
     btn.classList.toggle('on', sel);
     btn.setAttribute('aria-pressed', sel ? 'true' : 'false');
   }
+  // If the tap below cannot save (a value is missing, or the write fails) the button is there to finish it.
+  var row = hidden && hidden.closest && hidden.closest('.workout-set-current'), actions = row && row.querySelector('.set-actions');
+  if (actions) actions.hidden = false;
   _oneTapSave(key);
 }
 window.setRirReal = setRirReal;
 
-// One tap: with carga and reps left blank the athlete is confirming the grey values, so choosing the RIR saves the set. Anything typed keeps the GUARDAR button.
+// Choosing the RIR saves the set: typed values win, blank fields take the grey ones. A set being corrected keeps its button.
 var _oneTapAt = 0;
 function _oneTapSave(key) {
   var hidden = document.getElementById('rir_' + key), panel = hidden && hidden.closest && hidden.closest('.workout-set-current');
   if (!panel || !panel.querySelector('[data-onetap]')) return;
   var c = document.getElementById('carga_' + key), r = document.getElementById('reps_' + key), save = panel.querySelector('.set-save-primary');
-  if (!c || !r || c.value || r.value || !save || Date.now() - _oneTapAt < 1500) return;   // a double tap never saves the next set
+  var ready = function(el) { return !!(el.value || el.getAttribute('data-same')); };
+  if (!c || !r || !save || !ready(r) || !(ready(c) || c.getAttribute('data-optional')) || Date.now() - _oneTapAt < 1500) return;   // a double tap never saves the next set
   _oneTapAt = Date.now();
   save.click();
 }
