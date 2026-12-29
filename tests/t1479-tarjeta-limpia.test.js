@@ -33,3 +33,15 @@ test('the set header carries series x of y and this set goal; the form itself is
   assert.ok(card.includes('data-quick-target="1"'));
   for (const piece of ['sp-fields', 'aria-label="RIR real"', 'set-save-primary']) assert.ok(!new RegExp('_xm(Open)?\\(di, ei[^\\n]*' + piece).test(card), piece);
 });
+
+test('nothing to change reads as keeping the load, not as blocked; a safety signal is never relabelled', () => {
+  const ctx = { _escHTml: (x) => x, _ruleReason: () => '', _fmtLoadForUi: (x) => x };
+  vm.runInNewContext(fn('function _seriesAuthorityHtml(view, si)') + 'this.f = _seriesAuthorityHtml;', ctx);
+  const view = (reasons) => ({ state: 'BLOCKED', reasons, applied: false });
+  const keep = ctx.f(view(['NUMERIC_ACTIVATION_DISABLED', 'NO_ADJUSTMENT_NEEDED']), 0);
+  assert.match(keep, /SE MANTIENE TU CARGA/);
+  assert.doesNotMatch(keep, /BLOQUEADO/);
+  assert.match(ctx.f(view(['NO_ADJUSTMENT_NEEDED', 'PAIN_SIGNAL']), 0), /BLOQUEADO[\s\S]*seguridad/);
+  assert.match(ctx.f(view(['INSUFFICIENT_EVIDENCE']), 0), /BLOQUEADO/);
+});
+

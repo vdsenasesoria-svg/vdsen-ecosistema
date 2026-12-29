@@ -13579,7 +13579,11 @@ function _seriesAuthorityHtml(view, si) {
   var labels = { APPLIED: 'AUTOAJUSTE APLICADO', CONSUMED: 'AUTOAJUSTE CONSUMIDO · vigente', PENDING: 'PENDIENTE · calculado, aún no aplicado',
     BLOCKED: 'BLOQUEADO · Sin autoajuste aplicado', COACH_REVIEW: 'REVISIÓN REQUERIDA · Sin autoajuste aplicado', NO_AUTHORIZED_ADJUSTMENT: 'Sin autoajuste aplicado' };
   var reasons = view && view.reasons || [], why = '';
-  if (reasons.some(function(x) { return /SAFETY|PAIN/.test(x); })) why = 'La señal de seguridad requiere revisión.';
+  // The engine looked and found nothing to change: that is "keep your load", not a blocked adjustment.
+  var keep = state === 'BLOCKED' && reasons.indexOf('NO_ADJUSTMENT_NEEDED') >= 0 && !reasons.some(function(x) { return /SAFETY|PAIN/.test(x); });
+  if (keep) labels.BLOCKED = 'SE MANTIENE TU CARGA';
+  if (keep) why = 'Tu última sesión no pide cambios: repite la misma carga.';
+  else if (reasons.some(function(x) { return /SAFETY|PAIN/.test(x); })) why = 'La señal de seguridad requiere revisión.';
   else if (reasons.some(function(x) { return /INSUFFICIENT|EVIDENCE_COUNT|DIRECTION_NOT_CONFIRMED/.test(x); })) why = 'Faltan exposiciones comparables o una dirección confirmada.';
   else if (reasons.some(function(x) { return /RIR.*MISSING/.test(x); })) why = 'Falta RIR observado válido en la bitácora.';
   else if (reasons.some(function(x) { return /COACH|PLAN_CHANGED|TARGET_INVALIDATED/.test(x); })) why = 'La decisión del Coach o la revisión del plan tiene prioridad.';
