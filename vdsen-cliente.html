@@ -1223,12 +1223,18 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .cnote-w{cursor:pointer}
 #exPanel .xh .ux-badge-meta{display:none}
 @media (min-height:700px){#tabEntr .workout-set-current.lean{scroll-margin-top:8px}}
+#tabEntr .xh .spec{scroll-margin-top:8px}
 .cnote-w.clamp .cnote-l{display:none}
 .cnote-w.clamp .cnote-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cnote-w.clamp .cnote-t::before{content:'Coach: ';font-weight:800}
 .num-in.same::placeholder{font-size:36px;letter-spacing:0;opacity:.45}
-.q-last{margin-top:18px}
-.q-ics{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.q-icsbar,.q-pump{margin-top:14px}
+.q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
+.q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
+.spec-grid.five{grid-template-columns:repeat(5,minmax(0,1fr))}
+.spec-grid.five .spec-l{letter-spacing:.02em}
+.spec-grid.five .spec-v{font-size:21px}
+.spec-keep{padding:6px 10px;border-top:1px solid var(--rule);font-size:12px;font-weight:700;color:var(--tx)}
 .qi{min-height:44px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--tx);font-family:var(--font-num);font-size:18px;font-weight:800;cursor:pointer}
 .qi.on{border-color:var(--accent);background:rgba(var(--accent-rgb),.1)}
 .q-more{margin-top:10px;font-size:12px;color:var(--mt)}
@@ -7755,6 +7761,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
   if (repsTarget === 'SST-RIV-PROTOCOL') repsTarget = 'SST-RIV';
   if (repsTarget === 999) repsTarget = 'AMRAP';
   if (_ovEff && _ovEff.dimension === 'REPS') repsTarget = _ovEff.appliedValue;
+  else if (_ovEff && _ovEff.carried && _ovEff.carried.REPS) repsTarget = _ovEff.carried.REPS.value;
   var baseRIR = getAdjustedRIR(_coachRIR(ej, _firstEffSet), CURRENT_WEEK, nombre);
   var _seriesLabel = ((ej.technique||'').toLowerCase() === 'cluster') ? 'CLUSTERS' : 'SERIES';
   var unit = getExUnit(di, ei);
@@ -7815,6 +7822,12 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
     : (_exSkipEntry
         ? '<div class="chip stale xh-skipped">⏸ Ejercicio omitido</div>'
         : '');
+  // T1482: what to do today stays in sight: the structure the athlete must follow, with the engine's values where it has applied any.
+  var _specAuth = _seriesAuthority(ej, di, ei, unit, _isUnauthSub ? null : _execId);
+  var _specSet = _effectiveSets.filter(function(x) { return x && !x.drop && !x.warmup; })[0] || _firstEffSet || {};
+  var _specLoad = (_ovEff && _specAuth && _specAuth.hasAppliedLoad) ? Number(_specSet.load) : NaN;
+  var _specKeep = !!_specAuth && _specAuth.state === 'BLOCKED' && (_specAuth.reasons || []).indexOf('NO_ADJUSTMENT_NEEDED') >= 0 &&
+    !(_specAuth.reasons || []).some(function(x) { return /SAFETY|PAIN/.test(x); });
   var headerHtml =
     '<div class="xh">'+
       '<div class="xh-top">'+
@@ -7829,17 +7842,6 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '</div>'+
         '</div>'+
       '</div>'+
-      _exMoreBtnHtml(di, ei, (ej.sets || []).some(function(x) { return !!_plainSetNote(ej, x && x.setNote); }))+
-      (_exSubData ? '<div>' : _xmOpen(di, ei))+
-      ((catData && catData.motorPattern) || _exSubData || _exNoteInline
-        ? '<div class="xh-tags">'+
-            (catData && catData.motorPattern ? '<span class="chip idle">'+catData.motorPattern+'</span>' : '')+
-            (_exSubData?'<span class="chip review">✓ Sustituido</span>':'')+
-            (_exNoteInline?'<span class="chip idle">Nota</span>':'')+
-          '</div>'
-        : '')+
-      '</div>'+
-      _xmOpen(di, ei)+
       (!_isY3T && numSeries > 0
         ? (function(){
             var _cells = [
@@ -7848,16 +7850,28 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
               { lbl:'RIR',      val: String(baseRIR) },
               { lbl:'DESCANSO', val: _planRestFmt }
             ];
+            // A load appears only when the engine applied one: the Coach owns the structure, never a working load (T597).
+            if (Number.isFinite(_specLoad) && _specLoad > 0) _cells.splice(1, 0, { lbl: 'CARGA ' + unit, val: _fmtLoadForUi(_specLoad) });
             var _engineVals = !!(ej && ej._overlay);   // T599-R: values that come from the Motor are never labelled as Coach prescription
             return '<div class="spec" role="group" aria-label="'+(_engineVals ? 'Estructura vigente con autoajuste' : 'Estructura del coach')+'">'+
               '<div class="spec-cap"><span>ESTRUCTURA</span><span>'+(_engineVals ? 'VIGENTE · AUTOAJUSTE' : 'COACH')+'</span></div>'+
-              '<div class="spec-grid">'+
+              '<div class="spec-grid'+(_cells.length > 4 ? ' five' : '')+'">'+
               _cells.map(function(c){
                 return '<div class="spec-c"><span class="spec-l">'+c.lbl+'</span><span class="spec-v">'+c.val+'</span></div>';
               }).join('')+
               '</div>'+
+              (_specKeep ? '<div class="spec-keep">MOTOR VDSEN: repite la misma carga.</div>' : '')+
             '</div>';
           })()
+        : '')+
+      _exMoreBtnHtml(di, ei, (ej.sets || []).some(function(x) { return !!_plainSetNote(ej, x && x.setNote); }))+
+      (_exSubData ? '<div>' : _xmOpen(di, ei))+
+      ((catData && catData.motorPattern) || _exSubData || _exNoteInline
+        ? '<div class="xh-tags">'+
+            (catData && catData.motorPattern ? '<span class="chip idle">'+catData.motorPattern+'</span>' : '')+
+            (_exSubData?'<span class="chip review">✓ Sustituido</span>':'')+
+            (_exNoteInline?'<span class="chip idle">Nota</span>':'')+
+          '</div>'
         : '')+
       '</div>'+
       _autoAdjustHtml(ej)+
@@ -8215,7 +8229,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           _setInstrHtml+
           setSpecBadges+
           (setNote && SET_NOTE_LABELS[setNote] ? '<span style="color:var(--accent);font-weight:600">· '+getSetNoteBadge(setNote)+'</span>' : '')+
-          (_isActive ? _xm(di, ei, _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])) : _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : []))+
+          _setNoteBlockHtml(_plainSetNote(ej, setNote) ? [_plainSetNote(ej, setNote)] : [])+
         '</div>'
       : '';
 
@@ -8291,18 +8305,20 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="active-set-ex-idx">EJERCICIO '+_exNumStr+' / '+_exTotalStr+'</div>'+
         '<div class="active-set-ex-title">'+_escHTml(_athleteName(nombre))+'</div>'+
       '</div>';
-      var _qualityHtml =
-        '<div class="sp-row">'+
-          '<div class="sp-f sp-ics">'+
-            _icsLabelHtml('ics_'+key)+
-            (function(){
-              var _icsVal = saved.ics || '';
-              var _icsNum = parseInt(_icsVal);
-              return '<input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-                ' class="num-in sm'+((_icsNum&&_icsNum<7)?' low':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+_icsHelpHtml('ics_'+key);
-            })()+
+      // T1482: ICS drives the engine (series up, load down on poor technique), so it stays in sight; pump only adds notes and waits in Ver más.
+      var _icsVal = saved.ics || '';
+      var _icsHtml =
+        '<div class="sp-f sp-ics q-icsbar">'+
+          _icsLabelHtml('ics_'+key)+
+          '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
+            '<input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
+              ' class="num-in sm'+((parseInt(_icsVal)&&parseInt(_icsVal)<7)?' low':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+
+            [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
           '</div>'+
-          '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
+          _icsHelpHtml('ics_'+key)+
+        '</div>';
+      var _pumpHtml =
+          '<div class="sp-f sp-pump q-pump" role="group" aria-label="Pump">'+
             '<span class="sp-fl">PUMP <span class="sp-opt">opcional</span></span>'+
             '<div class="pump-row">'+
               (function(){
@@ -8315,12 +8331,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
                 }).join('');
               })()+
             '</div>'+
-          '</div>'+
-        '</div>'+
-        '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
-          [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
-        '</div>';
-      var _qualityBlock = '<div class="sp-gl q-last"><span>TÉCNICA Y PUMP</span><small>opcional, antes del RIR</small></div>' + _qualityHtml;
+          '</div>';
       var _rirSaves = _prefill;   // a set that already has data is a correction: it keeps its button
       var _goalReps = setSpec ? setSpec.repsTarget : repsTarget;
       var _goal = (_goalReps === 'SST-PROTOCOL' ? 'SST' : (_goalReps === 'SST-RIV-PROTOCOL' ? 'SST-RIV' : (_goalReps === 999 ? 'AMRAP' : _goalReps + (isIsometric ? ' seg' : ' reps')))) + ' · RIR ' + (_psRir !== null ? _psRir : baseRIR);
@@ -8367,8 +8378,9 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '</div>'+
           '</div>';
         })()+
-        // Technique / pump come before the RIR row (which saves). Optional: behind Ver más unless this set already has them.
-        (saved.ics || saved.pump ? _qualityBlock : _xm(di, ei, _qualityBlock))+
+        // ICS and pump come before the RIR row (which saves). Pump is behind Ver más unless this set already has it.
+        _icsHtml+
+        (saved.pump ? _pumpHtml : _xm(di, ei, _pumpHtml))+
         '<div class="sp-grp" role="group" aria-label="RIR real"'+(_rirSaves ? ' data-onetap="1"' : '')+'>'+
           '<div class="sp-gl"><span>RIR REAL</span><small>'+(_rirSaves ? 'tócalo y se guarda' : 'reps que te quedaban')+'</small></div>'+
           '<input type="hidden" id="rir_'+key+'" value="'+(rirReal||'')+'">'+
@@ -11855,6 +11867,12 @@ function _revealActiveSet() {
   };
   var row = strip(document.querySelector('#exPanel [data-pending="1"]'));
   if (!row) return false;
+  // T1482: land on the exercise structure when it fits on screen together with the set's RIR row; otherwise on the set.
+  var spec = document.querySelector('#exPanel .xh .spec');
+  if (spec) {
+    var tab = document.getElementById('tabEntr'), rir = row.querySelector('.rir-row');
+    if (tab && rir && rir.getBoundingClientRect().bottom - spec.getBoundingClientRect().top <= window.innerHeight - tab.getBoundingClientRect().top - 84) row = spec;
+  }
   try {
     row.scrollIntoView({ behavior: 'auto', block: 'start' });
   } catch (_) {

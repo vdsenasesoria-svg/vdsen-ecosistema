@@ -19,10 +19,11 @@ test('the steppers start from the grey value', () => {
   assert.equal(els.carga_k.value, '122.5'); assert.equal(els.reps_k.value, 7);
 });
 
-test('technique and pump: before the RIR row; behind Ver más unless the set already has them', () => {
+test('ICS stays in sight before the RIR row; pump waits behind Ver más unless the set already has it', () => {
   const card = fn('function _buildExCard(');
-  const quality = card.indexOf('(saved.ics || saved.pump ? _qualityBlock : _xm(di, ei, _qualityBlock))+');
-  assert.ok(quality > 0 && quality < card.indexOf('aria-label="RIR real"', quality), 'asked before the row that saves');
+  const ics = card.indexOf('_icsHtml+\n'), pump = card.indexOf('(saved.pump ? _pumpHtml : _xm(di, ei, _pumpHtml))+');
+  assert.ok(ics > 0 && pump > ics && pump < card.indexOf('aria-label="RIR real"', pump), 'both are asked before the row that saves');
+  assert.doesNotMatch(card, /_xm\(di, ei, _icsHtml/, 'the engine uses ICS: it is never hidden');
 });
 
 function tap(fields, onetap) {
