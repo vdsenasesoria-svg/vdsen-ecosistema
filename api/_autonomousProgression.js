@@ -95,8 +95,33 @@ function _serverStamp() { return require('firebase-admin/firestore').FieldValue.
 function _data(snap) { return snap && snap.exists === true ? snap.data() : null; }
 function _now(clock) { return (clock || function() { return new Date().toISOString(); })(); }
 
+// T1485: every record lives inside the mesocycle document, which has a hard size limit. Nothing is deleted: the heavy parts that no
+// longer drive a decision move to logs/{uid}/mesos/{plan}/motorArchive/{key}, in the same transaction.
+var SETTLED_STATES = ['STALE', 'CONSUMED', 'OVERRIDDEN', 'REVERTED'];   // these never go back to a decision
+function slimRecords(records, created) {
+  var out = {}, archive = {};
+  Object.keys(records || {}).forEach(function(key) {
+    var record = records[key]; out[key] = record;
+    if (!record || (created || []).indexOf(key) >= 0) return;   // what was just decided stays whole
+    var slim = Object.assign({}, record), parts = {};
+    var move = function(field) { if (slim[field] !== undefined) { parts[field] = slim[field]; delete slim[field]; } };
+    move('sraTrace');   // provenance only: nothing reads it back
+    if (SETTLED_STATES.indexOf(record.state) >= 0) {
+      move('evaluator');
+      if (slim.magnitude) {
+        var magnitude = Object.assign({}, slim.magnitude), moved = {};
+        ['evidence', 'comparableExposures', 'activationBlockers'].forEach(function(f) { if (magnitude[f] !== undefined) { moved[f] = magnitude[f]; delete magnitude[f]; } });
+        if (Object.keys(moved).length) { slim.magnitude = magnitude; parts.magnitude = moved; }
+      }
+    }
+    if (Object.keys(parts).length) { out[key] = slim; archive[key] = parts; }
+  });
+  return { records: out, archive: archive };
+}
+
 function _refs(db, clientId, planId, coachId) {
   return {
+    motorArchive: function(key) { return db.collection('logs').doc(clientId).collection('mesos').doc(planId).collection('motorArchive').doc(key); },
     client: db.collection('clients').doc(clientId),
     plan: db.collection('plans').doc(planId),
     meso: db.collection('logs').doc(clientId).collection('mesos').doc(planId),
@@ -448,6 +473,12 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       // Never write entries, plan, client, or any user-supplied value.
       tx.set(refs.meso, { planId: requestedPlanId, progressionApplications: out.records, progressionApplicationSummary: summary }, { merge: true });
       tx.set(refs.root, { progressionApplicationSummary: summary }, { merge: true });
+      var slim = slimRecords(out.records, out.created), archived = Object.keys(slim.archive);
+      if (archived.length) {
+        // merge: a record slimmed twice (pending first, settled later) keeps what the first pass moved
+        archived.forEach(function(key) { tx.set(refs.motorArchive(key), slim.archive[key], { merge: true }); });
+        tx.update(refs.meso, { progressionApplications: slim.records });   // replaces the map: a merge would leave the moved fields behind
+      }
     }
     return { status: out.changed ? 'MATERIALIZED' : 'NO_CHANGE', created: out.created, summary: summary, coachId: client.coachId || null, evaluation: derivedMeta };
   });
@@ -934,4 +965,4 @@ async function runProgression(input) {
   }
 }
 
-module.exports = { materialize: materialize, applyPending: applyPending, consumePending: consumePending, releaseGate: _releaseGate, releaseUnexpired: _releaseUnexpired, processProgression: processProgression, operationalShadowOptions: operationalShadowOptions, operationalRehearsalAllowed: operationalRehearsalAllowed, operationalAuthorityOptions: operationalAuthorityOptions, operationalAuthorityAllowed: operationalAuthorityAllowed, eligibility: eligibility, isContentionError: _isContentionError };
+module.exports = { slimRecords: slimRecords, materialize: materialize, applyPending: applyPending, consumePending: consumePending, releaseGate: _releaseGate, releaseUnexpired: _releaseUnexpired, processProgression: processProgression, operationalShadowOptions: operationalShadowOptions, operationalRehearsalAllowed: operationalRehearsalAllowed, operationalAuthorityOptions: operationalAuthorityOptions, operationalAuthorityAllowed: operationalAuthorityAllowed, eligibility: eligibility, isContentionError: _isContentionError };

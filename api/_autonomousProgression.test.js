@@ -13,7 +13,8 @@ function fakeDb(seed, directGet) {
   });
   const tx = { get: async r => r.query ? { docs: [...docs.keys()].filter(p => p.startsWith(r.path + '/'))
     .map(p => ({ id: p.split('/').pop(), ...snapshot(p) })) } : snapshot(r.path),
-    set: (r, value) => docs.set(r.path, Object.assign({}, docs.get(r.path) || {}, structuredClone(value))) };
+    set: (r, value) => docs.set(r.path, Object.assign({}, docs.get(r.path) || {}, structuredClone(value))),
+    update: (r, value) => docs.set(r.path, Object.assign({}, docs.get(r.path), structuredClone(value))) };
   return { docs, collection: name => ref(name), runTransaction: async fn => fn(tx) };
 }
 // The release fence expires relative to the EXECUTOR clock, so a fixture that is run with an injected clock must derive expiresAt from that same clock (the real clock
@@ -130,4 +131,18 @@ test('T570-R a failing diagnostic callback preserves the original executor excep
     db: { runTransaction: async () => { throw err; } },
     onStageFailure() { throw new Error('diagnostic rejection'); },
   }), failure => failure === err);
+});
+
+test('T1485 a new decision slims the settled records already stored and archives what it moved', async () => {
+  const CLOCK = '2026-01-03T00:00:00.000Z', s = seed(CLOCK), mesoPath = 'logs/' + s.uid + '/mesos/' + s.planId;
+  const old = { key: 'v1_old', state: 'STALE', planId: s.planId, clientId: s.uid, prescriptionExerciseId: 'pid-old', source: { week: 1, dayIndex: 4, calculatedAt: 't0' },
+    nextExposure: { week: 2, dayIndex: 4 }, sraTrace: { inputEvidence: [1] }, magnitude: { mode: 'SHADOW', evidence: { unit: 'KG' } } };
+  s.docs[mesoPath].progressionApplications = { v1_old: old };
+  const db = fakeDb(s.docs);
+  const out = await executor.processProgression({ db, clientId: s.uid, planId: s.planId, enabled: true, clock: () => CLOCK });
+  assert.equal(out.status, 'MATERIALIZED');
+  const records = db.docs.get(mesoPath).progressionApplications;
+  assert.equal(records.v1_old.sraTrace, undefined); assert.equal(records.v1_old.magnitude.evidence, undefined); assert.equal(records.v1_old.state, 'STALE');
+  assert.equal(records[out.created[0]].sraTrace.mutation, 'NONE', 'the new one stays whole');
+  assert.deepEqual(db.docs.get(mesoPath + '/motorArchive/v1_old'), { sraTrace: old.sraTrace, magnitude: { evidence: { unit: 'KG' } } });
 });
