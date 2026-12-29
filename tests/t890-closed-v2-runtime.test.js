@@ -225,12 +225,13 @@ test('protected recovery baselines chain Entry 0 -> Entry 1 -> Entry 2 -> Entry 
     findProtectedRecoveryBaseline,
     isBaselineChainAnchoredToState,
   } = require('../scripts/pilot/closed-v2-recovery-evidence.cjs');
-  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 48);
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '52448447104');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '52447840066');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_BNnRXchUD1McqtbeNYQjpY9Kjb89');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, '97088ce6c42a00b07c268410e660d8bc39d82e3a');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[46].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES.length, 49);
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runId, '52458382719');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.stageRunId, '52457670911');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_456mStcfFHbo7BgbBJ6u3pdgU2cQ');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, 'deda8fb79bf5818e23a8dc05848262de365ba05f');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.previousDeployment, PROTECTED_RECOVERY_BASELINES[47].deployment);
+  assert.equal(PROTECTED_RECOVERY_BASELINES[47].runId, '52448447104');
   assert.equal(PROTECTED_RECOVERY_BASELINES[46].runId, '52383932531');
   assert.equal(PROTECTED_RECOVERY_BASELINES[45].runId, '52333607740');
   assert.equal(PROTECTED_RECOVERY_BASELINES[44].runId, '52067263242');
