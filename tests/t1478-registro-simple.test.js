@@ -51,7 +51,7 @@ test('the save button stays out of sight until a RIR tap, except on a correction
   const card = fn('function _buildExCard(');
   assert.ok(card.includes('var _rirSaves = _prefill;'));
   assert.ok(card.includes("'<div class=\"set-actions\"'+(_rirSaves ? ' hidden' : '')+"));
-  assert.ok(fn('function setRirReal(key, val)').includes('actions.hidden = false;'), 'a tap that cannot save shows the button');
+  assert.ok(fn('function setRirReal(').includes('actions.hidden = false;'), 'a tap that cannot save shows the button');
   assert.ok(SRC.includes('.set-actions[hidden]{display:none!important}'));
 });
 
