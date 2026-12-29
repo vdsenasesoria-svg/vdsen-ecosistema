@@ -1232,8 +1232,9 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
 .q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
 .spec-grid.five{grid-template-columns:repeat(5,minmax(0,1fr))}
-.spec-grid.five .spec-l{letter-spacing:.02em}
-.spec-grid.five .spec-v{font-size:21px}
+.spec-grid.five .spec-c{padding-left:1px;padding-right:1px}
+.spec-grid.five .spec-l{font-size:10px;letter-spacing:0}
+.spec-grid.five .spec-v{font-size:20px}
 .spec-keep{padding:6px 10px;border-top:1px solid var(--rule);font-size:12px;font-weight:700;color:var(--tx)}
 .qi{min-height:44px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--tx);font-family:var(--font-num);font-size:18px;font-weight:800;cursor:pointer}
 .qi.on{border-color:var(--accent);background:rgba(var(--accent-rgb),.1)}
@@ -7851,7 +7852,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
               { lbl:'DESCANSO', val: _planRestFmt }
             ];
             // A load appears only when the engine applied one: the Coach owns the structure, never a working load (T597).
-            if (Number.isFinite(_specLoad) && _specLoad > 0) _cells.splice(1, 0, { lbl: 'CARGA ' + unit, val: _fmtLoadForUi(_specLoad) });
+            if (Number.isFinite(_specLoad) && _specLoad > 0) _cells.splice(1, 0, { lbl: 'CARGA', val: _fmtLoadForUi(_specLoad) });
             var _engineVals = !!(ej && ej._overlay);   // T599-R: values that come from the Motor are never labelled as Coach prescription
             return '<div class="spec" role="group" aria-label="'+(_engineVals ? 'Estructura vigente con autoajuste' : 'Estructura del coach')+'">'+
               '<div class="spec-cap"><span>ESTRUCTURA</span><span>'+(_engineVals ? 'VIGENTE · AUTOAJUSTE' : 'COACH')+'</span></div>'+
