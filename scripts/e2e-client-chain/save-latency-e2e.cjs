@@ -52,7 +52,7 @@ window.__measureSave = async (ei, si, v, opts) => {
   for (let t = 0; t < 40 && !inp; t++) { try { window.goTab(1); window.setEjActivo(ei); } catch (e) { /* app still booting */ } await sleep(350); inp = [...document.querySelectorAll('input')].find((i) => rx.test(i.id)); }
   if (!inp) throw new Error('no set input e' + ei + ' s' + si + ' | page: ' + document.body.innerText.replace(/\\\\s+/g, ' ').slice(0, 260));
   const key = inp.id.replace('carga_', ''), set = (id, val) => { const el = document.getElementById(id); el.value = String(val); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
-  set('carga_' + key, v.carga === undefined ? 80 : v.carga); set('reps_' + key, v.reps); const rb = document.getElementById('rir_btn_' + key + '_' + v.rir); if (rb) { rb.click(); await sleep(120); } set('ics_' + key, v.ics);
+  set('carga_' + key, v.carga === undefined ? 80 : v.carga); set('reps_' + key, v.reps); const rh = document.getElementById('rir_' + key); if (rh) rh.value = String(v.rir); /* a RIR tap would save before the timed click */ set('ics_' + key, v.ics);
   const pb = document.getElementById('pump_' + key + '_' + v.pump); if (pb) { pb.click(); await sleep(120); }
   const btn = [...document.querySelectorAll('button')].find((b) => (b.getAttribute('onclick') || '').startsWith("completeSet('" + key + "'")); if (!btn) throw new Error('no save button');
   { const ob = document.getElementById('saveOkBadge'); if (ob) { ob.style.opacity = '0'; ob.textContent = ''; } const eb = document.getElementById('saveErrBadge'); if (eb) eb.style.display = 'none'; const tt = document.getElementById('toast'); if (tt) tt.classList.remove('show'); await sleep(50); }

@@ -43,6 +43,9 @@ async function session() {
     // Lean card: by default only the goal of the set is in sight; the full target and the logbook reference wait behind "Ver más".
     const closed = await p.ev("(()=>{const cur=document.querySelector('.workout-set-current'),q=cur&&cur.querySelector('[data-quick-target]'),t=cur&&cur.querySelector('[data-effective-target]'),f=cur&&cur.querySelector('.sp-fields');return q&&t&&f?{quick:q.innerText,targetShown:t.getClientRects().length>0,quickTop:q.getBoundingClientRect().top,fieldsTop:f.getBoundingClientRect().top}:null})()");
     check('closed card shows the set goal (reps and RIR) before the fields and keeps the full target behind Ver más', !!(closed && /reps/.test(closed.quick) && /RIR/.test(closed.quick) && !closed.targetShown && closed.quickTop < closed.fieldsTop), closed);
+    // The RIR tap saves: the button only shows when that tap could not save (the geometry audit reveals it).
+    const hiddenSave = await p.ev("(()=>{const b=document.querySelector('.workout-set-current .set-save-primary');return !!b&&b.getClientRects().length===0})()");
+    check('a fresh set shows no save button (choosing the RIR saves)', hiddenSave === true, hiddenSave);
     await p.ev("(async()=>{document.querySelector('#exPanel .xmore-btn').click();await new Promise(r=>setTimeout(r,300));return true})()");
     const targets = await p.ev("[...document.querySelectorAll('[data-effective-target=\\\"1\\\"]')].map(x=>({text:x.innerText,source:x.dataset.targetSource,top:x.getBoundingClientRect().top,fieldsTop:(f=>f?f.getBoundingClientRect().top:null)((x.closest('.workout-set')||{querySelector:()=>null}).querySelector('.sp-fields'))}))");
     check('base effective target is visible before Client execution fields', targets.some((x) => x.source === 'COACH' && /ESTRUCTURA COACH/.test(x.text) && !/CARGA/.test(x.text) && /RIR/.test(x.text) && x.fieldsTop !== null && x.top < x.fieldsTop), targets);

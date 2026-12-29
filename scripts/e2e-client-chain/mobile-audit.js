@@ -7,6 +7,8 @@
   window.__auditCta = async function (di, ei) {
     window.selDia(di); await sleep(600); window.setEjActivo(ei); await sleep(700);
     const cur = document.querySelector('.workout-set-current'); if (!cur) return { error: 'no current set card' };
+    // The button only shows when a RIR tap could not save: audit it in that state.
+    const acts = cur.querySelector('.set-actions'); if (acts) acts.hidden = false;
     const btn = cur.querySelector('.set-save-primary'); const sc = btn.closest('.tab-in') || document.getElementById('tabEntr');
     const navBtn = [...document.querySelectorAll('button')].find((b) => /nutrici/i.test(b.textContent) && b.offsetParent), nav = navBtn && navBtn.parentElement;   // the bottom navigation bar
     const hdr = document.querySelector('.hdr');
