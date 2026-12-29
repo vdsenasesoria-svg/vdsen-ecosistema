@@ -414,6 +414,17 @@
       .section h2 { font-size: 20px !important; }
     }
 
+    /* T1481: en el telefono queda a la vista lo de uso diario. Lo que ya esta en la barra inferior o en el + no se repite. */
+    @media (max-width: 768px) {
+      #clientModal #clientNavBar { display: none; }
+      #inicio .vdsen-page-header > .flex { display: none; }
+      #clientes .vdsen-page-header > .flex > .btn-primary { display: none; }
+      #dashSummary .vdsen-kpi-grid, #dashSummary .dash-all-clients { display: none; }
+      /* El link de ficha sigue en Más → Fichas públicas; «Copiar expediente» ya está grande dentro de la pestaña Expediente. */
+      #pendientes .vdsen-page-header [onclick="copyFichaLink()"], #pendientes .vdsen-page-header [onclick="shareFichaWhatsApp()"] { display: none; }
+      #modalClientBody:has(#ctab_ficha[aria-selected="true"]):has(#clientDetailTabContent [data-copy-exp-btn]) > div:first-child [data-copy-exp-btn] { display: none; }
+    }
+
     /* ── BOTTOM NAV MOBILE ── */
     .bottom-nav-mobile { display: none; }
     @media (max-width: 768px) {
@@ -1357,11 +1368,11 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
         </div>
       </div>
       <div class="flex items-center gap-2 flex-wrap justify-end">
-        <button id="modalExpedienteTxtBtn" type="button" style="display:none;padding:5px 10px;min-height:34px;border-radius:2px;border:1px solid rgba(198,255,0,.55);background:rgba(198,255,0,.10);color:#C6FF00;font-size:12px;font-weight:700;cursor:pointer" title="Descargar un único TXT: Ficha 360, biomecánica, antropometría y rendimiento">Expediente TXT</button>
         <button id="modalExportClientBtn" type="button" style="display:none;padding:4px 8px;border-radius:2px;border:1px solid rgba(68,187,136,.5);background:rgba(68,187,136,.1);color:#44BB88;font-size:12px;cursor:pointer" title="Exportar toda la información de este cliente (ZIP)">Exportar cliente</button>
         <div id="modalMoreMenuWrap" style="position:relative">
           <button id="modalMoreMenuBtn" type="button" onclick="window._toggleClientModalMoreMenu&&window._toggleClientModalMoreMenu()" class="btn-secondary" style="padding:4px 10px;min-height:34px" title="Acciones secundarias del cliente" aria-label="Más opciones del cliente" aria-haspopup="menu" aria-expanded="false">⋯</button>
           <div id="modalMoreMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);min-width:210px;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:4px;padding:6px;z-index:120">
+            <button id="modalExpedienteTxtBtn" type="button" style="display:none;width:100%;text-align:left;margin-bottom:4px;padding:9px 10px;min-height:34px;border-radius:2px;border:1px solid rgba(198,255,0,.55);background:rgba(198,255,0,.10);color:#C6FF00;font-size:12px;font-weight:700;cursor:pointer" title="Descargar un único TXT: Ficha 360, biomecánica, antropometría y rendimiento">Expediente TXT</button>
             <button id="modalMergeClientBtn" type="button" style="display:none;width:100%;text-align:left;padding:9px 10px;border-radius:2px;border:none;background:transparent;color:var(--text-primary);font-size:12px;font-weight:600;cursor:pointer;margin-bottom:4px" title="Fusionar con cliente duplicado">Fusionar duplicado</button>
             <button id="modalDeleteClientBtn" type="button" style="display:none;width:100%;text-align:left;padding:9px 10px;border-radius:2px;border:1px solid rgba(201,59,59,.55);background:rgba(201,59,59,.10);color:#E05A5A;font-size:12px;font-weight:700;cursor:pointer" title="Eliminar cliente">Eliminar cliente</button>
           </div>
@@ -16623,15 +16634,20 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
         </div>
         <p class="text-sm text-[#888]">${_escH(c.email || '')}${c.phone ? ' · ' + _escH(c.phone) : ''}</p>
         <div class="flex gap-2 flex-wrap">
-          <button type="button" onclick="editClientInfo('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Editar info</button>
           <button type="button" onclick="sendCustomWhatsApp('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px;border-color:rgba(68,187,136,.5);color:#44BB88">WhatsApp</button>
-          <button type="button" onclick="generateAccessMessage('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Compartir acceso</button>
-          <button type="button" onclick="generateAccessMessage('${clientId}','onboarding')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Onboarding</button>
           <button type="button" data-copy-exp-btn="${clientId}" onclick="window._vdsenCopyExpedienteForGenerator('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px;border-color:rgba(198,255,0,.45);color:#C6FF00">Copiar expediente</button>
           <button type="button" onclick="notifyPlanReady('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Avisar plan</button>
         </div>
       </div>
-      ${c.activePlanId ? '<details id="clientEngineDiag" class="mb-3"><summary class="text-sm text-[#888] cursor-pointer" style="min-height:32px">Diagnóstico del motor</summary><div id="clientEngineDiagBody" role="status" aria-live="polite" class="text-sm mt-2"></div></details>' : ''}
+      <details id="clientMoreActions" class="mb-3">
+        <summary class="text-sm text-[#888] cursor-pointer" style="min-height:40px;display:flex;align-items:center">Más acciones</summary>
+        <div class="flex gap-2 flex-wrap mb-2">
+          <button type="button" onclick="editClientInfo('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Editar info</button>
+          <button type="button" onclick="generateAccessMessage('${clientId}')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Compartir acceso</button>
+          <button type="button" onclick="generateAccessMessage('${clientId}','onboarding')" class="btn-secondary" style="min-height:34px;padding:4px 10px;font-size:11px">Onboarding</button>
+        </div>
+      ${c.activePlanId ? '<details id="clientEngineDiag" class="mb-1"><summary class="text-sm text-[#888] cursor-pointer" style="min-height:32px">Diagnóstico del motor</summary><div id="clientEngineDiagBody" role="status" aria-live="polite" class="text-sm mt-2"></div></details>' : ''}
+      </details>
       <div class="vdsen-tab-bar" role="tablist" aria-label="Pestañas del expediente" onkeydown="(function(e){if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;var tabs=Array.from(e.currentTarget.querySelectorAll('[role=tab]'));var idx=tabs.indexOf(document.activeElement);if(idx<0)return;var next=tabs[(idx+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length];if(next){e.preventDefault();next.focus();next.click();}})(event)">
         <button id="ctab_ficha" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('ficha')">Expediente</button>
         <button id="ctab_plan" type="button" role="tab" aria-selected="false" class="vdsen-tab-btn" onclick="_switchClientTab('plan')">Plan activo<span id="dirtyPlanDot" hidden style="color:#E05A5A;margin-left:4px;font-size:11px">●</span></button>
@@ -28573,10 +28589,10 @@ El esfuerzo no es negociable.
       const totalPendientes = (window._lastPendientesItems && window._lastPendientesItems.length)
         || (pendingUpdates.length + pendingFichas + pendingRenewals.length + noPlanClients.length + incidentClients.length);
 
-      const _opBlock = (title, emptyMsg, itemsHtml, borderCss) => `<div class="card p-4 mb-3" style="border-left:3px solid ${borderCss || 'var(--border-strong)'}">
+      const _opBlock = (title, itemsHtml, borderCss) => itemsHtml ? `<div class="card p-4 mb-3" style="border-left:3px solid ${borderCss || 'var(--border-strong)'}">
         <div style="font-size:11px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:var(--platinum);margin-bottom:8px">${title}</div>
-        ${itemsHtml || `<div style="font-size:12px;color:var(--text-muted)">${emptyMsg}</div>`}
-      </div>`;
+        ${itemsHtml}
+      </div>` : '';
 
       const _pillList = (arr, btnColor, tab, optsObj) => `<div style="display:flex;flex-wrap:wrap;gap:8px">${arr.map(x => {
         const extra = optsObj ? `,${JSON.stringify(optsObj)}` : '';
@@ -28653,14 +28669,14 @@ El esfuerzo no es negociable.
           </div>
         </div>
 
-        ${_opBlock('Actualizaciones pendientes de revisión (' + pendingUpdates.length + ')', 'Sin actualizaciones periódicas pendientes.', updHtml, pendingUpdates.length ? 'var(--accent)' : 'var(--border)')}
-        ${_opBlock('Fichas recibidas (' + pendingFichas + ')', 'No hay fichas nuevas ni pendientes.', pendingFichas ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--text-primary)"><strong>${pendingFichas}</strong> ficha${pendingFichas > 1 ? 's' : ''} por revisar o convertir a cliente.</span><button type="button" onclick="showSection('pendientes');window._setPendientesFilter('fichas')" class="btn-primary" style="min-height:36px;font-size:12px">Abrir bandeja de fichas →</button></div>` : '', pendingFichas ? 'var(--accent)' : 'var(--border)')}
-        ${_opBlock('Renovaciones y mesociclos próximos a finalizar (' + pendingRenewals.length + ')', 'Ningún mesociclo por renovar hoy.', renHtml, pendingRenewals.length ? 'var(--accent)' : 'var(--border)')}
-        ${_opBlock('Clientes sin plan activo (' + noPlanClients.length + ')', 'Todos los clientes tienen plan asignado.', noPlanHtml, noPlanClients.length ? '#E8A040' : 'var(--border)')}
-        ${_opBlock('Incidencias que requieren atención (' + incidentClients.length + ')', 'Sin incidencias críticas ni errores de bitácora.', incHtml, incidentClients.length ? 'var(--danger)' : 'var(--border)')}
+        ${_opBlock('Actualizaciones pendientes de revisión (' + pendingUpdates.length + ')', updHtml, pendingUpdates.length ? 'var(--accent)' : 'var(--border)')}
+        ${_opBlock('Fichas recibidas (' + pendingFichas + ')', pendingFichas ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--text-primary)"><strong>${pendingFichas}</strong> ficha${pendingFichas > 1 ? 's' : ''} por revisar o convertir a cliente.</span><button type="button" onclick="showSection('pendientes');window._setPendientesFilter('fichas')" class="btn-primary" style="min-height:36px;font-size:12px">Abrir bandeja de fichas →</button></div>` : '', pendingFichas ? 'var(--accent)' : 'var(--border)')}
+        ${_opBlock('Renovaciones y mesociclos próximos a finalizar (' + pendingRenewals.length + ')', renHtml, pendingRenewals.length ? 'var(--accent)' : 'var(--border)')}
+        ${_opBlock('Clientes sin plan activo (' + noPlanClients.length + ')', noPlanHtml, noPlanClients.length ? '#E8A040' : 'var(--border)')}
+        ${_opBlock('Incidencias que requieren atención (' + incidentClients.length + ')', incHtml, incidentClients.length ? 'var(--danger)' : 'var(--border)')}
         <div class="card p-4" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
           <div style="font-size:12px;color:var(--text-muted)">Check-in semanal completado: <strong style="color:var(--text-primary)">${ciDoneCount}/${withPlan.length}</strong> clientes con plan activo</div>
-          <button type="button" onclick="showSection('clientes')" class="btn-secondary" style="min-height:36px;font-size:12px">Ir a lista completa de clientes →</button>
+          <button type="button" onclick="showSection('clientes')" class="btn-secondary dash-all-clients" style="min-height:36px;font-size:12px">Ir a lista completa de clientes →</button>
         </div>`;
     } catch (e) {
       cont.innerHTML = `<p class="text-red-400 text-sm">Error: ${_escH(e.message || '')}</p>`;
