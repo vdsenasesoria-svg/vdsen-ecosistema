@@ -113,14 +113,14 @@ var src = fs.readFileSync(__dirname + '/../vdsen-cliente.html', 'utf8');
 test('source: calculateProgression contains the null-avgRIR guard', function() {
   var fnStart = src.indexOf('function calculateProgression(di, postData)');
   assert.ok(fnStart !== -1, 'calculateProgression function found');
-  var fnSlice = src.slice(fnStart, fnStart + 9000);
+  var fnSlice = src.slice(fnStart, src.indexOf('\nfunction ', fnStart + 10));   // T1488: the whole function, not a fixed window
   assert.ok(fnSlice.indexOf('prevWeek.avgRIR === null || prevWeek.avgRIR === undefined') !== -1,
     'calculateProgression guards prevWeek.avgRIR null/undefined before comparing rirHeld');
 });
 
 test('source: the old unguarded "avgRIR <= prevWeek.avgRIR  + 0.5" direct assignment is gone', function() {
   var fnStart = src.indexOf('function calculateProgression(di, postData)');
-  var fnSlice = src.slice(fnStart, fnStart + 9000);
+  var fnSlice = src.slice(fnStart, src.indexOf('\nfunction ', fnStart + 10));   // T1488: the whole function, not a fixed window
   assert.ok(!/var rirHeld\s*=\s*avgRIR\s*<=\s*prevWeek\.avgRIR\s*\+\s*0\.5;/.test(fnSlice),
     'the direct unguarded assignment must be replaced by the conditional guard');
 });
