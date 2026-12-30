@@ -68,7 +68,7 @@ async function restGet(cfg, email, password, docPath) {
       await p.click('#timerPill'); await p.waitForTimeout(200); check('REST_TIMER_RESTORES', await p.isVisible('#restTimerOverlay'));
       await p.mouse.click(10, 10); await p.waitForTimeout(300); check('REST_TIMER_CLOSES', !(await p.isVisible('#restTimerOverlay')));
       // ---- execution: load / reps / observed RIR
-      await p.fill('#xcarga_0_0', '82.5'); await p.fill('#xreps_0_0', '6'); await p.click('#xrir_0_0_2'); await p.fill('#xics_0_0', '8'); await p.click('#xpump_0_0_1');
+      await p.fill('#xcarga_0_0', '82.5'); await p.fill('#xreps_0_0', '6'); await p.click('#xrir_0_0_2'); await p.locator('#xics_0_0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '8'); await p.click('#xpump_0_0_1');
       check('OBSERVED_RIR_SELECTED', (await p.getAttribute('#xrir_0_0_2', 'aria-pressed')) === 'true' && (await p.inputValue('#xrir_val_0_0')) === '2'); await S('08-set-filled');
       await p.click('.set-save-primary'); await p.waitForTimeout(1500);
       check('EXERCISE_REGISTERED', await p.isVisible('.setdone') && /82\.5/.test(await p.textContent('.setdone'))); await S('09-registered');
@@ -77,7 +77,7 @@ async function restGet(cfg, email, password, docPath) {
       // ---- execution: load / reps / observed RIR (Per-set detailed mode)
       const cargaEl = await p.waitForSelector('input[id^="carga_"]', { timeout: 10000 });
       const key = (await cargaEl.getAttribute('id')).replace('carga_', '');
-      await p.fill('#carga_' + key, '82.5'); await p.fill('#reps_' + key, '6'); await p.click('#rir_btn_' + key + '_2'); await p.evaluate(k => { const b = document.querySelector('#setrow_' + k + ' .q-toggle'); if (b) b.click(); }, key); await p.fill('#ics_' + key, '8'); await p.click('#pump_' + key + '_1');
+      await p.fill('#carga_' + key, '82.5'); await p.fill('#reps_' + key, '6'); await p.click('#rir_btn_' + key + '_2'); await p.evaluate(k => { const b = document.querySelector('#setrow_' + k + ' .q-toggle'); if (b) b.click(); }, key); await p.locator('#ics_' + key).first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '8'); await p.click('#pump_' + key + '_1');
       check('OBSERVED_RIR_SELECTED', (await p.getAttribute('#rir_btn_' + key + '_2', 'aria-pressed')) === 'true' && (await p.inputValue('#rir_' + key)) === '2'); await S('08-set-filled');
       await p.click('.set-save-primary');
       await p.waitForSelector('#restTimerOverlay', { state: 'visible', timeout: 10000 }).catch(() => {});

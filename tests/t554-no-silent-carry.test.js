@@ -4,7 +4,7 @@ const SRC = fs.readFileSync('vdsen-cliente.html', 'utf8');
 test('T554.1 the live set card derives ICS and Pump ONLY from the set own saved record', () => {
   assert.ok(!/_prevSesIcs/.test(SRC), 'no previous-set ICS default');
   assert.ok(!/_prevSesPump/.test(SRC), 'no previous-set Pump default');
-  assert.ok(/var _icsVal = saved\.ics \|\| '';/.test(SRC), 'ICS input value = saved.ics only');
+  assert.ok(SRC.includes("_icsChoiceHtml('ics_'+key, saved.ics)"), 'ICS value = saved.ics only');
   assert.ok(/var _initPump = saved\.pump \|\| null;/.test(SRC), 'Pump selection = saved.pump only');
 });
 // Simple logging (owner request): load / reps of the previous set of THIS session are offered as a visible grey placeholder that is saved only when the athlete

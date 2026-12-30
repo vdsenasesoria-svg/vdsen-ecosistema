@@ -25,7 +25,7 @@ test('T520.2 replay scenarios classify as expected; precise blockers remain avai
     assert.equal(cls(n), 'BLOCKED_EQUIPMENT_DATA', n);
   for (const n of ['D+E: reps incomplete and effort harder (Coach review)', 'D: effort harder than prescribed (Coach review)', 'E: reps incomplete without RIR evidence (Coach review)', 'C persists at the next comparable exposure (Coach review)'])
     assert.equal(cls(n), 'COACH_REVIEW_REQUIRED', n);
-  assert.equal(cls('Rule A with target RIR 0 (policy undefined by the source)'), 'BLOCKED_POLICY_OTHER');
+  assert.equal(cls('Rule A with target RIR 0 and reps left over (owner decision T1486)'), 'READY_BUT_DISABLED');
   for (const n of ['single exposure only', 'direction unconfirmed by prior exposure', 'direction conflicting across exposures']) assert.equal(cls(n), 'BLOCKED_EVIDENCE', n);
   assert.equal(cls('safety conflict'), 'BLOCKED_SAFETY');
   for (const n of ['Coach override after evidence', 'target exposure already started']) assert.equal(cls(n), 'BLOCKED_CONTEXT', n);

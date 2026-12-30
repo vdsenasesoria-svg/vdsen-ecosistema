@@ -27,7 +27,7 @@ const cases = freeze([
   { name: 'short effort and harder work requests review', at: [{ reps: 8, rir: 0 }], rule: 'D+E', code: 'COACH_REVIEW_REQUIRED' },
   { name: 'short effort without RIR requests review', at: [{ reps: 8, rir: null }], rule: 'E', code: 'COACH_REVIEW_REQUIRED' },
   { name: 'harder effort at ceiling still requests review', at: [{ rir: 0 }], rule: 'D', code: 'COACH_REVIEW_REQUIRED' },
-  { name: 'undefined rule for target RIR zero', at: [{ ...working({ rirPrescribed: 0 }) }], rule: 'A', code: 'RULE_A_TARGET_RIR_UNDEFINED' },
+  { name: 'target RIR zero with reps left over follows rule A', at: [{ reps: 10, rir: 1, ...working({ rirPrescribed: 0 }) }], rule: 'A', dim: 'REPS', eligible: true, raw: 11 },
   { name: 'missing actual RIR', at: [{ rir: null }], code: 'RIR_EVIDENCE_MISSING' },
   { name: 'no valid history', at: [], code: 'INSUFFICIENT_COMPARABLE_EXPOSURES' },
   { name: 'plan edit invalidates old history', at: [{ ...working({ ts: 1 }) }], code: 'INSUFFICIENT_COMPARABLE_EXPOSURES' },

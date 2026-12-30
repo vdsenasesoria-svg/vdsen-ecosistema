@@ -846,11 +846,6 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 :root.light-mode .rt-arc{stroke:#245500}
 .rt-ring .rt-sec{display:none}   /* T555: the number is enough; the long caption overflowed the compact ring */
 .rt-sec{font-size:var(--fs-micro);letter-spacing:.14em;font-weight:700;color:var(--mt);text-transform:uppercase}
-.rt-presets,.rt-adj{display:grid;gap:6px}
-.rt-presets{grid-template-columns:repeat(5,1fr)}
-.rt-adj{grid-template-columns:repeat(3,1fr)}
-.rt-presets button,.rt-adj button{min-height:42px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--tx);font-family:var(--font-num);font-size:20px;font-weight:800;letter-spacing:.04em;cursor:pointer}
-.rt-presets button:active,.rt-adj button:active{background:var(--plate-hi)}
 .rt-next{flex:1;min-width:0;padding:8px 0 8px 12px;border-left:3px solid var(--accent-fill);text-align:left}
 .rt-next:empty{display:none}
 .rt-next-k{font-size:11px;font-weight:800;letter-spacing:.12em;color:var(--accent)}
@@ -1229,13 +1224,9 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .cnote-w.clamp .cnote-t::before{content:'Coach: ';font-weight:800}
 .num-in.same::placeholder{font-size:36px;letter-spacing:0;opacity:.45}
 .q-icsbar,.q-pump{margin-top:14px}
-.q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
-.q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
+.ics-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px}
+.ics-3 .qi{font-family:var(--ff);font-size:15px}
 .q-copy{display:block;width:100%;min-height:44px;margin:0 0 8px;border:1px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-size:13px;font-weight:800}
-.q-ics-other{position:relative;display:block;min-width:0}
-.q-ics-ph{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:18px;color:var(--mt);pointer-events:none}
-.q-ics .num-in.dup:not(:focus){color:transparent}
-.q-ics .num-in.dup:not(:focus)+.q-ics-ph{display:flex}
 .spec-grid.five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .spec-grid.five .spec-c{padding-left:1px;padding-right:1px}
 .spec-grid.five .spec-l{font-size:11px;letter-spacing:0}
@@ -1880,14 +1871,14 @@ function _renderClientSra() {
     traces.push(window.VDSEN_SRA.buildContext({ clientId: USER.uid, prescriptionExerciseId: ex.prescriptionExerciseId, entries: e, planDoc: { days: getSesiones() } }));
   }); });
   if (!traces.length) return '';
-  var cards = traces.map(function(t) { return window.VDSEN_SRA.renderTrace(t, 'client'); }).join('');
-  var reasons = []; traces.forEach(function(t) { if (t && t.reason && reasons.indexOf(t.reason) < 0) reasons.push(t.reason); });
-  var review = traces.some(function(t) { return t && t.reviewRequired; });
+  // T1486: "not enough data" and "nothing to report" are not shown; the block appears only when persisted evidence asks for a review.
+  var flagged = traces.filter(function(t) { return t && t.dataStatus === 'PERSISTED_COMPARABLE_EVIDENCE' && t.reviewRequired; });
+  if (!flagged.length) return '';
+  var reasons = []; flagged.forEach(function(t) { if (t.reason && reasons.indexOf(t.reason) < 0) reasons.push(t.reason); });
   var esc = function(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, function(c) { return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); };
   return '<section class="sra-summary" aria-label="Contexto de recuperación"><div class="sra-sum-h"><strong>Contexto de recuperación</strong>'
-    + '<span class="sra-sum-chip">INFORMATIVO</span>' + (review ? '<span class="sra-sum-chip">REVISIÓN COACH</span>' : '') + '</div>'
-    + '<p>' + esc(reasons.slice(0, 2).join(' · ')) + '</p>'
-    + '<details><summary>Detalle por ejercicio (' + traces.length + ')</summary>' + cards + '</details></section>';
+    + '<span class="sra-sum-chip">Revisión Coach requerida</span></div>'
+    + '<p>' + esc(reasons.slice(0, 2).join(' · ')) + '</p></section>';
 }
 var _logsAuthorityUpdatedAt = 0; // version of the root/meso entries currently in LOGS
 var LOGS_BY_WEEK = { log: {}, progrec: {} }; // derived index: { w: [key1,...] } — rebuilt on bulk load, appended on writes
@@ -4953,7 +4944,7 @@ function buildHistorialWidget() {
     return '<div style="background:var(--card);border:1px solid var(--bd);padding:12px;margin-bottom:8px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
       + '<div style="font-size:13px;color:var(--tx);font-weight:600">'+(typeof _escHTml === 'function' ? _escHTml(_athleteName(name)) : _athleteName(name))+'</div>'
-      + '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+(Math.round(loadDelta*100)/100)+' '+unit.toLowerCase()+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>'
+      + (weekNums.length > 1 ? '<div style="font-family:var(--ff);font-size:13px;color:'+trendCol+'">'+trendIcon+' '+(loadDelta>0?'+':'')+(Math.round(loadDelta*100)/100)+' '+unit.toLowerCase()+(loadPct?(' ('+( loadPct>0?'+':'')+loadPct+'%)'):'' )+'</div>' : '') // T1486: one week of data is not a trend
       + '</div>'
       + '<div style="display:flex;gap:2px;align-items:flex-end;margin-bottom:6px">' + barsHtml + '</div>'
       + '<div style="display:flex;gap:12px;font-size:11px;color:var(--mt)">'
@@ -5287,9 +5278,8 @@ function renderResumen() {
   // OLD week as if it were current. Reset here, exactly like goTab(1)
   // already does for Entrenamiento.
   CURRENT_WEEK = REAL_WEEK;
-  const sesionesTotal = countSessions();
   const sesionesHechas = countDone();
-  const pct = Math.round(sesionesHechas / Math.max(sesionesTotal,1) * 100);
+  const adherencia = _adherenceToDate();
   const semActiva = CURRENT_WEEK;
 
   let weekHtml = '';
@@ -5329,9 +5319,8 @@ function renderResumen() {
     <div class="stat-row" style="margin-top:10px">
       <div class="stat"><div class="stat-val">${semActiva}</div><div class="stat-lbl">SEMANA</div></div>
       <div class="stat"><div class="stat-val">${sesionesHechas}</div><div class="stat-lbl">SESIONES</div></div>
-      <div class="stat"><div class="stat-val">${pct}%</div><div class="stat-lbl">PROGRESO</div></div>
+      ${adherencia ? `<div class="stat"><div class="stat-val">${adherencia.pct}%</div><div class="stat-lbl">ADHERENCIA</div></div>` : ''}
     </div>
-    <div class="progress-bar" style="margin-bottom:12px"><div class="pb-fill" style="width:${pct}%"></div></div>
 
     <div class="today-kicker">PROGRESIÓN — ${_totalWeeksGrid} SEMANAS</div>
     <div class="week-grid">${weekHtml}</div>
@@ -5346,75 +5335,26 @@ function renderResumen() {
         <div class="card-title">CHECK-IN SEM ${semActiva}</div>
         <span class="chip ${ciDone?'done':'idle'}">${ciDone?'✓ COMPLETADO':'· PENDIENTE'}</span>
       </div>
-      <div class="readouts">
+      ${(ci.hrv || ci.who5 || ci.peso) ? `<div class="readouts">
         <div class="ro"><span class="ro-l">HRV</span><span class="ro-v${ci.hrv?'':' is-empty'}">${ci.hrv||'—'}</span></div>
         <div class="ro"><span class="ro-l">WHO-5</span><span class="ro-v${ci.who5?'':' is-empty'}" ${ci.who5?('style="color:'+(+ci.who5<52?'var(--red)':(+ci.who5<68?'var(--tx)':'var(--grn)'))+'"'):''}>${ci.who5||'—'}</span></div>
         <div class="ro"><span class="ro-l">PESO</span><span class="ro-v${ci.peso?'':' is-empty'}">${ci.peso?ci.peso+'<small>kg</small>':'—'}</span></div>
-      </div>
+      </div>` : ''}
       <button onclick="goTab(3)" class="btn ci-cta">
         ${ciDone?'ACTUALIZAR CHECK-IN':'COMPLETAR CHECK-IN'} <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-chev-r"/></svg>
       </button>
     </div>
     ${buildMesocicloReportWidget()}
-    ${buildStreakWidget()}
     ${buildHistorialWidget()}
     ${buildBodyMapWidget()}
     ${buildVolumenWidget()}
     ${buildVolumenMesocicloWidget()}
     ${buildRezagadosWidget()}`;
-  // T573: the informational recovery summary sits after the session, stats and progress bar (the trace itself is unchanged)
-  (function(){ var h = document.getElementById('tabResumen'), sr = h && h.querySelector('.sra-summary'), pb = h && h.querySelector('.progress-bar'); if (sr && pb && pb.parentNode === h) h.insertBefore(sr, pb.nextSibling); })();
+  // T573: the recovery summary (only when there is something to review) sits after the session and the stats
+  (function(){ var h = document.getElementById('tabResumen'), sr = h && h.querySelector('.sra-summary'), st = h && h.querySelector('.stat-row'); if (sr && st && st.parentNode === h) h.insertBefore(sr, st.nextSibling); })();
   } finally {
     if (_restoreTrainingWeek) CURRENT_WEEK = _selectedWeekBeforeSummary;
   }
-}
-
-function buildStreakWidget() {
-  var numDias = getSesiones().length || 1;
-  var totalWeeks = (typeof getTotalWeeks === 'function') ? getTotalWeeks() : 6;
-
-  // Secuencia cronológica de sesiones hasta la sesión actual (incluida): semanas completas
-  // anteriores + días ya alcanzados en la semana activa. Una racha se rompe en el primer
-  // hueco (sesión que ya tocaba y no se marcó como hecha).
-  // Excepción: semana de deload (última semana) nunca rompe racha — es recuperación intencionada.
-  var seq = [];
-  for (var w = 1; w <= CURRENT_WEEK; w++) {
-    var diasEnEstaSemana = (w < CURRENT_WEEK) ? numDias : Math.min(DIA_ACTIVO + 1, numDias);
-    var isDeloadWeek = (w === totalWeeks);
-    for (var d = 0; d < diasEnEstaSemana; d++) {
-      seq.push(isDeloadWeek || _isRealExecution(LOGS['done_'+w+'_'+d]));
-    }
-  }
-
-  var current = 0;
-  for (var i = seq.length - 1; i >= 0; i--) {
-    if (seq[i]) current++; else break;
-  }
-  var best = 0, run = 0;
-  for (var j = 0; j < seq.length; j++) {
-    if (seq[j]) { run++; if (run > best) best = run; } else run = 0;
-  }
-
-  var fireOpacity = current > 0 ? 1 : .35;
-  var msg = current === 0 ? 'Completa tu próxima sesión para arrancar racha'
-    : current === 1 ? '¡Vas arrancando! Sigue así'
-    : 'Sesiones consecutivas sin fallar';
-
-  return `
-    <div class="card" style="margin-top:8px">
-      <div class="card-title">RACHA DE CUMPLIMIENTO</div>
-      <div style="display:flex;align-items:center;gap:16px">
-        <svg class="ico" style="width:36px;height:36px;color:var(--accent);opacity:${fireOpacity}" aria-hidden="true" focusable="false"><use href="#i-flame"/></svg>
-        <div style="flex:1">
-          <div style="font-family:var(--font-display);font-size:42px;font-weight:800;color:var(--accent);line-height:1">${current}</div>
-          <div style="font-size:11px;color:var(--mt);margin-top:4px">${msg}</div>
-        </div>
-        <div style="text-align:right">
-          <div style="font-family:var(--ff);font-size:16px;color:var(--tx)">${best}</div>
-          <div style="font-size:11px;color:var(--mt);letter-spacing:1px">RÉCORD</div>
-        </div>
-      </div>
-    </div>`;
 }
 
 // Estado MEV/MRV de un músculo para la semana actual — usado por buildVolumenWidget()
@@ -5451,7 +5391,7 @@ function _buildVolumenWidgetNow() {
     var m = order[i];
     var st = _muscleVolStatus(m);
     if (!st) continue;
-    if (st.vol === 0 && st.mm.mev === 0) continue;
+    if (st.vol === 0) continue; // T1486: a muscle without prescribed sets is an empty row
     hayDatos = true;
     var pct = Math.min(100, Math.round((st.vol / st.mm.mrv) * 100));
     rows += '<div style="display:grid;grid-template-columns:130px 1fr 80px;gap:8px;align-items:center;margin-bottom:6px;font-size:11px">'+
@@ -5607,40 +5547,12 @@ function buildMesocicloReportWidget() {
   var isFinalWeek = (CURRENT_WEEK === totalW);
   if (CURRENT_WEEK < 2) return segBanner;
 
-  var totalSes = countSessions();
-  var doneSes  = countDone();
-
-  // Condensed mid-meso progress widget for weeks 2..N-1
-  if (!isFinalWeek) {
-    var progressPct = Math.round((CURRENT_WEEK - 1) / Math.max(totalW - 1, 1) * 100);
-    var adherPctMid = totalSes > 0 ? Math.round(doneSes / totalSes * 100) : 0;
-    return segBanner + '<div class="card" style="margin-top:8px;border-color:rgba(107,107,102,.3)">'+
-      '<div class="card-title">PROGRESO DEL MESOCICLO</div>'+
-      '<div style="margin-top:8px">'+
-        '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mt);margin-bottom:5px">'+
-          '<span>Semana '+CURRENT_WEEK+' de '+totalW+'</span>'+
-          '<span>'+progressPct+'% completado</span>'+
-        '</div>'+
-        '<div style="background:var(--dk);border-radius:3px;height:5px;overflow:hidden">'+
-          '<div style="background:var(--gold);height:5px;width:'+progressPct+'%;border-radius:3px"></div>'+
-        '</div>'+
-      '</div>'+
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">'+
-        '<div style="background:var(--dk);border:1px solid var(--bd);padding:9px;text-align:center">'+
-          '<div style="font-family:var(--ff);font-size:18px;color:var(--gold)">'+adherPctMid+'%</div>'+
-          '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:2px">ADHERENCIA</div>'+
-        '</div>'+
-        '<div style="background:var(--dk);border:1px solid var(--bd);padding:9px;text-align:center">'+
-          '<div style="font-family:var(--ff);font-size:18px;color:var(--gold)">'+doneSes+'/'+totalSes+'</div>'+
-          '<div style="font-size:11px;letter-spacing:1px;color:var(--mt);margin-top:2px">SESIONES</div>'+
-        '</div>'+
-      '</div>'+
-      '<div style="margin-top:8px;font-size:11px;color:var(--mt);text-align:center">Informe completo disponible en semana de deload (sem '+totalW+')</div>'+
-    '</div>';
-  }
+  // T1486: mid-block there is no extra card; Home already shows week, sessions and adherence.
+  if (!isFinalWeek) return segBanner;
 
   // Full meso report on final/deload week
-  var adherPct = totalSes > 0 ? Math.round(doneSes / totalSes * 100) : 0;
+  var adherence = _adherenceToDate();
+  var adherPct = adherence ? adherence.pct : 0;
 
   var firstCI = null, lastCI = null;
   for (var w = 1; w <= CURRENT_WEEK; w++) {
@@ -6071,6 +5983,22 @@ function countDone() {
   }).length;
 }
 
+// T1486: adherence counts only sessions that were already due: every session of the closed weeks, plus the ones already
+// completed in the week in progress (a day that can still be done is not a missed day). Never the whole programme.
+function _adherenceToDate() {
+  var days = getSesiones().length, week = Math.min(CURRENT_WEEK, getTotalWeeks());
+  var done = 0, due = days * Math.max(week - 1, 0);
+  for (var w = 1; w <= week; w++) {
+    for (var d = 0; d < days; d++) {
+      var state = _getSessionLifecycleState(LOGS, w, d);
+      if (state !== 'COMPLETE' && state !== 'PARTIAL') continue; // a partial session was trained: same rule as the weekly check-in
+      done++;
+      if (w === week) due++;
+    }
+  }
+  return due > 0 ? { done: done, due: due, pct: Math.round(done / due * 100) } : null;
+}
+
 // ══════════════════════════════════════════════════
 // ENTRENAMIENTO
 // ══════════════════════════════════════════════════
@@ -6148,10 +6076,20 @@ var _restToken = 0, _restCtx = null, _logsReqSeq = 0, _logsAckedSeq = 0;
 var _rootLogUnbound = false;   // T553: the root log doc is LEGACY_UNBOUND_EVIDENCE (never rewritten while true)
 // T548: athlete-facing ICS wording. The stored field (`ics`), the 1-10 range and every progression semantic are unchanged.
 var ICS_LABEL = 'Calidad de la serie (ICS)';
-var ICS_HELP = '¿Qué tan buena fue esta serie? 1 = muy mala · 10 = excelente';
-var ICS_PLACEHOLDER = '1–10';
+var ICS_HELP = '¿Cómo salió la técnica de esta serie?';
+// T1487 (Coach request): three choices. The stored number keeps the engine thresholds: Mal 6 (< 7), Regular 7, Bien 9 (>= 8). Older 1–10 records are read as they are.
+var ICS_CHOICES = [['Mal', 6], ['Regular', 7], ['Bien', 9]];
+function _icsChoiceOf(v) { var n = parseFloat(v); return !(n > 0) ? null : n < 7 ? 6 : n < 8 ? 7 : 9; }
+function _icsWord(v) { var c = _icsChoiceOf(v); return c === null ? '—' : c === 6 ? 'Mal' : c === 7 ? 'Regular' : 'Bien'; }
+function _icsChoiceHtml(inputId, value) {
+  var on = _icsChoiceOf(value);
+  return '<div class="ics-3" role="group" aria-labelledby="' + inputId + '_label" aria-describedby="' + _icsHelpId(inputId) + '">' +
+    '<input type="hidden" id="' + inputId + '" value="' + (value || '') + '">' +
+    ICS_CHOICES.map(function(c) { return '<button type="button" class="qi' + (on === c[1] ? ' on' : '') + '" data-ics="' + c[1] + '" aria-pressed="' + (on === c[1]) + '" onclick="setIcsChoice(\'' + inputId + '\',' + c[1] + ')">' + c[0] + '</button>'; }).join('') +
+  '</div>';
+}
 function _icsHelpId(inputId) { return inputId + '_help'; }
-function _icsLabelHtml(inputId) { return '<label class="sp-fl" for="' + inputId + '">' + ICS_LABEL + ' <span class="sp-opt">opcional</span></label>'; }   // T554: ICS is visibly optional (untouched stays absent)
+function _icsLabelHtml(inputId) { return '<label class="sp-fl" id="' + inputId + '_label" for="' + inputId + '">' + ICS_LABEL + ' <span class="sp-opt">opcional</span></label>'; }   // T554: ICS is visibly optional (untouched stays absent)
 function _icsHelpHtml(inputId) { return '<div class="ics-help" id="' + _icsHelpId(inputId) + '">' + ICS_HELP + '</div>'; }
 
 // ── Preferencia: temporizador de descanso activado/desactivado ──
@@ -8013,7 +7951,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '<button onclick="clearExpressDone('+di+','+ei+')" class="btn-mini" aria-label="Editar registro del ejercicio"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-note"/></svg> EDITAR</button>'+
         '</div>'+
         '<div class="setdone-v">'+_epCargaDisplay+'</div>'+
-        '<div class="setdone-m">'+_expressEntry.sets+' series · RIR real '+(_expressEntry.rir_last != null ? _expressEntry.rir_last : '—')+' · ICS '+(_expressEntry.ics||'—')+(_epLbl?' · Pump '+_epLbl:'')+'</div>'+
+        '<div class="setdone-m">'+_expressEntry.sets+' series · RIR real '+(_expressEntry.rir_last != null ? _expressEntry.rir_last : '—')+' · ICS '+_icsWord(_expressEntry.ics)+(_epLbl?' · Pump '+_epLbl:'')+'</div>'+
       '</div>';
   } else if (_isExpressMode) {
     // Express: series intermedias con timer + ultima con formulario
@@ -8116,7 +8054,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       '<div class="sp-row">'+
         '<div class="sp-f sp-ics">'+
           _icsLabelHtml('xics_'+_expK)+
-          '<input id="xics_'+_expK+'" type="number" value="'+(_exPfICS||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('xics_'+_expK)+'" inputmode="numeric" min="1" max="10" class="num-in sm" onfocus="this.select()">'+
+          _icsChoiceHtml('xics_'+_expK, _exPfICS)+
           _icsHelpHtml('xics_'+_expK)+
         '</div>'+
         '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
@@ -8261,7 +8199,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div style="flex:1;min-width:0">'+
           '<div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--grn)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+(function(){ var _tl=(ej.technique||'').toLowerCase(); if (_isY3T&&_effectiveSets&&_effectiveSets[s]) { var _rt=_effectiveSets[s].repsTarget; var _isSST=_rt==='SST-PROTOCOL'; var _c=_isSST?'#FF8844':(_rt<=6?'#7ec0ff':(_y3tPhase==='s3'?'#FF8844':'#44BB88')); var _l=_isSST?'SST':(_rt<=6?'S1':(_y3tPhase==='s3'?'S3':'S2')); return ' <span style="font-size:11px;font-weight:900;color:'+_c+';background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">'+_l+'</span>'; } if (_tl==='fst7') { var _ft=(ej.sets||[]).length||7; return ' <span style="font-size:11px;font-weight:900;color:#cc44aa;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">FST-7 · '+(s+1)+'/'+_ft+'</span>'; } if (_tl==='lengthened_partials') { return ' <span style="font-size:11px;font-weight:900;color:#22aadd;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">PARCIALES</span>'; } return ''; })()+'</div>'+
           '<div style="font-size:17px;font-weight:800;color:var(--tx)">'+_cargaDisplay+'</div>'+
-          '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+(saved.ics||'—')+_pumpSpan+'</div>'+
+          '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+_icsWord(saved.ics)+_pumpSpan+'</div>'+
         '</div>'+
         '<button onclick="editSet(\''+key+'\')" title="Corregir esta serie" style="'+
             'margin-left:auto;min-height:44px;padding:8px 14px;border:1px solid var(--rule-strong);border-radius:var(--r-1);'+
@@ -8316,16 +8254,10 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="active-set-ex-title">'+_escHTml(_athleteName(nombre))+'</div>'+
       '</div>';
       // T1482: ICS drives the engine (series up, load down on poor technique), so it stays in sight; pump only adds notes and waits in Ver más.
-      var _icsVal = saved.ics || '';
       var _icsHtml =
         '<div class="sp-f sp-ics q-icsbar">'+
           _icsLabelHtml('ics_'+key)+
-          '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
-            '<span class="q-ics-other"><input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="1–5" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-              ' class="num-in sm'+((parseInt(_icsVal)&&parseInt(_icsVal)<7)?' low':'')+(Number(_icsVal)>=6?' dup':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+
-            '<span class="q-ics-ph" aria-hidden="true">1–5</span></span>'+
-            [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
-          '</div>'+
+          _icsChoiceHtml('ics_'+key, saved.ics)+
           _icsHelpHtml('ics_'+key)+
         '</div>';
       var _pumpHtml =
@@ -8693,7 +8625,7 @@ function _buildCalisteniaCard(ejercicios, di, ei, isPartner) {
           _perfField('cal_reps_'+key, 'REPS', 'type="number" value="'+(saved.reps||'')+'" placeholder="reps" inputmode="numeric"')+
           _perfField('cal_load_'+key, 'LASTRE / ASIST (kg)', 'type="number" step="0.5" value="'+(saved.lastre!=null?saved.lastre:(saved.asistencia!=null?-saved.asistencia:''))+'" placeholder="±kg" inputmode="decimal" title="Positivo=lastre añadido. Negativo=asistencia (banda/máquina)."')+
           _perfField('cal_rpe_'+key, 'RPE', 'type="number" min="1" max="10" value="'+(saved.rpe||'')+'" placeholder="1-10" inputmode="numeric"')+
-          '<div class="sp-f sp-ics">'+_icsLabelHtml('cal_ics_'+key)+'<input id="cal_ics_'+key+'" type="number" min="1" max="10" value="'+(saved.ics||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('cal_ics_'+key)+'" inputmode="numeric" class="num-in md" onfocus="this.select()">'+_icsHelpHtml('cal_ics_'+key)+'</div>'+
+          '<div class="sp-f sp-ics">'+_icsLabelHtml('cal_ics_'+key)+_icsChoiceHtml('cal_ics_'+key, saved.ics)+_icsHelpHtml('cal_ics_'+key)+'</div>'+
         '</div>'+
       '</div>';
   }
@@ -9223,7 +9155,7 @@ function markExpressSerie(di, ei, si) {
   var iEl = document.getElementById('xics_'+expK);
   if (cEl && _cargaSave !== null) cEl.value = _cargaSave;
   if (rEl && _repsSave  !== null) rEl.value = _repsSave;
-  if (iEl && _icsSave   !== null) iEl.value = _icsSave;
+  if (iEl && _icsSave   !== null) { iEl.value = _icsSave; _paintIcsChoice('xics_'+expK); }
   if (!isNaN(_rirSave) && _rirSave >= 0) expressSetRIR(expK, _rirSave);
   if (!isNaN(_pumpSave) && _pumpSave > 0) expressSetPump(expK, _pumpSave);
 
@@ -9459,7 +9391,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         '<div class="sp-row">'+
           '<div class="sp-f sp-ics">'+
             _icsLabelHtml('xics_'+_ssk)+
-            '<input id="xics_'+_ssk+'" type="number" value="" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('xics_'+_ssk)+'" inputmode="numeric" min="1" max="10" class="num-in sm" onfocus="this.select()">'+
+            _icsChoiceHtml('xics_'+_ssk, '')+
             _icsHelpHtml('xics_'+_ssk)+
           '</div>'+
           '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
@@ -9998,11 +9930,7 @@ function _buildCheckinHistory() {
   var headerHtml = '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
     + '<div style="font-family:var(--ff);font-size:14px;letter-spacing:2px;color:var(--gold);margin-bottom:10px">HISTORIAL DE CHECK-INS</div>';
 
-  if (checkins.length === 0) {
-    return headerHtml + trendChip
-      + '<div style="font-size:12px;color:var(--mt)">Aún no hay check-ins previos.</div>'
-      + '</div>';
-  }
+  if (checkins.length === 0) return ''; // T1486: nothing recorded yet, nothing to show
 
   var rows = checkins.map(function(ci) {
     var d = ci.data || {};
@@ -10745,16 +10673,6 @@ function renderEntrenamiento() {
           '</div>'+
           '<div id="nextActionHint" class="rt-next" style="display:none" aria-live="polite"></div>'+
         '</div>'+
-        '<div class="rt-presets" role="group" aria-label="Duración del descanso">'+
-          [['30s',30],['1:00',60],['1:30',90],['2:00',120],['3:00',180]].map(function(p){
-            return'<button onclick="event.stopPropagation();resetRestTimer('+p[1]+')">'+p[0]+'</button>';
-          }).join('')+
-        '</div>'+
-        '<div class="rt-adj" role="group" aria-label="Ajustar descanso">'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(-15)">−15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(15)">+15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(30)">+30s</button>'+
-        '</div>'+
         '<button onclick="_continueNextWorkoutAction()" class="btn btn-primary rt-go">CONTINUAR <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-play"/></svg></button>'+
         '<div class="rt-hint">Toca fuera para cerrar</div>'+
       '</div>'+
@@ -10962,20 +10880,17 @@ function buildBoostcampExercise(ej, di, ei) {
           return '<div style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap">'+
             '<span style="font-size:11px;color:var(--mt);letter-spacing:1px;font-weight:600">ICS</span>'+
             '<span style="font-size:14px;font-weight:700;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+'">'+
-              (saved.ics||'—')+'</span>'+
+              _icsWord(saved.ics)+'</span>'+
             '<span style="font-size:11px;color:var(--mt);margin-left:8px;letter-spacing:1px;font-weight:600">PUMP</span>'+
             '<span style="font-size:15px">'+(saved.pump===1?'💪':saved.pump===2?'👍':saved.pump===3?'😐':'—')+'</span>'+
             (_vol ? '<span style="margin-left:auto;font-size:11px;color:var(--mt);font-weight:600">'+_vol+' '+unit+'</span>'+
                     '<span style="font-size:11px;color:var(--mt2)">e1RM '+_e1rm+'</span>' : '')+
           '</div>';
         })()
-      : '<div style="display:flex;gap:8px;margin-top:8px;align-items:flex-end">'+
-          '<div style="flex:1">'+
-            '<label for="ics_'+key+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
-            '<input id="ics_'+key+'" type="number" value="'+(saved.ics||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-            ' style="width:100%;background:var(--input-bg);border:1px solid '+(saved.ics&&saved.ics<7?'var(--red)':'var(--border)')+';'+
-            'border-radius:8px;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+';font-size:15px;font-weight:700;'+
-            'padding:7px 6px;outline:none;text-align:center;box-sizing:border-box" oninput="updateICSColor(\''+key+'\')">'+_icsHelpHtml('ics_'+key)+
+      : '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:flex-end">'+
+          '<div style="flex:1 0 100%">'+
+            '<label id="ics_'+key+'_label" for="ics_'+key+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
+            _icsChoiceHtml('ics_'+key, saved.ics)+_icsHelpHtml('ics_'+key)+
           '</div>'+
           '<div style="flex:2">'+
             '<div style="font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">PUMP</div>'+
@@ -11765,14 +11680,12 @@ function setPump(key, val) {
   });
 }
 
-function updateICSColor(key) {
-  var el = document.getElementById('ics_'+key);
-  if (!el) return;
-  var val = parseInt(el.value);
-  el.classList.toggle('low', !isNaN(val) && val < 7);   // ICS < 7 = technique flag (amber, not error-red)
-  el.classList.toggle('dup', val >= 6 && val <= 10);    // 6-10 has its own button: the free box does not show it twice
-  var grp = el.closest ? el.closest('.q-ics') : null;
-  if (grp) grp.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(val)); });
+function updateICSColor(key) { _paintIcsChoice('ics_' + key); }
+function _paintIcsChoice(inputId) {
+  var el = document.getElementById(inputId);
+  if (!el || !el.parentElement) return;
+  var on = _icsChoiceOf(el.value);
+  el.parentElement.querySelectorAll('[data-ics]').forEach(function(b) { var hit = Number(b.getAttribute('data-ics')) === on; b.classList.toggle('on', hit); b.setAttribute('aria-pressed', String(hit)); });
 }
 
 function toggleNota(id) {
@@ -11834,8 +11747,6 @@ function _ensureRestTimerOverlay() {
         '<div id="restLastSet" class="rt-last" aria-live="polite"></div>'+
         '<div id="nextActionHintCompact" class="rt-next" style="display:none"></div>'+
         '<div class="rtc-acts">'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(-15)">−15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(15)">+15s</button>'+
           '<button onclick="_continueNextWorkoutAction()" class="go">CONTINUAR</button>'+
         '</div>'+
       '</div>'+
@@ -12175,14 +12086,13 @@ document.addEventListener('click', function(e) {
   var panel = b && b.closest('.workout-set-current');
   if (panel) _fillSameFields(panel);
 }, true);
-function setIcsQuick(key, v) {
-  var el = document.getElementById('ics_' + key); if (!el) return;
-  el.value = v;
+function setIcsChoice(inputId, v) {   // tapping the marked one again clears it: ICS stays optional
+  var el = document.getElementById(inputId); if (!el) return;
+  el.value = _icsChoiceOf(el.value) === v ? '' : String(v);
+  _paintIcsChoice(inputId);
   el.dispatchEvent(new Event('input', { bubbles: true }));
-  var row = document.getElementById('setrow_' + key);
-  if (row) row.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(v)); });
 }
-window.setIcsQuick = setIcsQuick;
+window.setIcsChoice = setIcsChoice;
 function setRirReal(key, val, draft) {   // draft: filled by "copiar serie", the athlete still confirms
   if (navigator.vibrate) navigator.vibrate(12);
   var hidden = document.getElementById('rir_'+key);
@@ -13771,7 +13681,7 @@ var _SET_DRAFTS = Object.create(null);
   var pending = false;
   function restore() {
     pending = false; if (!Object.keys(_SET_DRAFTS).length) return;
-    document.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) i.value = _SET_DRAFTS[i.id]; });
+    document.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) { i.value = _SET_DRAFTS[i.id]; if (i.type === 'hidden') _paintIcsChoice(i.id); } });
   }
   new MutationObserver(function() { if (!pending) { pending = true; requestAnimationFrame(restore); } }).observe(document.documentElement, { childList: true, subtree: true });
 })();
@@ -15839,6 +15749,7 @@ function buildICSSection(d, sem) {
     }
   } else {
     ejercicios.slice(0, 8).forEach(function(ej, i) {
+      if (typeof _removedFromAthleteApp === 'function' && _removedFromAthleteApp({ nombre: ej })) return; // index kept: keys stay stable
       var key  = 'ej_' + i;
       var savedVal = icsData[key];
       var logVal   = icsFromLogs[i];
@@ -16793,7 +16704,7 @@ function renderPerfil() {
     <div class="sup-row">
       <div><div class="sup-name">${_escHTml(s.nombre||'')}</div><div class="sup-time">${_escHTml(s.momento||'')}</div></div>
       <div class="sup-dose">${_escHTml(s.dosis||'')}</div>
-    </div>`).join('') || '<div style="color:var(--mt);font-size:11px">Sin suplementos</div>';
+    </div>`).join('') || '';
 
   // Chip de perfil de cliente (hipertrofia / rendimiento / hibrido) — define la dosificación que recibe
   var _profType = (PLAN.profileType || 'hipertrofia').toLowerCase();
@@ -16818,12 +16729,12 @@ function renderPerfil() {
       <div class="profile-facts">
         ${[
           ['NOMBRE',PLAN.nombre],['OBJETIVO',PLAN.obj||PLAN.objetivo],
-          ['PESO',`${PLAN.peso||'—'} kg`],['LBM',`${PLAN.lbm||'—'} kg`],
-          ['% GRASA',`${PLAN.pct||PLAN.pctGrasa||'—'}%`],['EXPERIENCIA',PLAN.exp||PLAN.experiencia||'—'],
-          ['DÍAS/SEM',PLAN.dias||PLAN.diasEntr||'—'],['COMIDAS/DÍA',PLAN.comidas||'—']
-        ].map(([l,v])=>`<div class="profile-fact">
+          ['PESO',PLAN.peso,' kg'],['LBM',PLAN.lbm,' kg'],
+          ['% GRASA',PLAN.pct||PLAN.pctGrasa,'%'],['EXPERIENCIA',PLAN.exp||PLAN.experiencia],
+          ['DÍAS/SEM',PLAN.dias||PLAN.diasEntr],['COMIDAS/DÍA',PLAN.comidas]
+        ].filter(([,v])=>v && v !== '—').map(([l,v,u])=>`<div class="profile-fact">
           <div style="font-size:11px;letter-spacing:1.5px;color:var(--mt)">${l}</div>
-          <div style="font-family:var(--font-display);font-size:16px;font-weight:700;color:var(--tx);margin-top:2px">${v||'—'}</div>
+          <div style="font-family:var(--font-display);font-size:16px;font-weight:700;color:var(--tx);margin-top:2px">${v}${u||''}</div>
         </div>`).join('')}
       </div>
     </div>
@@ -16868,11 +16779,11 @@ function renderPerfil() {
       </div>
     </details>
 
-    <div class="prof-sec">
+    ${supsHtml ? `<div class="prof-sec">
       <div class="kick">STACK PERSONALIZADO</div>
       <div class="nu-sub">Dosis y timing indicados por tu coach</div>
     </div>
-    <div class="prof-sup">${supsHtml}</div>
+    <div class="prof-sup">${supsHtml}</div>` : ''}
 
     <div class="card" style="margin-top:14px">
       <div class="card-title">AJUSTES</div>
@@ -16887,13 +16798,6 @@ function renderPerfil() {
         </button>
       </div>
       ${typeof _restNotifRowHtml === 'function' ? _restNotifRowHtml() : ''}
-      <div style="display:flex;align-items:center;gap:12px;margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
-        <svg class="ico lg" style="flex-shrink:0;color:var(--mt)" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>
-        <div style="flex:1;min-width:0">
-          <div style="font-size:13px;color:var(--tx);font-weight:700">Visualización VDSEN</div>
-          <div style="font-size:11px;color:var(--mt);margin-top:2px">Modo oscuro permanente · Off-Black.</div>
-        </div>
-      </div>
       <div style="display:flex;align-items:center;gap:12px;margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
         <div style="font-size:22px;flex-shrink:0">📋</div>
         <div style="flex:1;min-width:0">
@@ -16936,8 +16840,7 @@ function renderPerfil() {
       <div id="_pwaInstallDesc" style="font-size:11px;color:var(--mt);margin-top:6px;text-align:center;line-height:1.4"></div>
     </div>
     <button onclick="showFAQModal()" style="width:100%;background:rgba(107,107,102,.08);border:1px solid rgba(107,107,102,.35);color:var(--gold);font-family:var(--ff);font-size:13px;letter-spacing:1.5px;font-weight:700;padding:14px;border-radius:10px;cursor:pointer;margin-top:10px">AYUDA · CÓMO USAR LA APP</button>
-    <button class="logout-btn" onclick="doLogout()">CERRAR SESIÓN</button>
-    <div style="text-align:center;font-size:11px;color:var(--mt);margin-top:16px;letter-spacing:1px">MOTOR VDSEN v3.2 · SOLO USO DEL CLIENTE</div>`;
+    <button class="logout-btn" onclick="doLogout()">CERRAR SESIÓN</button>`;
   try { window._updatePwaInstallUI(); } catch(e) {}
 }
 

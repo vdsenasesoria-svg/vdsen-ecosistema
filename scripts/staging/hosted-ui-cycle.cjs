@@ -106,7 +106,7 @@ const stripSw = async (ctx) => ctx.addInitScript(() => { try { localStorage.setI
     for (let i = 0; i < 8; i++) {
       const c0 = await mp.$('input[id^="carga_"]'); if (!c0 || !(await c0.isVisible())) break;
       await mp.fill('input[id^="carga_"] >> nth=0', i < 3 ? '80' : '40'); await mp.fill('input[id^="reps_"] >> nth=0', '10');
-      await mp.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await mp.fill('input[id^="ics_"] >> nth=0', '9');
+      await mp.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await mp.locator('input[id^="ics_"] >> nth=0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9');
       if (i === 1) await mshots.shot(mp, { name: 'client-03-series-entered', view: 'entreno/serie 2 capturada', tab: 'ENTRENO', route: '/vdsen-cliente.html', allText: ['GUARDAR SERIE 2'], selectors: ['.set-save-primary'] });
       await mp.click('.set-save-primary >> nth=0'); await mp.waitForTimeout(1200);
       if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }

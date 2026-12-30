@@ -62,7 +62,7 @@ const collect = (page) => page.evaluate(() => { const nav = performance.getEntri
       const t0 = Date.now(); await p.fill('#liEmail', ath.email); await p.fill('#liPass', ath.pw); await p.click('.login-btn'); await p.waitForSelector('input[id^="carga_"]', { state: 'visible', timeout: 40000 });
       inter.loginToForm.push(Date.now() - t0);
       if (await p.$('#wnModal')) { await p.click('#wnModal button'); await p.waitForTimeout(400); }
-      const t1 = Date.now(); await p.fill('input[id^="carga_"] >> nth=0', '80'); await p.fill('input[id^="reps_"] >> nth=0', '10'); await p.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await p.fill('input[id^="ics_"] >> nth=0', '9');
+      const t1 = Date.now(); await p.fill('input[id^="carga_"] >> nth=0', '80'); await p.fill('input[id^="reps_"] >> nth=0', '10'); await p.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await p.locator('input[id^="ics_"] >> nth=0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9');
       const t2 = Date.now(); await p.click('.set-save-primary >> nth=0'); await p.waitForSelector('input[id$="_s1"]', { state: 'attached', timeout: 20000 }); inter.seriesSave.push(Date.now() - t2); void t1;
       await p.reload({ waitUntil: 'load' }); await p.waitForSelector('input[id^="carga_"], #nb0', { timeout: 40000 }); await p.waitForTimeout(1500);
       series.client.warm.push(await collect(p)); out.interactions.firestoreRequestsClientSession = (out.interactions.firestoreRequestsClientSession || []).concat([fsReq.n]);

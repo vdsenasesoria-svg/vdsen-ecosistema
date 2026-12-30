@@ -28,8 +28,9 @@ test('T1458.2 Cliente: no text under 11 px (the micro token and the home kicker)
 });
 
 test('T1458.3 Cliente: no internal jargon on the athlete home, and the sync state is shown once', () => {
-  assert.ok(!/Apply OFF/.test(ERGO), 'no "Apply OFF" in the athlete-facing copy'); assert.match(ERGO, /'Observación activa'/);
-  assert.match(ERGO, /\(document\.querySelector\('\.hdr-user'\) \? '' : '<span class="ux-sync-pill"/, 'the card chip is only the fallback when the header has no chip');
+  assert.ok(!/Apply OFF/.test(ERGO), 'no "Apply OFF" in the athlete-facing copy');
+  // T1486: the home strip (and its fallback chip) was removed, so the header pill is the only sync state.
+  assert.ok(!/uxHomeClarityStrip|Observación activa/.test(ERGO));
 });
 
 test('T1458.4 Cliente: the profile footer separates Cerrar sesión from the action buttons and gives it a real outline; the floating check-in save clears the bottom bar; date pickers follow the theme', () => {

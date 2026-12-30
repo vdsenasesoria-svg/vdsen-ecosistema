@@ -265,7 +265,8 @@ test('remaining branches: maintain, RIR missing, target RIR 0, D+E and A+E revie
   assert.equal(maintain.eligible, false, 'nothing to adjust');
   assert.ok(run(two({ rirReal: '' })).reasonCodes.includes('RIR_EVIDENCE_MISSING'));
   const zero = run(two({ rirPrescribed: 0, rirReal: 1 }));
-  assert.ok(zero.reasonCodes.includes('RULE_A_TARGET_RIR_UNDEFINED')); assert.equal(zero.eligible, false);
+  // T1486 (owner decision 2026-12-29): RIR 0 with a rep left over is a target exceeded; Rule A applies as usual.
+  assert.equal(zero.ruleId, 'A'); assert.equal(zero.unresolved, null); assert.ok(zero.candidates.length === 1);
   const de = run(two({ reps: 9, rirReal: 1 }));
   assert.equal(de.ruleId, 'D+E'); assert.equal(de.coachReviewRequired.branch, 'D+E'); assert.equal(de.eligible, false); assert.deepEqual(de.candidates, []);
   const ae = run(two({ reps: 9, rirReal: 3 }));

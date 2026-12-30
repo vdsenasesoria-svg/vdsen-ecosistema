@@ -66,7 +66,7 @@ async function clearTimer(p) { for (let i = 0; i < 6; i++) { if (!(await p.isVis
           check('A11Y_RIR_BUTTONS_ARIA_PRESSED_AND_LABELLED', a11y.rirOk); check('A11Y_REDUCED_MOTION_CONTRACT_PRESENT', a11y.reduce);
         }
         try {
-          await p.fill('#carga_' + key, String(load)); await p.fill('#reps_' + key, String(reps)); await p.click('#rir_btn_' + key + '_' + rir, { timeout: 8000 }); await p.fill('#ics_' + key, String(ics)); await p.click('#pump_' + key + '_' + pump);
+          await p.fill('#carga_' + key, String(load)); await p.fill('#reps_' + key, String(reps)); await p.click('#rir_btn_' + key + '_' + rir, { timeout: 8000 }); await p.locator('#ics_' + key).first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, String(ics)); await p.click('#pump_' + key + '_' + pump);
         } catch (err) {
           await S(p, 'FAIL-' + key);
           console.log('DIAG', key, JSON.stringify(await p.evaluate(k => { const b = document.getElementById('rir_btn_' + k + '_3'); const r = b && b.getBoundingClientRect(); const t = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { rect: r && [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)], top: t && (t.id || t.className || t.tagName), ov: !!document.getElementById('restTimerOverlay') && getComputedStyle(document.getElementById('restTimerOverlay')).display, vh: innerHeight }; }, key)));
