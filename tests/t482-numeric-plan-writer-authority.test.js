@@ -67,7 +67,7 @@ test('T482.1/2 the recommendation-to-plan writers no longer exist (removed in T4
 test('T482 legacy apply UI is gone: no bulk or single apply-load button, no wiring', () => {
   for (const gone of ['applyRecLoadsBtn', '_mon-apply-single', 'Aplicar cargas al plan', 'Aplicar esta carga al plan', 'data-recidx'])
     assert.ok(!coach.includes(gone), gone);
-  assert.ok(coach.includes('Recomendaciones del motor: informativas · Shadow / no aplicado'));
+  assert.ok(coach.includes('Recomendaciones del motor: informativas. Los cambios que sí se aplican aparecen en «Ajustes de progresión».'));
   assert.ok(coach.includes('_deepLinkToExercise(this.dataset.exname,this.dataset.expid)'), 'recommendations are still displayed with their deep link');
 });
 

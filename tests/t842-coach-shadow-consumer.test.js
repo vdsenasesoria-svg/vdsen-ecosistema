@@ -332,8 +332,8 @@ test('T842.U2 Real App Coach consumer renders all 5 STAGE1_SHADOW motor states c
   assert.equal(rec1.state, 'PENDING');
   assert.equal(rec1.magnitude.eligible, true);
   assert.equal(rec1.magnitude.numericApplyAllowed, false);
-  assert.match(s1.html, /CANDIDATO SHADOW · NO APLICADO/);
-  assert.match(s1.html, /Candidato resuelto en shadow — no se aplica/);
+  assert.match(s1.html, /PROPUESTA · AÚN NO APLICADA/);
+  assert.match(s1.html, /Propuesta calculada · aún no aplicada/);
   assert.match(s1.html, /prescripción original intacta/);
 
   // State 2: Revisión del Coach requerida (Rule C->E: RIR correct but reps incomplete across 2 comparable exposures)
@@ -360,8 +360,8 @@ test('T842.U2 Real App Coach consumer renders all 5 STAGE1_SHADOW motor states c
   const rec3 = Object.values(s3.out.records)[0];
   assert.equal(rec3.state, 'REJECTED');
   assert.equal(rec3.reasonCode, 'NO_NUMERIC_DELTA');
-  assert.match(s3.html, /RECHAZADA/);
-  assert.match(s3.html, /NO_NUMERIC_DELTA/);
+  assert.match(s3.html, /SIN CAMBIO/);
+  assert.match(s3.html, /Sin cambio: se mantiene lo prescrito/);
 
   // State 4: Evaluación no elegible (0 comparable exposures via autoFilled sets -> INSUFFICIENT_COMPARABLE_EXPOSURES)
   const eInelig = {};

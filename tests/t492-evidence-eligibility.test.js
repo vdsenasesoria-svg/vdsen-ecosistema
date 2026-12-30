@@ -127,5 +127,5 @@ test('T492.10 the Coach sees why a candidate is blocked (direction, conflict, sa
   assert.ok(line({ eligible: false, unresolved: null, directionConsistency: 'UNCONFIRMED', review: null, reasonCodes: [] }).includes('Bloqueado: dirección no confirmada por la exposición previa'));
   assert.ok(line({ eligible: false, unresolved: null, directionConsistency: 'CONFLICTING', review: 'CONFLICTING_DIRECTION_ACROSS_EXPOSURES', reasonCodes: [] }).includes('En revisión: dirección conflictiva entre exposiciones'));
   assert.ok(line({ eligible: false, unresolved: null, directionConsistency: 'CONSISTENT', review: null, reasonCodes: ['SAFETY_CONFLICT'] }).includes('Bloqueado: conflicto de seguridad'));
-  assert.ok(line({ eligible: true, unresolved: null, directionConsistency: 'CONSISTENT', review: null, reasonCodes: [] }).includes('Candidato resuelto en shadow — no se aplica'));
+  assert.ok(line({ eligible: true, unresolved: null, directionConsistency: 'CONSISTENT', review: null, reasonCodes: [] }).includes('Propuesta calculada · aún no aplicada'));
 });

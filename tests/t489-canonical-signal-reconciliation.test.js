@@ -47,8 +47,8 @@ const feed = records => ctx._renderShadowAutoFeed(shadow.summarize(Object.fromEn
 
 test('T489.1 the AUTO item shows exercise, PID, source and next exposure, state and the resolved candidate', () => {
   const html = feed([record({ rir_real: 3 })]);
-  for (const t of ['Remo', 'PID pid-A', 'Origen: Sem 1 · Día 3 → próxima exposición: Sem 2 · Día 1', 'Candidato resuelto en shadow — no se aplica',
-    'CANDIDATO SHADOW · NO APLICADO', 'Regla A · LOAD → 102.5 (carga cruda)', 'PENDIENTE'])
+  for (const t of ['Remo', 'PID pid-A', 'Origen: Sem 1 · Día 3 → próxima exposición: Sem 2 · Día 1', 'Propuesta calculada · aún no aplicada',
+    'PROPUESTA · AÚN NO APLICADA', 'Regla A · LOAD → 102.5 (carga cruda)', 'PENDIENTE'])
     assert.ok(html.includes(t), t);
 });
 
@@ -62,10 +62,10 @@ test('T489.3 Coach KEEP decision, STALE and REJECTED states are explicit and not
   const kept = shadow.transition(record({ rir_real: 3 }), 'KEEP_ORIGINAL', 1, 'op', '2026-09-27T14:00:00.000Z', 'coach').record;
   const keptHtml = feed([kept]);
   assert.ok(keptHtml.includes('Decisión del Coach: mantener la prescripción original') && keptHtml.includes('Revertir decisión'));
-  assert.ok(!keptHtml.includes('CANDIDATO SHADOW'));
+  assert.ok(!keptHtml.includes('PROPUESTA ·'));
   const stale = shadow.markStale(record({ rir_real: 3 }), 'PLAN_CHANGED', '2026-09-27T14:00:00.000Z');
   const staleHtml = feed([stale]);
-  assert.ok(staleHtml.includes('Obsoleta (PLAN_CHANGED) — no es un candidato vigente') && !staleHtml.includes('CANDIDATO SHADOW'));
+  assert.ok(staleHtml.includes('Obsoleta (PLAN_CHANGED) — no es un candidato vigente') && !staleHtml.includes('PROPUESTA ·'));
 });
 
 test('T489.4 the legacy engine signal appears only as non-applied evidence inside the AUTO item', () => {
