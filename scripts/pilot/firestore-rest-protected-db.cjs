@@ -34,7 +34,14 @@ function create(env = process.env, fetchImpl = globalThis.fetch) {
     return { s: r.status, b };
   };
   const snap = (r) => ({ exists: r.s === 200, data: () => (r.s === 200 ? decDoc(r.b) : undefined), updateTime: r.s === 200 ? timeOf(r.b.updateTime) : undefined });
-  const ref = (p) => ({ path: p, collection: (n) => ref(p + '/' + n), doc: (id) => ref(p + '/' + id), get: async () => snap(await call('GET', DOCS + '/' + p)) });
+  // T1489: the roster action needs one equality filter on a top-level collection; nothing else is offered.
+  const where = (collection) => (field, op, value) => ({ get: async () => {
+    if (op !== '==' || collection.includes('/')) throw new Error('REST_DB_QUERY_UNSUPPORTED');
+    const r = await call('POST', DOCS + ':runQuery', { structuredQuery: { from: [{ collectionId: collection }], where: { fieldFilter: { field: { fieldPath: esc(field) }, op: 'EQUAL', value: enc(value) } } } });
+    if (r.s !== 200 || !Array.isArray(r.b)) throw new Error('REST_DB_QUERY_FAILED ' + r.s);
+    return { docs: r.b.filter((x) => x.document).map((x) => ({ id: x.document.name.split('/').pop(), data: () => decDoc(x.document) })) };
+  } });
+  const ref = (p) => ({ path: p, collection: (n) => ref(p + '/' + n), doc: (id) => ref(p + '/' + id), get: async () => snap(await call('GET', DOCS + '/' + p)), where: where(p) });
   return {
     collection: (n) => ref(n),
     runTransaction: async (fn) => {

@@ -10,10 +10,12 @@
 const crypto = require('node:crypto');
 const P = require('../../api/_individualPermit.js');
 const L = require('../../api/_individualLane.js');   // T1451: ventana por UID fuera de cohorte; no lee ni toca ninguna cohorte
-const M = require('../../api/_standingMandate.js');   // T1466: mandato permanente (solo la cuenta de atleta del propio Coach)
+const M = require('../../api/_standingMandate.js');   // T1466: mandato permanente (atletas del propio Coach; T1489: tambien todo el padron)
 
 const FIRST_PILOT_CAPS = Object.freeze({ maxPids: 1, maxApplications: 1, adjustmentTypes: ['LOAD'] });
 const MANDATE_KINDS = Object.freeze(['STANDING_MANDATE', 'MANDATE_RESTAMP', 'MANDATE_REVOKE']);
+// T1489: the whole roster of the Coach. No athlete travels in the request, so only the kind is accepted.
+const ROSTER_KINDS = Object.freeze(['MANDATE_ROSTER', 'MANDATE_ROSTER_RESTAMP']);
 const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex').slice(0, 12);
 
 function validateRequest(req) {
@@ -34,12 +36,18 @@ async function issue({ db, env, clock = Date.now }) {
   if (env.GITHUB_ACTIONS !== 'true' && env.VDSEN_PERMIT_TEST !== 'true') throw new Error('PERMIT_CHANNEL_NOT_IN_LANE');
   let request; try { request = JSON.parse(env.PERMIT_REQUEST_JSON || ''); } catch (_) { throw new Error('PERMIT_REQUEST_UNREADABLE'); }
   const kind = request && request.kind;
-  if (kind !== undefined && !MANDATE_KINDS.includes(kind)) throw new Error('PERMIT_REQUEST_KIND');
+  const roster = ROSTER_KINDS.includes(kind);
+  if (kind !== undefined && !roster && !MANDATE_KINDS.includes(kind)) throw new Error('PERMIT_REQUEST_KIND');
   if (kind === undefined) validateRequest(request);
+  else if (roster) { if (Object.keys(request).length !== 1) throw new Error('PERMIT_REQUEST_MANDATE_FIELDS'); }
   else if (typeof request.clientId !== 'string' || !request.clientId || Object.keys(request).some((k) => k !== 'kind' && k !== 'clientId')) throw new Error('PERMIT_REQUEST_MANDATE_FIELDS');   // limits are fixed in code
   const sha1 = env.VDSEN_NUMERIC_PILOT_RUNTIME_SHA, dep = env.VERCEL_DEPLOYMENT_ID;
   if (!/^[0-9a-f]{40}$/.test(sha1 || '') || !dep) throw new Error('PERMIT_RUNTIME_UNBOUND');
   const coachId = env.PERMIT_COACH_ID || env.INPUT_COACH, runtime = { sha: sha1, deploymentId: dep };
+  if (roster) {
+    const done = await M.rosterMandates({ db, coachId, runtime, restampOnly: kind === 'MANDATE_ROSTER_RESTAMP', clock });
+    return { status: done.status, runtime: sha(sha1) };   // no athlete counts in a public log
+  }
   if (kind !== undefined) {
     const input = { db, coachId, clientId: request.clientId, runtime, clock };
     const done = kind === 'STANDING_MANDATE' ? await M.issueMandate(input) : kind === 'MANDATE_RESTAMP' ? await M.restampMandate(input) : await P.revokePermit(input);

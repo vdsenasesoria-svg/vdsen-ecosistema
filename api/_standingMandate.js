@@ -1,6 +1,7 @@
 'use strict';
-// T1466: STANDING MANDATE. The Coach authorizes ONCE a capped rule for their OWN athlete account; the trusted executor then derives individual permits from it, so there
-// is nothing to decide per cycle. It never widens anything: a derived permit is an ordinary individual permit (same structure, same `verifyPermit`, same individual lane),
+// T1466: STANDING MANDATE. The Coach authorizes ONCE a capped rule for an athlete of theirs; the trusted executor then derives individual permits from it, so there
+// is nothing to decide per cycle. T1489 (owner decision 2026-12-30): every athlete of the Coach, not only the Coach's own account; one mandate per athlete, so each one
+// can be switched off on its own. It never widens anything: a derived permit is an ordinary individual permit (same structure, same `verifyPermit`, same individual lane),
 // never wider than the mandate, and the mandate itself is never wider than HARD_CAPS below, whatever its document says.
 //   - Written ONLY by the protected lane (issue / restamp). The executor may only read it, or switch it off (revocation can only reduce authority).
 //   - Bound to one STOP epoch, one runtime and the exact magnitude policy bytes: any of them moving disables it until the protected lane restamps or reissues it.
@@ -40,7 +41,8 @@ function policyHash() {
 
 function mandateProblem(m) {
   if (!m || m.schema !== SCHEMA) return 'SCHEMA';
-  if (typeof m.ownerId !== 'string' || !m.ownerId || m.clientId !== m.ownerId) return 'OWNER_ONLY';   // the Coach's own athlete account, never a client
+  // Whose athlete it is is proven against the live client document (coachId) when the mandate is issued and every time it is used.
+  if (typeof m.ownerId !== 'string' || !m.ownerId || typeof m.clientId !== 'string' || !m.clientId) return 'BINDING';
   const l = m.limits || {};
   for (const k of Object.keys(HARD_CAPS)) if (!(Number.isFinite(l[k]) && l[k] > 0 && l[k] <= HARD_CAPS[k])) return 'LIMIT_' + k;
   if (!Array.isArray(m.adjustmentTypes) || !m.adjustmentTypes.length || m.adjustmentTypes.some((t) => !DIMENSIONS.includes(t))) return 'ADJUSTMENT_TYPES';
@@ -143,11 +145,12 @@ async function liveBindings(db, tx, coachId, runtime) {
   return { approvedStopEpoch: control.stopEpoch, approvedRuntime: { sha: runtime.sha, deploymentId: runtime.deploymentId } };
 }
 
-async function issueMandate({ db, coachId, clientId, runtime, clock = Date.now }) {
-  if (!clientId || clientId !== coachId) throw new Error('MANDATE_OWNER_ONLY');
+async function issueMandate({ db, coachId, clientId, runtime, keepRevoked = false, clock = Date.now }) {
+  if (!coachId || !clientId) throw new Error('CLIENT_REQUIRED');
   return db.runTransaction(async (tx) => {
     const client = snapData(await tx.get(db.collection('clients').doc(clientId)));
     if (!client || client.coachId !== coachId) throw new Error('NOT_YOUR_CLIENT');
+    if (keepRevoked) { const prior = snapData(await tx.get(mandateRef(db, clientId))); if (prior && revoked(prior)) return { status: 'MANDATE_KEPT_REVOKED' }; }
     const bound = await liveBindings(db, tx, coachId, runtime);
     const at = new Date(clock()).toISOString();
     const mandate = Object.assign({ schema: SCHEMA, enabled: true, revokedAt: null, ownerId: coachId, clientId, limits: Object.assign({}, HARD_CAPS), adjustmentTypes: DIMENSIONS.slice(),
@@ -171,6 +174,29 @@ async function restampMandate({ db, coachId, clientId, runtime, clock = Date.now
   });
 }
 
+// T1489: the same authorization for the whole roster of ONE coach, one transaction per athlete. It never turns a switched-off mandate back on and skips athletes who
+// are suspended or marked inactive by the coach. restampOnly is the step after a release: existing mandates are bound again and nobody new is enrolled.
+async function rosterMandates({ db, coachId, runtime, restampOnly = false, clock = Date.now }) {
+  if (!coachId) throw new Error('COACH_REQUIRED');
+  const roster = await db.collection('clients').where('coachId', '==', coachId).get();
+  const count = { total: 0, issued: 0, restamped: 0, revoked: 0, inactive: 0, absent: 0, outdated: 0 };
+  for (const doc of roster.docs) {
+    const clientId = doc.id, input = { db, coachId, clientId, runtime, clock };
+    count.total++;
+    const m = snapData(await mandateRef(db, clientId).get());
+    if (m && revoked(m)) { count.revoked++; continue; }
+    const advisory = snapData(await db.collection('advisory').doc(clientId).get());
+    if (!eligibility.isClientStatusValid(doc.data()) || (advisory && advisory.coachId === coachId && advisory.status === 'INACTIVO')) { count.inactive++; continue; }
+    if (m && !mandateProblem(m) && m.ownerId === coachId && m.policyHash === policyHash()) { await restampMandate(input); count.restamped++; }
+    else if (restampOnly) count[m ? 'outdated' : 'absent']++;
+    else if ((await issueMandate(Object.assign({ keepRevoked: true }, input))).status === 'MANDATE_ISSUED') count.issued++;
+    else count.revoked++;
+  }
+  // A restamp that leaves an authorized athlete behind (changed methodology) must fail loudly: that needs a new issue, not a silent re-authorization.
+  if (restampOnly && count.outdated) throw new Error('MANDATE_POLICY_CHANGED');
+  return Object.assign({ status: restampOnly ? 'MANDATE_ROSTER_RESTAMPED' : 'MANDATE_ROSTER_ISSUED' }, count);
+}
+
 // Read-only, for the Coach's supervision panel.
 async function mandateStatus({ db, coachId, clientId }) {
   const snap = await mandateRef(db, clientId).get(), m = snapData(snap);
@@ -184,4 +210,4 @@ async function mandateStatus({ db, coachId, clientId }) {
   return { state, limits: m.limits, changes };
 }
 
-module.exports = { SCHEMA, HARD_CAPS, mandateRef, ledgerRef, changeKey, policyHash, mandateProblem, eligiblePids, targetRangeFor, deriveFromMandate, issueMandate, restampMandate, mandateStatus };
+module.exports = { SCHEMA, HARD_CAPS, mandateRef, ledgerRef, changeKey, policyHash, mandateProblem, eligiblePids, targetRangeFor, deriveFromMandate, issueMandate, restampMandate, rosterMandates, mandateStatus };

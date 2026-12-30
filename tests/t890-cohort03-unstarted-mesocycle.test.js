@@ -143,7 +143,7 @@ test('classifyClosedAlignmentLogState fails closed when meso is missing for acti
 
 test('RECOVERY-STAGE/PROMOTE baseline supports readerVersion 1 for migrated cohort-01 and cohort-02', () => {
   assert.equal(PROTECTED_RECOVERY_BASELINE.readerVersion, 1);
-  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, '197d6c098518078e8ee90bf6291ceefb1a18dab0');
-  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_124c6YkoFm3Pa9BuRfnWbgcDgNz5');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.runtimeSha, 'a4e2fce34aeb2cc89d373ac81fee9d7b3329f5af');
+  assert.equal(PROTECTED_RECOVERY_BASELINE.deployment, 'dpl_FPtFctoipGjxZ9PQUktqky5zy4tv');
   assert.equal(PROTECTED_RECOVERY_BASELINE.rollbackSafe, true);
 });
