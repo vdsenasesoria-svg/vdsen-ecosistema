@@ -3022,7 +3022,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
         // postsession entries
         const ps = entries[`postsession_${w}_${d}`];
         if (ps) {
-          const psArticular = ps.articularPain ? ps.articularPain.present : ps.articular;
+          const psArticular = ps.articularPain ? ps.articularPain.present === true : (ps.articular === 'si' || ps.articular === true);
           const psPatron = ps.articularPain ? ps.articularPain.pattern : ps.patron;
           if (psArticular)
             reviewR.push({ code: 'PAIN', label: 'Dolor articular reportado' + (psPatron ? ' · ' + psPatron : '') });
@@ -4291,7 +4291,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const fresh = document.getElementById('clientListFreshness');
     const warning = document.getElementById('clientListWarning');
     const time = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-    if (fresh) fresh.textContent = (confirmed ? '· actualizada ' + time : '· sin confirmar') + ' · v' + COACH_BUILD + (_coachServerOnly ? ' · lectura directa' : '');
+    if (fresh) fresh.textContent = (confirmed ? '· actualizada ' + time : '· sin confirmar') + (_coachServerOnly ? ' · lectura directa' : '');
     if (warning) {
       warning.style.display = confirmed ? 'none' : '';
       warning.innerHTML = confirmed ? '' : 'Lista sin confirmar con el servidor (sin conexión o conexión inestable): puede faltar algún cliente o dato. ' + _CLIENT_LIST_RETRY;
@@ -4507,13 +4507,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         // Summary header counts
         const priorityC = { URGENT_REVIEW: 0, NEEDS_REVIEW: 0, WATCH: 0, ON_TRACK: 0, INSUFFICIENT_DATA: 0 };
         rowData.forEach(r => { priorityC[r.priority] = (priorityC[r.priority] || 0) + 1; });
-        const summaryHtml = `<div class="card p-3 mb-3" style="border:1px solid var(--border)">
+        const summaryHtml = !(priorityC.URGENT_REVIEW || priorityC.NEEDS_REVIEW || priorityC.WATCH || priorityC.ON_TRACK) ? '' : `<div class="card p-3 mb-3" style="border:1px solid var(--border)">
           <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:12px">
             ${priorityC.URGENT_REVIEW ? `<span style="color:#E05A5A;font-weight:800">${priorityC.URGENT_REVIEW} urgente${priorityC.URGENT_REVIEW > 1 ? 's' : ''}</span>` : ''}
             ${priorityC.NEEDS_REVIEW ? `<span style="color:#E05A5A;font-weight:700">${priorityC.NEEDS_REVIEW} por revisar</span>` : ''}
             ${priorityC.WATCH ? `<span style="color:#E8A040;font-weight:700">${priorityC.WATCH} en observación</span>` : ''}
             ${priorityC.ON_TRACK ? `<span style="color:#44BB88;font-weight:700">${priorityC.ON_TRACK} en curso</span>` : ''}
-            ${priorityC.INSUFFICIENT_DATA ? `<span style="color:var(--text-muted);font-weight:600">${priorityC.INSUFFICIENT_DATA} sin datos suficientes</span>` : ''}
           </div>
         </div>`;
 
@@ -4559,7 +4558,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           const incidentOverride = logReadError ? 'Error de bitácora' : (brokenPlan ? 'Plan roto' : null);
           const badgeColor = incidentOverride ? '#E05A5A' : (ab.color === '#555' ? '#888880' : (ab.color === '#FF2222' || ab.color === '#E05A5A' ? '#E05A5A' : ab.color));
           const badgeText = incidentOverride || ab.label;
-          const attnBadge = `<span class="vdsen-badge-prio" style="color:${badgeColor};border-color:${badgeColor}55;background:${badgeColor}14">${_escH(badgeText)}</span>`;
+          const attnBadge = !incidentOverride && ab === _PRIORITY_BADGE.INSUFFICIENT_DATA ? '' : `<span class="vdsen-badge-prio" style="color:${badgeColor};border-color:${badgeColor}55;background:${badgeColor}14">${_escH(badgeText)}</span>`;
           const criticalIncident = (logReadError || brokenPlan) && (priority === 'URGENT_REVIEW' || priority === 'NEEDS_REVIEW')
             ? `<span class="vdsen-badge-prio" style="color:#E05A5A;border-color:rgba(201,59,59,.55);background:rgba(201,59,59,.14)">${_escH(ab.label)}</span>`
             : '';
@@ -6614,7 +6613,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     }).join('');
     el.innerHTML = '<div style="background:#171717;border:1px solid #444;max-width:680px;width:100%;max-height:90vh;overflow:auto;padding:20px;border-radius:10px">'
       + '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#f4f4f0">Equipos · preparación LOAD</h3><button id="eqqClose" class="btn-secondary">Cerrar</button></div>'
-      + '<p style="color:#888;font-size:12px">Un candidato LOAD solo es ejecutable con identidad e incremento explícitos. Modo observación: nada se aplica.</p>'
+      + '<p style="color:#888;font-size:12px">Un candidato LOAD solo es ejecutable con identidad e incremento explícitos.</p>'
       + '<div style="margin:8px 0;padding:8px;border:1px solid #333;border-radius:8px"><div style="font-size:12px;color:#f4f4f0;font-weight:700">Vínculos plan ↔ catálogo</div>'
       + '<p style="color:#888;font-size:11px;margin:4px 0">Une cada ejercicio de tu plan con tu equipo. Hazlo primero: sin el vínculo no se pueden ajustar cargas.</p>'
       + '<button type="button" class="btn-secondary text-xs" id="eqqLinks">Abrir vínculos…</button></div>'
@@ -6768,7 +6767,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         var dayEntry = dayMap[dKey];
         var planDay = null;
         if (planData && planData.days) {
-          planDay = planData.days.find(function(pd) { return pd.dayIndex === d; });
+          planDay = (typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(planData) : planData.days).find(function(pd) { return pd.dayIndex === d; });
           if (!planDay && planData.days[d]) planDay = planData.days[d];
         }
         var exercises = Object.keys(dayEntry.exMap)
@@ -7101,7 +7100,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         if (!m3 && !m2) return;
         const w = m3 ? +m3[1] : 99, d = m3 ? +m3[2] : +m2[1], e = m3 ? +m3[3] : +m2[2];
         if (_activePlanCache && _activePlanCache.days) {
-          const dayObj = _activePlanCache.days.find(day => day.dayIndex === d) || _activePlanCache.days[d];
+          const dayObj = (typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(_activePlanCache) : _activePlanCache.days).find(day => day.dayIndex === d) || _activePlanCache.days[d];
           if (dayObj && dayObj.exercises) {
             const ex = dayObj.exercises[e];
             if (ex) {
@@ -7160,7 +7159,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         });
         html += `</div>`;
         // T482: the FASE 20 bulk 'apply loads to plan' button is removed (recommendations are informational).
-        html += `<div class="text-xs mt-3" style="color:#888">Recomendaciones del motor: informativas · Shadow / no aplicado. El plan solo cambia por edición manual del Coach.</div>`;
+        html += `<div class="text-xs mt-3" style="color:#888">Recomendaciones del motor: informativas. Los cambios que sí se aplican aparecen en «Ajustes de progresión».</div>`;
       } else {
         html += `<p class="text-[#888] text-sm mt-2">Sin recomendaciones aún — el cliente debe completar al menos una sesión con check-in.</p>`;
       }
@@ -7171,7 +7170,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         // Helper: obtener nombre del ejercicio desde el plan activo
         function _exNameFromPlan(dayIdx, exIdx) {
           if (!_activePlanCache || !_activePlanCache.days) return null;
-          const dayObj = _activePlanCache.days.find(d => d.dayIndex === dayIdx) ||
+          const dayObj = (typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(_activePlanCache) : _activePlanCache.days).find(d => d.dayIndex === dayIdx) ||
                          _activePlanCache.days[dayIdx];
           if (!dayObj || !dayObj.exercises) return null;
           const ex = dayObj.exercises[exIdx];
@@ -10052,6 +10051,7 @@ Técnicas soportadas: "straight", "drop", "sst", "myoreps", "rest-pause", "clust
       const n = counts[k] || 0;
       btn.textContent = n > 0 && k !== 'all' ? `${baseLabels[k] || k} (${n})` : (k === 'all' && n > 0 ? `Todos (${n})` : (baseLabels[k] || k));
       btn.classList.toggle('active', k === _pendientesFilter);
+      if (btn.style) btn.style.display = k === 'all' || k === 'renovaciones' || n > 0 || k === _pendientesFilter ? '' : 'none';
     });
 
     const renewalsEl = document.getElementById('renewalsPanel');
@@ -20455,7 +20455,7 @@ El esfuerzo no es negociable.
       : 'Sin vigencia activa';
 
     // Motor authorization in plain Spanish (never fabricates server verification)
-    let motorPlain = { label: 'Sin plan activo para evaluar el motor', color: 'var(--text-muted)' };
+    let motorPlain = null;
     if (c.activePlanId && p) {
       const liveSync = (typeof window !== 'undefined' && window._lastPlanEngineSync && window._lastPlanEngineSync.planId === c.activePlanId)
         ? window._lastPlanEngineSync : null;
@@ -20470,7 +20470,7 @@ El esfuerzo no es negociable.
         if (appSum && (appSum.blockedCount > 0 || appSum.failedCount > 0)) {
           motorPlain = { label: 'Motor con incidencias en aplicaciones — revisar Entrenamientos', color: '#E05A5A' };
         } else {
-          motorPlain = { label: 'Vinculado al plan activo · estado detallado en Entrenamientos', color: 'var(--platinum)' };
+          motorPlain = null;
         }
       }
     }
@@ -20483,9 +20483,9 @@ El esfuerzo no es negociable.
           <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Vigencia</div><div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-top:2px">${_escH(vigStr)}</div></div>
           <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Actualizado</div><div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-top:2px">${updatedStr}</div></div>
         </div>
-        <div style="padding-top:8px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--text-muted)">
+        ${motorPlain ? `<div style="padding-top:8px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--text-muted)">
           Autorización del motor: <strong style="color:${motorPlain.color}">${_escH(motorPlain.label)}</strong>
-        </div>
+        </div>` : ''}
       </div>`;
 
     let planViewHtml = c.activePlanId && !p
@@ -24274,6 +24274,7 @@ El esfuerzo no es negociable.
       const _apKeeps      = _apEntries.filter(x => x.d.volumeAction === 'KEEP');
 
       function _renderApCard(x) {
+        if ((x.d.reasons || []).includes('weekly_status_DATA_INSUFFICIENT')) return ''; // "not enough data" is already said once by the weekly card
         const meta = _AP_META[x.d.volumeAction] || _AP_META.KEEP;
         const freqNote = x.d.frequencyAction !== 'KEEP' ? ` · Frecuencia: ${_AP_META[x.d.frequencyAction] ? _AP_META[x.d.frequencyAction].label : x.d.frequencyAction}` : '';
         const distNote = x.d.distributionAction !== 'KEEP' ? ' · Distribución: REVISAR' : '';
@@ -24286,7 +24287,7 @@ El esfuerzo no es negociable.
         </div>`;
       }
 
-      if (_apEntries.length) {
+      if (_apEntries.some(x => !(x.d.reasons || []).includes('weekly_status_DATA_INSUFFICIENT'))) {
         html += `<div class="text-xs text-[#888] mb-2 mt-3 uppercase tracking-wide font-semibold">Prescripción adaptativa por músculo</div>`;
         _apExceptions.forEach(x => { html += _renderApCard(x); });
         if (_apKeeps.length) {
@@ -24340,7 +24341,8 @@ El esfuerzo no es negociable.
       const _mesoReviewNames = (_mesoDecision.reviewExercisePids || []).map(pid => _mesoPidNames[pid] || pid);
       const _mesoPreserveNames = (_mesoDecision.preserveExercisePids || []).map(pid => _mesoPidNames[pid] || pid);
 
-      html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_mesoMeta.color};border-radius:0 8px 8px 0">
+      const _mesoNoData = !_mesoReviewNames.length && (_mesoDecision.reasons || []).length > 0 && (_mesoDecision.reasons || []).every(r => /DATA_INSUFFICIENT/.test(r));
+      if (!_mesoNoData) html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_mesoMeta.color};border-radius:0 8px 8px 0">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap">
           <div class="text-xs uppercase font-semibold tracking-wide" style="color:#888">Decisión de mesociclo</div>
           <div style="font-size:13px;font-weight:800;color:${_mesoMeta.color}">${_mesoMeta.label}</div>
@@ -24371,7 +24373,7 @@ El esfuerzo no es negociable.
       ((p && p.days) || []).forEach(day => (day.exercises || []).forEach(ex => {
         const trace = window.VDSEN_SRA.buildContext({ clientId, prescriptionExerciseId: ex.prescriptionExerciseId,
           entries: _sraEntries, planDoc: p });
-        html += window.VDSEN_SRA.renderTrace(trace, 'coach');
+        if (trace.dataStatus !== 'INSUFFICIENT_DATA' && trace.reviewRequired) html += window.VDSEN_SRA.renderTrace(trace, 'coach');
       }));
 
       const _learnedPidNames = {};
@@ -24517,7 +24519,8 @@ El esfuerzo no es negociable.
       const _respMeta272 = _RESP_META272[_nutriResponse272.classification] || _RESP_META272.INSUFFICIENT_DATA;
       const _actMeta272  = _ACTION_META272[_nutriDecision272.action] || _ACTION_META272.COACH_REVIEW;
 
-      html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_actMeta272.color};border-radius:0 8px 8px 0">
+      const _nutriNoData = typeof c !== 'undefined' && !!c && !c.nutritionPlan && !c.nutritionRaw && _adhMeta272 === _ADH_META272.INSUFFICIENT_DATA && _respMeta272 === _RESP_META272.INSUFFICIENT_DATA;
+      if (!_nutriNoData) html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_actMeta272.color};border-radius:0 8px 8px 0">
         <div class="text-xs uppercase font-semibold tracking-wide mb-2" style="color:#888">Estado nutricional</div>
         <div class="flex gap-4 flex-wrap mb-1">
           <div class="text-xs"><span style="color:#888">Adherencia:</span> <span style="font-weight:700;color:${_adhMeta272.color}">${_adhMeta272.label}</span></div>
@@ -24564,7 +24567,9 @@ El esfuerzo no es negociable.
         return '<li>' + _escH(_EQ_DOMAIN_LABEL288[k]) + ': ' + _escH(line) + pct + '</li>';
       }).join('');
 
-      if (_attentionItems288) {
+      const _gaps288 = Object.keys(_EQ_DOMAIN_LABEL288).map(function(k) { return _eq288[k]; }).filter(function(d) { return d && d.status !== 'VALID'; });
+      const _onlyNoData288 = _gaps288.length > 1 && _gaps288.every(function(d) { return d.reason === 'missing_value'; });
+      if (_attentionItems288 && !_onlyNoData288) {
         html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_eqMeta288.color};border-radius:0 8px 8px 0">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap">
             <div class="text-xs uppercase font-semibold tracking-wide" style="color:#888">Estado de evidencia</div>
@@ -24672,7 +24677,7 @@ El esfuerzo no es negociable.
     html += `<div style="display:grid;grid-template-columns:40px ${Array(dpw).fill('1fr').join(' ')};gap:3px;margin-bottom:3px">`;
     html += `<div></div>`;
     for (let d = 0; d < dpw; d++) {
-      const dayObj = p && p.days ? (p.days.find(x => x.dayIndex === d) || p.days[d]) : null;
+      const dayObj = p && p.days ? ((typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(p) : p.days).find(x => x.dayIndex === d) || p.days[d]) : null;
       const label = dayObj ? (dayObj.label||('D'+(d+1))).substring(0,6) : 'D'+(d+1);
       html += `<div style="text-align:center;font-size:11px;color:#888;font-weight:600;padding:2px">${label}</div>`;
     }
@@ -24731,7 +24736,7 @@ El esfuerzo no es negociable.
 
     // ── Datos reales de la última sesión
     if (lastDoneW > 0) {
-      const dayObj = p && p.days ? (p.days.find(d => d.dayIndex === lastDoneD) || p.days[lastDoneD]) : null;
+      const dayObj = p && p.days ? ((typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(p) : p.days).find(d => d.dayIndex === lastDoneD) || p.days[lastDoneD]) : null;
       const sesLabel = dayObj ? dayObj.label : `Día ${lastDoneD+1}`;
       html += `<div class="text-xs text-[#888] mb-2 uppercase tracking-wide font-semibold">Última sesión — ${sesLabel} · Sem ${lastDoneW}</div>`;
       const ps = entries['postsession_'+lastDoneW+'_'+lastDoneD];
@@ -24750,7 +24755,7 @@ El esfuerzo no es negociable.
       </div>`;
       }
 
-      const exList = p && p.days ? ((p.days.find(d => d.dayIndex === lastDoneD) || p.days[lastDoneD] || {}).exercises || []) : [];
+      const exList = p && p.days ? (((typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(p) : p.days).find(d => d.dayIndex === lastDoneD) || p.days[lastDoneD] || {}).exercises || []) : [];
       const eiKeys = Object.keys(lastSets).map(Number).sort((a,b)=>a-b);
       if (eiKeys.length === 0) {
         html += `<p class="text-[#888] text-sm">Sin sets registrados en esta sesión.</p>`;
@@ -24817,7 +24822,8 @@ El esfuerzo no es negociable.
       if (_mdExercises.length) {
         const _mdRows = _moduloDCanonicalView(_canonicalRecords || (autoSummary && autoSummary.items) || [],
           { clientId: clientId, planId: c && c.activePlanId, week: lastDoneW, dayIndex: lastDoneD, exercises: _mdExercises });
-        html += _renderModuloDShadow(_mdRows, lastDoneW, lastDoneD);
+        const _mdNeedsReview = _mdRows.some(function(r) { var m = r.status === 'PENDING' && r.record && r.record.magnitude; return !!m && !!(m.coachReviewRequired || (m.coachReview || []).length); });
+        if (_mdNeedsReview) html += _renderModuloDShadow(_mdRows, lastDoneW, lastDoneD);
       }
     }
 
@@ -25247,7 +25253,7 @@ El esfuerzo no es negociable.
     if (m.unresolved) notes.push('Rama sin resolver: ' + m.unresolved);
     (m.coachReview || []).forEach(function(code) { notes.push(code); });
     if (!m.eligible) notes.push('Sin evidencia suficiente o bloqueada');
-    return '<span style="display:block;font-size:11px;color:#C6FF00">CANDIDATO SHADOW · NO APLICADO · '
+    return '<span style="display:block;font-size:11px;color:#C6FF00">PROPUESTA · AÚN NO APLICADA · '
       + _escH((m.methodologyFamily || '') + ' · nivel ' + (m.evidenceLevel || '')) + '</span>'
       + (parts.length ? '<span style="display:block;font-size:11px;color:#888">' + parts.join(' | ') + '</span>' : '')
       + (notes.length ? '<span style="display:block;font-size:11px;color:#888">' + _escH(notes.join(' · ')) + '</span>' : '')
@@ -25269,7 +25275,7 @@ El esfuerzo no es negociable.
         : m.unresolved ? 'Bloqueado: rama de política sin resolver (' + m.unresolved + ')'
         : m.directionConsistency === 'UNCONFIRMED' ? 'Bloqueado: dirección no confirmada por la exposición previa'
         : !m.eligible ? 'Bloqueado: evidencia insuficiente o fuera de rango'
-        : 'Candidato resuelto en shadow — no se aplica';
+        : 'Propuesta calculada · aún no aplicada';
     } else if (item.state === 'REJECTED' && item.reasonCode === 'COACH_KEEP_ORIGINAL') {
       status = 'Decisión del Coach: mantener la prescripción original';
     } else if (item.state === 'APPLIED') {
@@ -25282,6 +25288,8 @@ El esfuerzo no es negociable.
       status = 'Revertida por el Coach: la prescripción base vuelve a ser la efectiva';
     } else if (item.state === 'STALE') {
       status = 'Obsoleta (' + (item.reasonCode || 'sin motivo') + ') — no es un candidato vigente';
+    } else if (item.reasonCode === 'NO_NUMERIC_DELTA') {
+      status = 'Sin cambio: se mantiene lo prescrito';
     } else {
       status = 'Rechazada (' + (item.reasonCode || 'sin motivo') + ')';
     }
@@ -25335,12 +25343,15 @@ El esfuerzo no es negociable.
     var real = (decision.blockers || []).filter(function(b) { return b !== 'NUMERIC_APPLY_DISABLED'; });
     var o = decision.overlay;
     var pv = decision.readiness && decision.readiness.preview ? decision.readiness.preview.primary : null;
-    var pvLabels = { READY_BUT_DISABLED: 'LISTO (desactivado)', EXECUTABLE: 'EJECUTABLE', BLOCKED_EQUIPMENT_DATA: 'BLOQUEADO · datos de equipo', COACH_REVIEW_REQUIRED: 'REVISIÓN DEL COACH', BLOCKED_POLICY_OTHER: 'BLOQUEADO · otra política',
+    var pvLabels = { READY_BUT_DISABLED: 'LISTO', EXECUTABLE: 'EJECUTABLE', BLOCKED_EQUIPMENT_DATA: 'BLOQUEADO · datos de equipo', COACH_REVIEW_REQUIRED: 'REVISIÓN DEL COACH', BLOCKED_POLICY_OTHER: 'BLOQUEADO · otra política',
       BLOCKED_EVIDENCE: 'BLOQUEADO · evidencia', BLOCKED_SAFETY: 'BLOQUEADO · seguridad', BLOCKED_CONTEXT: 'BLOQUEADO · contexto' };
     var pvBadge = pv ? '<span style="display:inline-block;font-size:11px;font-weight:800;padding:1px 6px;border:1px solid #555;border-radius:4px;margin-right:6px;color:' + (pv === 'READY_BUT_DISABLED' ? '#44BB88' : pv === 'COACH_REVIEW_REQUIRED' ? '#44BB88' : '#e8a040') + '">' + _escH(pvLabels[pv] || pv) + '</span>' : '';
     var text = decision.wouldApply && o
       ? 'Aplicaría en Sem ' + o.target.week + ' · Día ' + (o.target.dayIndex + 1) + ': ' + o.dimension + ' ' + (o.previousValue === null ? '—' : o.previousValue) + ' → ' + o.appliedValue + ' (simulación, no activo)'
-      : 'No se aplicaría: ' + (real.length ? real.map(function(b) { return labels[b] || b; }).join(', ') : 'sin candidato');
+      // NUMERIC_APPLY_DISABLED is only the browser's own switch (the server applies under the athlete's mandate): it alone is not a refusal.
+      : (o && !real.length && (decision.blockers || []).length
+        ? 'Propuesta: Sem ' + o.target.week + ' · Día ' + (o.target.dayIndex + 1) + ': ' + o.dimension + ' ' + (o.previousValue === null ? '—' : o.previousValue) + ' → ' + o.appliedValue
+        : 'No se aplicaría: ' + (real.length ? real.map(function(b) { return labels[b] || b; }).join(', ') : 'sin candidato'));
     var e = decision.equipment, eqLine = '';
     if (e) {
       eqLine = 'Equipo ' + (e.equipmentId || '—') + ' · ' + e.resolutionState + ' · deseada ' + (e.requestedLoad === null ? '—' : e.requestedLoad) + ' ' + (e.unit || '')
@@ -25361,31 +25372,30 @@ El esfuerzo no es negociable.
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'status', clientId: clientId }) });
       var el = document.getElementById('coachSupervisionBox');
       if (!r.ok || !el || el.getAttribute('data-client') !== clientId) return;
-      var d = await r.json(), p = d && d.permit || {}, e = d && d.engine || {};
-      var lines = ['Motor: ' + (e.stopped ? 'DETENIDO (STOP' + (Number.isInteger(e.stopEpoch) ? ', época ' + e.stopEpoch : '') + ')' : 'AUTORIZADO') + ' · el navegador no puede cambiarlo'];
-      lines.push('Permiso individual: ' + (_SUP_PERMIT[p.state] || _escH(String(p.state || '—'))));
-      if (p.state && p.state !== 'ABSENT') {
-        lines.push('Ejercicios: ' + ((p.pids || []).length) + ' · tipos: ' + ((p.adjustmentTypes || []).join(', ') || '—') + (p.limits && p.limits.maxLoadPct ? ' · máx. carga ' + p.limits.maxLoadPct + ' %' : '')
-          + ' · aplicaciones ' + (p.appliedCount || 0) + '/' + (p.maxApplications || 1) + (p.requireRepresentable ? ' · carga representable exigida' : ''));
-        lines.push('Exposición objetivo: ' + (p.targetExposure ? 'Sem ' + p.targetExposure.week + ' · Día ' + (p.targetExposure.dayIndex + 1) : '—') + ' · vence ' + _fmtAt(p.expiresAt) + (p.revokedAt ? ' · revocado ' + _fmtAt(p.revokedAt) : ''));
-      }
-      var mnd = d && d.mandate;
+      var d = await r.json(), p = d && d.permit || {}, mnd = d && d.mandate;
+      var lines = [];
       if (mnd) {
         var ml = mnd.limits || {};
-        lines.push('Mandato automático: ' + (mnd.state === 'ACTIVE' ? 'ACTIVO' : mnd.state === 'REVOKED' ? 'APAGADO' : 'DETENIDO') + ' · carga, reps, series y descanso en todo el equipo · +' + ml.maxLoadPct + ' % de carga como máximo · mancuerna hasta 40 kg por mano');
+        lines.push('Ajustes automáticos: ' + (mnd.state === 'ACTIVE' ? 'ACTIVOS · carga, reps, series y descanso · hasta +' + ml.maxLoadPct + ' % de carga · mancuerna hasta 40 kg por mano'
+          : mnd.state === 'REVOKED' ? 'APAGADOS para este cliente' : 'EN PAUSA para este cliente · no se aplican cambios hasta reactivarlos'));
         (mnd.changes || []).forEach(function(c) { var u = c.dimension === 'REPS' ? ' reps' : c.dimension === 'SETS' ? ' series' : c.dimension === 'REST' ? ' s de descanso' : ' ' + ((c.evidence && c.evidence.unit) || 'kg').toLowerCase(); lines.push('Cambio: ' + (c.exerciseName || 'ejercicio') + ' · Sem ' + c.week + ' · ' + c.from + ' → ' + c.to + u + ' · ' + _fmtAt(c.at)); });
+      } else if (p.state && p.state !== 'ABSENT') {
+        lines.push('Permiso de una sola aplicación: ' + (_SUP_PERMIT[p.state] || _escH(String(p.state))));
+        lines.push('Exposición objetivo: ' + (p.targetExposure ? 'Sem ' + p.targetExposure.week + ' · Día ' + (p.targetExposure.dayIndex + 1) : '—') + ' · vence ' + _fmtAt(p.expiresAt) + (p.revokedAt ? ' · revocado ' + _fmtAt(p.revokedAt) : ''));
+      } else {
+        lines.push('Ajustes automáticos: no activados para este cliente');
       }
-      var revokeBtn = p.state === 'ACTIVE' || (mnd && mnd.state === 'ACTIVE') ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">Revocar permiso</button>' : '';
+      var revokeBtn = p.state === 'ACTIVE' || (mnd && mnd.state === 'ACTIVE') ? '<button type="button" class="btn-secondary text-xs" data-permit-revoke="' + _escH(clientId) + '" style="margin-top:6px">' + (mnd && mnd.state === 'ACTIVE' ? 'Apagar ajustes automáticos' : 'Revocar permiso') + '</button>' : '';
       el.innerHTML = '<section class="card p-3" aria-label="Supervisión del motor numérico">' + lines.map(function(l) { return '<span style="display:block">' + _escH(l) + '</span>'; }).join('') + revokeBtn + '</section>';
       var rb = el.querySelector('[data-permit-revoke]');
       if (rb) rb.onclick = async function() {
         // T1431: protected revocation (staging route only). Explicit confirmation; the SERVER revokes and writes the audit trail; the browser only asks.
-        if (!window.confirm('¿Revocar el permiso numérico individual de este cliente? Ninguna aplicación pendiente se ejecutará con ese permiso' + (mnd && mnd.state === 'ACTIVE' ? ' y el mandato automático queda apagado.' : '.'))) return;
+        if (!window.confirm(mnd && mnd.state === 'ACTIVE' ? '¿Apagar los ajustes automáticos de este cliente? No se aplicará ningún cambio nuevo.' : '¿Revocar el permiso de este cliente? No se aplicará nada con él.')) return;
         rb.disabled = true;
         try {
           var t2 = await user.getIdToken();
           var rr = await fetch('/api/autonomous-progression-trigger?action=individual-permit', { method: 'POST', cache: 'no-store', headers: { Authorization: 'Bearer ' + t2, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'revoke', clientId: clientId }) });
-          showToast(rr.ok ? 'Permiso revocado' : 'No se pudo revocar (' + rr.status + ')');
+          showToast(rr.ok ? 'Listo: no se aplicarán cambios nuevos' : 'No se pudo apagar (' + rr.status + ')');
         } catch (_e2) { showToast('No se pudo revocar'); }
         _loadSupervisionBox(clientId);
       };
@@ -25405,7 +25415,8 @@ El esfuerzo no es negociable.
     });
     var rows = items.map(function(item) {
       if (!/^v1_[a-f0-9]{16}$/.test(item.key || '') || !Number.isInteger(item.revision)) return '';
-      var label = _LIFECYCLE_LABEL[item.state] || 'RECHAZADA';
+      var noChange = item.state === 'REJECTED' && item.reasonCode === 'NO_NUMERIC_DELTA';
+      var label = noChange ? 'SIN CAMBIO' : (_LIFECYCLE_LABEL[item.state] || 'RECHAZADA');
       var button = item.state === 'APPLIED'
         ? '<button type="button" data-shadow-action="REVERT_APPLIED" data-shadow-key="' + item.key + '" data-shadow-revision="' + item.revision + '">Revertir aplicaci\u00f3n</button>'
         : item.state === 'PENDING'
@@ -25415,7 +25426,7 @@ El esfuerzo no es negociable.
       return '<li style="padding:6px 0;border-top:1px solid rgba(244,244,240,.08)">'
         + '<span>' + _escH(item.exerciseNameSnapshot || 'Ejercicio sin nombre') + ' · '
         + _escH(item.dimension || 'EVALUACIÓN') + ' · ' + label + '</span>'
-        + '<span style="display:block;color:#888;font-size:11px">' + _escH(item.reasonCode || '') + '</span>'
+        + (noChange ? '' : '<span style="display:block;color:#888;font-size:11px">' + _escH(item.reasonCode || '') + '</span>')
         + _shadowAuditLines(item)
         + _lifecycleLines(item)
         + _renderShadowMagnitude(item)
@@ -25423,15 +25434,15 @@ El esfuerzo no es negociable.
         + '<button type="button" data-shadow-action="OPEN" data-shadow-key="' + item.key + '">Abrir ejercicio</button> '
         + button + '</li>';
     }).join('');
-    var summaryLine = '<div data-coach-engine-summary="true" style="font-size:11px;color:#9aa;margin-top:4px">'
-      + 'Aplicados: ' + counts.applied + ' · Consumidos: ' + counts.consumed + ' · Pendientes: ' + counts.pending
-      + ' · Revisión Coach: ' + counts.review + ' · Obsoletos/Cambio de plan: ' + counts.stale + '</div>';
-    return '<section class="card p-3 mb-3" aria-label="Auto apply en observación">'
-      + '<div class="text-xs uppercase font-semibold tracking-wide">AUTO ' + (Number.isInteger(summary.autoCount) ? summary.autoCount : 0) + '</div>'
-      + '<p class="text-xs text-[#888]">Modo observación · prescripción original intacta <button type="button" class="btn-secondary text-xs" onclick="openEquipmentReadinessQueue()">Cola de equipos</button></p>'
+    var countText = [['Aplicados', counts.applied], ['Consumidos', counts.consumed], ['Pendientes', counts.pending], ['Revisión Coach', counts.review], ['Obsoletos/Cambio de plan', counts.stale]]
+      .filter(function(c) { return c[1] > 0; }).map(function(c) { return c[0] + ': ' + c[1]; }).join(' · ');
+    var summaryLine = countText ? '<div data-coach-engine-summary="true" style="font-size:11px;color:#9aa;margin-top:4px">' + countText + '</div>' : '';
+    return '<section class="card p-3 mb-3" aria-label="Ajustes de progresión">'
+      + '<div class="text-xs uppercase font-semibold tracking-wide">Ajustes de progresión</div>'
+      + '<p class="text-xs text-[#888]"><button type="button" class="btn-secondary text-xs" onclick="openEquipmentReadinessQueue()">Cola de equipos</button></p>'
       + summaryLine
       + (rows ? '<ul style="list-style:none;margin:8px 0 0;padding:0">' + rows + '</ul>'
-        : '<p class="text-xs text-[#888]">Sin decisiones registradas.</p>') + '</section>';
+        : '<p class="text-xs text-[#888]">Todavía no hay propuestas para este plan.</p>') + '</section>';
   }
 
   // T534: transactional reversal of an APPLIED overlay (only before its target exposure starts; exact revision). Removes effect, keeps the audit trail.
@@ -25788,7 +25799,7 @@ El esfuerzo no es negociable.
         var exs = planCache.days[di].exercises || [];
         for (var ei = 0; ei < exs.length; ei++) {
           if ((exs[ei].prescriptionExerciseId || '') === pid &&
-              (dayIndex == null || planCache.days[di].dayIndex === dayIndex)) {
+              (dayIndex == null || (typeof window !== 'undefined' && window.VDSEN_EFFECTIVE_PRESCRIPTION ? window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(planCache) : planCache.days)[di].dayIndex === dayIndex)) {
             foundByPid = { di: di, ei: ei, pid: pid }; pidCount++;
           }
         }
@@ -28672,9 +28683,9 @@ El esfuerzo no es negociable.
         ${_opBlock('Actualizaciones pendientes de revisión (' + pendingUpdates.length + ')', updHtml, pendingUpdates.length ? 'var(--accent)' : 'var(--border)')}
         ${_opBlock('Fichas recibidas (' + pendingFichas + ')', pendingFichas ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--text-primary)"><strong>${pendingFichas}</strong> ficha${pendingFichas > 1 ? 's' : ''} por revisar o convertir a cliente.</span><button type="button" onclick="showSection('pendientes');window._setPendientesFilter('fichas')" class="btn-primary" style="min-height:36px;font-size:12px">Abrir bandeja de fichas →</button></div>` : '', pendingFichas ? 'var(--accent)' : 'var(--border)')}
         ${_opBlock('Renovaciones y mesociclos próximos a finalizar (' + pendingRenewals.length + ')', renHtml, pendingRenewals.length ? 'var(--accent)' : 'var(--border)')}
-        ${_opBlock('Clientes sin plan activo (' + noPlanClients.length + ')', noPlanHtml, noPlanClients.length ? '#E8A040' : 'var(--border)')}
+        ${_opBlock('Clientes sin plan activo (' + noPlanClients.length + ')', noPlanClients.every(x => prioHtml.includes('data-prio-open="' + _escH(x.c.id) + '" data-prio-kind="plan_pendiente"')) ? '' : noPlanHtml, noPlanClients.length ? '#E8A040' : 'var(--border)')}
         ${_opBlock('Incidencias que requieren atención (' + incidentClients.length + ')', incHtml, incidentClients.length ? 'var(--danger)' : 'var(--border)')}
-        <div class="card p-4" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div class="card p-4" style="display:${ciDoneCount ? 'flex' : 'none'};justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
           <div style="font-size:12px;color:var(--text-muted)">Check-in semanal completado: <strong style="color:var(--text-primary)">${ciDoneCount}/${withPlan.length}</strong> clientes con plan activo</div>
           <button type="button" onclick="showSection('clientes')" class="btn-secondary dash-all-clients" style="min-height:36px;font-size:12px">Ir a lista completa de clientes →</button>
         </div>`;
