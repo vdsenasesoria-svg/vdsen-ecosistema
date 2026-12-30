@@ -19757,7 +19757,7 @@ function calculateProgression(di, postData) {
   }
   var weekRirObj = (PLAN && PLAN.rirByWeek) ? PLAN.rirByWeek : defaultRir;
   // Fix: Firestore puede guardar keys como string ("1") o number (1)
-  var rirObj = weekRirObj[CURRENT_WEEK] !== undefined ? weekRirObj[CURRENT_WEEK]
+  var weekRir = weekRirObj[CURRENT_WEEK] !== undefined ? weekRirObj[CURRENT_WEEK]
              : weekRirObj[String(CURRENT_WEEK)] !== undefined ? weekRirObj[String(CURRENT_WEEK)] : 2;
   // RIR objetivo para la PRÓXIMA semana (las recs son para la siguiente sesión)
   var nextWeekNum = Math.min(CURRENT_WEEK + 1, getTotalWeeks());
@@ -19783,7 +19783,7 @@ function calculateProgression(di, postData) {
     exercises = dia.exercises;
   } else {
     var lines = (typeof dia === 'string' ? dia : (dia.contenido || '')).split('\n');
-    lines.forEach(function(l, ei) { if (l.trim()) exercises.push({nombre: l.trim(), numSeries: 3, rir: '2'}); });
+    lines.forEach(function(l, ei) { if (l.trim()) exercises.push({nombre: l.trim(), numSeries: 3, rir: '2', rirDefaulted: true}); });
   }
 
   var recs = exercises.map(function(ej, ei) {
@@ -19842,7 +19842,13 @@ function calculateProgression(di, postData) {
       }
     }
 
-    var action = 'maintain', newLoad = load, newSets = numSets, rirTarget = rirObjNext;
+    // T1488: effort vs the prescribed RIR (log, else Coach plan; T496). Calendar only as fallback.
+    var _planRir = ej.rirDefaulted === true || (ej.rir == null && !(ej.sets && ej.sets[0] && ej.sets[0].rirTarget != null)) ? null : _coachRIR(ej);
+    var _targetOf = function(s){ var v = parseFloat(s && s.rir); return (v >= 0 && v <= 5) ? v : (_planRir !== null ? _planRir : weekRir); };
+    var _ratedSets = sets.filter(function(s){ var v = parseFloat(s.rir_real); return v >= 0 && v <= 5; });
+    var rirObj = _targetOf(_ratedSets.length ? _ratedSets[_ratedSets.length - 1] : sets[sets.length - 1]);
+
+    var action = 'maintain', newLoad = load, newSets = numSets, rirTarget = _planRir !== null ? _planRir : rirObjNext;
     var newReps = repsTarget;
     var reasons = [];
 
@@ -19949,7 +19955,7 @@ function calculateProgression(di, postData) {
       var _rirRealArr = sets.map(function(s){ return parseFloat(s.rir_real); }).filter(function(v){ return !isNaN(v) && v >= 0 && v <= 5; });
       var minRIR = _rirRealArr.length ? Math.min.apply(null, _rirRealArr) : null;
       var maxRIR = _rirRealArr.length ? Math.max.apply(null, _rirRealArr) : null;
-      var setsWithinRirBand = _rirRealArr.filter(function(v){ return Math.abs(v - rirObj) <= 1; }).length;
+      var setsWithinRirBand = _ratedSets.filter(function(s){ return Math.abs(parseFloat(s.rir_real) - _targetOf(s)) <= 1; }).length;
       var setsAtTopRange    = sets.filter(function(s){ return (parseFloat(s.reps)||0) >= repsTarget; }).length;
       var validSetCount     = _rirRealArr.length;
       var setCompletionRate = sets.length ? (sets.length / numSets) : 0;
