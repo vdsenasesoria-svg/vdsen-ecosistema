@@ -67,3 +67,10 @@ test('a server record for a RIR 0 exercise with reps left over now carries an el
   assert.ok(result.candidates[0].rawCandidate > 10);
   assert.ok(!result.reasonCodes.includes('RULE_A_TARGET_RIR_UNDEFINED'));
 });
+
+test('the rest timer only runs the prescribed rest: no fixed presets and no +/- buttons (T1487)', () => {
+  assert.ok(!/rt-presets|rt-adj|adjustRestTimer\((-15|15|30)\)|resetRestTimer\('\+p/.test(CLIENT));
+  const TIMER = read('assets/ux/vdsen-rest-timer.js');
+  assert.ok(!/data-ux-timer-adj|data-ux-timer-min|data-ux-timer-quick|[−+](15|30)s/.test(TIMER), 'the enhancer does not put them back');
+  for (const kept of ['minimizeTimer()', '_continueNextWorkoutAction()', 'id="restRing"']) assert.ok(CLIENT.includes(kept), kept);
+});

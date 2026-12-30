@@ -77,7 +77,7 @@ async function trainSession(mp, shots, { label, loads, rir, closeFault }) {
     const prescribed = await mp.evaluate(() => { const el = document.querySelector('input[id^="carga_"]'); return el ? (el.placeholder || el.value || '') : ''; });
     const load = loads[Math.min(i, loads.length - 1)];
     await mp.fill('input[id^="carga_"] >> nth=0', String(load)); await mp.fill('input[id^="reps_"] >> nth=0', '10');
-    await mp.click('button[id^="rir_btn_"][id$="_' + rir + '"] >> nth=0'); await mp.fill('input[id^="ics_"] >> nth=0', '9');
+    await mp.click('button[id^="rir_btn_"][id$="_' + rir + '"] >> nth=0'); await mp.locator('input[id^="ics_"] >> nth=0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9');
     const t0 = Date.now(); await mp.click('.set-save-primary >> nth=0', { timeout: 12000 });
     await mp.waitForFunction(() => !document.querySelector('.set-save-primary[aria-busy="true"]'), null, { timeout: 30000 }).catch(() => null); saveMs.push(Date.now() - t0); await mp.waitForTimeout(1200);
     if (await mp.$('#restTimerOverlay')) { await mp.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await mp.waitForTimeout(400); }

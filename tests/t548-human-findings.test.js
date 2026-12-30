@@ -49,15 +49,15 @@ const run = o => { const s = sandbox(o); s.ctx._restFinishFlow(); return s; };
 // ===== 1. ICS copy ==========================================================================================================================
 test('T548.1 ICS: explicit label + helper + placeholder on EVERY athlete ICS-entry surface; stored key / range unchanged', () => {
   assert.ok(SRC.includes("var ICS_LABEL = 'Calidad de la serie (ICS)'"));
-  assert.ok(SRC.includes("var ICS_HELP = '¿Qué tan buena fue esta serie? 1 = muy mala · 10 = excelente'"));
-  assert.ok(SRC.includes("var ICS_PLACEHOLDER = '1–10'"));
+  // T1487 (Coach request): the 1-10 box became three choices; the stored field and the engine thresholds stay.
+  assert.ok(SRC.includes("var ICS_HELP = '¿Cómo salió la técnica de esta serie?'"));
   assert.ok(!/>CALIDAD \(1-10\)</.test(SRC) && !/Calidad \(1-10\)</.test(SRC), 'the cryptic old label is gone');
-  for (const id of ["'xics_'+_expK", "'ics_'+key", "'xics_'+_ssk", "'cal_ics_'+key"]) assert.ok(SRC.includes('_icsLabelHtml(' + id + ')'), 'label helper used for ' + id);
-  assert.ok((SRC.match(/aria-describedby="'\s*\+\s*_icsHelpId\(/g) || []).length >= 4, 'helper associated programmatically with each input');
+  for (const id of ["'xics_'+_expK", "'ics_'+key", "'xics_'+_ssk", "'cal_ics_'+key"]) {
+    assert.ok(SRC.includes('_icsLabelHtml(' + id + ')'), 'label helper used for ' + id);
+    assert.ok(SRC.includes('_icsChoiceHtml(' + id + ','), 'three choices on ' + id);
+  }
   assert.ok((SRC.match(/_icsHelpHtml\(/g) || []).length >= 5, 'visible helper rendered on each surface');
-  // contract: same ids / range / storage key
-  for (const s of ['id="xics_', 'id="ics_', 'min="1" max="10"']) assert.ok(SRC.includes(s));
-  assert.ok(SRC.includes("el.classList.toggle('low', !isNaN(val) && val < 7)"), 'ICS < 7 semantics untouched');
+  assert.ok(SRC.includes('aria-describedby="\' + _icsHelpId(inputId) + \'"'), 'helper associated with the group');
   assert.ok(/ics:\s*ics/.test(SRC) || SRC.includes('ics:'), 'the stored field is still `ics`');
 });
 test('T548.1b the helper id is deterministic and tied to the input id', () => {

@@ -211,19 +211,17 @@ try {
     const timerW2 = await page.evaluate(() => {
       if (typeof window.startRestTimer !== 'function') return { ok: false };
       window.startRestTimer(90, 'log_1_0_0_s0');
-      const minBtn = document.querySelector('#restTimerOverlay [data-ux-timer-min]');
-      if (!minBtn) return { ok: false, reason: 'no min btn' };
-      minBtn.click();
+      window.VDSEN_REST_TIMER_UX_RUNTIME.minimizeToBar();
       const mb = document.getElementById('uxRestMiniBar');
       const expBtn = mb && mb.querySelector('[data-ux-timer-expand]');
-      const hasAdj = !!(mb && mb.querySelector('[data-ux-timer-adj="-15"]') && mb.querySelector('[data-ux-timer-adj="15"]') && mb.querySelector('[data-ux-timer-adj="30"]'));
+      const hasAdj = !!document.querySelector('[data-ux-timer-adj], #restTimerOverlay button[onclick*="adjustRestTimer"]');
       const mbOpen = !!mb && !mb.hidden && document.body.classList.contains('ux-rest-mini-open');
       if (expBtn) expBtn.click();
       const restoredOv = document.getElementById('restTimerOverlay')?.style.display === 'flex';
       if (typeof window.stopRestTimer === 'function') window.stopRestTimer();
-      return { ok: mbOpen && hasAdj && restoredOv, mbOpen, hasAdj, restoredOv };
+      return { ok: mbOpen && !hasAdj && restoredOv, mbOpen, hasAdj, restoredOv };
     });
-    record('Cliente', 'W2_C13', 'Rest timer mini-bar, ajustes rápidos -15/+15/+30 y expansión sin tapar inputs', timerW2.ok ? 'PASS' : 'FAIL', JSON.stringify(timerW2));
+    record('Cliente', 'W2_C13', 'Rest timer mini-bar sin botones de tiempo y expansión sin tapar inputs', timerW2.ok ? 'PASS' : 'FAIL', JSON.stringify(timerW2));
 
     // W2_C14: Focus on set input enables ux-kb-focus ergonomic breathing room
     await page.evaluate(() => { window.goTab(1); });

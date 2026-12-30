@@ -16,14 +16,12 @@ test('no query filters or orders by an exempted field', () => {
   for (const f of files) assert.doesNotMatch(read(f), /(where|orderBy)\(\s*['"`](entries|exerciseHistory|progressionApplications)\b/, f);
 });
 
-test('the free ICS box does not repeat a number that has its own button', () => {
-  const at = SRC.indexOf('function updateICSColor(key)'), end = SRC.indexOf('\n}', at) + 2;
-  const state = new Set(), btns = [6, 7, 8, 9, 10].map((v) => ({ textContent: String(v), on: false, classList: { toggle(_, x) { this.o.on = x; } } }));
-  btns.forEach((b) => { b.classList.o = b; });
-  const el = { value: '10', classList: { toggle: (c, x) => (x ? state.add(c) : state.delete(c)) }, closest: () => ({ querySelectorAll: () => btns }) };
-  const ctx = { document: { getElementById: () => el } };
-  require('node:vm').runInNewContext(SRC.slice(at, end) + '\nthis.f = updateICSColor;', ctx);
-  ctx.f('k'); assert.ok(state.has('dup')); assert.deepEqual(btns.filter((b) => b.on).map((b) => b.textContent), ['10']);
-  el.value = '4'; ctx.f('k'); assert.ok(!state.has('dup') && state.has('low')); assert.equal(btns.filter((b) => b.on).length, 0);
-  assert.ok(SRC.includes("(Number(_icsVal)>=6?' dup':'')"), 'same on first paint');
+test('ICS is three choices that keep the engine thresholds; older 1-10 records fall in their band (T1487)', () => {
+  const at = SRC.indexOf('var ICS_CHOICES'), end = SRC.indexOf('function _icsChoiceHtml', at);
+  const ctx = {};
+  require('node:vm').runInNewContext(SRC.slice(at, end), ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.ICS_CHOICES)), [['Mal', 6], ['Regular', 7], ['Bien', 9]]);
+  assert.deepEqual([4, 5, 6, 7, 8, 9, 10].map(ctx._icsWord), ['Mal', 'Mal', 'Mal', 'Regular', 'Bien', 'Bien', 'Bien']);
+  assert.equal(ctx._icsChoiceOf(''), null); assert.equal(ctx._icsWord(undefined), '—');
+  assert.ok(!SRC.includes('setIcsQuick'), 'the 6-10 shortcuts are gone');
 });

@@ -846,11 +846,6 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 :root.light-mode .rt-arc{stroke:#245500}
 .rt-ring .rt-sec{display:none}   /* T555: the number is enough; the long caption overflowed the compact ring */
 .rt-sec{font-size:var(--fs-micro);letter-spacing:.14em;font-weight:700;color:var(--mt);text-transform:uppercase}
-.rt-presets,.rt-adj{display:grid;gap:6px}
-.rt-presets{grid-template-columns:repeat(5,1fr)}
-.rt-adj{grid-template-columns:repeat(3,1fr)}
-.rt-presets button,.rt-adj button{min-height:42px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--tx);font-family:var(--font-num);font-size:20px;font-weight:800;letter-spacing:.04em;cursor:pointer}
-.rt-presets button:active,.rt-adj button:active{background:var(--plate-hi)}
 .rt-next{flex:1;min-width:0;padding:8px 0 8px 12px;border-left:3px solid var(--accent-fill);text-align:left}
 .rt-next:empty{display:none}
 .rt-next-k{font-size:11px;font-weight:800;letter-spacing:.12em;color:var(--accent)}
@@ -1229,13 +1224,9 @@ button[role="switch"]::after{content:'';position:absolute;inset:-8px -6px}
 .cnote-w.clamp .cnote-t::before{content:'Coach: ';font-weight:800}
 .num-in.same::placeholder{font-size:36px;letter-spacing:0;opacity:.45}
 .q-icsbar,.q-pump{margin-top:14px}
-.q-ics{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
-.q-ics .num-in{min-width:0;width:100%;min-height:44px;margin:0;padding:0 2px;font-size:18px}
+.ics-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px}
+.ics-3 .qi{font-family:var(--ff);font-size:15px}
 .q-copy{display:block;width:100%;min-height:44px;margin:0 0 8px;border:1px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font-size:13px;font-weight:800}
-.q-ics-other{position:relative;display:block;min-width:0}
-.q-ics-ph{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:18px;color:var(--mt);pointer-events:none}
-.q-ics .num-in.dup:not(:focus){color:transparent}
-.q-ics .num-in.dup:not(:focus)+.q-ics-ph{display:flex}
 .spec-grid.five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .spec-grid.five .spec-c{padding-left:1px;padding-right:1px}
 .spec-grid.five .spec-l{font-size:11px;letter-spacing:0}
@@ -6085,10 +6076,20 @@ var _restToken = 0, _restCtx = null, _logsReqSeq = 0, _logsAckedSeq = 0;
 var _rootLogUnbound = false;   // T553: the root log doc is LEGACY_UNBOUND_EVIDENCE (never rewritten while true)
 // T548: athlete-facing ICS wording. The stored field (`ics`), the 1-10 range and every progression semantic are unchanged.
 var ICS_LABEL = 'Calidad de la serie (ICS)';
-var ICS_HELP = '¿Qué tan buena fue esta serie? 1 = muy mala · 10 = excelente';
-var ICS_PLACEHOLDER = '1–10';
+var ICS_HELP = '¿Cómo salió la técnica de esta serie?';
+// T1487 (Coach request): three choices. The stored number keeps the engine thresholds: Mal 6 (< 7), Regular 7, Bien 9 (>= 8). Older 1–10 records are read as they are.
+var ICS_CHOICES = [['Mal', 6], ['Regular', 7], ['Bien', 9]];
+function _icsChoiceOf(v) { var n = parseFloat(v); return !(n > 0) ? null : n < 7 ? 6 : n < 8 ? 7 : 9; }
+function _icsWord(v) { var c = _icsChoiceOf(v); return c === null ? '—' : c === 6 ? 'Mal' : c === 7 ? 'Regular' : 'Bien'; }
+function _icsChoiceHtml(inputId, value) {
+  var on = _icsChoiceOf(value);
+  return '<div class="ics-3" role="group" aria-labelledby="' + inputId + '_label" aria-describedby="' + _icsHelpId(inputId) + '">' +
+    '<input type="hidden" id="' + inputId + '" value="' + (value || '') + '">' +
+    ICS_CHOICES.map(function(c) { return '<button type="button" class="qi' + (on === c[1] ? ' on' : '') + '" data-ics="' + c[1] + '" aria-pressed="' + (on === c[1]) + '" onclick="setIcsChoice(\'' + inputId + '\',' + c[1] + ')">' + c[0] + '</button>'; }).join('') +
+  '</div>';
+}
 function _icsHelpId(inputId) { return inputId + '_help'; }
-function _icsLabelHtml(inputId) { return '<label class="sp-fl" for="' + inputId + '">' + ICS_LABEL + ' <span class="sp-opt">opcional</span></label>'; }   // T554: ICS is visibly optional (untouched stays absent)
+function _icsLabelHtml(inputId) { return '<label class="sp-fl" id="' + inputId + '_label" for="' + inputId + '">' + ICS_LABEL + ' <span class="sp-opt">opcional</span></label>'; }   // T554: ICS is visibly optional (untouched stays absent)
 function _icsHelpHtml(inputId) { return '<div class="ics-help" id="' + _icsHelpId(inputId) + '">' + ICS_HELP + '</div>'; }
 
 // ── Preferencia: temporizador de descanso activado/desactivado ──
@@ -7950,7 +7951,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
           '<button onclick="clearExpressDone('+di+','+ei+')" class="btn-mini" aria-label="Editar registro del ejercicio"><svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-note"/></svg> EDITAR</button>'+
         '</div>'+
         '<div class="setdone-v">'+_epCargaDisplay+'</div>'+
-        '<div class="setdone-m">'+_expressEntry.sets+' series · RIR real '+(_expressEntry.rir_last != null ? _expressEntry.rir_last : '—')+' · ICS '+(_expressEntry.ics||'—')+(_epLbl?' · Pump '+_epLbl:'')+'</div>'+
+        '<div class="setdone-m">'+_expressEntry.sets+' series · RIR real '+(_expressEntry.rir_last != null ? _expressEntry.rir_last : '—')+' · ICS '+_icsWord(_expressEntry.ics)+(_epLbl?' · Pump '+_epLbl:'')+'</div>'+
       '</div>';
   } else if (_isExpressMode) {
     // Express: series intermedias con timer + ultima con formulario
@@ -8053,7 +8054,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       '<div class="sp-row">'+
         '<div class="sp-f sp-ics">'+
           _icsLabelHtml('xics_'+_expK)+
-          '<input id="xics_'+_expK+'" type="number" value="'+(_exPfICS||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('xics_'+_expK)+'" inputmode="numeric" min="1" max="10" class="num-in sm" onfocus="this.select()">'+
+          _icsChoiceHtml('xics_'+_expK, _exPfICS)+
           _icsHelpHtml('xics_'+_expK)+
         '</div>'+
         '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
@@ -8198,7 +8199,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div style="flex:1;min-width:0">'+
           '<div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--grn)">'+(_techLower==='cluster'?'CLUSTER':'SERIE')+' '+(s+1)+(function(){ var _tl=(ej.technique||'').toLowerCase(); if (_isY3T&&_effectiveSets&&_effectiveSets[s]) { var _rt=_effectiveSets[s].repsTarget; var _isSST=_rt==='SST-PROTOCOL'; var _c=_isSST?'#FF8844':(_rt<=6?'#7ec0ff':(_y3tPhase==='s3'?'#FF8844':'#44BB88')); var _l=_isSST?'SST':(_rt<=6?'S1':(_y3tPhase==='s3'?'S3':'S2')); return ' <span style="font-size:11px;font-weight:900;color:'+_c+';background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">'+_l+'</span>'; } if (_tl==='fst7') { var _ft=(ej.sets||[]).length||7; return ' <span style="font-size:11px;font-weight:900;color:#cc44aa;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">FST-7 · '+(s+1)+'/'+_ft+'</span>'; } if (_tl==='lengthened_partials') { return ' <span style="font-size:11px;font-weight:900;color:#22aadd;background:rgba(0,0,0,.2);padding:1px 5px;border-radius:3px">PARCIALES</span>'; } return ''; })()+'</div>'+
           '<div style="font-size:17px;font-weight:800;color:var(--tx)">'+_cargaDisplay+'</div>'+
-          '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+(saved.ics||'—')+_pumpSpan+'</div>'+
+          '<div style="font-size:11px;color:var(--mt)">RIR '+(saved.rir_real||'—')+' · ICS '+_icsWord(saved.ics)+_pumpSpan+'</div>'+
         '</div>'+
         '<button onclick="editSet(\''+key+'\')" title="Corregir esta serie" style="'+
             'margin-left:auto;min-height:44px;padding:8px 14px;border:1px solid var(--rule-strong);border-radius:var(--r-1);'+
@@ -8253,16 +8254,10 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
         '<div class="active-set-ex-title">'+_escHTml(_athleteName(nombre))+'</div>'+
       '</div>';
       // T1482: ICS drives the engine (series up, load down on poor technique), so it stays in sight; pump only adds notes and waits in Ver más.
-      var _icsVal = saved.ics || '';
       var _icsHtml =
         '<div class="sp-f sp-ics q-icsbar">'+
           _icsLabelHtml('ics_'+key)+
-          '<div class="q-ics" role="group" aria-label="Calidad de la serie, atajos">'+
-            '<span class="q-ics-other"><input id="ics_'+key+'" type="number" value="'+(_icsVal||'')+'" placeholder="1–5" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-              ' class="num-in sm'+((parseInt(_icsVal)&&parseInt(_icsVal)<7)?' low':'')+(Number(_icsVal)>=6?' dup':'')+'" oninput="updateICSColor(\''+key+'\''+')">'+
-            '<span class="q-ics-ph" aria-hidden="true">1–5</span></span>'+
-            [6,7,8,9,10].map(function(v){ return '<button type="button" class="qi'+(Number(saved.ics)===v?' on':'')+'" onclick="setIcsQuick(\''+key+'\','+v+')">'+v+'</button>'; }).join('')+
-          '</div>'+
+          _icsChoiceHtml('ics_'+key, saved.ics)+
           _icsHelpHtml('ics_'+key)+
         '</div>';
       var _pumpHtml =
@@ -8630,7 +8625,7 @@ function _buildCalisteniaCard(ejercicios, di, ei, isPartner) {
           _perfField('cal_reps_'+key, 'REPS', 'type="number" value="'+(saved.reps||'')+'" placeholder="reps" inputmode="numeric"')+
           _perfField('cal_load_'+key, 'LASTRE / ASIST (kg)', 'type="number" step="0.5" value="'+(saved.lastre!=null?saved.lastre:(saved.asistencia!=null?-saved.asistencia:''))+'" placeholder="±kg" inputmode="decimal" title="Positivo=lastre añadido. Negativo=asistencia (banda/máquina)."')+
           _perfField('cal_rpe_'+key, 'RPE', 'type="number" min="1" max="10" value="'+(saved.rpe||'')+'" placeholder="1-10" inputmode="numeric"')+
-          '<div class="sp-f sp-ics">'+_icsLabelHtml('cal_ics_'+key)+'<input id="cal_ics_'+key+'" type="number" min="1" max="10" value="'+(saved.ics||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('cal_ics_'+key)+'" inputmode="numeric" class="num-in md" onfocus="this.select()">'+_icsHelpHtml('cal_ics_'+key)+'</div>'+
+          '<div class="sp-f sp-ics">'+_icsLabelHtml('cal_ics_'+key)+_icsChoiceHtml('cal_ics_'+key, saved.ics)+_icsHelpHtml('cal_ics_'+key)+'</div>'+
         '</div>'+
       '</div>';
   }
@@ -9160,7 +9155,7 @@ function markExpressSerie(di, ei, si) {
   var iEl = document.getElementById('xics_'+expK);
   if (cEl && _cargaSave !== null) cEl.value = _cargaSave;
   if (rEl && _repsSave  !== null) rEl.value = _repsSave;
-  if (iEl && _icsSave   !== null) iEl.value = _icsSave;
+  if (iEl && _icsSave   !== null) { iEl.value = _icsSave; _paintIcsChoice('xics_'+expK); }
   if (!isNaN(_rirSave) && _rirSave >= 0) expressSetRIR(expK, _rirSave);
   if (!isNaN(_pumpSave) && _pumpSave > 0) expressSetPump(expK, _pumpSave);
 
@@ -9396,7 +9391,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         '<div class="sp-row">'+
           '<div class="sp-f sp-ics">'+
             _icsLabelHtml('xics_'+_ssk)+
-            '<input id="xics_'+_ssk+'" type="number" value="" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('xics_'+_ssk)+'" inputmode="numeric" min="1" max="10" class="num-in sm" onfocus="this.select()">'+
+            _icsChoiceHtml('xics_'+_ssk, '')+
             _icsHelpHtml('xics_'+_ssk)+
           '</div>'+
           '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
@@ -10678,16 +10673,6 @@ function renderEntrenamiento() {
           '</div>'+
           '<div id="nextActionHint" class="rt-next" style="display:none" aria-live="polite"></div>'+
         '</div>'+
-        '<div class="rt-presets" role="group" aria-label="Duración del descanso">'+
-          [['30s',30],['1:00',60],['1:30',90],['2:00',120],['3:00',180]].map(function(p){
-            return'<button onclick="event.stopPropagation();resetRestTimer('+p[1]+')">'+p[0]+'</button>';
-          }).join('')+
-        '</div>'+
-        '<div class="rt-adj" role="group" aria-label="Ajustar descanso">'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(-15)">−15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(15)">+15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(30)">+30s</button>'+
-        '</div>'+
         '<button onclick="_continueNextWorkoutAction()" class="btn btn-primary rt-go">CONTINUAR <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-play"/></svg></button>'+
         '<div class="rt-hint">Toca fuera para cerrar</div>'+
       '</div>'+
@@ -10895,20 +10880,17 @@ function buildBoostcampExercise(ej, di, ei) {
           return '<div style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap">'+
             '<span style="font-size:11px;color:var(--mt);letter-spacing:1px;font-weight:600">ICS</span>'+
             '<span style="font-size:14px;font-weight:700;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+'">'+
-              (saved.ics||'—')+'</span>'+
+              _icsWord(saved.ics)+'</span>'+
             '<span style="font-size:11px;color:var(--mt);margin-left:8px;letter-spacing:1px;font-weight:600">PUMP</span>'+
             '<span style="font-size:15px">'+(saved.pump===1?'💪':saved.pump===2?'👍':saved.pump===3?'😐':'—')+'</span>'+
             (_vol ? '<span style="margin-left:auto;font-size:11px;color:var(--mt);font-weight:600">'+_vol+' '+unit+'</span>'+
                     '<span style="font-size:11px;color:var(--mt2)">e1RM '+_e1rm+'</span>' : '')+
           '</div>';
         })()
-      : '<div style="display:flex;gap:8px;margin-top:8px;align-items:flex-end">'+
-          '<div style="flex:1">'+
-            '<label for="ics_'+key+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
-            '<input id="ics_'+key+'" type="number" value="'+(saved.ics||'')+'" placeholder="'+ICS_PLACEHOLDER+'" aria-describedby="'+_icsHelpId('ics_'+key)+'" inputmode="numeric" min="1" max="10"'+
-            ' style="width:100%;background:var(--input-bg);border:1px solid '+(saved.ics&&saved.ics<7?'var(--red)':'var(--border)')+';'+
-            'border-radius:8px;color:'+(saved.ics&&saved.ics<7?'var(--red)':'var(--accent)')+';font-size:15px;font-weight:700;'+
-            'padding:7px 6px;outline:none;text-align:center;box-sizing:border-box" oninput="updateICSColor(\''+key+'\')">'+_icsHelpHtml('ics_'+key)+
+      : '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:flex-end">'+
+          '<div style="flex:1 0 100%">'+
+            '<label id="ics_'+key+'_label" for="ics_'+key+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">'+ICS_LABEL+'</label>'+
+            _icsChoiceHtml('ics_'+key, saved.ics)+_icsHelpHtml('ics_'+key)+
           '</div>'+
           '<div style="flex:2">'+
             '<div style="font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:3px;font-weight:600">PUMP</div>'+
@@ -11698,14 +11680,12 @@ function setPump(key, val) {
   });
 }
 
-function updateICSColor(key) {
-  var el = document.getElementById('ics_'+key);
-  if (!el) return;
-  var val = parseInt(el.value);
-  el.classList.toggle('low', !isNaN(val) && val < 7);   // ICS < 7 = technique flag (amber, not error-red)
-  el.classList.toggle('dup', val >= 6 && val <= 10);    // 6-10 has its own button: the free box does not show it twice
-  var grp = el.closest ? el.closest('.q-ics') : null;
-  if (grp) grp.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(val)); });
+function updateICSColor(key) { _paintIcsChoice('ics_' + key); }
+function _paintIcsChoice(inputId) {
+  var el = document.getElementById(inputId);
+  if (!el || !el.parentElement) return;
+  var on = _icsChoiceOf(el.value);
+  el.parentElement.querySelectorAll('[data-ics]').forEach(function(b) { var hit = Number(b.getAttribute('data-ics')) === on; b.classList.toggle('on', hit); b.setAttribute('aria-pressed', String(hit)); });
 }
 
 function toggleNota(id) {
@@ -11767,8 +11747,6 @@ function _ensureRestTimerOverlay() {
         '<div id="restLastSet" class="rt-last" aria-live="polite"></div>'+
         '<div id="nextActionHintCompact" class="rt-next" style="display:none"></div>'+
         '<div class="rtc-acts">'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(-15)">−15s</button>'+
-          '<button onclick="event.stopPropagation();adjustRestTimer(15)">+15s</button>'+
           '<button onclick="_continueNextWorkoutAction()" class="go">CONTINUAR</button>'+
         '</div>'+
       '</div>'+
@@ -12108,14 +12086,13 @@ document.addEventListener('click', function(e) {
   var panel = b && b.closest('.workout-set-current');
   if (panel) _fillSameFields(panel);
 }, true);
-function setIcsQuick(key, v) {
-  var el = document.getElementById('ics_' + key); if (!el) return;
-  el.value = v;
+function setIcsChoice(inputId, v) {   // tapping the marked one again clears it: ICS stays optional
+  var el = document.getElementById(inputId); if (!el) return;
+  el.value = _icsChoiceOf(el.value) === v ? '' : String(v);
+  _paintIcsChoice(inputId);
   el.dispatchEvent(new Event('input', { bubbles: true }));
-  var row = document.getElementById('setrow_' + key);
-  if (row) row.querySelectorAll('.qi').forEach(function(b) { b.classList.toggle('on', b.textContent === String(v)); });
 }
-window.setIcsQuick = setIcsQuick;
+window.setIcsChoice = setIcsChoice;
 function setRirReal(key, val, draft) {   // draft: filled by "copiar serie", the athlete still confirms
   if (navigator.vibrate) navigator.vibrate(12);
   var hidden = document.getElementById('rir_'+key);
@@ -13704,7 +13681,7 @@ var _SET_DRAFTS = Object.create(null);
   var pending = false;
   function restore() {
     pending = false; if (!Object.keys(_SET_DRAFTS).length) return;
-    document.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) i.value = _SET_DRAFTS[i.id]; });
+    document.querySelectorAll('input[id]').forEach(function(i) { if (!i.value && RX.test(i.id) && _SET_DRAFTS[i.id] !== undefined) { i.value = _SET_DRAFTS[i.id]; if (i.type === 'hidden') _paintIcsChoice(i.id); } });
   }
   new MutationObserver(function() { if (!pending) { pending = true; requestAnimationFrame(restore); } }).observe(document.documentElement, { childList: true, subtree: true });
 })();

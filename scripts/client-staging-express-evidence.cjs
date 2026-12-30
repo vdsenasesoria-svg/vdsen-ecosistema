@@ -53,7 +53,7 @@ async function clearTimer(p) { for (let i = 0; i < 6; i++) { if (!(await p.isVis
     // ================= scenario C: explicit RIR + ICS + Pump =================
     await p.evaluate(() => setEjActivo(2)); await p.waitForTimeout(500);
     for (let s = 0; s < nsets[2] - 1; s++) { await p.click('.sets-rail button.setp >> nth=0'); await p.waitForTimeout(700); await clearTimer(p); }
-    await p.fill('#xcarga_0_2', '10'); await p.fill('#xreps_0_2', '15'); await p.click('#xrir_0_2_1'); await p.fill('#xics_0_2', '9'); await p.click('#xpump_0_2_2'); await S(p, '05-c-filled');
+    await p.fill('#xcarga_0_2', '10'); await p.fill('#xreps_0_2', '15'); await p.click('#xrir_0_2_1'); await p.locator('#xics_0_2').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9'); await p.click('#xpump_0_2_2'); await S(p, '05-c-filled');
     await p.click('.set-save-primary'); await p.waitForTimeout(1500); await clearTimer(p);
     ent = await waitEntry('exexpress_1_0_2'); const C = setOf(ent, 2, nsets[2]); const fc = C[C.length - 1];
     check('C_EXPLICIT_RIR_ICS_PUMP_PERSIST_EXACTLY_ON_FINAL_SET', fc.rir_real === 1 && fc.ics === 9 && fc.pump === 2, JSON.stringify([fc.rir_real, fc.ics, fc.pump]));

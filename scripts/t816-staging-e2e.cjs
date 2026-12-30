@@ -172,7 +172,7 @@ function check(id, pass, note) {
     await cp.fill('input[id^="carga_"] >> nth=0', '80');
     await cp.fill('input[id^="reps_"] >> nth=0', '10');
     await cp.click('button[id^="rir_btn_"][id$="_2"] >> nth=0');
-    await cp.fill('input[id^="ics_"] >> nth=0', '9');
+    await cp.locator('input[id^="ics_"] >> nth=0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9');
     await cp.click('.set-save-primary >> nth=0');
     await cp.waitForTimeout(2500);
 

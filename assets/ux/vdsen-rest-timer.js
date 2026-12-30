@@ -102,7 +102,6 @@ bar.className = 'ux-timer-controls';
 bar.setAttribute('data-ux-timer-controls', '1');
 bar.innerHTML =
 '<button type="button" class="ux-timer-btn" data-ux-timer-pause aria-pressed="false">PAUSAR</button>' +
-'<button type="button" class="ux-timer-btn" data-ux-timer-min>MINIMIZAR</button>' +
 '<button type="button" class="ux-timer-btn ux-timer-btn-cancel" data-ux-timer-cancel>CANCELAR</button>' +
 '<button type="button" class="ux-timer-btn" data-ux-timer-vibe aria-pressed="true" aria-label="Alternar vibración al terminar">VIBRAR ON</button>';
 var contBtn = ov.querySelector('button[onclick*="stopRestTimer"], .rt-go');
@@ -111,30 +110,9 @@ contBtn.parentElement.insertBefore(bar, contBtn);
 } else {
 sheet.appendChild(bar);
 }
-if (!ov.querySelector('button[onclick*="adjustRestTimer"]') && !ov.querySelector('[data-ux-timer-quick]')) {
-var qRow = document.createElement('div');
-qRow.className = 'ux-timer-controls';
-qRow.setAttribute('data-ux-timer-quick', '1');
-qRow.innerHTML =
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="-15">−15s</button>' +
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="15">+15s</button>' +
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="30">+30s</button>';
-bar.parentElement.insertBefore(qRow, bar);
-qRow.querySelectorAll('[data-ux-timer-adj]').forEach(function (qb) {
-qb.addEventListener('click', function (ev) {
-ev.stopPropagation();
-var delta = Number(qb.getAttribute('data-ux-timer-adj'));
-if (typeof window.adjustRestTimer === 'function') window.adjustRestTimer(delta);
-});
-});
-}
 bar.querySelector('[data-ux-timer-pause]').addEventListener('click', function (ev) {
 ev.stopPropagation();
 togglePause();
-});
-bar.querySelector('[data-ux-timer-min]').addEventListener('click', function (ev) {
-ev.stopPropagation();
-minimizeToBar();
 });
 bar.querySelector('[data-ux-timer-cancel]').addEventListener('click', function (ev) {
 ev.stopPropagation();
@@ -185,21 +163,11 @@ mb.innerHTML =
 '<span class="ux-rest-minibar-ex" data-ux-mini-ex>Descanso</span>' +
 '</div>' +
 '<div class="ux-rest-minibar-actions">' +
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="-15">−15s</button>' +
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="15">+15s</button>' +
-'<button type="button" class="ux-timer-quick-btn" data-ux-timer-adj="30">+30s</button>' +
 '<button type="button" class="ux-timer-quick-btn" data-ux-mini-pause>PAUSAR</button>' +
 '<button type="button" class="ux-timer-quick-btn" data-ux-timer-expand>EXPANDIR</button>' +
 '<button type="button" class="ux-timer-quick-btn" data-ux-mini-cancel aria-label="Cancelar descanso">✕</button>' +
 '</div>';
 document.body.appendChild(mb);
-mb.querySelectorAll('[data-ux-timer-adj]').forEach(function (qb) {
-qb.addEventListener('click', function () {
-var delta = Number(qb.getAttribute('data-ux-timer-adj'));
-if (typeof window.adjustRestTimer === 'function') window.adjustRestTimer(delta);
-updateMiniBar();
-});
-});
 mb.querySelector('[data-ux-mini-pause]').addEventListener('click', function () {
 togglePause();
 updateMiniBar();

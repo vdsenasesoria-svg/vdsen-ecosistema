@@ -111,7 +111,7 @@ const NUTRITION = { calorias: 2400, proteina: 180, carbos: 260, grasas: 70, text
     await ap.click('#nb1'); await ap.waitForTimeout(800);
     for (let i = 0; i < 6; i++) {
       await ap.fill('input[id^="carga_"] >> nth=0', i < 3 ? '80' : '40'); await ap.fill('input[id^="reps_"] >> nth=0', '10');
-      await ap.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await ap.fill('input[id^="ics_"] >> nth=0', '9');
+      await ap.click('button[id^="rir_btn_"][id$="_2"] >> nth=0'); await ap.locator('input[id^="ics_"] >> nth=0').first().evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, '9');
       if (i === 1) await take(ar, ap, { name: 'client-m-a-06-serie-capturada', view: 'entreno/serie capturada', tab: 'ENTRENO', viewport: mvp, route: '/vdsen-cliente.html', allText: ['GUARDAR SERIE 2'], visible: ['.set-save-primary'] });
       await ap.click('.set-save-primary >> nth=0'); await ap.waitForTimeout(1200);
       if (await ap.$('#restTimerOverlay')) { await ap.evaluate(() => window.stopRestTimer && window.stopRestTimer()); await ap.waitForTimeout(400); }
