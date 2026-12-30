@@ -445,7 +445,7 @@ async function materialize(db, clientId, requestedPlanId, clock, opts) {
       var next = loadRules.fallbackRecord({ record: record, reason: planned.reason, prescription: eq.pex, plan: plan, entries: cleanEntries });
       if (next) out.records[key] = next;
     });
-    var sessionMonitoring = out.created.length ? sra.sessionMonitoring({ clientId: clientId, planDoc: plan, entries: cleanEntries }) : null;
+    var sessionMonitoring = out.created.length ? sra.sessionMonitoring({ clientId: clientId, planDoc: Object.assign({}, plan, { days: effective.sessionDays(plan) }), entries: cleanEntries }) : null;
     // T899: the request that created a recommendation is kept beside it, so the diagnostic log line and the stored
     // record are joined by cause and not by timestamps. A random request id: no person, plan or session data.
     var cause = typeof opts.causeRef === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(opts.causeRef) ? { causeRef: opts.causeRef } : null;
@@ -641,7 +641,7 @@ async function applyPending(db, clientId, planId, clock, rehearsalOrOpts) {
         } else if (cand) papplied = cand.finalCandidate;
         var evid = (function() {
           var src = (precord && precord.source) || {}, ents = (pre && pre.entries) || {}, planned = 0, ei = -1;
-          ((planDoc && planDoc.days) || []).forEach(function(d) { if (d && d.dayIndex === src.dayIndex) (d.exercises || []).forEach(function(e, i) { if (ei < 0 && e && e.prescriptionExerciseId === (precord && precord.prescriptionExerciseId)) { ei = i; planned = (e.sets || []).length; } }); });
+          effective.sessionDays(planDoc).forEach(function(d) { if (d && d.dayIndex === src.dayIndex) (d.exercises || []).forEach(function(e, i) { if (ei < 0 && e && e.prescriptionExerciseId === (precord && precord.prescriptionExerciseId)) { ei = i; planned = (e.sets || []).length; } }); });
           if (ei < 0) return { plannedSets: 0, loggedSets: 0 };
           var logged = Object.keys(ents).filter(function(k) { var m = /^log_(\d+)_(\d+)_(\d+)_s\d+$/.exec(k); return m && Number(m[1]) === src.week && Number(m[2]) === src.dayIndex && Number(m[3]) === ei && ents[k] && ents[k].done === true; }).length;
           return { plannedSets: planned, loggedSets: logged };
@@ -767,7 +767,7 @@ async function consumePending(db, clientId, planId, clock, rehearsalOrOpts) {
         // T532 test 7 / T686.1 / T687: For a replaced plan, consumption is only allowed if there is CANONICAL
         // temporal evidence that the exposure started before the plan substitution occurred.
         // A simple device-level entry with `done: true` does NOT constitute chronological proof.
-        var tday = (Array.isArray(planDoc.days) ? planDoc.days : []).filter(function(d) { return d.dayIndex === tgt.dayIndex; })[0];
+        var tday = effective.sessionDays(planDoc).filter(function(d) { return d.dayIndex === tgt.dayIndex; })[0];
         var exIdx = ((tday && tday.exercises) || []).map(function(e) { return e.prescriptionExerciseId; }).indexOf(rec.prescriptionExerciseId);
         var startMarkerSnap = (exIdx >= 0 && typeof refs.start === 'function') ? await tx.get(refs.start(planId, tgt.week, tgt.dayIndex, exIdx)) : null;
         var startMarker = _data(startMarkerSnap);

@@ -308,7 +308,7 @@
       var plan = ctx.plan || {}, calcAt = _time(record.source.calculatedAt), planAt = _time(plan.updatedAt);
       if (calcAt === null || planAt === null || planAt > calcAt) blockers.push(BLOCKERS.PLAN_CHANGED);
       var t = record.nextExposure, pid = record.prescriptionExerciseId;
-      var targetDay = (Array.isArray(plan.days) ? plan.days : []).filter(function(d) { return d.dayIndex === t.dayIndex; })[0];
+      var targetDay = _sessionDays(plan).filter(function(d) { return d.dayIndex === t.dayIndex; })[0];
       var matches = ((targetDay && targetDay.exercises) || []).filter(function(e) { return e.prescriptionExerciseId === pid; });
       if (matches.length !== 1) blockers.push(BLOCKERS.IDENTITY_UNRESOLVED);
       var targetExec = record.executionExerciseId || pid;
@@ -421,6 +421,11 @@
   // Override / revert / stale are allowed with the flag off: they are safety valves that can only REMOVE effect.
   // ---------------------------------------------------------------------------------------------------------------------
   function _shadow() { return _req ? _req('./progression-auto-apply-shadow.js') : (_root && _root.VDSEN_AUTO_APPLY_SHADOW) || null; }
+  // T1490: plan days as sessions are addressed (by position); where the shared definition cannot be loaded, the stored days are used.
+  function _sessionDays(plan) {
+    var eff = null; try { eff = _effective(); } catch (e) { eff = null; }
+    return eff && eff.sessionDays ? eff.sessionDays(plan) : (Array.isArray(plan && plan.days) ? plan.days : []);
+  }
   function _effective() { return _req ? _req('./progression-effective-prescription.js') : (_root && _root.VDSEN_EFFECTIVE_PRESCRIPTION) || null; }
   function _read(snap) { return snap && typeof snap.exists === 'function' && snap.exists() ? snap.data() : null; }
   function _fail(reason, extra) { return Object.assign({ written: false, reason: reason }, extra || {}); }
@@ -587,7 +592,7 @@
     // T603: the exposure start comes from the immutable start marker(s) the Rules stamp with request.time (never from entries.sts / ts).
     var startMarkers = [];
     if (typeof refs.start === 'function' && st.plan) {
-      var tday = (Array.isArray(st.plan.days) ? st.plan.days : []).filter(function(d) { return d.dayIndex === tgt.dayIndex; })[0];
+      var tday = _sessionDays(st.plan).filter(function(d) { return d.dayIndex === tgt.dayIndex; })[0];
       var exIdx = ((tday && tday.exercises) || []).map(function(e) { return e.prescriptionExerciseId; }).indexOf(r.prescriptionExerciseId);
       if (exIdx >= 0) { var mk = _read(await tx.get(refs.start(r.planId, tgt.week, tgt.dayIndex, exIdx))); if (mk && mk.planId === r.planId && mk.week === tgt.week && mk.dayIndex === tgt.dayIndex && mk.exerciseIndex === exIdx) startMarkers.push({ at: mk.at }); }
     }

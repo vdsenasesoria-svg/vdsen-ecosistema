@@ -36,12 +36,16 @@ let tickMs = NOW0;
 const clock = () => tickMs;
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, '.000Z');
 
-async function seed(db, { owner, others, loads = true, contract = null, load = 30 }) {
+async function seed(db, { owner, others, loads = true, contract = null, load = 30, firstDay = 0 }) {
   const tag = crypto.randomBytes(3).toString('hex');
   const ids = { coach: owner, athlete: owner, planId: 'plan-' + tag };   // the owner is both Coach and athlete, exactly as in the real account
   const sc = FX.scenarios.A, plan = JSON.parse(JSON.stringify(sc.plan));
   Object.assign(plan, { clientId: owner, coachId: owner, status: 'active', schema: 'vdsen-plan-v2' });
   plan.days[0].exercises[0].exerciseId = 'sf-sd-dumbbells';
+  if (firstDay) {   // T1490: some stored plans number their days from 1; the log still addresses them by position. Real ones have four to six days.
+    for (const tail of ['b', 'c']) plan.days.push({ ...JSON.parse(JSON.stringify(plan.days[0])), exercises: plan.days[0].exercises.map((e) => ({ ...e, prescriptionExerciseId: e.prescriptionExerciseId + '-' + tail })) });
+    plan.days.forEach((d, i) => { d.dayIndex = firstDay + i; });
+  }
   const pid = plan.days[0].exercises[0].prescriptionExerciseId;
   const meta = ecx.stampProvenance(eqr.normalizeLoadIncrementInput({ kind: 'AVAILABLE_LOADS', unit: 'KG', loads: Array.from({ length: 20 }, (_, i) => 2 * (i + 1)).join(' ') }), { scope: 'SHARED', now: iso(NOW0) });
   await db.doc('coaches/' + owner).set({ role: 'coach', displayName: 'Synthetic Owner', equipmentIncrements: { shared: loads ? { 'functional-dumbbells': meta } : {}, gyms: {} }, ...(contract ? { loadContracts: contract } : {}) });
@@ -476,3 +480,28 @@ test('T1489.2 the roster never turns a switched-off mandate back on; the release
   } finally { await app.delete(); }
 });
 
+// ---- T1490: plans whose dayIndex starts at 1 (found on 8 athlete plans, 2026-12-30) ----
+test('T1490.1 a plan numbered from 1 applies exactly like one numbered from 0: 30 -> 32 kg on the next session of that day, and the athlete app resolves it', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'd1', { firstDay: 1 });
+    const planBefore = (await db.doc('plans/' + s.planId).get()).data();
+    assert.equal(planBefore.days[0].dayIndex, 1);
+    await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
+    const mat = await materializeAs(db, s);
+    assert.equal(mat.result.status, 'MATERIALIZED', JSON.stringify(mat.result));
+    tickMs += 5000;
+    const r = await applyAs(db, s);
+    assert.equal(written(r), 1, JSON.stringify(r.result));
+    const meso = (await db.doc('logs/' + s.athlete + '/mesos/' + s.planId).get()).data();
+    const ov = Object.values(meso.nextExposureOverlays || {}).find((o) => o.status === 'APPLIED');
+    assert.equal(ov.previousValue, 30); assert.equal(ov.appliedValue, 32);
+    assert.deepEqual(ov.target, { week: 2, dayIndex: 0 }, 'the coordinate the athlete app uses for that day');
+    const E = require('../assets/progression-effective-prescription.js');
+    const shown = E.resolveEffective({ clientId: s.athlete, planId: s.planId, activePlanId: s.planId, pid: s.pid, executionExerciseId: ov.executionExerciseId, week: 2, dayIndex: 0,
+      records: meso.progressionApplications, overlays: meso.nextExposureOverlays, interventions: [], plan: planBefore, entries: meso.entries,
+      baseSets: planBefore.days[0].exercises[0].sets, unit: 'KG', canonicalOverlayRead: true });
+    assert.equal(shown.provenance, 'CANONICAL_OVERLAY', JSON.stringify(shown));
+    assert.deepEqual((await db.doc('plans/' + s.planId).get()).data(), planBefore, 'the stored plan is never rewritten');
+  } finally { await app.delete(); }
+});

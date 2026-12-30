@@ -25300,7 +25300,7 @@ El esfuerzo no es negociable.
   async function _equipmentRefForRecord(record, plan) {
     try {
       var t = record && record.nextExposure, pid = record && record.prescriptionExerciseId;
-      var day = (Array.isArray(plan && plan.days) ? plan.days : []).filter(function(d) { return d.dayIndex === (t && t.dayIndex); })[0];
+      var day = window.VDSEN_EFFECTIVE_PRESCRIPTION.sessionDays(plan).filter(function(d) { return d.dayIndex === (t && t.dayIndex); })[0];
       var rows = ((day && day.exercises) || []).filter(function(e) { return e.prescriptionExerciseId === pid; });
       if (rows.length !== 1 || !rows[0].exerciseId) return null;
       var exerciseId = String(rows[0].exerciseId), exerciseDoc = null;
