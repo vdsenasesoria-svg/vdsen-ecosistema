@@ -282,64 +282,6 @@ note.textContent = 'Referencia previa · requiere tu confirmación manual';
 reuse.appendChild(note);
 }
 }
-function enhanceHomeSummary() {
-var tabRes = document.getElementById('tabResumen') || document.getElementById('tabRes');
-var cCtx = typeof window._uxClientCtx === 'function' ? window._uxClientCtx() : null;
-var activePlan = (cCtx && cCtx.PLAN) || (typeof window.PLAN === 'object' ? window.PLAN : null);
-if (!tabRes || !activePlan) return;
-var strip = document.getElementById('uxHomeClarityStrip');
-if (!strip) {
-strip = document.createElement('section');
-strip.id = 'uxHomeClarityStrip';
-strip.className = 'ux-home-strip';
-strip.setAttribute('aria-label', 'Resumen diario del entrenamiento');
-tabRes.insertBefore(strip, tabRes.firstChild);
-}
-var week = cCtx && typeof cCtx.CURRENT_WEEK === 'number' ? cCtx.CURRENT_WEEK : (typeof window.CURRENT_WEEK === 'number' ? window.CURRENT_WEEK : 1);
-var totalWeeks = Number(activePlan.totalWeeks || activePlan.weeks || activePlan.semanas) || 4;
-var days = (typeof window.getSesiones === 'function' ? window.getSesiones() : (activePlan.days || activePlan.sesiones)) || [];
-var logs = (cCtx && cCtx.LOGS) || (typeof window.LOGS === 'object' && window.LOGS) || {};
-var nextDay = null;
-var doneCount = 0;
-for (var d = 0; d < days.length; d++) {
-if (logs['done_' + week + '_' + d]) doneCount++;
-else if (!nextDay) nextDay = days[d];
-}
-var estadoHoy = !days.length
-? 'Sin sesiones cargadas'
-: !nextDay
-? 'Semana ' + week + ' completada (' + doneCount + '/' + days.length + ')'
-: 'Pendiente · ' + (nextDay.label || nextDay.nombre || 'Día ' + (d + 1));
-var life = (cCtx && cCtx.LIFECYCLE_STATE) || (typeof window.LIFECYCLE_STATE === 'object' ? window.LIFECYCLE_STATE : null);
-var pendingOverlays = (life && life.overlays) ? Object.keys(life.overlays).length : 0;
-var nuObj = activePlan.nutricion || null;
-var nuText = (document.getElementById('tabNutr') && document.getElementById('tabNutr').innerText.match(/(\d+\s*kcal)/i)) || null;
-var nuTxt = nuText
-? (nuText[1] + ' objetivo')
-: (nuObj && nuObj.calorias ? (nuObj.calorias + ' kcal' + (nuObj.proteina ? (' · ' + nuObj.proteina + 'g P') : '')) : 'Ver pauta en Nutrición');
-var syncInfo = computeCurrentSyncState();
-strip.innerHTML =
-'<div class="ux-home-strip-head">' +
-'<span class="ux-home-kicker">Resumen operativo · Semana ' + week + ' de ' + totalWeeks + '</span>' +
-(document.querySelector('.hdr-user') ? '' : '<span class="ux-sync-pill" data-sync-state="' + syncInfo.code + '"><span class="ux-sync-dot" aria-hidden="true"></span>' + escapeHtml(syncInfo.label) + '</span>') +
-'</div>' +
-'<div class="ux-home-grid">' +
-'<div class="ux-home-kv"><div class="ux-home-k">Qué toca hoy</div><div class="ux-home-v">' + escapeHtml(estadoHoy) + '</div></div>' +
-'<div class="ux-home-kv"><div class="ux-home-k">Nutrición diaria</div><div class="ux-home-v">' + escapeHtml(nuTxt) + '</div></div>' +
-'<div class="ux-home-kv"><div class="ux-home-k">Motor científico</div><div class="ux-home-v">' + (pendingOverlays > 0 ? 'En observación · ' + pendingOverlays + ' por revisar' : 'Observación activa') + '</div></div>' +
-'</div>' +
-'<div class="ux-truth-banner">Los ajustes automáticos permanecen desactivados (solo observación); tus marcas confirmadas conservan exactamente el objetivo vigente hasta revisión del coach.</div>';
-}
-function enhanceHistoryGuard() {
-var histModal = document.getElementById('exHistModal');
-if (!histModal || histModal.querySelector('[data-ux-history-scope]')) return;
-var body = histModal.querySelector('.modal-body, #exHistBody') || histModal;
-var div = document.createElement('div');
-div.className = 'ux-history-scope';
-div.setAttribute('data-ux-history-scope', '1');
-div.textContent = 'Comparativa aislada por ID de prescripción, unidad (KG/LB) y mesociclo actual; nunca mezcla ejercicios o planes incompatibles.';
-body.insertBefore(div, body.firstChild);
-}
 function computeCurrentSyncState() {
 var inFlight = typeof window._logsWriteInFlight === 'number' ? window._logsWriteInFlight : 0;
 var pending = typeof window._syncPending === 'number' ? window._syncPending : 0;
@@ -391,15 +333,6 @@ return origFail.apply(this, arguments);
 };
 window._deferredWriteFailed.__uxWrapped = true;
 }
-if (typeof window.renderResumen === 'function' && !window.renderResumen.__uxWrapped) {
-var origRes = window.renderResumen;
-window.renderResumen = function () {
-var r = origRes.apply(this, arguments);
-enhanceHomeSummary();
-return r;
-};
-window.renderResumen.__uxWrapped = true;
-}
 if (typeof window.renderEntrenamiento === 'function' && !window.renderEntrenamiento.__uxWrapped) {
 var origEnt = window.renderEntrenamiento;
 window.renderEntrenamiento = function () {
@@ -414,8 +347,7 @@ if (typeof window.goTab === 'function' && !window.goTab.__uxWrapped) {
 var origTab = window.goTab;
 window.goTab = function (i) {
 var r = origTab.apply(this, arguments);
-if (i === 0) enhanceHomeSummary();
-else if (i === 1) { enhanceSetInputs(); enhanceExerciseCard(); }
+if (i === 1) { enhanceSetInputs(); enhanceExerciseCard(); }
 return r;
 };
 window.goTab.__uxWrapped = true;
@@ -757,8 +689,6 @@ wrapSyncHooks();
 enhanceSetInputs();
 enhanceExerciseCard();
 enhanceCompactExerciseHistory();
-enhanceHomeSummary();
-enhanceHistoryGuard();
 ensureIconAriaLabels();
 enhanceAccessibleModals();
 renderSessionProgressBar();

@@ -3,8 +3,8 @@
 Generado por `node scripts/replay-application-readiness.cjs` sobre fixtures sintéticos deterministas (sin datos de producción; la configuración de equipo es de prueba y no toca el catálogo).
 Responde: cuando se active la bandera, ¿por qué se aplicaría o no cada candidato?
 
-- Candidatos: **18** · READY_BUT_DISABLED: **2** · REVISIÓN DEL COACH: **4** · BLOCKED: **12** · EXECUTABLE: **0**
-- Bloqueados por equipo: **5** · revisión del Coach (política de producto D/E, C→E): **4** · otra política/ciencia sin resolver: **1**
+- Candidatos: **18** · READY_BUT_DISABLED: **3** · REVISIÓN DEL COACH: **4** · BLOCKED: **11** · EXECUTABLE: **0**
+- Bloqueados por equipo: **5** · revisión del Coach (política de producto D/E, C→E): **4** · otra política/ciencia sin resolver: **0**
 
 ## Clases de vista rápida
 
@@ -13,9 +13,8 @@ Responde: cuando se active la bandera, ¿por qué se aplicaría o no cada candid
 | BLOCKED_EQUIPMENT_DATA | 5 |
 | COACH_REVIEW_REQUIRED | 4 |
 | BLOCKED_EVIDENCE | 3 |
+| READY_BUT_DISABLED | 3 |
 | BLOCKED_CONTEXT | 2 |
-| READY_BUT_DISABLED | 2 |
-| BLOCKED_POLICY_OTHER | 1 |
 | BLOCKED_SAFETY | 1 |
 
 ## Bloqueos por motivo
@@ -30,7 +29,6 @@ Responde: cuando se active la bandera, ¿por qué se aplicaría o no cada candid
 | EQUIPMENT_IDENTITY_UNRESOLVED | 1 |
 | EQUIPMENT_OUT_OF_RANGE | 1 |
 | EVIDENCE_COUNT_INSUFFICIENT | 1 |
-| MAGNITUDE_BRANCH_UNRESOLVED | 1 |
 | SAFETY_CONFLICT | 1 |
 | TARGET_ALREADY_STARTED | 1 |
 | UNIT_MISMATCH | 1 |
@@ -51,7 +49,7 @@ Responde: cuando se active la bandera, ¿por qué se aplicaría o no cada candid
 | D+E: reps incomplete and effort harder (Coach review) | — | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | — |
 | D: effort harder than prescribed (Coach review) | — | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | — |
 | E: reps incomplete without RIR evidence (Coach review) | — | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | COACH_REVIEW_REQUIRED | — |
-| Rule A with target RIR 0 (policy undefined by the source) | — | BLOCKED | BLOCKED_POLICY_OTHER | MAGNITUDE_BRANCH_UNRESOLVED | — |
+| Rule A with target RIR 0 and reps left over (owner decision T1486) | LOAD | READY_BUT_DISABLED | READY_BUT_DISABLED | — | — |
 | single exposure only | — | BLOCKED | BLOCKED_EVIDENCE | EVIDENCE_COUNT_INSUFFICIENT | — |
 | direction unconfirmed by prior exposure | LOAD | BLOCKED | BLOCKED_EVIDENCE | DIRECTION_UNCONFIRMED | — |
 | direction conflicting across exposures | LOAD | BLOCKED | BLOCKED_EVIDENCE | DIRECTION_CONFLICTING | — |

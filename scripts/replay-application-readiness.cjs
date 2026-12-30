@@ -44,7 +44,7 @@ const SCENARIOS = [
   ['D+E: reps incomplete and effort harder (Coach review)', [[1, 0, { reps: '8', rir_real: 0 }], [1, 2, { reps: '8', rir_real: 0 }]], {}],
   ['D: effort harder than prescribed (Coach review)', [[1, 0, { reps: '10', rir_real: 0 }], [1, 2, { reps: '10', rir_real: 0 }]], {}],
   ['E: reps incomplete without RIR evidence (Coach review)', [[1, 0, { reps: '8', rir_real: '' }], [1, 2, { reps: '8', rir_real: '' }]], {}],
-  ['Rule A with target RIR 0 (policy undefined by the source)', [[1, 0, { rir: 0, rir_real: 1 }], [1, 2, { rir: 0, rir_real: 1 }]], {}],
+  ['Rule A with target RIR 0 and reps left over (owner decision T1486)', [[1, 0, { rir: 0, rir_real: 1 }], [1, 2, { rir: 0, rir_real: 1 }]], {}],
   ['single exposure only', [], {}],
   ['direction unconfirmed by prior exposure', [[1, 0, { rir_real: 2 }], [1, 2, { rir_real: 3 }]], {}],
   ['direction conflicting across exposures', [[1, 0, { reps: '6', rir_real: 0 }], [1, 2, { rir_real: 3 }]], {}],

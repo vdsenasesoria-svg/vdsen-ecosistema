@@ -304,7 +304,8 @@
       return 'E';
     }
     if (!haveRir) return 'NO_RIR';
-    if (diff > 0) return rirTarget >= 1 ? 'A' : 'A_TARGET_RIR_UNDEFINED';
+    // T1486 (owner decision 2026-12-29): a prescribed RIR 0 with reps left over is a target exceeded, so Rule A applies exactly as with RIR 1.
+    if (diff > 0) return 'A';
     if (diff < 0) return 'D';
     return 'MAINTAIN';
   }
@@ -462,11 +463,6 @@
         res.dimension = 'REPS';
         res.candidates = [_repsCandidate('A', repsTarget, rirDiff, range)];
       }
-    } else if (cls === 'A_TARGET_RIR_UNDEFINED') {
-      res.ruleId = 'A';
-      res.reasonCodes.push(REASONS.RULE_A_TARGET_RIR_UNDEFINED);
-      res.reasonCodes.push(REASONS.POLICY_BRANCH_REQUIRES_RESOLUTION);
-      res.unresolved = { code: REASONS.POLICY_BRANCH_REQUIRES_RESOLUTION, rules: ['A'] };
     } else if (cls === 'D') {
       review('D', 'EFFORT_HARDER_THAN_PRESCRIBED');
     } else if (cls === 'DP') {

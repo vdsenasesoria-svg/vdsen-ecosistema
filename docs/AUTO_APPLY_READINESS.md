@@ -13,8 +13,8 @@ Generado por `node scripts/generate-activation-docs.cjs`. **Evidencia estática 
 | Resolvedor de equipo | listo (identidad + precedencia + rejilla física + rechazo explícito) |
 | UX de configuración de equipo | lista (editor, cola, carga masiva, vista previa de impacto, procedencia) |
 | Guardia de activación | 19 verificaciones independientes |
-| Repetición sintética | 18 escenarios: 2 READY_BUT_DISABLED · 4 COACH_REVIEW_REQUIRED · 12 bloqueados · 0 ejecutables |
-| Bloqueados por equipo / revisión del Coach / otra política | 5 / 4 / 1 |
+| Repetición sintética | 18 escenarios: 3 READY_BUT_DISABLED · 4 COACH_REVIEW_REQUIRED · 11 bloqueados · 0 ejecutables |
+| Bloqueados por equipo / revisión del Coach / otra política | 5 / 4 / 0 |
 | Validación de plataforma (Windows T478) | NON_BLOCKING_TECHNICAL_PENDING (registro: PENDING) |
 | Bandera `NUMERIC_APPLY_ENABLED` | false (apagada en los 4 módulos) |
 | Estado APPLIED | solo alcanzable con la bandera activa (sandbox de pruebas); con la bandera apagada la transición se rechaza (`NUMERIC_APPLY_DISABLED`) |

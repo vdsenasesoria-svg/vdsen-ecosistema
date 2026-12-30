@@ -46,7 +46,8 @@ test('T512.2 each fact is reachable and reported alone (no generic NOT_ELIGIBLE)
     ['SAFETY_CONFLICT', () => plan1(rec(GOOD), { safetyConflict: true })],
     ['COACH_OVERRIDE', () => plan1(rec(GOOD), { interventions: [{ targetType: 'EXERCISE', targetId: PID, planId: 'p', decidedAt: '2026-09-27T14:00:00.000Z', action: 'CHANGE' }] })],
     ['TARGET_ALREADY_STARTED', () => plan1(rec(GOOD), { entries: { ...ents([[1, 0, {}], [1, 2, {}]]), log_2_0_0_s0: { carga: '100', done: true } } })],
-    ['MAGNITUDE_BRANCH_UNRESOLVED', () => plan1(rec([[1, 0, { rir: 0, rir_real: 1 }], [1, 2, { rir: 0, rir_real: 1 }]]))], // Rule A with target RIR 0 (undefined by the source)
+    // T1486 closed the last open branch (Rule A with target RIR 0); records stored before it still carry an unresolved branch and must keep reporting it.
+    ['MAGNITUDE_BRANCH_UNRESOLVED', () => { const r = rec(GOOD); return plan1({ ...r, magnitude: { ...r.magnitude, eligible: false, unresolved: 'POLICY_BRANCH_REQUIRES_RESOLUTION' } }); }],
     ['COACH_REVIEW_REQUIRED', () => plan1(rec([[1, 0, { reps: '10', rir_real: 0 }], [1, 2, { reps: '10', rir_real: 0 }]]))],
     ['EQUIPMENT_IDENTITY_UNRESOLVED', () => plan1(rec(GOOD), {}, {})],
     ['UNRESOLVED_EQUIPMENT_INCREMENT', () => plan1(rec(GOOD), {}, { equipmentId: 'eq' })],

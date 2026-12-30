@@ -74,11 +74,11 @@ try {
       const txt = strip ? strip.innerText : '';
       return {
         hasStrip: !!strip,
-        hasToday: /Qué toca hoy/i.test(txt),
-        hasObsTruth: /Solo observación|Apply OFF/i.test(txt),
+        hasToday: /HOY — SEM/i.test(document.getElementById('tabResumen').innerText),
+        hasFixedBanner: /desactivados|por revisar/i.test(document.getElementById('tabResumen').innerText),
       };
     });
-    record('Cliente', 'C02', 'Home 7 preguntas + aviso verídico NUMERIC_APPLY OFF', (homeInfo.hasStrip && homeInfo.hasToday && homeInfo.hasObsTruth) ? 'PASS' : 'FAIL', JSON.stringify(homeInfo));
+    record('Cliente', 'C02', 'Home muestra la sesión de hoy y ningún aviso fijo', (!homeInfo.hasStrip && homeInfo.hasToday && !homeInfo.hasFixedBanner) ? 'PASS' : 'FAIL', JSON.stringify(homeInfo));
 
     // C03: Empty client
     {

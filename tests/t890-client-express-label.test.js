@@ -84,7 +84,7 @@ test('real summary renderer keeps the historical training selection while render
     _computeDeloadTriggers: () => ({ isDeload: false }), _detectMissingData: () => ({}),
     _renderClientMissingHints: empty, _renderClientSra: empty, getTodaySummary: empty, buildWeekDayChips: empty,
     buildStaleSessionHomeBanner: empty, buildAdvancedClientOverview: empty, buildMesocicloReportWidget: empty,
-    buildStreakWidget: empty, buildHistorialWidget: empty, buildBodyMapWidget: empty, buildVolumenWidget: empty,
+    _adherenceToDate: () => null, buildHistorialWidget: empty, buildBodyMapWidget: empty, buildVolumenWidget: empty,
     buildVolumenMesocicloWidget: empty, buildRezagadosWidget: empty };
   vm.createContext(s); vm.runInContext(extract('renderResumen'), s);
   s.renderResumen();

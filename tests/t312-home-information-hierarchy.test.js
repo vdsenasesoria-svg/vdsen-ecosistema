@@ -55,7 +55,8 @@ markers.forEach(function(pair) {
 });
 
 // ── No new analytics/dashboard content introduced by this reorder. ────────
-const widgetCalls = ['buildMesocicloReportWidget', 'buildStreakWidget', 'buildHistorialWidget', 'buildBodyMapWidget', 'buildVolumenWidget', 'buildVolumenMesocicloWidget', 'buildRezagadosWidget'];
+// T1486 (owner decision 2026-12-29): the streak card was removed from Home; the remaining widgets keep their order.
+const widgetCalls = ['buildMesocicloReportWidget', 'buildHistorialWidget', 'buildBodyMapWidget', 'buildVolumenWidget', 'buildVolumenMesocicloWidget', 'buildRezagadosWidget'];
 widgetCalls.forEach(function(fn) {
   ok(renderResumenSrc.includes('${' + fn + '()}'), 'pre-existing widget ' + fn + ' is still present (nothing removed, only reordered)');
   ok(renderResumenSrc.indexOf('${' + fn + '()}') > lastIdx || renderResumenSrc.indexOf('${' + fn + '()}') > renderResumenSrc.indexOf('CHECK-IN SEM'),
