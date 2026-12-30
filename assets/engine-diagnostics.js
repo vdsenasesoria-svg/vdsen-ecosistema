@@ -136,7 +136,8 @@
     if (!best) return { stage: 'NO_SETS', state: 'pending', detail: 'Aún no hay series registradas en este plan: el motor no tiene nada que evaluar.', recoverable: false };
     var tag = best.week + '_' + best.day, where = 'Semana ' + best.week + ' · día ' + (best.day + 1) + ': ';
     var logged = 0; Object.keys(entries).forEach(function (k) { if (k.indexOf('log_' + tag + '_') === 0 && entries[k] && entries[k].done === true) logged++; });
-    var day = plan && Array.isArray(plan.days) ? plan.days.filter(function (x) { return x && x.dayIndex === best.day; })[0] : null;
+    var lib = typeof globalThis !== 'undefined' ? globalThis.VDSEN_EFFECTIVE_PRESCRIPTION : null;
+    var day = plan && Array.isArray(plan.days) ? (lib && lib.sessionDays ? lib.sessionDays(plan) : plan.days).filter(function (x) { return x && x.dayIndex === best.day; })[0] : null;
     var planned = day && Array.isArray(day.exercises) ? day.exercises.reduce(function (n, ex) { return n + (ex && Array.isArray(ex.sets) ? ex.sets.length : 0); }, 0) : null;
     var done = !!entries['done_' + tag], post = !!entries['postsession_' + tag], rec = !!entries['progrec_' + tag];
     if (rec) return { stage: 'EVALUATED', state: 'ok', detail: where + 'el motor ya generó su recomendación.', recoverable: false, week: best.week, day: best.day };

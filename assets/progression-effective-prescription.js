@@ -118,8 +118,16 @@
     if ('RIR' in c && (_num(c.RIR) === null || c.RIR < 0 || c.RIR > 5)) return false;
     return true;
   }
+  // T1490: a session is addressed by the POSITION of its day in the plan (the athlete app writes log_W_D_* by position). Some plans number `dayIndex` from 1,
+  // so every lookup missed by one day and nothing applied. Exactly that shape (1..n in order, three days or more: fewer cannot be told apart from an extract of a longer plan)
+  // is re-read by position, in memory only; any other plan is untouched.
+  function sessionDays(plan) {
+    var days = Array.isArray(plan && plan.days) ? plan.days : [];
+    if (days.length < 3 || !days.every(function(d, i) { return d && d.dayIndex === i + 1; })) return days;
+    return days.map(function(d, i) { return Object.assign({}, d, { dayIndex: i }); });
+  }
   function _daysWithPid(plan, pid) {
-    return (Array.isArray(plan && plan.days) ? plan.days : []).filter(function(d) { return (d.exercises || []).some(function(e) { return e.prescriptionExerciseId === pid; }); })
+    return sessionDays(plan).filter(function(d) { return (d.exercises || []).some(function(e) { return e.prescriptionExerciseId === pid; }); })
       .map(function(d) { return d.dayIndex; }).filter(Number.isInteger).sort(function(a, b) { return a - b; });
   }
   function _nextExposure(plan, pid, week, day) {
@@ -177,7 +185,7 @@
     // clock the Coach app had, so it can only make the decision stricter. Display callers (the Client) have no such metadata and use plan.updatedAt.
     var plan = input.plan || {}, planAt = _ms(input.serverPlanUpdatedAt); if (planAt === null) planAt = _time(plan.updatedAt);
     var t = _nextExposure(plan, pid, r.source && r.source.week, r.source && r.source.dayIndex);
-    var targetDay = (Array.isArray(plan.days) ? plan.days : []).filter(function(d) { return d.dayIndex === day; })[0];
+    var targetDay = sessionDays(plan).filter(function(d) { return d.dayIndex === day; })[0];
     var inTarget = ((targetDay && targetDay.exercises) || []).filter(function(e) { return e.prescriptionExerciseId === pid; });
     if (planAt === null || calcAt === null || planAt > calcAt || inTarget.length !== 1 || !t || t.week !== week || t.dayIndex !== day) {
       var revisedAfterCalc = planAt !== null && calcAt !== null && planAt > calcAt;
@@ -351,5 +359,5 @@
 
   return { NUMERIC_APPLY_ENABLED: NUMERIC_APPLY_ENABLED, OVERLAY_SCHEMA: OVERLAY_SCHEMA, PROVENANCE: PROVENANCE, LABEL: LABEL,
     pidExposureStarted: pidExposureStarted, exposureStart: exposureStart, serverMillis: _ms, withServerDecisionTimes: withServerDecisionTimes, painReportedBetween: painReportedBetween, evaluateOverlay: evaluateOverlay, carriedBaseline: carriedBaseline, resolveEffective: resolveEffective,
-    validOverlayValues: validOverlayValues, describeProgression: describeProgression };
+    validOverlayValues: validOverlayValues, describeProgression: describeProgression, sessionDays: sessionDays };
 });

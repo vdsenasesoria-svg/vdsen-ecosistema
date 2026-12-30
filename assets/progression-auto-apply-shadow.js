@@ -38,8 +38,13 @@
     var n = Number(value);
     return Number.isFinite(n) && n > 0 ? n : null;
   }
+  // T1490: the plan's days as sessions are addressed (by position); the definition lives with the effective prescription.
+  function _sessionDays(plan) {
+    var eff = _effective();
+    return eff && eff.sessionDays ? eff.sessionDays(plan) : (Array.isArray(plan && plan.days) ? plan.days : []);
+  }
   function _daysForPid(plan, pid) {
-    return (Array.isArray(plan && plan.days) ? plan.days : []).filter(function(day) {
+    return _sessionDays(plan).filter(function(day) {
       return day && Array.isArray(day.exercises) && day.exercises.some(function(ex) { return ex && ex.prescriptionExerciseId === pid; });
     }).map(function(day) { return day.dayIndex; }).filter(function(d) { return Number.isSafeInteger(d) && d >= 0; }).sort(function(a, b) { return a - b; });
   }
@@ -93,7 +98,7 @@
       return { state: STATES.STALE, reasonCode: REASONS.PLAN_CHANGED, nextExposure: null };
     if (_latestIntervention(input.interventions, input.planId, pid, input.calculatedAt))
       return { state: STATES.STALE, reasonCode: REASONS.COACH_OVERRIDE, nextExposure: null };
-    var days = Array.isArray(plan.days) ? plan.days : [];
+    var days = _sessionDays(plan);
     var sourceDay = days.find(function(day) { return day && day.dayIndex === input.dayIndex; });
     var sourceMatches = (sourceDay && Array.isArray(sourceDay.exercises) ? sourceDay.exercises : [])
       .filter(function(ex) { return ex && ex.prescriptionExerciseId === pid; });
@@ -156,7 +161,7 @@
     var policy = _policy(), rec = input.recommendation || {}, pid = rec.prescriptionExerciseId;
     if (!policy) return null;
     if (decision.state !== STATES.PENDING) return policy.reject(pid, decision.reasonCode);
-    var plan = input.plan || {}, day = (Array.isArray(plan.days) ? plan.days : []).find(function(d) { return d.dayIndex === input.dayIndex; });
+    var plan = Object.assign({}, input.plan || {}, { days: _sessionDays(input.plan) }), day = plan.days.find(function(d) { return d.dayIndex === input.dayIndex; });
     var ex = ((day && day.exercises) || []).filter(function(e) { return e.prescriptionExerciseId === pid; })[0];
     var targetExec = rec.executionExerciseId || pid;
     // A delayed recommendation still describes its original session. A newer
