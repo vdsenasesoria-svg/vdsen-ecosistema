@@ -480,9 +480,9 @@ test('T842.E1 Primary STAGE1_SHADOW E2E: App Cliente -> Rules -> Trigger -> Moto
   }
   const coachHtml = coachUI._renderShadowAutoFeed(autoSummary, dryRuns);
   assert.ok(!/undefined|NaN/.test(coachHtml), 'Coach rendered HTML must not contain undefined/NaN');
-  assert.match(coachHtml, /AUTO \d+/);
-  assert.match(coachHtml, /CANDIDATO SHADOW · NO APLICADO/);
-  assert.match(coachHtml, /Candidato resuelto en shadow — no se aplica/);
+  assert.match(coachHtml, /Ajustes de progresión/);
+  assert.match(coachHtml, /PROPUESTA · AÚN NO APLICADA/);
+  assert.match(coachHtml, /Propuesta calculada · aún no aplicada/);
   assert.match(coachHtml, /prescripción original intacta/);
   assert.match(coachHtml, /105/);
   assert.match(coachHtml, /Sem 3 · Día 1/);
@@ -632,7 +632,7 @@ test('T842.E4 Incomplete logbook, invalid/non-canonical sets, ineligible session
   assert.equal(recSingle.magnitude.minExposures, 1);
   assert.equal(Object.keys(mSingle.nextExposureOverlays || {}).length, 0);
   const htmlSingle = coachUI._renderShadowAutoFeed(mSingle.progressionApplicationSummary, {});
-  assert.match(htmlSingle, /CANDIDATO SHADOW/);
+  assert.match(htmlSingle, /PROPUESTA · AÚN NO APLICADA/);
 
   // 3. Invalid / non-canonical evidence (autoFilled=true) -> excluded, never eligible
   const fAuto = await seedShadowFixture('e4-autofill');
@@ -691,8 +691,8 @@ test('T842.E4 Incomplete logbook, invalid/non-canonical sets, ineligible session
   assert.equal(recMaint.state, 'REJECTED');
   assert.equal(recMaint.reasonCode, 'NO_NUMERIC_DELTA');
   const htmlMaint = coachUI._renderShadowAutoFeed(mMaint.progressionApplicationSummary, {});
-  assert.match(htmlMaint, /RECHAZADA/);
-  assert.match(htmlMaint, /NO_NUMERIC_DELTA/);
+  assert.match(htmlMaint, /SIN CAMBIO/);
+  assert.match(htmlMaint, /Sin cambio: se mantiene lo prescrito/);
 
   // 7. Safety conflict (articularPain=true) -> blocked by SAFETY_HOLD or SAFETY_CONFLICT, never eligible, zero overlays
   const fPain = await seedShadowFixture('e4-pain');
