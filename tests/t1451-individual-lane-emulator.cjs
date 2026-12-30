@@ -386,11 +386,11 @@ test('T1466.4 a release stops it (epoch or runtime moved) until the protected la
   } finally { await app.delete(); }
 });
 
-test('T1466.5 only the owner athlete; a manual permit still usable is never replaced; 12 -> 14 kg (+16.7 %) is never written and progresses otherwise', opts, async () => {
+test('T1466.5 never another Coach\'s athlete; a manual permit still usable is never replaced; 12 -> 14 kg (+16.7 %) is never written and progresses otherwise', opts, async () => {
   const { app, db } = setup(); tickMs = NOW0;
   try {
     let s = await mseed(db, 'm5', { others: ['c' + crypto.randomBytes(2).toString('hex')] });
-    await assert.rejects(() => Mandate.issueMandate({ db, coachId: s.coach, clientId: s.others[0], runtime: RUNTIME, clock }), /MANDATE_OWNER_ONLY/);
+    await assert.rejects(() => Mandate.issueMandate({ db, coachId: 'another-coach', clientId: s.others[0], runtime: RUNTIME, clock }), /NOT_YOUR_CLIENT|NOT_A_COACH/);
     await ops.issue({ db, env: ENV(s), clock });   // hand-issued permit first
     await ops.issue({ db, env: MANDATE_ENV(s, 'STANDING_MANDATE'), clock });
     assert.equal((await Mandate.deriveFromMandate({ db, clientId: s.athlete, planId: s.planId, runtime: RUNTIME, clock })).status, 'MANUAL_PERMIT_ACTIVE');
@@ -420,3 +420,59 @@ test('T1466.6 the protected REST driver issues, restamps and revokes the mandate
     assert.equal((await mandateDocOf(db, s)).enabled, false);
   } finally { await app.delete(); }
 });
+
+// ---- T1489: the Coach's whole roster (owner decision 2026-12-30) ----
+const rnd = () => crypto.randomBytes(2).toString('hex');
+const athlete = (s, o) => ({ ...s, athlete: o, planId: 'plan-' + o });
+const ROSTER_ENV = (s, kind, over) => Object.assign(ENV(s), { PERMIT_REQUEST_JSON: JSON.stringify({ kind }) }, over || {});
+
+test('T1489.1 one roster issue covers every athlete of the Coach: a client derives and applies 30 -> 32 kg; suspended, marked inactive and other Coaches are left out', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const active = 'a' + rnd(), inactive = 'i' + rnd(), suspended = 's' + rnd(), stranger = 'z' + rnd();
+    const s = await mseed(db, 'r1', { others: [active, inactive, suspended] });
+    await db.doc('advisory/' + inactive).set({ coachId: s.coach, status: 'INACTIVO' });
+    await db.doc('clients/' + suspended).set({ status: 'suspended' }, { merge: true });
+    await db.doc('clients/' + stranger).set({ coachId: 'another-coach', status: 'active', activePlanId: 'plan-' + stranger });
+    const cohortBefore = (await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data();
+    const restDb = require('../scripts/pilot/firestore-rest-protected-db.cjs').create(process.env);
+    const receipt = await ops.issue({ db: restDb, env: ROSTER_ENV(s, 'MANDATE_ROSTER'), clock });
+    assert.deepEqual(Object.keys(receipt).sort(), ['runtime', 'status'], 'no counts and no identity in a public log');
+    assert.equal(receipt.status, 'MANDATE_ROSTER_ISSUED');
+    for (const o of [s.athlete, active]) assert.equal((await mandateDocOf(db, athlete(s, o))).enabled, true);
+    for (const o of [inactive, suspended, stranger]) assert.equal(await mandateDocOf(db, athlete(s, o)), undefined);
+    const c = athlete(s, active);
+    assert.equal((await materializeAs(db, c)).result.status, 'MATERIALIZED'); tickMs += 5000;
+    assert.equal(written(await applyAs(db, c)), 1);
+    const ov = Object.values((await db.doc('logs/' + active + '/mesos/' + c.planId).get()).data().nextExposureOverlays).find((o) => o.status === 'APPLIED');
+    assert.equal(ov.appliedValue, 32);
+    const control = (await db.doc('releaseControl/autoCohortRenewalControl').get()).data();
+    assert.equal(control.stopped, true); assert.equal(control.stopEpoch, 24);
+    assert.deepEqual((await db.doc('releaseControl/numericPilot_cohort_cohort-03').get()).data(), cohortBefore);
+    assert.equal((await run(db, s.coach, { verb: 'individual-permit-status', clientId: active })).result.mandate.state, 'ACTIVE');
+  } finally { await app.delete(); }
+});
+
+test('T1489.2 the roster never turns a switched-off mandate back on; the release step restamps without enrolling anybody new', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const off = 'o' + rnd(), late = 'l' + rnd();
+    const s = await mseed(db, 'r2', { others: [off] });
+    await ops.issue({ db, env: ROSTER_ENV(s, 'MANDATE_ROSTER'), clock });
+    tickMs += 5000; await run(db, s.coach, { verb: 'individual-permit-revoke', clientId: off });
+    tickMs += 5000; await ops.issue({ db, env: ROSTER_ENV(s, 'MANDATE_ROSTER'), clock });
+    assert.equal((await mandateDocOf(db, athlete(s, off))).enabled, false);
+    await db.doc('clients/' + late).set({ coachId: s.coach, status: 'active' });
+    const SHA2 = 'd'.repeat(40), DPL2 = 'dpl_T1489New';
+    await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 25 }, { merge: true });
+    await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: SHA2, deploymentId: DPL2 }, { merge: true });
+    const env2 = ROSTER_ENV(s, 'MANDATE_ROSTER_RESTAMP', { VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA2, VERCEL_DEPLOYMENT_ID: DPL2 });
+    assert.equal((await ops.issue({ db, env: env2, clock })).status, 'MANDATE_ROSTER_RESTAMPED');
+    assert.equal((await mandateDocOf(db, s)).approvedStopEpoch, 25);
+    assert.equal((await mandateDocOf(db, athlete(s, off))).enabled, false);
+    assert.equal(await mandateDocOf(db, athlete(s, late)), undefined, 'a release enrolls nobody');
+    await db.doc('releaseControl/numericPilot/standingMandates/' + Permit.permitId(s.athlete)).set({ policyHash: '0'.repeat(64) }, { merge: true });
+    await assert.rejects(() => ops.issue({ db, env: env2, clock }), /MANDATE_POLICY_CHANGED/);
+  } finally { await app.delete(); }
+});
+

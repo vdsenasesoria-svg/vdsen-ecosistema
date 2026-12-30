@@ -6,7 +6,7 @@ Estado: fase B implementada en rama, **sin publicar**. No hay ningún mandato es
 
 - Código: `api/_standingMandate.js`. El ejecutor deriva el permiso al materializar (cierre de sesión), en su propia transacción, justo antes de evaluar.
 - Topes fijos en código (`HARD_CAPS`): +10 %, +4 kg, resultado máximo 40 kg por mano, múltiplos de 2 kg, solo carga, `PER_HAND`, carga representable. Un documento más amplio se rechaza.
-- Solo si `clientId === ownerId`: no puede existir para un cliente real.
+- Un mandato por atleta. El atleta debe ser del Coach (`client.coachId`), comprobado al emitir y en cada uso (fase C, T1489).
 - "Versión de política" = huella de `progression-magnitude-policy.js` y `progression-structural-policy.js`. Cualquier cambio en esos archivos (incluso un comentario) exige emitir el mandato de nuevo.
 - Un cambio de carga por ejercicio y semana objetivo, guardado en `releaseControl/numericPilot/mandateLedger/{id}` junto con lectura y regla usadas.
 - Un permiso emitido a mano que todavía se puede usar no se reemplaza.
@@ -23,7 +23,7 @@ Estado: fase B implementada en rama, **sin publicar**. No hay ningún mandato es
 
 El Coach no decide permisos ni parámetros en cada ciclo. Autoriza **una vez** una regla con topes y el sistema emite, renueva y aplica dentro de ella. Puede apagarla en un solo paso.
 
-Alcance: solo la cuenta de atleta del propio Coach. Extenderlo a clientes reales es otra autorización, aparte.
+Alcance original: solo la cuenta de atleta del propio Coach. La extensión a sus clientes se autorizó aparte el 2026-12-30 (fase C).
 
 ## Qué es manual hoy
 
@@ -84,7 +84,7 @@ La autorización de publicar ya la da el dueño. El último paso de la publicaci
 | --- | --- | --- |
 | A | Solo herramienta de publicación: reemitir el permiso tras `provision` desde una plantilla guardada | Las publicaciones ya no dejan el permiso obsoleto. Sin código nuevo en producción |
 | B | Mandato, derivación en el ejecutor y contador por ejercicio y semana | Sin decisiones por ciclo. Requiere PR con pruebas, imagen nueva y una autorización para escribir el mandato |
-| C | Otros clientes | Fuera de alcance; requiere decisión expresa |
+| C | Atletas del Coach (autorizado el 2026-12-30) | `{"kind":"MANDATE_ROSTER"}` emite para todos; `{"kind":"MANDATE_ROSTER_RESTAMP"}` es el último paso de cada publicación |
 
 ## Cambio de una garantía actual
 
@@ -112,3 +112,8 @@ Carga: máximo +10 % por exposición en cualquier equipo, redondeando hacia lo p
 Cuando ninguna carga alcanzable cabe en el tope: +1 repetición dentro del rango; en el techo del rango, +1 serie (sin pasar el máximo de series por fatiga ni el volumen semanal del músculo); si tampoco cabe, no se cambia nada. Sigue siendo un cambio por ejercicio y semana, la semana 6 (deload) nunca es objetivo y las reglas de dolor, técnica y fatiga no cambian.
 
 El tipo de equipo sale de la identidad configurada y, si falta, del nombre; solo decide el paso y el tope.
+
+## T1489: todo el padrón del Coach
+
+Mismos topes y misma metodología para cada atleta. La emisión salta a quien tenga el mandato apagado, a los suspendidos y a los marcados «Inactivo confirmado». La publicación solo vuelve a sellar mandatos existentes: un atleta dado de alta después no entra hasta que se vuelva a ejecutar la emisión con autorización. Se apaga atleta por atleta desde el panel del Coach.
+

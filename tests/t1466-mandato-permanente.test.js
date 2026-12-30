@@ -18,7 +18,8 @@ test('T1466/T1468 the caps are fixed in code: a mandate document can never be wi
   assert.equal(M.mandateProblem(mandate()), null);
   for (const [k, v] of [['maxLoadPct', 11], ['maxLoadAbs', 25], ['maxRepsDelta', 4], ['maxRestDeltaSeconds', 60]])
     assert.equal(M.mandateProblem(mandate({ limits: Object.assign({}, M.HARD_CAPS, { [k]: v }) })), 'LIMIT_' + k, k + '=' + v);
-  assert.equal(M.mandateProblem(mandate({ clientId: 'a-real-client' })), 'OWNER_ONLY');
+  assert.equal(M.mandateProblem(mandate({ clientId: 'an-athlete-of-the-coach' })), null, 'T1489: whose athlete it is is proven against the live client document');
+  assert.equal(M.mandateProblem(mandate({ clientId: '' })), 'BINDING');
   assert.equal(M.mandateProblem(mandate({ adjustmentTypes: ['DELOAD'] })), 'ADJUSTMENT_TYPES');
   assert.equal(M.mandateProblem(mandate({ schema: 'vdsen-standing-mandate-v1' })), 'SCHEMA', 'the dumbbell-only mandate is not silently widened');
 });
@@ -56,11 +57,14 @@ test('T1466 the mandate channel takes a kind and a client, never limits, and onl
   const db = { collection() { throw new Error('must not reach the database'); } };
   await assert.rejects(() => ops.issue({ db, env: env({ kind: 'STANDING_MANDATE', clientId: 'o', limits: { maxLoadPct: 20 } }) }), /PERMIT_REQUEST_MANDATE_FIELDS/);
   await assert.rejects(() => ops.issue({ db, env: env({ kind: 'SOMETHING', clientId: 'o' }) }), /PERMIT_REQUEST_KIND/);
+  // T1489: the roster request names no athlete and takes nothing else
+  for (const extra of [{ clientId: 'x' }, { limits: { maxLoadPct: 20 } }]) await assert.rejects(() => ops.issue({ db, env: env(Object.assign({ kind: 'MANDATE_ROSTER' }, extra)) }), /PERMIT_REQUEST_MANDATE_FIELDS/);
+  await assert.rejects(() => ops.issue({ db, env: env({ kind: 'MANDATE_ROSTER' }, { VDSEN_PERMIT_CHANNEL: 'web' }) }), /PERMIT_CHANNEL_NOT_PROTECTED/);
   await assert.rejects(() => ops.issue({ db, env: env({ kind: 'STANDING_MANDATE', clientId: 'o' }, { VDSEN_PERMIT_CHANNEL: 'web' }) }), /PERMIT_CHANNEL_NOT_PROTECTED/);
 });
 
 test('T1466 nothing reachable from a web route or an executor verb writes a mandate', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   for (const f of ['api/autonomous-progression-trigger.js', 'api/_permitSupervisionRoute.js', 'api/_stagingAuthorityRoutes.js', 'scripts/pilot/isolated-operational-executor.cjs', 'services/operational-executor/server.cjs'])
-    assert.doesNotMatch(read(f), /issueMandate|restampMandate/, f);
+    assert.doesNotMatch(read(f), /issueMandate|restampMandate|rosterMandates/, f);
 });
