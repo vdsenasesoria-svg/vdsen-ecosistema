@@ -138,7 +138,9 @@ function runRealClientCalculateProgression(plan, logs, currentWeek, dayIndex, po
     _updateEngineState: () => null,
     Date, Math, Number, String, Object, Array, JSON, parseFloat, parseInt, isNaN, isFinite
   };
-  vm.runInNewContext(deloadSrc + '\n' + calcSrc + '\nthis.calculateProgression = calculateProgression;', sandbox);
+  // T1488: the engine reads the Coach's prescribed RIR through the Client's own _coachRIR.
+  const coachRirSrc = extractFunction(CLIENT_HTML, 'function _coachRIR(');
+  vm.runInNewContext(coachRirSrc + '\n' + deloadSrc + '\n' + calcSrc + '\nthis.calculateProgression = calculateProgression;', sandbox);
   return sandbox.calculateProgression(dayIndex, postData);
 }
 
