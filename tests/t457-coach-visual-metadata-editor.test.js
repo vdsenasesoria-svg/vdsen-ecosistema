@@ -3,7 +3,7 @@ const editor = require('../assets/exercise-visual-metadata-editor.js');
 
 const base = { gym:'Smart Fit San Diego', equipment:'Matrix · placas', assetRef:'assets/exercises/pending-license.svg', imageUrl:'', instructions:' cue ', setup:'setup', execution:'execution', technicalObjective:'objective', commonErrors:'error 1\nerror 2', variants:'[{"name":"agarre neutro"}]' };
 const patch = editor.buildPatch(base);
-assert.equal(patch.gym, 'Smart Fit San Diego');
+assert.equal('gym' in patch, false, 'T1494: the catalog has no gym');
 assert.deepEqual(patch.commonErrors, ['error 1', 'error 2']);
 assert.equal(patch.variants[0].name, 'agarre neutro');
 assert.throws(() => editor.buildPatch({ ...base, imageUrl:'javascript:alert(1)' }), /HTTPS|asset local/);

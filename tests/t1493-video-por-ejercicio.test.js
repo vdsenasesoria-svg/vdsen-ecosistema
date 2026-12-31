@@ -38,13 +38,13 @@ const catalog = () => [
   { id: 'd', name: 'Remo en polea', coachId: 'c' },
 ];
 
-test('saving a link writes only videoUrl, to every entry with that name and gym', async () => {
+test('saving a link writes only videoUrl, to every entry with that name', async () => {
   const c = coach(catalog());
   c.sandbox.openExerciseVideoEditor(c.sandbox._allExercises[0]);
   c.byId['exv-url'].value = ' ' + A + ' ';
   await c.byId['exv-save'].onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(c.writes)), [['a', { videoUrl: A }], ['b', { videoUrl: A }]]);
-  assert.match(c.toasts[0], /Video guardado en 2 fichas/);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.writes)), [['a', { videoUrl: A }], ['b', { videoUrl: A }], ['c', { videoUrl: A }]]);
+  assert.match(c.toasts[0], /Video guardado en 3 fichas/);
   assert.equal(c.sandbox.rerendered, true);
   assert.equal(c.byId.exerciseVideoEditor, undefined, 'the dialog closes');
 });

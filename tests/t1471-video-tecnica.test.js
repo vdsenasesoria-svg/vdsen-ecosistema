@@ -45,7 +45,7 @@ function athlete(entries, plan, extra = {}) {
   }, extra);
   vm.createContext(sandbox);
   const block = CLIENT.slice(CLIENT.indexOf('// ── T1471 — video de técnica'), CLIENT.indexOf('var _exerciseSheetPreviousFocus'));
-  const helpers = ['_normalizeExerciseCatalogKey', '_catalogEntryMatchesGym', '_catalogEntryHasGymScope', '_findPrescribedVariant',
+  const helpers = ['_normalizeExerciseCatalogKey', '_mediaNameKey', '_catalogMediaFor', '_findPrescribedVariant',
     '_decorateResolvedExerciseCatalog', '_findVariantEquipmentCatalogMatch', '_safeClientMediaUrl', '_getPlanExerciseAt'].map(fnSource);
   vm.runInContext(helpers.join('\n') + '\n' + block, sandbox);
   sandbox.els = els;
@@ -101,17 +101,21 @@ test('video resolves by exerciseId first, then exact name or alias', () => {
   assert.equal(s._resolveTechniqueVideoId({ nombre: 'Press' }), '', 'no partial-name guessing');
 });
 
-test('gym entry wins, another gym is only a fallback and conflicting videos show nothing', () => {
+test('one catalog for every gym: a stored gym changes nothing, linked names get the video, conflicts show nothing', () => {
   const s = athlete([
     { exerciseId: 'a', name: 'Jalón', gym: 'Sede Dos', videoUrl: url(B) },
-    { exerciseId: 'b', name: 'Jalón', gym: 'Sede Uno', videoUrl: url(A) },
-    { exerciseId: 'c', name: 'Curl', gym: 'Sede Dos', videoUrl: url(B) },
+    { exerciseId: 'c', name: 'Curl martillo', mediaNames: ['Curl martillo en polea'], videoUrl: url(B) },
     { exerciseId: 'd', name: 'Fondos', videoUrl: url(A) },
-    { exerciseId: 'e', name: 'Fondos', videoUrl: url(B) }
+    { exerciseId: 'e', name: 'Fondos', videoUrl: url(B) },
+    { exerciseId: 'f', name: 'Remo ★ |', videoUrl: url(A) },
+    { exerciseId: 'g', name: 'Press', videoUrl: url(A) },
+    { exerciseId: 'h', name: 'Press plano', mediaNames: ['Press'], videoUrl: url(B) }
   ], []);
-  assert.equal(s._resolveTechniqueVideoId({ nombre: 'Jalón' }), A);
-  assert.equal(s._resolveTechniqueVideoId({ nombre: 'Curl' }), B);
+  assert.equal(s._resolveTechniqueVideoId({ nombre: 'Jalón' }), B);
+  assert.equal(s._resolveTechniqueVideoId({ nombre: 'Curl martillo en polea' }), B, 'linked name');
   assert.equal(s._resolveTechniqueVideoId({ nombre: 'Fondos' }), '');
+  assert.equal(s._resolveTechniqueVideoId({ nombre: 'remo' }), A, 'decorations in a catalog name do not matter');
+  assert.equal(s._resolveTechniqueVideoId({ nombre: 'Press' }), A, 'its own entry wins over a linked one');
 });
 
 test('a substitute shows its own video, never the original one', () => {

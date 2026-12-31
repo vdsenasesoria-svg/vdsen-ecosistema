@@ -105,7 +105,7 @@ test('the adapter publishes ALL relevant visual fields, not just the image ones'
     imageUrl: 'https://example.invalid/x', assetRef: 'exercise-media/' + COACH_A + '/exA/image-aaaaaaaaaaaaaaaa',
   });
   const patch = sdk.writes[0].patch;
-  assert.equal(patch.gym, 'San Diego');
+  assert.equal('gym' in patch, false, 'T1494: the catalog has no gym');
   assert.equal(patch.equipment, 'Mancuernas');
   assert.equal(patch.instructions, 'texto');
   assert.equal(patch.imageUrl, 'https://example.invalid/x');
@@ -120,15 +120,15 @@ test('the adapter refuses ownership and arbitrary fields', async () => {
     createdAt: '2020-01-01', evil: 'payload', __proto__: { polluted: true },
   });
   const patch = sdk.writes[0].patch;
-  assert.equal(patch.gym, 'x');
+  assert.equal('gym' in patch, false);
   for (const k of ['coachId', 'exerciseId', 'id', 'prescriptionExerciseId', 'createdAt', 'evil', 'polluted']) {
     assert.equal(Object.prototype.hasOwnProperty.call(patch, k), false, 'must not write: ' + k);
   }
 });
 
-test('the allow-list is exactly the ten visual fields plus the technique video (T1471) and is exported for review', () => {
+test('the allow-list is exactly the nine visual fields plus the technique video (T1471) and is exported for review', () => {
   assert.deepEqual(ADAPTER.ALLOWED_VISUAL_FIELDS.slice().sort(), [
-    'assetRef', 'commonErrors', 'equipment', 'execution', 'gym', 'imageUrl',
+    'assetRef', 'commonErrors', 'equipment', 'execution', 'imageUrl',
     'instructions', 'setup', 'technicalObjective', 'variants', 'videoUrl',
   ]);
 });

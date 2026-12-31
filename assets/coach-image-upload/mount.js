@@ -45,7 +45,6 @@
     function buildMetadata() {
       if (typeof opts.buildMetadata === 'function') return opts.buildMetadata();
       return root.VDSEN_VISUAL_METADATA_EDITOR.buildPatch({
-        gym: opts.read('vm-gym'),
         equipment: opts.read('vm-equipment'),
         assetRef: opts.read('vm-asset'),
         imageUrl: opts.read('vm-image'),

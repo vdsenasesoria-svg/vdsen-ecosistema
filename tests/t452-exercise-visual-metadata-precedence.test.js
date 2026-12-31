@@ -25,7 +25,7 @@ sandbox.EXERCISE_CATALOG_ENTRIES = [
   { exerciseId:'site-firestore', name:'Belt Squat', gym:'Smart Fit San Diego', instructions:'SITE_FIRESTORE' }
 ];
 let resolved = sandbox._resolveExerciseVisualCatalog({ exerciseName:'Belt Squat' });
-assert.ok(resolved && resolved.instructions === 'SITE_FIRESTORE', 'site-specific Firestore metadata wins over generic Coach metadata');
+assert.ok(resolved && resolved._catalogSource === 'site_catalog', 'T1494: a gym stored on a catalog entry gives it no precedence');
 
 sandbox.EXERCISE_CATALOG_ENTRIES = [
   { exerciseId:'generic-coach', name:'Belt Squat', instructions:'GENERIC_COACH' }
@@ -41,9 +41,9 @@ assert.ok(resolved && resolved.instructions === 'GENERIC_BY_EXACT_ID' && resolve
 
 sandbox.EXERCISE_CATALOG_BY_ID = {};
 sandbox.EXERCISE_CATALOG_ENTRIES = [
-  { exerciseId:'site-a', name:'Belt Squat', gym:'San Diego', instructions:'A' },
-  { exerciseId:'site-b', name:'Belt Squat', gym:'Smart Fit San Diego', instructions:'B' }
+  { exerciseId:'a', name:'Remo Inventado', instructions:'A' },
+  { exerciseId:'b', name:'Remo Inventado', instructions:'B' }
 ];
-assert.strictEqual(sandbox._resolveExerciseVisualCatalog({ exerciseName:'Belt Squat' }), null, 'same-tier duplicate metadata stays ambiguous and is not selected by position');
+assert.strictEqual(sandbox._resolveExerciseVisualCatalog({ exerciseName:'Remo Inventado' }), null, 'same-tier duplicate metadata stays ambiguous and is not selected by position');
 
 console.log('T452 — exercise visual metadata precedence: PASS');
