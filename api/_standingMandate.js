@@ -3,7 +3,8 @@
 // is nothing to decide per cycle. T1489 (owner decision 2026-12-30): every athlete of the Coach, not only the Coach's own account; one mandate per athlete, so each one
 // can be switched off on its own. It never widens anything: a derived permit is an ordinary individual permit (same structure, same `verifyPermit`, same individual lane),
 // never wider than the mandate, and the mandate itself is never wider than HARD_CAPS below, whatever its document says.
-//   - Written ONLY by the protected lane (issue / restamp). The executor may only read it, or switch it off (revocation can only reduce authority).
+//   - Written by the protected lane (issue / restamp). The executor may read it or switch it off (revocation can only reduce authority). Its ONE creation path
+//     (T1492, owner decision 2026-12-30) copies the Coach's new-client rule, which only the protected lane writes, for an athlete registered after that rule.
 //   - Bound to one STOP epoch, one runtime and the exact magnitude policy bytes: any of them moving disables it until the protected lane restamps or reissues it.
 //   - One change (load, reps, sets or rest) per exercise and target week, kept in a ledger outside the permit so that replacing a permit never reopens a week already used.
 const crypto = require('node:crypto');
@@ -15,6 +16,7 @@ const eligibility = require('./_clientEligibility.js');
 const loadRules = require('./_loadProgression.js');
 
 const SCHEMA = 'vdsen-standing-mandate-v2';
+const RULE_SCHEMA = 'vdsen-new-client-rule-v1';
 // Owner decision (T1468): every kind of equipment, progression by load, reps, sets or rest. +10 % load per exposure at most; the step and the absolute cap of each
 // kind of equipment live in _loadProgression.js (dumbbells stay at +4 kg, 2 kg steps and 40 kg per hand). Constants, not request fields.
 const HARD_CAPS = Object.freeze({ maxLoadPct: loadRules.MAX_LOAD_PCT, maxLoadAbs: 20, maxRepsDelta: 3, maxRestDeltaSeconds: 30 });
@@ -32,6 +34,7 @@ const isoSeconds = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, '.000Z'
 const numericPilot = (db) => db.collection('releaseControl').doc('numericPilot');
 const mandateRef = (db, clientId) => numericPilot(db).collection('standingMandates').doc(permitLib.permitId(clientId));
 const ledgerRef = (db, clientId) => numericPilot(db).collection('mandateLedger').doc(permitLib.permitId(clientId));
+const ruleRef = (db, coachId) => numericPilot(db).collection('newClientRules').doc(permitLib.permitId(coachId));
 const changeKey = (planId, exerciseId, week) => 'w_' + sha256(planId + '|' + exerciseId + '|' + week).slice(0, 24);
 
 // The methodology the owner authorized is the one in these files. Line endings are normalized so the same commit hashes the same everywhere.
@@ -53,6 +56,52 @@ function mandateProblem(m) {
   return null;
 }
 const revoked = (m) => m.enabled !== true || (m.revokedAt !== null && m.revokedAt !== undefined);
+const ruleProblem = (r) => (!r || r.schema !== RULE_SCHEMA ? 'SCHEMA' : mandateProblem(Object.assign({}, r, { schema: SCHEMA, clientId: r.ownerId })));
+
+// The registration instant is the database's own creation time of clients/{id}: no field that an app writes can make an old athlete look new.
+function createdMs(snap) {
+  const t = snap && snap.createTime;
+  if (!t) return NaN;
+  return typeof t.toMillis === 'function' ? t.toMillis() : Date.parse(t);
+}
+
+// The Coach's new-client rule, only if it covers THIS athlete: registered after the rule was turned on, of that Coach, and not suspended or marked inactive.
+async function coveringRule({ db, read, clientId }) {
+  const cSnap = await read(db.collection('clients').doc(clientId)), client = snapData(cSnap);
+  if (!client || typeof client.coachId !== 'string' || !client.coachId || !eligibility.isClientStatusValid(client)) return null;
+  const rule = snapData(await read(ruleRef(db, client.coachId)));
+  if (!rule || ruleProblem(rule) || revoked(rule) || rule.ownerId !== client.coachId) return null;
+  if (!(createdMs(cSnap) > Date.parse(rule.issuedAt))) return null;
+  const advisory = snapData(await read(db.collection('advisory').doc(clientId)));
+  return advisory && advisory.coachId === client.coachId && advisory.status === 'INACTIVO' ? null : rule;
+}
+
+function mandateFromRule(rule, clientId, at) {
+  return { schema: SCHEMA, enabled: true, revokedAt: null, ownerId: rule.ownerId, clientId, limits: Object.assign({}, rule.limits), adjustmentTypes: rule.adjustmentTypes.slice(),
+    policyHash: rule.policyHash, approvedStopEpoch: rule.approvedStopEpoch, approvedRuntime: Object.assign({}, rule.approvedRuntime), issuedAt: at, stampedAt: at, enrolledByRule: rule.issuedAt };
+}
+
+// Executor side of the rule: writes the mandate of ONE covered athlete that has none. It never replaces a mandate (a switched-off one stays off) and never undoes a
+// revocation made by hand. Closed unless the rule is bound to the live STOP epoch, runtime and methodology.
+async function enrolFromRule({ db, clientId, runtime, clock = Date.now }) {
+  const liveHash = policyHash();
+  return db.runTransaction(async (tx) => {
+    if (snapData(await tx.get(mandateRef(db, clientId)))) return true;
+    const rule = await coveringRule({ db, read: (r) => tx.get(r), clientId });
+    if (!rule || rule.policyHash !== liveHash) return false;
+    const control = snapData(await tx.get(db.collection('releaseControl').doc('autoCohortRenewalControl')));
+    if (!control || control.stopEpoch !== rule.approvedStopEpoch) return false;
+    if (!runtime || runtime.sha !== rule.approvedRuntime.sha || runtime.deploymentId !== rule.approvedRuntime.deploymentId) return false;
+    const coach = snapData(await tx.get(db.collection('coaches').doc(rule.ownerId)));
+    if (!coach || coach.role !== 'coach') return false;
+    const old = snapData(await tx.get(laneLib.permitRef(db, clientId))), lane = snapData(await tx.get(laneLib.laneRef(db, clientId)));
+    const since = Date.parse(rule.issuedAt), standsAfter = (at) => !(Date.parse(at) < since);
+    if (old && old.revoked === true && standsAfter(old.revokedAt)) return false;
+    if (lane && lane.enabled === false && lane.revokedAt && standsAfter(lane.revokedAt)) return false;
+    tx.set(mandateRef(db, clientId), mandateFromRule(rule, clientId, new Date(clock()).toISOString()));
+    return true;
+  });
+}
 
 // Every prescribed exercise of the live plan except cardio. Equipment only chooses the load step and cap, so an unidentified machine is covered too.
 function eligiblePids({ plan }) {
@@ -74,7 +123,7 @@ function targetRangeFor({ entries, plan }) {
 async function deriveFromMandate({ db, clientId, planId, runtime, clock = Date.now }) {
   const none = (status) => ({ status });
   const peek = snapData(await mandateRef(db, clientId).get());
-  if (!peek) return none('NO_MANDATE');   // everyone else: one read, nothing changes
+  if (!peek && !(await enrolFromRule({ db, clientId, runtime, clock }))) return none('NO_MANDATE');   // everyone else: nothing is written
   const numeric = require('./_numericPilotContract.js');
   const shadow = require('../assets/progression-auto-apply-shadow.js');
   const liveHash = policyHash();
@@ -192,22 +241,59 @@ async function rosterMandates({ db, coachId, runtime, restampOnly = false, clock
     else if ((await issueMandate(Object.assign({ keepRevoked: true }, input))).status === 'MANDATE_ISSUED') count.issued++;
     else count.revoked++;
   }
+  if (restampOnly) await restampNewClientRule({ db, coachId, runtime, clock });
   // A restamp that leaves an authorized athlete behind (changed methodology) must fail loudly: that needs a new issue, not a silent re-authorization.
   if (restampOnly && count.outdated) throw new Error('MANDATE_POLICY_CHANGED');
   return Object.assign({ status: restampOnly ? 'MANDATE_ROSTER_RESTAMPED' : 'MANDATE_ROSTER_ISSUED' }, count);
 }
 
+// ---- protected lane only: the Coach's switch for athletes registered from now on. ----
+// Turning it on again keeps the original instant, so athletes registered in between stay covered; after an off, only athletes registered later are.
+async function setNewClientRule({ db, coachId, runtime, on, clock = Date.now }) {
+  if (!coachId) throw new Error('COACH_REQUIRED');
+  return db.runTransaction(async (tx) => {
+    const ref = ruleRef(db, coachId), old = snapData(await tx.get(ref));
+    const at = new Date(clock()).toISOString();
+    if (!on) {
+      if (old) tx.set(ref, { enabled: false, revokedAt: at }, { merge: true });
+      return { status: 'NEW_CLIENT_RULE_OFF' };
+    }
+    const bound = await liveBindings(db, tx, coachId, runtime);
+    const standing = old && !ruleProblem(old) && !revoked(old) && old.ownerId === coachId;
+    const rule = Object.assign({ schema: RULE_SCHEMA, enabled: true, revokedAt: null, ownerId: coachId, limits: Object.assign({}, HARD_CAPS), adjustmentTypes: DIMENSIONS.slice(),
+      policyHash: policyHash(), issuedAt: standing ? old.issuedAt : at, stampedAt: at }, bound);
+    const bad = ruleProblem(rule); if (bad) throw new Error('MANDATE_INVALID:' + bad);
+    tx.set(ref, rule);
+    return { status: 'NEW_CLIENT_RULE_ON' };
+  });
+}
+
+// Part of the release step: a rule that is on is bound to the new STOP epoch and runtime; its instant never moves.
+async function restampNewClientRule({ db, coachId, runtime, clock = Date.now }) {
+  return db.runTransaction(async (tx) => {
+    const ref = ruleRef(db, coachId), old = snapData(await tx.get(ref));
+    if (!old || ruleProblem(old) || revoked(old) || old.ownerId !== coachId) return false;
+    if (old.policyHash !== policyHash()) throw new Error('MANDATE_POLICY_CHANGED');
+    const bound = await liveBindings(db, tx, coachId, runtime);
+    tx.set(ref, Object.assign({}, old, bound, { stampedAt: new Date(clock()).toISOString() }));
+    return true;
+  });
+}
+
 // Read-only, for the Coach's supervision panel.
 async function mandateStatus({ db, coachId, clientId }) {
-  const snap = await mandateRef(db, clientId).get(), m = snapData(snap);
+  const snap = await mandateRef(db, clientId).get();
+  // A new athlete covered by the rule shows as on before the first session creates the mandate, so the Coach can also switch it off right away.
+  const m = snapData(snap) || await coveringRule({ db, read: (r) => r.get(), clientId });
   if (!m || m.ownerId !== coachId) return null;
   const ctl = snapData(await db.collection('releaseControl').doc('autoCohortRenewalControl').get());
   let state = 'ACTIVE';
   if (revoked(m)) state = 'REVOKED';
-  else if (mandateProblem(m) || !ctl || ctl.stopEpoch !== m.approvedStopEpoch) state = 'STOPPED';
+  else if ((m.schema === RULE_SCHEMA ? ruleProblem(m) : mandateProblem(m)) || !ctl || ctl.stopEpoch !== m.approvedStopEpoch) state = 'STOPPED';
   const ledger = snapData(await ledgerRef(db, clientId).get());
   const changes = Object.values((ledger && ledger.changes) || {}).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10);
   return { state, limits: m.limits, changes };
 }
 
-module.exports = { SCHEMA, HARD_CAPS, mandateRef, ledgerRef, changeKey, policyHash, mandateProblem, eligiblePids, targetRangeFor, deriveFromMandate, issueMandate, restampMandate, rosterMandates, mandateStatus };
+module.exports = { SCHEMA, HARD_CAPS, mandateRef, ledgerRef, changeKey, policyHash, mandateProblem, eligiblePids, targetRangeFor, deriveFromMandate, issueMandate, restampMandate, rosterMandates, mandateStatus,
+  ruleRef, coveringRule, mandateFromRule, enrolFromRule, setNewClientRule };

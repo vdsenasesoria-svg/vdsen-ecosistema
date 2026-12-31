@@ -178,13 +178,18 @@ async function revokePermit({ db, coachId, clientId, clock = Date.now }) {
     // T1466: the same single switch also turns off the standing mandate, so nothing is derived again after a revocation.
     const mRef = db.collection('releaseControl').doc('numericPilot').collection('standingMandates').doc(permitId(clientId)), mSnap = await tx.get(mRef);
     const mandate = mSnap && mSnap.exists === true ? mSnap.data() : null;
-    if (!snap.exists && !mandate) throw new Error('PERMIT_ABSENT');
+    // T1492: a new athlete covered by the Coach's rule can be switched off before its mandate exists; the switch is then recorded as a revoked mandate.
+    const standing = require('./_standingMandate.js');
+    const rule = !snap.exists && !mandate ? await standing.coveringRule({ db, read: (r) => tx.get(r), clientId }) : null;
+    if (rule && rule.ownerId !== coachId) throw new Error('NOT_YOUR_PERMIT');
+    if (!snap.exists && !mandate && !rule) throw new Error('PERMIT_ABSENT');
     if ((snap.exists && snap.data().ownerId !== coachId) || (mandate && mandate.ownerId !== coachId)) throw new Error('NOT_YOUR_PERMIT');
     // T1451: the individual lane's state (if any) is closed in the same transaction, so a revoked permit can never leave an open lane behind.
     const laneDoc = db.collection('releaseControl').doc('numericPilot').collection('individualLane').doc(permitId(clientId)), laneSnap = await tx.get(laneDoc);
     const at = new Date(clock()).toISOString();
     if (snap.exists) tx.set(ref, { revoked: true, status: 'REVOKED', revokedAt: at, revokedBy: coachId }, { merge: true });
     if (mandate) tx.set(mRef, { enabled: false, revokedAt: at, revokedBy: coachId }, { merge: true });
+    if (rule) tx.set(mRef, Object.assign(standing.mandateFromRule(rule, clientId, at), { enabled: false, revokedAt: at, revokedBy: coachId }));
     if (laneSnap.exists) tx.set(laneDoc, { enabled: false, revokedAt: at, revokedBy: coachId }, { merge: true });   // T1431: the audit trail names the verified actor (the owner, checked above)
     return { status: 'REVOKED' };
   });
