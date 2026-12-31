@@ -7812,6 +7812,8 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
             '</div>';
           })()
         : '')+
+      // T1493: an exercise with a Coach video shows it on the card itself, not behind "Ver más" (empty when there is none).
+      (typeof _buildTechniqueVideoButtonHtml === 'function' ? _buildTechniqueVideoButtonHtml(ej, di, ei) : '')+
       _exMoreBtnHtml(di, ei, (ej.sets || []).some(function(x) { return !!_plainSetNote(ej, x && x.setNote); }))+
       (_exSubData ? '<div>' : _xmOpen(di, ei))+
       ((catData && catData.motorPattern) || _exSubData || _exNoteInline
@@ -7841,7 +7843,6 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       (_exSkipEntry ? _exSkipLinkHtml : '')+
       _xmOpen(di, ei)+
       _buildExerciseMediaHtml(ej)+
-      (typeof _buildTechniqueVideoButtonHtml === 'function' ? _buildTechniqueVideoButtonHtml(ej, di, ei) : '')+
       '<div class="xh-tools">'+
         '<button class="tap-target chipbtn" onclick="toggleExUnit('+di+','+ei+')" aria-label="Cambiar unidad, actual '+unit+'">'+unit+' <svg class="ico sm" aria-hidden="true" focusable="false"><use href="#i-swap"/></svg></button>'+
         (_exSkipEntry ? '' : _exSkipLinkHtml)+

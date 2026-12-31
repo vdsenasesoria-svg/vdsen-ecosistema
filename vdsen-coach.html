@@ -1311,7 +1311,8 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
       <option>Bisagra</option><option>Core</option><option>Cardio</option><option>Otro</option>
     </select>
     <label class="block text-xs text-[#888] mb-1" for="ex-video">Video de técnica (YouTube)</label>
-    <input id="ex-video" type="url" inputmode="url" class="input-field mb-3" placeholder="https://youtu.be/... (opcional)">
+    <input id="ex-video" type="url" inputmode="url" class="input-field mb-1" placeholder="https://youtu.be/... (opcional)">
+    <p class="text-[11px] text-[#666] mb-3">En YouTube ponlo como <b>No listado</b>; uno Privado no lo ven tus clientes.</p>
     <details style="margin-bottom:12px">
       <summary style="cursor:pointer;font-size:11px;color:var(--text-muted);letter-spacing:.5px;list-style:none;display:flex;align-items:center;gap:4px">
         <span>▸</span><span>Detalles avanzados (equipamiento, fibra, fatiga, curva, notas)</span>
@@ -5239,6 +5240,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
           <select id="exFilterEquip" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:100px;font-size:12px">
             <option value="">Todo el equipo</option>${equipOpts}
           </select>
+          <select id="exFilterVideo" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px" aria-label="Filtrar por video">
+            <option value="">Todos los videos</option>
+            <option value="without">Sin video</option>
+            <option value="with">Con video</option>
+          </select>
           <select id="exFilterPhoto" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px" aria-label="Filtrar por foto">
             <option value="">Todas las fotos</option>
             <option value="without">Sin foto (pendientes)</option>
@@ -5255,6 +5261,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     const muscle  = (document.getElementById('exFilterMuscle')?.value||'').toLowerCase();
     const equip   = (document.getElementById('exFilterEquip')?.value||'').toLowerCase();
     const photo   = (document.getElementById('exFilterPhoto')?.value||'').toLowerCase();
+    const video   = (document.getElementById('exFilterVideo')?.value||'').toLowerCase();
     const filtered = _allExercises.filter(ex => {
       if (term && !(
         (ex.name||'').toLowerCase().includes(term) ||
@@ -5269,12 +5276,70 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       const hasPhoto = Boolean((ex.imageUrl || '').trim());
       if (photo === 'without' && hasPhoto) return false;
       if (photo === 'with' && !hasPhoto) return false;
+      const hasVideo = Boolean((ex.videoUrl || '').trim());
+      if (video === 'without' && hasVideo) return false;
+      if (video === 'with' && !hasVideo) return false;
       return true;
     });
     _renderExerciseList(filtered);
   };
   // Mantener compatibilidad con oninput legacy
   window._filterExercises = function(term) { if(document.getElementById('exSearchInput')) document.getElementById('exSearchInput').value=term||''; window._filterExercisesAdv(); };
+
+  // ── T1493 — one exercise, one YouTube link ──────────────────────────────
+  // Every catalog entry with the same name (and gym) takes the link: two different links under one name show NONE to the athlete.
+  function _videoTargets(entries, exercise) {
+    var key = function (v) { return String(v || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' '); };
+    var name = key(exercise.name), gym = key(exercise.gym);
+    return entries.filter(function (e) { return e.id === exercise.id || (name && key(e.name) === name && key(e.gym) === gym); });
+  }
+
+  function openExerciseVideoEditor(exercise) {
+    var previous = document.getElementById('exerciseVideoEditor'); if (previous) previous.remove();
+    var ov = document.createElement('div');
+    ov.id = 'exerciseVideoEditor'; ov.className = 'modal-overlay'; ov.style.display = 'flex';
+    ov.innerHTML = '<div class="modal-box" style="max-width:420px">' +
+      '<h3 class="text-lg font-bold">Video de YouTube</h3><p id="exv-name" class="text-sm text-[#888] mb-2"></p>' +
+      '<label class="block text-xs text-[#888] mb-1" for="exv-url">Pega el enlace del video</label>' +
+      '<input id="exv-url" type="url" inputmode="url" class="input-field mb-2" placeholder="https://youtu.be/...">' +
+      '<p class="text-xs text-[#888] mb-2">En YouTube ponlo como <b>No listado</b>. Uno <b>Privado</b> no lo pueden ver tus clientes.</p>' +
+      '<p id="exv-status" role="alert" class="text-xs mb-2" style="color:#f08080"></p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="exv-save" type="button" class="btn-primary">Guardar</button>' +
+      '<button id="exv-try" type="button" class="btn-secondary">Probar</button>' +
+      (exercise.videoUrl ? '<button id="exv-remove" type="button" class="btn-secondary">Quitar video</button>' : '') +
+      '<button id="exv-close" type="button" class="btn-secondary">Cancelar</button></div></div>';
+    document.body.appendChild(ov);
+    var el = function (id) { return document.getElementById(id); };
+    el('exv-name').textContent = exercise.name || '';
+    el('exv-url').value = exercise.videoUrl || '';
+    var readLink = function () {
+      var url = window.VDSEN_VISUAL_METADATA_EDITOR.youTubeUrl(el('exv-url').value);
+      if (!url) throw new Error('Pega primero el enlace de YouTube.');
+      return url;
+    };
+    var store = async function (url) {
+      var targets = _videoTargets(_allExercises, exercise);
+      for (var i = 0; i < targets.length; i++) {
+        await updateDoc(doc(db, 'exercises', targets[i].id), { videoUrl: url });
+        targets[i].videoUrl = url;
+      }
+      ov.remove();
+      showToast((url ? 'Video guardado' : 'Video quitado') + (targets.length > 1 ? ' en ' + targets.length + ' fichas con este nombre' : ''));
+      window._filterExercisesAdv();
+    };
+    var run = async function (button, job) {
+      el('exv-status').textContent = ''; button.disabled = true;
+      try { await job(); } catch (e) { el('exv-status').textContent = e.message || 'No se pudo guardar'; button.disabled = false; }
+    };
+    el('exv-save').onclick = function () { return run(el('exv-save'), function () { return store(readLink()); }); };
+    el('exv-try').onclick = function () {
+      el('exv-status').textContent = '';
+      try { window.open(readLink(), '_blank', 'noopener'); } catch (e) { el('exv-status').textContent = e.message; }
+    };
+    if (el('exv-remove')) el('exv-remove').onclick = function () { return run(el('exv-remove'), function () { return store(''); }); };
+    el('exv-close').onclick = function () { ov.remove(); };
+  }
+  window.openExerciseVideoEditor = openExerciseVideoEditor;
 
   function _renderExerciseList(exercises) {
     const container = document.getElementById("exerciseCatalog");
@@ -5317,6 +5382,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _delBtn.className = 'text-red-400 hover:text-red-300 px-2';
         _delBtn.textContent = '🗑️';
         _delBtn.onclick = () => deleteExercise(ex.id, ex.name || '');
+        const _videoBtn = document.createElement('button');
+        _videoBtn.className = 'text-lime-300 hover:text-white px-2 text-xs';
+        _videoBtn.textContent = ex.videoUrl ? '▶ Video ✓' : '▶ Video';
+        _videoBtn.title = ex.videoUrl ? 'Cambiar o quitar el video de YouTube' : 'Agregar video de YouTube';
+        _videoBtn.setAttribute('data-exercise-video', ex.id);
+        _videoBtn.onclick = () => openExerciseVideoEditor(ex);
+        _exActions.appendChild(_videoBtn);
         const _visualBtn = document.createElement('button');
         _visualBtn.className = 'text-lime-300 hover:text-white px-2 text-xs';
         _visualBtn.textContent = 'Visual';
