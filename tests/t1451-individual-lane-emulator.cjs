@@ -505,3 +505,84 @@ test('T1490.1 a plan numbered from 1 applies exactly like one numbered from 0: 3
     assert.deepEqual((await db.doc('plans/' + s.planId).get()).data(), planBefore, 'the stored plan is never rewritten');
   } finally { await app.delete(); }
 });
+
+// ---- T1492: athletes registered after the Coach's rule get the mandate by themselves (owner decision 2026-12-30) ----
+const ruleDocOf = async (db, s) => (await db.doc('releaseControl/numericPilot/newClientRules/' + Permit.permitId(s.coach)).get()).data();
+const restLane = () => require('../scripts/pilot/firestore-rest-protected-db.cjs').create(process.env);
+// The rule instant comes from the injected clock and the registration instant from the database (same machine here): a short pause orders them both ways.
+const pause = () => new Promise((r) => setTimeout(r, 60));
+const turnOn = async (db, s) => { await pause(); const out = await ops.issue({ db: restLane(), env: ROSTER_ENV(s, 'NEW_CLIENT_RULE_ON'), clock: () => Date.now() }); await pause(); return out; };
+// A second athlete of the same Coach, with their own plan and one finished session, registered NOW (the document did not exist before).
+async function register(db, s, o) {
+  const plan = (await db.doc('plans/' + s.planId).get()).data(), log = (await db.doc('logs/' + s.athlete).get()).data(), planId = 'plan-' + o;
+  await db.doc('clients/' + o).set({ coachId: s.coach, role: 'client', status: 'active', activePlanId: planId });
+  await db.doc('plans/' + planId).set(Object.assign({}, plan, { clientId: o }));
+  await db.doc('logs/' + o).set(Object.assign({}, log, { planId })); await db.doc('logs/' + o + '/mesos/' + planId).set(Object.assign({}, log, { planId }));
+  await db.doc('logs/' + o + '/starts/' + planId + '_1_0_0').set({ planId, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(NOW0 - 30000) });
+  return athlete(s, o);
+}
+
+test('T1492.1 an athlete registered after the rule gets the mandate on their first session and applies 30 -> 32 kg; one registered before gets nothing', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const early = 'e' + rnd(), s = await mseed(db, 'n1', { others: [early] });
+    const receipt = await turnOn(db, s);
+    assert.deepEqual(Object.keys(receipt).sort(), ['runtime', 'status']); assert.equal(receipt.status, 'NEW_CLIENT_RULE_ON');
+    assert.equal((await mandateDocOf(db, athlete(s, early))), undefined, 'turning it on enrolls nobody');
+    const c = await register(db, s, 'n' + rnd());
+    assert.equal((await run(db, s.coach, { verb: 'individual-permit-status', clientId: c.athlete })).result.mandate.state, 'ACTIVE', 'covered before the first session');
+    assert.equal(await mandateDocOf(db, c), undefined, 'reading writes nothing');
+    assert.equal((await materializeAs(db, c)).result.status, 'MATERIALIZED');
+    const m = await mandateDocOf(db, c);
+    assert.deepEqual(m.limits, { maxLoadPct: 10, maxLoadAbs: 20, maxRepsDelta: 3, maxRestDeltaSeconds: 30 });
+    assert.deepEqual(m.adjustmentTypes, ['LOAD', 'REPS', 'REST', 'SETS']); assert.equal(m.enrolledByRule, (await ruleDocOf(db, s)).issuedAt);
+    tickMs += 5000; assert.equal(written(await applyAs(db, c)), 1);
+    const ov = Object.values((await db.doc('logs/' + c.athlete + '/mesos/' + c.planId).get()).data().nextExposureOverlays).find((o) => o.status === 'APPLIED');
+    assert.equal(ov.appliedValue, 32);
+    assert.ok(REFUSED.has((await materializeAs(db, athlete(s, early))).result.status));
+    assert.equal(await mandateDocOf(db, athlete(s, early)), undefined);
+    assert.equal((await db.doc('releaseControl/autoCohortRenewalControl').get()).data().stopEpoch, 24);
+  } finally { await app.delete(); }
+});
+
+test('T1492.2 the Coach switch works before the first session, and a switched-off new athlete stays off', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'n2');
+    await turnOn(db, s);
+    const c = await register(db, s, 'o' + rnd());
+    assert.equal((await run(db, s.coach, { verb: 'individual-permit-revoke', clientId: c.athlete })).result.status, 'REVOKED');
+    assert.equal((await mandateDocOf(db, c)).enabled, false);
+    assert.ok(REFUSED.has((await materializeAs(db, c)).result.status));
+    assert.equal(await permitDocOf(db, c), undefined);
+    assert.equal((await run(db, s.coach, { verb: 'individual-permit-status', clientId: c.athlete })).result.mandate.state, 'REVOKED');
+    await assert.rejects(() => run(db, s.coach, { verb: 'individual-permit-revoke', clientId: s.athlete }), /PERMIT_ABSENT/, 'nothing to switch off for an athlete outside the rule');
+  } finally { await app.delete(); }
+});
+
+test('T1492.3 a release pauses the rule until restamped without moving its instant; off stops new enrolments and a later on does not reach back', opts, async () => {
+  const { app, db } = setup(); tickMs = NOW0;
+  try {
+    const s = await mseed(db, 'n3');
+    await turnOn(db, s);
+    const since = (await ruleDocOf(db, s)).issuedAt;
+    const c = await register(db, s, 'r' + rnd());
+    const SHA2 = 'b'.repeat(40), DPL2 = 'dpl_T1492New', rt2 = { sha: SHA2, deploymentId: DPL2 };
+    await db.doc('releaseControl/autoCohortRenewalControl').set({ stopEpoch: 25 }, { merge: true });
+    await db.doc('releaseControl/numericOperationalRuntime').set({ runtimeSha: SHA2, deploymentId: DPL2 }, { merge: true });
+    const derive = (x) => Mandate.deriveFromMandate({ db, clientId: x.athlete, planId: x.planId, runtime: rt2, clock });
+    assert.equal((await derive(c)).status, 'NO_MANDATE');
+    assert.equal(await mandateDocOf(db, c), undefined);
+    const env2 = ROSTER_ENV(s, 'MANDATE_ROSTER_RESTAMP', { VDSEN_NUMERIC_PILOT_RUNTIME_SHA: SHA2, VERCEL_DEPLOYMENT_ID: DPL2 });
+    await ops.issue({ db: restLane(), env: env2, clock });
+    const rule = await ruleDocOf(db, s); assert.equal(rule.issuedAt, since); assert.equal(rule.approvedStopEpoch, 25);
+    assert.equal((await derive(c)).status, 'DERIVED');
+    await ops.issue({ db: restLane(), env: ROSTER_ENV(s, 'NEW_CLIENT_RULE_OFF'), clock });
+    assert.equal((await ruleDocOf(db, s)).enabled, false);
+    const d = await register(db, s, 'f' + rnd());
+    assert.equal((await derive(d)).status, 'NO_MANDATE');
+    assert.equal((await derive(c)).status, 'CURRENT', 'an athlete already enrolled keeps the mandate');
+    await ops.issue({ db, env: Object.assign({}, env2, { PERMIT_REQUEST_JSON: JSON.stringify({ kind: 'NEW_CLIENT_RULE_ON' }) }), clock: () => Date.now() + 60 });
+    assert.equal((await derive(d)).status, 'NO_MANDATE', 'registered while the rule was off');
+  } finally { await app.delete(); }
+});

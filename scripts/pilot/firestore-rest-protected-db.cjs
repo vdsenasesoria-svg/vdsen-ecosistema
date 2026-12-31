@@ -33,7 +33,7 @@ function create(env = process.env, fetchImpl = globalThis.fetch) {
     const t = await r.text(); let b = null; try { b = JSON.parse(t); } catch (_) { /* not json */ }
     return { s: r.status, b };
   };
-  const snap = (r) => ({ exists: r.s === 200, data: () => (r.s === 200 ? decDoc(r.b) : undefined), updateTime: r.s === 200 ? timeOf(r.b.updateTime) : undefined });
+  const snap = (r) => ({ exists: r.s === 200, data: () => (r.s === 200 ? decDoc(r.b) : undefined), updateTime: r.s === 200 ? timeOf(r.b.updateTime) : undefined, createTime: r.s === 200 ? r.b.createTime : undefined });
   // T1489: the roster action needs one equality filter on a top-level collection; nothing else is offered.
   const where = (collection) => (field, op, value) => ({ get: async () => {
     if (op !== '==' || collection.includes('/')) throw new Error('REST_DB_QUERY_UNSUPPORTED');
@@ -55,7 +55,7 @@ function create(env = process.env, fetchImpl = globalThis.fetch) {
             const x = await call('POST', DOCS + ':batchGet', { documents: [DBPATH + '/' + r.path], transaction: txId });
             const row = x.s === 200 && Array.isArray(x.b) ? x.b[0] : null;
             if (!row) throw new Error('REST_DB_READ_FAILED ' + x.s);
-            return row.found ? { exists: true, data: () => decDoc(row.found), updateTime: timeOf(row.found.updateTime) } : { exists: false, data: () => undefined };
+            return row.found ? { exists: true, data: () => decDoc(row.found), updateTime: timeOf(row.found.updateTime), createTime: row.found.createTime } : { exists: false, data: () => undefined };
           },
           set: (r, data, opts) => {
             const name = DBPATH + '/' + r.path, fields = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)]));

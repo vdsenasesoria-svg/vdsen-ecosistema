@@ -68,3 +68,32 @@ test('T1466 nothing reachable from a web route or an executor verb writes a mand
   for (const f of ['api/autonomous-progression-trigger.js', 'api/_permitSupervisionRoute.js', 'api/_stagingAuthorityRoutes.js', 'scripts/pilot/isolated-operational-executor.cjs', 'services/operational-executor/server.cjs'])
     assert.doesNotMatch(read(f), /issueMandate|restampMandate|rosterMandates/, f);
 });
+
+// T1492 (owner decision 2026-12-30): athletes registered after the Coach's rule get their mandate by themselves. End to end in the emulator (T1492.*).
+test('T1492 the new-client rule covers only athletes the database registered after it, of that Coach, active', async () => {
+  const rule = Object.assign(mandate({ clientId: undefined, issuedAt: '2026-10-05T00:00:00.000Z' }), { schema: 'vdsen-new-client-rule-v1', ownerId: 'coach' });
+  const docs = (client, over) => Object.assign({ 'clients/a': client, ['newClientRules/' + P.permitId('coach')]: rule }, over || {});
+  const covering = (map, created) => M.coveringRule({ db: { collection: (n) => ref(n) }, clientId: 'a',
+    read: async (r) => ({ exists: !!map[r.path], data: () => map[r.path], createTime: r.path === 'clients/a' ? created : undefined }) });
+  const ref = (p) => ({ path: p.replace(/^releaseControl\/numericPilot\//, ''), collection: (n) => ref(p + '/' + n), doc: (id) => ref(p + '/' + id) });
+  const athlete = { coachId: 'coach', status: 'active' };
+  assert.ok(await covering(docs(athlete), '2026-10-06T00:00:00.000Z'));
+  assert.ok(await covering(docs(athlete), { toMillis: () => Date.parse('2026-10-06T00:00:00.000Z') }), 'Admin SDK timestamps');
+  assert.equal(await covering(docs(athlete), '2026-10-04T00:00:00.000Z'), null, 'registered before the rule');
+  assert.equal(await covering(docs(Object.assign({ createdAt: '2026-10-09T00:00:00.000Z' }, athlete)), undefined), null, 'a written date proves nothing');
+  assert.equal(await covering(docs({ coachId: 'other', status: 'active' }), '2026-10-06T00:00:00.000Z'), null);
+  assert.equal(await covering(docs({ coachId: 'coach', status: 'suspended' }), '2026-10-06T00:00:00.000Z'), null);
+  assert.equal(await covering(docs(athlete, { 'advisory/a': { coachId: 'coach', status: 'INACTIVO' } }), '2026-10-06T00:00:00.000Z'), null);
+  assert.equal(await covering(docs(athlete, { ['newClientRules/' + P.permitId('coach')]: Object.assign({}, rule, { enabled: false }) }), '2026-10-06T00:00:00.000Z'), null);
+});
+
+test('T1492 the switch takes no athlete and no limit, only through the protected lane, and no web route or executor verb turns it on', async () => {
+  const env = (body, over) => Object.assign({ VDSEN_PERMIT_CHANNEL: 'protected-lane', GITHUB_ACTIONS: 'true', PERMIT_REQUEST_JSON: JSON.stringify(body), PERMIT_COACH_ID: 'o',
+    VDSEN_NUMERIC_PILOT_RUNTIME_SHA: 'a'.repeat(40), VERCEL_DEPLOYMENT_ID: 'dpl_x' }, over || {});
+  const db = { collection() { throw new Error('must not reach the database'); } };
+  for (const extra of [{ clientId: 'x' }, { limits: { maxLoadPct: 20 } }]) await assert.rejects(() => ops.issue({ db, env: env(Object.assign({ kind: 'NEW_CLIENT_RULE_ON' }, extra)) }), /PERMIT_REQUEST_MANDATE_FIELDS/);
+  await assert.rejects(() => ops.issue({ db, env: env({ kind: 'NEW_CLIENT_RULE_ON' }, { VDSEN_PERMIT_CHANNEL: 'web' }) }), /PERMIT_CHANNEL_NOT_PROTECTED/);
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  for (const f of ['api/autonomous-progression-trigger.js', 'api/_permitSupervisionRoute.js', 'api/_stagingAuthorityRoutes.js', 'scripts/pilot/isolated-operational-executor.cjs', 'services/operational-executor/server.cjs'])
+    assert.doesNotMatch(read(f), /setNewClientRule|newClientRules/, f);
+});
