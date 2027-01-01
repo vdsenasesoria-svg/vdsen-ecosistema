@@ -3899,7 +3899,9 @@ async function loadPlan(user) {
       if (_remaining <= 0) { _restSeconds = _remaining; if (_ov) _ov.style.display = 'flex'; updateTimerDisplay(); _onTimerFinished(); }
       else { _restSeconds = _remaining; if (_ov) _ov.style.display = 'flex'; updateTimerDisplay(); if (!_restTimer) _restTimer = setInterval(_restTimerTick, 1000); }
     }, 300);
-    showWhatsNew();
+    // One window per opening: while the phone confirmation is pending, the release notes wait for a later visit.
+    var _askPhone = !clientData.phoneConfirmedAt && !(clientData.phoneSkippedAt && Date.now() - clientData.phoneSkippedAt < 7*86400000);
+    if (!_askPhone) showWhatsNew();
     if (_showBitacoraInfo) { _showBitacoraWhenClear(_showBitacoraInfo); }
     // T303: stale open-session recovery -- checked once per app load, after the
     // other startup modals so it doesn't stack on top of them.
@@ -3916,7 +3918,7 @@ async function loadPlan(user) {
     // pantalla, el prompt de celular espera a que el cliente las cierre. Antes se
     // programaba a 900 ms fijos y quedaba un segundo modal sobre el primero, tapando
     // el entrenamiento.
-    if (!clientData.phoneConfirmedAt && !(clientData.phoneSkippedAt && Date.now() - clientData.phoneSkippedAt < 7*86400000)) {
+    if (_askPhone) {
       _showPhoneConfirmWhenClear(clientRef, clientData);
     }
 
@@ -5651,7 +5653,7 @@ function buildStaleSessionHomeBanner() {
   if (!stale) return '';
   var sesiones = getSesiones();
   var ses = sesiones[stale.di] || {};
-  var label = (ses.dia || '').replace(/^(SESI[OÓ]N|D[IÍ]A)\s*\d+[:\s]*/i, '').trim() || ('Día ' + (stale.di + 1));
+  var label = (ses.dia || '').replace(/^(SESI[OÓ]N|D[IÍ]A)\s*\d+[-—–:·.\s]*/i, '').trim() || ('Día ' + (stale.di + 1));
   var daysAgo = Math.max(1, Math.round((Date.now() - stale.lastTs) / 86400000));
   return '<div class="card" style="margin-top:8px;border-color:rgba(217,138,50,.4);background:rgba(217,138,50,.05)">'+
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'+
@@ -10364,7 +10366,7 @@ function renderEntrenamiento() {
     // so they get their own distinct visual, never the same checkmark as done.
     var _isPartialClosed = _st === 'PARTIAL';
     var active = i === DIA_ACTIVO;
-    var rawLabel = _stripDayNo((s.dia||'').replace(/^(SESI[OÓ]N\s*\d+[:\s]+|D[IÍ]A\s*\d+[:\s]+)/i,'').replace(/\([^)]+\)/,'').trim())||('DÍA '+(i+1));
+    var rawLabel = _stripDayNo((s.dia||'').replace(/^(SESI[OÓ]N\s*\d+[-—–:·.\s]+|D[IÍ]A\s*\d+[-—–:·.\s]+)/i,'').replace(/\([^)]+\)/,'').trim())||('DÍA '+(i+1));
     var _dtShort = _dayShortLabel(rawLabel);
     var iconColor = active ? 'var(--accent)' : isSkipped ? 'var(--mt)' : _isPartialClosed ? 'var(--sess-partial)' : done ? 'var(--grn)' : 'var(--mt)';
     var txtColor  = active ? 'var(--tx)' : isSkipped ? 'rgba(160,160,160,.7)' : _isPartialClosed ? 'var(--sess-partial)' : done ? 'rgba(110,154,110,.8)' : 'var(--mt)';
@@ -10577,7 +10579,7 @@ function renderEntrenamiento() {
     '<div class="tab-appear session-head tr-head">'+
       '<div class="tr-id">'+
         '<div class="kick'+(CURRENT_WEEK!==REAL_WEEK?' stale':'')+'">'+_sessionViewLabel(CURRENT_WEEK, REAL_WEEK, _lifecycleState)+'SEM '+CURRENT_WEEK+' · '+getSemProgresion(CURRENT_WEEK)+(CURRENT_WEEK!==REAL_WEEK?' (VISTA)':'')+'</div>'+
-        '<h2 class="tr-title">'+_escHTml(_stripDayNo((ses.dia||'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[:\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[—–:\s]*/i,'').trim()))+'</h2>'+
+        '<h2 class="tr-title">'+_escHTml(_stripDayNo((ses.dia||'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[-—–:·.\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[-—–:·.\s]*/i,'').trim()))+'</h2>'+
         '<div class="tr-sub">'+
           (function(){var _ejAct=ejercicios.filter(function(ej){return isTechniqueActive(ej,CURRENT_WEEK);});var _tot=_ejAct.length;var _dn=ejercicios.filter(function(ej,_ei){return isTechniqueActive(ej,CURRENT_WEEK)&&_isExerciseFullyDone(DIA_ACTIVO,_ei,ej);}).length;return _dn===_tot&&_tot>0?'<span class="ok">'+_tot+'/'+_tot+' ejercicios ✓</span>':'<span>'+_dn+'/'+_tot+' ejercicios</span>';})()+'</div>'+
       '</div>'+
@@ -10630,14 +10632,14 @@ function renderEntrenamiento() {
           '<div style="margin-top:5px;color:var(--mt);font-size:11px">El <strong style="color:var(--tx)">RIR objetivo</strong> lo marca tu plan según la semana. Tú reportas el <strong style="color:var(--tx)">RIR real</strong> que sentiste — diferencia mucho del objetivo = avísale al coach.</div>'+
         '</div>'+
         '<div style="border-top:1px solid rgba(255,255,255,.06);padding-top:8px">'+
-          '<div style="color:var(--accent);font-weight:700;letter-spacing:.5px;margin-bottom:3px">ICS · Índice de Calidad de Serie (1–10)</div>'+
-          '<div style="color:var(--mt2)">Tu autoevaluación de qué tan <em>limpia</em> sentiste la serie: técnica, control excéntrico, contracción, ROM completo.</div>'+
+          '<div style="color:var(--accent);font-weight:700;letter-spacing:.5px;margin-bottom:3px">ICS · Calidad de la serie</div>'+
+          '<div style="color:var(--mt2)">Cómo salió tu técnica: control, contracción y recorrido completo.</div>'+
           '<div style="margin-top:5px;display:grid;gap:2px;color:var(--mt);font-size:11px">'+
-            '<div><strong style="color:var(--grn)">8-10</strong> = serie limpia, técnica perfecta, conexión mente-músculo alta.</div>'+
-            '<div><strong style="color:var(--rir)">7</strong> = aceptable, alguna rep dudosa pero sin compensar.</div>'+
-            '<div><strong style="color:var(--red)">&lt;7</strong> = técnica deficiente / compensaciones / ROM incompleto → <strong style="color:var(--tx)">la próxima sesión bajará la carga</strong>.</div>'+
+            '<div><strong style="color:var(--grn)">Bien</strong> = serie limpia.</div>'+
+            '<div><strong style="color:var(--rir)">Regular</strong> = aceptable, alguna repetición dudosa.</div>'+
+            '<div><strong style="color:var(--red)">Mal</strong> = compensaste o te faltó recorrido → <strong style="color:var(--tx)">la carga puede bajar en la siguiente sesión</strong>.</div>'+
           '</div>'+
-          '<div style="margin-top:5px;color:var(--mt);font-size:11px">Sé honesto: el algoritmo usa el ICS para decidir si subir, mantener o bajar peso la próxima semana. Mentir = peor progreso.</div>'+
+          '<div style="margin-top:5px;color:var(--mt);font-size:11px">Sé honesto: con esto se decide si subir, mantener o bajar el peso.</div>'+
         '</div>'+
       '</div>'+
     '</details>'+
@@ -13542,12 +13544,12 @@ function _seriesAuthorityHtml(view, si) {
     if (why) why += '.';
     if (r.equipmentSnapshot && r.equipmentSnapshot.source === 'ADVISORY_GENERIC') why += ' Carga orientativa: incremento exacto del equipo no resuelto; adapta y registra lo ejecutado.';
     if (r.dimension === 'DELOAD' && r.components && r.components.LOAD && !r.equipmentSnapshot) why += ' Carga de descarga calculada; disponibilidad exacta del equipo sin verificar.';
-  } else lines.push('Aún sin ajuste autorizado. La referencia histórica no es una progresión.');
+  } else lines.push('Aún sin ajuste autorizado: sigue el objetivo de tu coach.');
   // T601: with NOTHING applied the block is one short line (it used to add ~120 px and pushed GUARDAR SERIE out of the first screen on phones, which the approved production card did not).
   if (!applied) {
     var short = state === 'NO_AUTHORIZED_ADJUSTMENT';
     return '<div class="sp-authority'+(short ? ' sp-authority-min' : '')+'" data-progression-state="'+state+'"><b>'+_escHTml(labels[state] || labels.NO_AUTHORIZED_ADJUSTMENT)+'</b>'+
-      (short ? ' · la referencia no es una progresión' : (why ? '<p>'+_escHTml(why)+'</p>' : ''))+'</div>';
+      (short ? ' · sigue el objetivo de tu coach' : (why ? '<p>'+_escHTml(why)+'</p>' : ''))+'</div>';
   }
   return '<div class="sp-authority" data-progression-state="'+state+'"><b>'+_escHTml(labels[state] || labels.NO_AUTHORIZED_ADJUSTMENT)+'</b>'+
     '<div>CAMBIO RESPECTO DE LA EXPOSICIÓN ANTERIOR</div><div>'+lines.map(function(x) { return _escHTml(x); }).join(' · ')+'</div>'+
@@ -14440,24 +14442,21 @@ function renderNutricion() {
   const kcalObj  = nut.calorias && nut.calorias !== '—' ? +nut.calorias : null;
   const kcalReal = +kcal || 0;
   const diff     = kcalObj ? (kcalReal - kcalObj) : null;
-  const diffColor = diff === null ? '#555'
-                  : Math.abs(diff) <= 50 ? 'var(--positive)'   // ✅ dentro de ±50
-                  : Math.abs(diff) <= 100 ? '#6b6b66'  // ⚠ advertencia
-                  : '#c94a3a';                          // ❌ fuera de rango
-
-  const diffBadge = diff !== null
-    ? `<div class="nu-diff ${Math.abs(diff) <= 50 ? 'ok' : 'off'}" role="status">
-        <span class="chip ${Math.abs(diff) <= 50 ? 'done' : (Math.abs(diff) <= 100 ? 'partial' : 'review')}">${Math.abs(diff) <= 50 ? '✓ EN RANGO' : Math.abs(diff) <= 100 ? '◐ CERCA' : '△ FUERA DE RANGO'}</span>
-        <span class="nu-diff-t">Objetivo <strong>${kcalObj}</strong> · Real <strong>${kcalReal}</strong> kcal</span>
-        <span class="nu-diff-v">${diff > 0 ? '+' : ''}${diff}</span>
+  const diffBadge = kcalObj && kcalReal
+    ? `<div class="nu-diff" role="status">
+        <span class="nu-diff-t">Objetivo <strong>${kcalObj}</strong> kcal · las comidas de tu plan suman <strong>${kcalReal}</strong> kcal</span>
+        ${diff ? `<span class="nu-diff-v">${diff > 0 ? '+' : ''}${diff}</span>` : ''}
        </div>`
     : '';
 
   // ── Cálculo de porcentajes de macros (para barras de proporción) ──
-  const totalGr = (+prot||0) + (+carb||0) + (+gras||0);
-  const pctP = totalGr ? Math.round((+prot||0) * 100 / totalGr) : 0;
-  const pctC = totalGr ? Math.round((+carb||0) * 100 / totalGr) : 0;
-  const pctG = totalGr ? 100 - pctP - pctC : 0;
+  const kcalMacros = (+prot||0) * 4 + (+carb||0) * 4 + (+gras||0) * 9;
+  // Whole percentages that add up to 100: the points left over by rounding down go to the largest fractions.
+  const macroShare = [(+prot||0) * 400, (+carb||0) * 400, (+gras||0) * 900].map(function(x) { return kcalMacros ? x / kcalMacros : 0; });
+  const macroPct = macroShare.map(Math.floor);
+  if (kcalMacros) macroShare.map(function(x, i) { return [x - macroPct[i], i]; }).sort(function(a, b) { return b[0] - a[0]; })
+    .slice(0, 100 - macroPct[0] - macroPct[1] - macroPct[2]).forEach(function(r) { macroPct[r[1]]++; });
+  const pctP = macroPct[0], pctC = macroPct[1], pctG = macroPct[2];
 
   const macroPanel = `
     <section class="nu-panel" aria-label="Macros diarios">
@@ -14473,7 +14472,7 @@ function renderNutricion() {
         <div class="nutri-target"><span class="ro-l">CARBOS</span><b class="nt-v">${carb||'—'}<small>g</small></b><span class="nt-p">${pctC}% · ${(+carb||0)*4} kcal</span></div>
         <div class="nutri-target"><span class="ro-l">GRASAS</span><b class="nt-v">${gras||'—'}<small>g</small></b><span class="nt-p">${pctG}% · ${(+gras||0)*9} kcal</span></div>
       </div>
-      ${totalGr > 0 ? `
+      ${kcalMacros > 0 ? `
       <div class="nu-dist" role="img" aria-label="Distribución: proteína ${pctP}%, carbos ${pctC}%, grasas ${pctG}%">
         <i class="p" style="width:${pctP}%"></i><i class="c" style="width:${pctC}%"></i><i class="g" style="width:${pctG}%"></i>
       </div>
@@ -15657,7 +15656,7 @@ function buildICSSection(d, sem) {
     lines.forEach(function(l) {
       var trimmed = l.trim();
       if (trimmed && /\d\s*[x×]\s*\d|RIR/i.test(trimmed)) {
-        var nombre = trimmed.split(/\d+\s*[x×]/)[0].replace(/^\d+\.?\s*/, '').trim();
+        var nombre = trimmed.split(/\d+\s*[x×]/)[0].replace(/^\d+\.?\s*/, '').replace(/[\s|·—–:-]+$/, '').trim();
         if (nombre.length > 2) ejercicios.push(nombre);
       }
     });
@@ -15686,30 +15685,6 @@ function buildICSSection(d, sem) {
   var icsData  = d.ics || {};
   var promedio = d.ics_promedio;
   var promCol  = promedio ? icsColor(Math.round(promedio)) : 'var(--mt)';
-
-  // ── Escala explicativa ─────────────────────────────────────────────
-  var escala = [
-    ['1–3', '#c94a3a', 'Técnica rota, ROM incompleto o dolor. Reduce carga inmediatamente.'],
-    ['4–5', '#6b6b66', 'Técnica aceptable pero falta conexión o ROM en algún punto. Mejorable.'],
-    ['6–7', 'var(--quality-mid)', 'Buena ejecución, sientes el músculo, ROM correcto. Serie válida.'],
-    ['8–9', 'var(--quality-high)', 'Técnica sólida, contracción máxima, concentración alta.'],
-    ['10',  'var(--quality-high)', 'Serie perfecta. Úsala como referencia de estándar.']
-  ];
-  var escalaRows = escala.map(function(e) {
-    return '<div style="display:grid;grid-template-columns:40px 1fr;gap:6px 10px;margin-bottom:4px">'
-      + '<span style="font-family:var(--ff);font-size:13px;color:' + e[1] + '">' + e[0] + '</span>'
-      + '<span style="font-size:11px;color:var(--scale-copy);line-height:1.5">' + e[2] + '</span>'
-      + '</div>';
-  }).join('');
-
-  var escalaHtml = '<div style="background:var(--dk);border:1px solid rgba(107,107,102,.2);padding:12px;margin-bottom:14px">'
-    + '<div style="font-family:var(--ff);font-size:11px;letter-spacing:2px;color:var(--gold);margin-bottom:8px">¿CÓMO CALIFICAR CADA SERIE?</div>'
-    + '<div style="font-size:11px;color:var(--mt);margin-bottom:10px">Al <b style="color:var(--tx)">terminar cada ejercicio</b>, asigna del 1 al 10 según la calidad real de ejecución:</div>'
-    + escalaRows
-    + '<div style="margin-top:10px;padding:8px;background:rgba(107,107,102,.07);border-left:2px solid var(--gold);font-size:11px;color:var(--mt);line-height:1.6">'
-    + '💡 <b style="color:var(--tx)">Bajan el ICS:</b> carga excesiva, fatiga, distracción, ROM reducido, robar la rep. &nbsp;'
-    + '<b style="color:var(--tx)">Lo suben:</b> calentamiento, concentración, tempo controlado, peso apropiado al RIR objetivo.'
-    + '</div></div>';
 
   // ── Filas de ejercicios ────────────────────────────────────────────
   function fila(labelHtml, key, val, ariaLabel) {
@@ -15774,23 +15749,20 @@ function buildICSSection(d, sem) {
       + '</div>';
   }
 
-  return '<div style="background:var(--card);border:1px solid var(--bd);padding:16px;margin-bottom:10px">'
-    + '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">'
-    +   '<div><div style="font-family:var(--ff);font-size:14px;letter-spacing:2px;color:var(--gold)">ICS — CALIDAD DE SERIE</div>'
-    +   '<div style="font-size:11px;color:var(--mt);margin-top:2px">Índice de Calidad de Serie · Califica al terminar cada ejercicio</div></div>'
-    +   '<div style="text-align:center;min-width:56px">'
-    +     '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;margin-bottom:2px">PROMEDIO</div>'
-    +     '<div id="ics_prom_val" style="font-family:var(--ff);font-size:26px;line-height:1;color:' + promCol + '">' + (promedio || '—') + '</div>'
-    +   '</div>'
-    + '</div>'
-    + escalaHtml
+  return '<details style="background:var(--card);border:1px solid var(--bd);margin-bottom:10px">'
+    + '<summary style="padding:12px 16px;min-height:44px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px">'
+    +   '<span style="font-family:var(--ff);font-size:13px;letter-spacing:1.5px;color:var(--mt)">CALIDAD POR EJERCICIO (ICS)</span>'
+    +   '<span style="font-size:11px;color:var(--mt2);white-space:nowrap">promedio <b id="ics_prom_val" style="font-family:var(--ff);font-size:17px;color:' + promCol + '">' + (promedio || '—') + '</b> ▾</span>'
+    + '</summary>'
+    + '<div style="padding:0 16px 16px">'
+    + '<div style="font-size:11px;color:var(--mt);line-height:1.5;margin-bottom:12px">Se llena sola con lo que marcaste en tus series (Mal = 6, Regular = 7, Bien = 9). Cámbiala solo si quieres corregirla, de 1 a 10.</div>'
     + '<div style="display:grid;grid-template-columns:1fr 78px;gap:8px;margin-bottom:6px">'
     +   '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px">EJERCICIO</div>'
     +   '<div style="font-size:11px;font-family:var(--ff);color:var(--mt);letter-spacing:1px;text-align:center">ICS 1–10</div>'
     + '</div>'
     + rowsHtml
     + señalHtml
-    + '</div>';
+    + '</div></details>';
 }
 
 function _buildWeightSparkline() {
@@ -16473,6 +16445,11 @@ function renderCheckin() {
       + '</div>';
   }
 
+  // Posing is for competitors: the competitive module is visible to them, or they already logged minutes this week.
+  function _ciShowsPosing(week) {
+    var adv = typeof CLIENT_ADVANCED !== 'undefined' ? CLIENT_ADVANCED : null;
+    return !!((adv && (adv.posing || adv.competitivePhysique)) || (week && week.posing_min));
+  }
   function _ciOptionalNumber(id, label, step, ph, note, min, max) {
     var v = d[id] !== undefined && d[id] !== null ? d[id] : '';
     return '<div><label for="ci_'+id+'" style="display:block;font-size:11px;color:var(--mt);letter-spacing:1px;margin-bottom:5px">'+label+'</label>'
@@ -16565,7 +16542,7 @@ function renderCheckin() {
     + '</div>'
 
     // ── SEGUIMIENTO ADICIONAL (todo opcional) ─────────
-    + '<details style="margin-bottom:10px" '+((d.pasos||d.cardio_min||d.posing_min||d.hambre||d.digestion||d.dolor||d.rendimiento||d.molestias||d.sintomas)?'open':'')+'>'
+    + '<details style="margin-bottom:10px" '+((d.pasos||d.posing_min||d.hambre||d.digestion||d.dolor||d.rendimiento||d.molestias||d.sintomas)?'open':'')+'>'
     + '<summary style="background:var(--card);border:1px solid var(--bd);padding:12px 16px;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:44px">'
     +   '<span style="font-family:var(--ff);font-size:13px;letter-spacing:1.5px;color:var(--mt)">SEGUIMIENTO ADICIONAL</span>'
     +   '<span style="font-size:11px;color:var(--mt2)">opcional ▾</span>'
@@ -16574,8 +16551,7 @@ function renderCheckin() {
     +   '<div style="font-size:11px;color:var(--mt);line-height:1.5;margin-bottom:12px">Completa únicamente lo que aplique a tu semana. Ningún campo es obligatorio.</div>'
     +   '<div class="ci-measures-grid">'
     +     _ciOptionalNumber('pasos','PASOS / DÍA','1','ej: 9000','Promedio diario',0,null)
-    +     _ciOptionalNumber('cardio_min','CARDIO (min)','1','ej: 120','Total semanal',0,null)
-    +     _ciOptionalNumber('posing_min','POSING (min)','1','ej: 60','Total semanal',0,null)
+    +     (_ciShowsPosing(d) ? _ciOptionalNumber('posing_min','POSING (min)','1','ej: 60','Total semanal',0,null) : '')
     +     _ciOptionalNumber('hambre','HAMBRE (1-10)','1','1-10','1 = baja · 10 = muy alta',1,10)
     +     _ciOptionalNumber('digestion','DIGESTIÓN (1-10)','1','1-10','1 = muy mala · 10 = óptima',1,10)
     +     _ciOptionalNumber('dolor','DOLOR (0-10)','1','0-10','0 = sin dolor · 10 = máximo',0,10)
@@ -16979,21 +16955,21 @@ function showFAQModal() {
       cat: '🏋 Entrenamiento',
       items: [
         { q: '¿Cómo registro una serie?',
-          a: 'En el tab <strong>Entrenamiento</strong>: selecciona el día, luego el ejercicio. Ingresa carga, repeticiones, RIR real, ICS (1-10) y selecciona el PUMP. Toca <strong>"✓ GUARDAR SERIE"</strong>. La serie queda en verde y empieza el cronómetro de descanso.' },
+          a: 'En <strong>Entrenamiento</strong> elige el día y el ejercicio. Escribe la carga y las repeticiones, marca la calidad (Mal, Regular o Bien) y toca tu <strong>RIR real</strong>: la serie se guarda sola y empieza el descanso. El pump está en <strong>«Ver más»</strong>. Para corregir una serie guardada, toca <strong>EDITAR</strong>.' },
         { q: '¿Qué es RIR?',
           a: '<strong>RIR (Reps In Reserve)</strong>: repeticiones que aún podías hacer al terminar la serie. RIR 0 = al fallo, RIR 2 = pudiste 2 más. El RIR <em>objetivo</em> lo marca tu plan según la semana; tú reportas el RIR <em>real</em>.' },
         { q: '¿Qué es ICS?',
-          a: '<strong>ICS (Índice de Calidad de Serie, 1-10)</strong>: tu autoevaluación de qué tan limpia sentiste la serie (técnica, control excéntrico, contracción, ROM). 8-10 = limpia · 7 = aceptable · &lt;7 = técnica deficiente → el algoritmo bajará la carga la siguiente semana.' },
+          a: '<strong>ICS es la calidad de tu serie</strong>. <strong>Bien</strong>: técnica limpia y recorrido completo. <strong>Regular</strong>: aceptable, alguna repetición dudosa. <strong>Mal</strong>: compensaste o te faltó recorrido; la carga puede bajar en la siguiente sesión.' },
         { q: '¿Cómo copio los datos de la serie anterior?',
-          a: 'En la serie 2+ tienes un botón <strong>"= Copiar"</strong> que duplica carga, reps, RIR e ICS de la serie anterior. Útil cuando todas las series del ejercicio van iguales.' },
-        { q: '¿Qué pasa si no entrené set por set?',
-          a: 'Usa el botón <strong>⚡ MARCAR COMPLETA</strong> en el header de la sesión. Rellena automáticamente todas las series con los datos de tu semana anterior o histórico. Después llena el check-in post-sesión.' },
+          a: 'Desde la serie 2 tienes <strong>«= Copiar serie anterior»</strong>. Copia los datos como borrador: revísalos y confirma con <strong>«✓ GUARDAR SERIE»</strong>.' },
+        { q: '¿Qué pasa si no registré serie por serie?',
+          a: 'Desde la semana 2, <strong>«Copiar sem. anterior»</strong> (debajo del ejercicio) llena las series con lo de la semana pasada y marca la sesión como completada. Úsalo solo si de verdad hiciste lo mismo.' },
         { q: '¿Puedo cambiar un ejercicio?',
-          a: 'Toca <strong>🔄 Cambiar</strong> en el header del ejercicio. Elige un sustituto del catálogo o escribe uno custom. Puedes añadir una nota explicando por qué (ej: "máquina ocupada").' },
-        { q: '¿Cómo ajusto series o reps de un ejercicio?',
-          a: 'Toca <strong>⚙ Ajustar</strong> en el header. Modifica número de series, rango de reps o RIR objetivo. El cambio queda en tu bitácora y el coach lo verá.' },
-        { q: '¿Por qué aparece "⚡ PROGRESIÓN" en algunos ejercicios?',
-          a: 'Es la recomendación del algoritmo VDSEN basado en cómo entrenaste la semana anterior (carga, ICS, RPE, recuperación). Muestra la carga sugerida, series y RIR objetivo para esta semana. <strong>Si dice "↑ SUBIR CARGA"</strong>: usa más kg. <strong>"= MANTENER"</strong>: misma carga. <strong>"↓ BAJAR"</strong>: reduce carga (técnica/recuperación deficiente).' },
+          a: 'Abre el menú <strong>⋮</strong> del ejercicio y toca <strong>«Cambiar ejercicio»</strong>. En el mismo menú puedes añadir una nota para tu coach (ej.: «máquina ocupada»).' },
+        { q: '¿Puedo cambiar las series o repeticiones?',
+          a: 'Las series, repeticiones y RIR los define tu plan. Si necesitas un cambio, déjalo en la nota del ejercicio (menú <strong>⋮</strong>) para que tu coach lo vea.' },
+        { q: '¿Qué es «AUTOAJUSTE APLICADO»?',
+          a: 'Significa que el objetivo de esta semana cambió según cómo entrenaste (carga, repeticiones, RIR, series o descanso). La tarjeta dice qué cambió. Si dice <strong>«Sin autoajuste aplicado»</strong>, sigue el objetivo de tu coach.' },
         { q: '¿Qué es "ÚLTIMA SEMANA" y para qué sirve "USAR CARGA/REPS"?',
           a: '<strong>ÚLTIMA SEMANA</strong>: lo que realmente ejecutaste la semana pasada en este mismo ejercicio (carga × reps · RIR observado; "—" si no lo registraste). Solo lectura.<br><strong>USAR CARGA/REPS</strong>: copia la carga y las reps de la misma serie de la semana pasada como borrador en TU EJECUCIÓN; nunca copia RIR ni guarda nada: tú confirmas con GUARDAR. Solo aparece si el ejercicio de la semana pasada es exactamente el mismo.' }
       ]
@@ -17002,11 +16978,11 @@ function showFAQModal() {
       cat: '📅 Semana y mesociclo',
       items: [
         { q: '¿Cómo sé cuál es mi semana activa?',
-          a: 'En el tab <strong>Entrenamiento</strong>, la pestaña con el badge dorado <strong>● ACTIVA</strong> arriba y número grande dorado. Las semanas previas ya completadas aparecen con ✓ verde, las futuras aparecen en gris.' },
+          a: 'En <strong>Entrenamiento</strong>, es la marcada como <strong>ACTIVA</strong>. Las semanas completadas llevan ✓ y las futuras se ven en gris.' },
         { q: '¿Puedo registrar datos de una semana pasada?',
-          a: 'Sí. Toca cualquier pestaña de semana (pasada o futura). Verás un banner naranja indicando que estás en modo vista. Puedes registrar series, completar sesiones, editar — todo se guarda en su semana correcta.' },
+          a: 'Sí. Toca cualquier semana. Verás un aviso de que estás viendo otra semana; lo que registres se guarda en ella.' },
         { q: '¿Cuándo avanza la semana automáticamente?',
-          a: 'Cuando completas <strong>todas las sesiones</strong> de tu semana activa. La app te avisará con <strong>"🏆 SEMANA COMPLETA"</strong> y subirá REAL_WEEK +1.' },
+          a: 'Cuando completas <strong>todas las sesiones</strong> de tu semana activa. La app te avisa con <strong>«SEMANA COMPLETA»</strong> y pasa a la siguiente.' },
         { q: '¿Qué es la semana 6 (DELOAD)?',
           a: 'Semana de descarga activa: volumen reducido a la mitad e intensidad 10% menor. El objetivo es <strong>RIR 3</strong> y técnica perfecta (ICS alto). Recuperas para el siguiente mesociclo.' }
       ]
@@ -17015,7 +16991,7 @@ function showFAQModal() {
       cat: '📊 Después de entrenar',
       items: [
         { q: '¿Qué es el check-in post-sesión?',
-          a: 'Modal que aparece al completar la sesión. Te pide: EIMD (dolor muscular 1-3), dolor articular (sí/no + patrón), horas de sueño y RPE de la sesión (1-10). El algoritmo usa estos datos para calcular tu progresión.' },
+          a: 'La ventana que aparece al completar la sesión. Te pide dolor muscular (1-3), dolor articular (sí o no y en qué movimiento), horas de sueño y qué tan dura fue la sesión (RPE 1-10). Con eso se calcula tu progresión.' },
         { q: '¿Y el check-in semanal?',
           a: 'En el tab <strong>Check-in</strong>: peso semanal, HRV (variabilidad cardiaca, opcional) y WHO-5 (estado de ánimo). Llena uno cada semana — tu coach lo verá.' }
       ]
@@ -17035,11 +17011,11 @@ function showFAQModal() {
       cat: '🔧 Problemas comunes',
       items: [
         { q: 'Marqué una sesión completa pero después aparece como no guardada',
-          a: 'Verifica tu conexión. Si hay un badge rojo <strong>⚠ Error guardando</strong> abajo, hubo un problema con Firestore — vuelve a intentarlo cuando tengas red. La app guarda backup local mientras tanto.' },
+          a: 'Verifica tu conexión. Si hay un badge rojo <strong>⚠ Error guardando</strong> abajo, no se pudo guardar: vuelve a intentarlo cuando tengas red. La app guarda backup local mientras tanto.' },
         { q: 'No me aparecen las instrucciones de un ejercicio',
           a: 'Las instrucciones (📖 EJECUCIÓN DEL EJERCICIO) aparecen si el ejercicio está en el catálogo VDSEN o si el coach añadió notas específicas. Si no aparece, avisa a tu coach para que añada el ejercicio al catálogo.' },
         { q: 'Tengo dos dispositivos (celular + tablet). ¿Se sincronizan?',
-          a: 'Sí. La app usa Firestore en tiempo real. Cuando uno marca una serie o avanza una semana, el otro se actualiza automáticamente al volver al primer plano (o instantáneamente si está abierto).' },
+          a: 'Sí. Se sincronizan solos. Cuando uno marca una serie o avanza una semana, el otro se actualiza automáticamente al volver al primer plano (o instantáneamente si está abierto).' },
         { q: 'La app no carga / queda en la pantalla de login',
           a: 'Revisa que tu coach te haya asignado un plan activo. Si tu correo no está vinculado, contacta a tu coach. Si el error persiste, cierra sesión y vuelve a entrar.' }
       ]
@@ -18053,14 +18029,13 @@ async function exportPDF() {
 // ══════════════════════════════════════════════════
 // WHAT'S NEW MODAL
 // ══════════════════════════════════════════════════
-var _WN_VERSION = 'vdsen_wn_v7';
-var _WN_DATE = 'Sep 2026';
+var _WN_VERSION = 'vdsen_wn_v8';
+var _WN_DATE = 'Ene 2027';
 var _WN_UPDATES = [
+  { icon: '✓', title: 'Registrar en un toque', desc: 'Escribe carga y reps y toca tu RIR real: la serie se guarda sola.' },
+  { icon: '◐', title: 'Calidad en tres opciones', desc: 'Califica cada serie como Mal, Regular o Bien.' },
   { icon: '📖', title: 'Guía de técnica cuando está disponible', desc: 'Si tu plan incluye instrucciones, abre «Cómo realizarlo» para revisar setup, ejecución, rango de movimiento y claves técnicas.' },
-  { icon: '↩️', title: 'Retoma donde estabas', desc: 'La app conserva mejor tu semana, sesión y ejercicio al navegar o refrescar.' },
-  { icon: '📊', title: 'Check-in más completo', desc: 'Registra pasos, cardio, hambre, digestión, dolor, rendimiento y molestias; completa solo los campos que correspondan.' },
-  { icon: '⋮', title: 'Acciones por ejercicio', desc: 'El menú ⋮ reúne historial, sustitución, ajuste de series y reps, y notas sin recargar la tarjeta.' },
-  { icon: '◐', title: 'Mejor lectura y controles', desc: 'Aumentamos áreas táctiles, aclaramos etiquetas y mejoramos el contraste del modo claro.' },
+  { icon: '📊', title: 'Check-in sin cardio', desc: 'El check-in semanal ya no pide cardio; completa solo los campos que correspondan.' },
 ];
 function showWhatsNew() {
   if (localStorage.getItem(_WN_VERSION)) return;
@@ -18177,7 +18152,7 @@ function _askConfirmPartial(msg) {
 function _showStaleSessionRecovery(staleInfo) {
   var sesiones = getSesiones();
   var ses = sesiones[staleInfo.di];
-  var label = (ses && ses.dia) ? ses.dia.replace(/^(SESI[OÓ]N|D[IÍ]A)\s*\d+[:\s]*/i, '').trim() : ('Día ' + (staleInfo.di + 1));
+  var label = (ses && ses.dia) ? ses.dia.replace(/^(SESI[OÓ]N|D[IÍ]A)\s*\d+[-—–:·.\s]*/i, '').trim() : ('Día ' + (staleInfo.di + 1));
   var daysAgo = Math.max(1, Math.round((Date.now() - staleInfo.lastTs) / 86400000));
   var ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
@@ -18477,7 +18452,7 @@ function _showSessionSummaryCard(di) {
   var avgICS  = icsVals.length ? _avgArr(icsVals).toFixed(1) : '—';
   var icsColor = icsVals.length ? (parseFloat(avgICS) >= 8 ? 'var(--grn)' : parseFloat(avgICS) >= 7 ? 'var(--accent)' : 'var(--red)') : 'var(--mt)';
   var volStr  = totalVol > 999 ? (totalVol/1000).toFixed(1)+' t' : Math.round(totalVol)+' kg';
-  var sesName = _stripDayNo((ses.dia || 'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[:\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[—–:\s]*/i,'').trim());
+  var sesName = _stripDayNo((ses.dia || 'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[-—–:·.\s]*/i,'').replace(/^(DÍA|DIA)\s*\d+\s*[-—–:·.\s]*/i,'').trim());
 
   var old = document.getElementById('sessionSummaryOv');
   if (old) old.remove();
@@ -18632,7 +18607,7 @@ function _recapCollect(di, week) {
     items.push({ name: name, sets: sets, prescribedRest: rest, note: note });
   });
   var post = LOGS['postsession_' + week + '_' + di];
-  var sessionName = _stripDayNo((ses.dia || 'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[:\s]*/i, '').replace(/^(DÍA|DIA)\s*\d+\s*[—–:\s]*/i, '').trim()).replace(/^[\s\-–—:·]+/, '') || 'Sesión';
+  var sessionName = _stripDayNo((ses.dia || 'Sesión').replace(/^(SESION|SESIÓN)\s*\d+[-—–:·.\s]*/i, '').replace(/^(DÍA|DIA)\s*\d+\s*[-—–:·.\s]*/i, '').trim()).replace(/^[\s\-–—:·]+/, '') || 'Sesión';
   return { sessionName: sessionName, week: week, dateMs: (post && post.ts) || lastTs || 0, partial: !!(post && (post.partial === true || post.autoClosed === true)) || !!LOGS['partial_' + week + '_' + di], exercises: items };
 }
 function _recapRowHtml(r) {

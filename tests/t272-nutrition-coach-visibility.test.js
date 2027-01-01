@@ -72,7 +72,7 @@ function runBlock(nutriAdherence, nutriResponse, nutriDecision) {
 {
   const out = runBlock({ classification: 'LOW' }, { classification: 'OFF_TARGET' }, { action: 'FREEZE', reasons: ['adherence_low'] });
   ok(out.includes('CONGELAR') && out.includes('BAJA'), 'FREEZE + LOW adherence renders CONGELAR/BAJA');
-  ok(out.includes('Motivo') && out.includes('adherence_low'), 'a non-KEEP action DOES surface the Motivo/reason line');
+  ok(out.includes('Motivo') && out.includes('Adherencia baja') && !out.includes('adherence_low'), 'a non-KEEP action DOES surface the Motivo/reason line, in words (T1496)');
 }
 
 {

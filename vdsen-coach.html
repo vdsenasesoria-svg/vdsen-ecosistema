@@ -840,7 +840,19 @@
     .exrow-item > .flex.items-center.mb-2:first-child > div[style*="position:relative"]{flex:1 1 100% !important;order:-1}
     .exrow-item [data-field="extype"],.exrow-item [data-field="cardioDur"]{min-height:44px}
     .exrow-item [data-field="extype"]{padding-left:6px;padding-right:16px;font-size:11px}
-  </style>
+  
+.exrow-toggle, .exrow-break, .exbtn-lbl { display: none; }
+@media (max-width: 768px), (max-height: 520px) {
+  .exrow-item .exrow-head { flex-wrap: wrap; }
+  .exrow-item .exrow-drag, .exrow-item .exbtn-sym { display: none; }
+  .exrow-item .exbtn-lbl { display: inline; }
+  .exrow-item .exrow-toggle { display: inline-flex; flex: 1 1 100%; align-items: center; min-height: 40px; padding: 0 10px; font-size: 12px; white-space: nowrap; color: #C6FF00; background: transparent; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; }
+  .exrow-item .exrow-break { display: block; flex-basis: 100%; height: 0; order: 1; }
+  .exrow-item .exrow-act { order: 2; flex: 1 1 0; min-height: 44px; font-size: 12px; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; }
+  .exrow-item:not(.exrow-open) .exrow-act, .exrow-item:not(.exrow-open) .exrow-break, .exrow-item:not(.exrow-open) > :not(.exrow-head) { display: none !important; }
+  .exrow-item:not(.exrow-open) .exrow-head { margin-bottom: 0; }
+}
+</style>
   <link rel="stylesheet" href="assets/ux/vdsen-tokens.css">
   <link rel="stylesheet" href="assets/ux/vdsen-components.css">
   <link rel="stylesheet" href="assets/ux/vdsen-product-ux.css">
@@ -1020,7 +1032,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
         <span style="color:var(--text-muted)">→</span>
       </button>
       <button type="button" class="vdsen-more-row" onclick="showSection('config',{focus:'compendio'})">
-        <div><div style="font-size:13px;font-weight:700">Compendio PDF</div><div style="font-size:11px;color:var(--text-muted)">Documento técnico VDSEN en Firestore</div></div>
+        <div><div style="font-size:13px;font-weight:700">Compendio PDF</div><div style="font-size:11px;color:var(--text-muted)">Documento técnico VDSEN</div></div>
         <span style="color:var(--text-muted)">→</span>
       </button>
     </div>
@@ -1042,7 +1054,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
         <span style="color:var(--text-muted)">→</span>
       </button>
       <button type="button" class="vdsen-more-row" onclick="showSection('config',{focus:'mantenimiento'})">
-        <div><div style="font-size:13px;font-weight:700">Mantenimiento técnico</div><div style="font-size:11px;color:var(--text-muted)">Diagnóstico Firebase, acceso celular, clientes legacy y patch de fichas</div></div>
+        <div><div style="font-size:13px;font-weight:700">Mantenimiento técnico</div><div style="font-size:11px;color:var(--text-muted)">Revisión de la cuenta, acceso por celular y fichas antiguas</div></div>
         <span style="color:var(--text-muted)">→</span>
       </button>
     </div>
@@ -5343,13 +5355,21 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   }
   window.openExerciseVideoEditor = openExerciseVideoEditor;
 
+  const _CATALOG_PAGE = 100;
+  // Two names and a count; a name that matches the search comes first so the row explains why it appears.
+  function _shortNames(names, term) {
+    const list = term ? names.slice().sort((a, b) => Number(String(b).toLowerCase().includes(term)) - Number(String(a).toLowerCase().includes(term))) : names;
+    const rest = list.length - 2;
+    return list.slice(0, 2).join(', ') + (rest > 0 ? ' y +' + rest + (rest === 1 ? ' nombre' : ' nombres') : '');
+  }
   function _renderExerciseList(exercises) {
     const container = document.getElementById("exerciseCatalog");
     container.innerHTML = "";
     if (!exercises.length) {
       container.innerHTML = `<p class="text-[#888] text-sm">Sin resultados. ${_allExercises.length ? 'Intenta otro término.' : 'Agrega tu primer ejercicio.'}</p>`;
     } else {
-      exercises.forEach(ex => {
+      const _catalogTerm = (document.getElementById('exSearchInput')?.value || '').toLowerCase().trim();
+      const _renderPage = from => exercises.slice(from, from + _CATALOG_PAGE).forEach(ex => {
         const mtLabel = ex.muscleType === "typeI" ? "Tipo I" : "Tipo IIx";
         const mtColor = ex.muscleType === "typeI" ? "#60a5fa" : "#f97316";
         const fcDots = "●".repeat(ex.fatigueCost || 3) + "○".repeat(5 - (ex.fatigueCost || 3));
@@ -5368,7 +5388,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const _exMeta = document.createElement('span');
         _exMeta.className = 'text-xs';
         _exMeta.style.color = mtColor;
-        const _alsoNames = Array.isArray(ex.mediaNames) && ex.mediaNames.length ? (window.VDSEN_EXERCISE_PHOTOS === true ? 'Foto y video' : 'Video') + ' también para: ' + ex.mediaNames.join(', ') : '';
+        const _alsoNames = Array.isArray(ex.mediaNames) && ex.mediaNames.length ? (window.VDSEN_EXERCISE_PHOTOS === true ? 'Foto y video' : 'Video') + ' también para: ' + _shortNames(ex.mediaNames, _catalogTerm) : '';
         const _extraMeta = [ex.equipment, ex.variant, _alsoNames].filter(Boolean).join(' · ');
         _exMeta.textContent = mtLabel + ' · Fatiga: ' + fcDots + ' · ' + curveLabel + (_extraMeta ? ' · ' + _extraMeta : '');
         _exInfo.appendChild(_exNameEl); _exInfo.append(' '); _exInfo.appendChild(_exPatEl);
@@ -5410,6 +5430,18 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _exRow.appendChild(_exInfo); _exRow.appendChild(_exActions);
         container.appendChild(_exRow);
       });
+      const _showPage = from => {
+        _renderPage(from);
+        const left = exercises.length - from - _CATALOG_PAGE;
+        if (left <= 0) return;
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'card p-3 mb-2 w-full text-sm font-bold text-lime-300';
+        more.textContent = 'Mostrar más (' + left + ' restantes)';
+        more.onclick = () => { more.remove(); _showPage(from + _CATALOG_PAGE); };
+        container.appendChild(more);
+      };
+      _showPage(0);
     }
     document.getElementById("addExerciseBtn").onclick = () => {
       const modal = document.getElementById("newExerciseModal");
@@ -18305,7 +18337,7 @@ El esfuerzo no es negociable.
             </div>
             ${it.fatigaMolestias ? `<div style="font-size:11px;color:#F4F4F0;background:rgba(255,136,68,.08);border-left:2px solid #E8A040;padding:6px 10px;margin-bottom:6px"><strong>Fatiga / molestias:</strong> ${_intEsc(it.fatigaMolestias)}</div>` : ''}
             ${it.comentarios ? `<div style="font-size:11px;color:#e4e4e0;background:rgba(244,244,240,.04);border-left:2px solid #C6FF00;padding:6px 10px"><strong>Comentarios del cliente:</strong> ${_intEsc(it.comentarios)}</div>` : ''}
-            <div style="font-size:11px;color:#8A8A84;margin-top:8px">🔒 Datos declarados por el cliente (${_intEsc(it.clientId || clientId)}) · Inmutables por diseño</div>
+            <div style="font-size:11px;color:#8A8A84;margin-top:8px">🔒 Datos declarados por el cliente</div>
           </div>`;
         }).join('')
       : `<div style="background:rgba(244,244,240,.03);border:1px solid rgba(244,244,240,.08);border-radius:10px;padding:22px;text-align:center">
@@ -23980,16 +24012,14 @@ El esfuerzo no es negociable.
         ? Object.assign({}, it, { state: 'STALE', reasonCode: 'LATE_CONFIRMATION' }) : it) });
     }
 
-    const _monSourceLabel = activeMesoData ? 'Espejo activo' : (_rawLogsData ? 'Raíz activa' : 'Sin registros aún');
     const _monLastSesLabel = lastDoneW > 0 ? `Semana ${lastDoneW} · Día ${lastDoneD + 1}` : 'Sin sesiones completadas';
     const _monSyncState = (autoSummary && (autoSummary.blockedCount > 0 || autoSummary.failedCount > 0))
       ? { txt: 'Incidencia de sincronización', color: '#E05A5A' }
-      : { txt: activeMesoData ? 'Espejo sincronizado' : 'Lectura raíz activa', color: '#44BB88' };
+      : (activeMesoData || _rawLogsData) ? { txt: 'Al día', color: '#44BB88' } : { txt: 'Sin registros aún', color: '#8A8A84' };
 
     let html = `<div class="card p-3 mb-3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;border-left:3px solid ${_monSyncState.color}">
       <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Semana actual</div><div style="font-size:14px;font-weight:800;color:var(--text-primary);margin-top:2px">Semana ${currentWeek}</div></div>
       <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Última sesión</div><div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-top:2px">${_escH(_monLastSesLabel)}</div></div>
-      <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Fuente de lectura</div><div style="font-size:13px;font-weight:700;color:var(--platinum);margin-top:2px">${_escH(_monSourceLabel)}</div></div>
       <div><div style="font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--text-muted)">Estado</div><div style="font-size:12px;font-weight:700;color:${_monSyncState.color};margin-top:2px">${_escH(_monSyncState.txt)}</div></div>
     </div>`;
 
@@ -24484,6 +24514,22 @@ El esfuerzo no es negociable.
       const _adhMeta272  = _ADH_META272[_nutriAdherence272.classification] || _ADH_META272.INSUFFICIENT_DATA;
       const _respMeta272 = _RESP_META272[_nutriResponse272.classification] || _RESP_META272.INSUFFICIENT_DATA;
       const _actMeta272  = _ACTION_META272[_nutriDecision272.action] || _ACTION_META272.COACH_REVIEW;
+      const _NUTRI_REASON272 = {
+        measurement_conflict: 'Las mediciones se contradicen',
+        goal_not_stated: 'Falta el objetivo calórico en la ficha',
+        adherence_insufficient_data: 'Faltan registros de comida',
+        adherence_low: 'Adherencia baja',
+        adherence_medium: 'Adherencia media',
+        response_insufficient_data: 'Faltan mediciones para ver la respuesta',
+        fast_response_with_recovery_decline: 'Avanza rápido y la recuperación bajó',
+        fast_response: 'Avanza más rápido de lo previsto',
+        on_target: 'En objetivo',
+        high_adherence_slow_response: 'Cumple la dieta y avanza lento',
+        medium_adherence_slow_response: 'Avanza lento y la adherencia es media',
+        high_adherence_off_target: 'Cumple la dieta y se aleja del objetivo',
+        medium_adherence_off_target: 'Se aleja del objetivo y la adherencia es media',
+        unclassified_response: 'Respuesta sin clasificar'
+      };
 
       const _nutriNoData = typeof c !== 'undefined' && !!c && !c.nutritionPlan && !c.nutritionRaw && _adhMeta272 === _ADH_META272.INSUFFICIENT_DATA && _respMeta272 === _RESP_META272.INSUFFICIENT_DATA;
       if (!_nutriNoData) html += `<div class="card p-3 mb-3" style="border-left:3px solid ${_actMeta272.color};border-radius:0 8px 8px 0">
@@ -24493,7 +24539,7 @@ El esfuerzo no es negociable.
           <div class="text-xs"><span style="color:#888">Respuesta:</span> <span style="font-weight:700;color:${_respMeta272.color}">${_respMeta272.label}</span></div>
           <div class="text-xs"><span style="color:#888">Recomendación:</span> <span style="font-weight:700;color:${_actMeta272.color}">${_actMeta272.label}</span></div>
         </div>
-        ${_nutriDecision272.action !== 'KEEP' && _nutriDecision272.reasons && _nutriDecision272.reasons.length ? `<div class="text-xs mt-1" style="color:#888"><span style="font-weight:700">Motivo:</span> ${_nutriDecision272.reasons.map(r => _escH(r)).join(', ')}</div>` : ''}
+        ${_nutriDecision272.action !== 'KEEP' && _nutriDecision272.reasons && _nutriDecision272.reasons.length ? `<div class="text-xs mt-1" style="color:#888"><span style="font-weight:700">Motivo:</span> ${_nutriDecision272.reasons.map(r => _NUTRI_REASON272[r] || 'Requiere tu revisión').map(r => _escH(r)).join(', ')}</div>` : ''}
       </div>`;
     }
 
@@ -26806,10 +26852,23 @@ El esfuerzo no es negociable.
     const a = row.querySelector('.excardio-dur'), b = row.querySelector('.exstrength-ctl'), c = row.querySelector('.exsets');
     if (a) a.style.display = card ? 'block' : 'none'; if (b) b.style.display = card ? 'none' : 'grid'; if (c) c.style.display = card ? 'none' : 'grid';
   }
+  const _EX_TECH_LABEL = { straight: 'Normal', drop: 'Drop set', sst: 'SST', myoreps: 'Myo-reps', 'rest-pause': 'Rest-pause', cluster: 'Cluster', superset: 'Biserie', giant: 'Serie gigante', amrap: 'AMRAP', tempo: 'Tempo', 'iso-hold': 'Isométrico' };
+  function _exRowSummary(row) {
+    const val = f => { const el = row.querySelector('[data-field="' + f + '"]'); return el ? el.value : ''; };
+    if (val('extype') === 'cardio') return 'Cardio';
+    return (val('sets') || '—') + ' × ' + (val('reps') || 'mix') + ' · RIR ' + (val('rir') || 'mix');
+  }
+  function _exRowToggle(btn) {
+    const row = btn.closest('.exrow-item'); if (!row) return;
+    const open = row.classList.toggle('exrow-open');
+    btn.setAttribute('aria-expanded', String(open));
+    btn.textContent = open ? 'Cerrar ▴' : _exRowSummary(row) + ' ▾';
+  }
+  window._exRowToggle = _exRowToggle;
   function _exRowHtml(di, ei, name, numSets, reps, rir, coachNote, technique, techniqueNote, alternativesJson, ssGroup, nivelMedio, variacionVerticalJson, prescriptionId, restSeconds, perfJson, setsJson, hadCoachNote) {
     const techVal = (technique || 'straight').toLowerCase();
     const techOpts = ['straight','drop','sst','myoreps','rest-pause','cluster','superset','giant','amrap','tempo','iso-hold']
-      .map(t => `<option value="${t}"${t===techVal?' selected':''}>${t}</option>`).join('');
+      .map(t => `<option value="${t}"${t===techVal?' selected':''}>${_EX_TECH_LABEL[t] || t}</option>`).join('');
     const altsAttr = (alternativesJson || '[]').replace(/"/g,'&quot;');
     const vvAttr = (variacionVerticalJson || 'null').replace(/"/g,'&quot;');
     const ssVal = (ssGroup || '').trim();
@@ -26835,22 +26894,25 @@ El esfuerzo no es negociable.
     if (!(_pj.ex && (_pj.ex.exerciseType || _pj.ex.tipo)) && _exCatalogIsCardio(name)) _exT = 'cardio';
     const _isCard = _exT === 'cardio', _cardDur = _escH(String((_pj.ex && (_pj.ex.duracionMin ?? _pj.ex.targetMinutes)) ?? ''));
     const _otherT = (_exT !== 'fuerza' && _exT !== 'cardio') ? `<option value="${_exT}" selected>${_exT.toUpperCase()}</option>` : '';
-    return `<div class="mb-2 p-2 rounded-lg exrow-item" id="exrow_${di}_${ei}" data-di="${di}" data-had-coachnote="${hadCoachNote ? '1' : ''}"
+    const _sumTxt = _isCard ? 'Cardio' : (numSets || '—') + ' × ' + (_topV('repsTarget') || 'mix') + ' · RIR ' + (_topV('rirTarget') || 'mix');
+    return `<div class="mb-2 p-2 rounded-lg exrow-item${name ? '' : ' exrow-open'}" id="exrow_${di}_${ei}" data-di="${di}" data-had-coachnote="${hadCoachNote ? '1' : ''}"
       draggable="true" ondragstart="_exDragStart(event)" ondragover="_exDragOver(event)"
       ondrop="_exDrop(event)" ondragend="_exDragEnd(event)"
       data-alternatives="${altsAttr}" data-variacion-vertical="${vvAttr}"
       data-prescription-id="${pidAttr}" data-perf="${_escH(perfJson || '{}')}"
       style="background:rgba(255,255,255,.03);${ssBorder};transition:opacity .15s">
-      <div class="flex gap-2 items-center mb-2">
-        <span class="text-[#555] select-none text-base cursor-grab px-0.5" title="Arrastrar para reordenar">⠿</span>
+      <div class="flex gap-2 items-center mb-2 exrow-head">
+        <span class="text-[#555] select-none text-base cursor-grab px-0.5 exrow-drag" title="Arrastrar para reordenar">⠿</span>
         <div style="position:relative;flex:1">
           <input class="input-field w-full text-sm py-1 font-medium" placeholder="Nombre del ejercicio" value="${_escH(name)}" id="exname_${di}_${ei}" data-field="name" autocomplete="off" oninput="_acShow(this);markEditorDirty&&markEditorDirty()" onblur="_acHide(this)">
           <div class="ex-ac-dd" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:200;background:#1c1c1c;border:1px solid rgba(255,255,255,.15);border-radius:6px;max-height:180px;overflow-y:auto"></div>
         </div>
-        <button data-reorder="up" onclick="_moveExRow(this,-1)" title="Subir" class="text-[#888] hover:text-white text-base px-1 leading-none">↑</button>
-        <button data-reorder="dn" onclick="_moveExRow(this,1)" title="Bajar" class="text-[#888] hover:text-white text-base px-1 leading-none">↓</button>
-        <button onclick="openSubstModal(${di},${ei})" title="Sustituir ejercicio" class="text-[#4488cc] hover:text-[#66aaff] text-sm px-1 leading-none">⇄</button>
-        <button onclick="removeExRow(${di},${ei})" class="text-red-400 hover:text-red-300 text-xl leading-none flex-shrink-0 px-0.5" title="Eliminar">×</button>
+        <button type="button" class="exrow-toggle" onclick="_exRowToggle(this)" aria-expanded="${name ? 'false' : 'true'}">${name ? _sumTxt + ' ▾' : 'Cerrar ▴'}</button>
+        <span class="exrow-break" aria-hidden="true"></span>
+        <button data-reorder="up" onclick="_moveExRow(this,-1)" title="Subir" class="text-[#888] hover:text-white text-base px-1 leading-none exrow-act"><span class="exbtn-sym">↑</span><span class="exbtn-lbl">Subir</span></button>
+        <button data-reorder="dn" onclick="_moveExRow(this,1)" title="Bajar" class="text-[#888] hover:text-white text-base px-1 leading-none exrow-act"><span class="exbtn-sym">↓</span><span class="exbtn-lbl">Bajar</span></button>
+        <button onclick="openSubstModal(${di},${ei})" title="Sustituir ejercicio" class="text-[#4488cc] hover:text-[#66aaff] text-sm px-1 leading-none exrow-act"><span class="exbtn-sym">⇄</span><span class="exbtn-lbl">Sustituir</span></button>
+        <button onclick="removeExRow(${di},${ei})" class="text-red-400 hover:text-red-300 text-xl leading-none flex-shrink-0 px-0.5 exrow-act" title="Eliminar"><span class="exbtn-sym">×</span><span class="exbtn-lbl">Eliminar</span></button>
       </div>
       <div class="grid gap-2 mb-2" style="grid-template-columns:1fr 1fr">
         <div>
@@ -26942,7 +27004,7 @@ El esfuerzo no es negociable.
     return `<div class="exset" data-set-index="${si}" data-load="${_escH(JSON.stringify(_exRaw(st.load)))}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
       <span class="text-[11px] text-[#888]" style="width:22px">S${si + 1}</span>
       ${f('repsTarget', '48px', 'reps')}${f('rirTarget', '44px', 'RIR')}${f('restSeconds', '52px', 'desc s', 5)}
-      <input class="input-field text-xs py-1" style="width:64px" value="${_escH(String(t))}" data-sf="tempo" data-raw="${_escH(JSON.stringify(t))}" placeholder="tempo" oninput="markEditorDirty&&markEditorDirty()">
+      <input class="input-field text-xs py-1" style="width:80px" value="${_escH(String(t))}" data-sf="tempo" data-raw="${_escH(JSON.stringify(t))}" placeholder="tempo" oninput="markEditorDirty&&markEditorDirty()">
       <input class="input-field text-xs py-1" style="flex:1;min-width:90px" value="${_escH(String(n))}" data-sf="setNote" data-raw="${_escH(JSON.stringify(n))}" placeholder="nota de serie" oninput="markEditorDirty&&markEditorDirty()">
       <label class="text-[11px] text-[#888]" style="display:flex;align-items:center;gap:2px"><input type="checkbox" data-sf="drop" ${st.drop === true ? 'checked' : ''} onchange="markEditorDirty&&markEditorDirty()">drop</label>
     </div>`;
