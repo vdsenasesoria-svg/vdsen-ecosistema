@@ -51,7 +51,7 @@ function transformHtml(html) {
   apiKey: "HARNESS-NO-NETWORK", authDomain: "harness.invalid", projectId: "harness-local",
   storageBucket: "harness.invalid", messagingSenderId: "0", appId: "harness", measurementId: "G-0" };`);
   // 3) inject the synthetic dataset + a banner so a human can tell it is not production
-  const boot = `<script>window.__VDSEN_HARNESS__=true;window.__VDSEN_FIXTURE__=${JSON.stringify(fixture).replace(/</g, '\\u003c')};</script>`;
+  const boot = `<script>window.__VDSEN_HARNESS__=true;window.VDSEN_EXERCISE_PHOTOS=true;window.__VDSEN_FIXTURE__=${JSON.stringify(fixture).replace(/</g, '\\u003c')};</script>`;
   out = out.replace(/<head([^>]*)>/i, (m) => m + boot);
   return out;
 }
