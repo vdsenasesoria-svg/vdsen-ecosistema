@@ -26,7 +26,7 @@
   // The presentation fields a coach may write through the upload surface. Anything not listed here
   // (coachId, id, exerciseId, prescriptionExerciseId, createdAt, ...) is dropped by construction.
   var ALLOWED_VISUAL_FIELDS = [
-    'gym', 'equipment', 'assetRef', 'imageUrl',
+    'equipment', 'assetRef', 'imageUrl',
     'instructions', 'setup', 'execution', 'technicalObjective', 'commonErrors', 'variants', 'videoUrl',
   ];
 

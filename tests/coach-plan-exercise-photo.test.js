@@ -363,13 +363,13 @@ test('mount with empty buildMetadata preserves catalog metadata and writes only 
   assert.equal(donePayload && donePayload.path, published[0].patch.assetRef);
 });
 
-test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site precedence, (equipment, variant) separation, and static override', () => {
+test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, one catalog for every gym, (equipment, variant) separation and linked names', () => {
   const fnNorm = extractFn(COACH, 'function _normalizeCoachExKey(value)');
-  const fnGym = extractFn(COACH, 'function _coachGymMatches(entryGym, clientGym)');
+  const fnKey = extractFn(COACH, 'function _mediaNameKey(value)');
   const fnSafe = extractFn(COACH, 'function _safeCoachImgSrc(value)');
-  const fnResolve = extractFn(COACH, 'function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, clientGym, visualCatalog, hints)');
+  const fnResolve = extractFn(COACH, 'function _resolvePlanExerciseCatalogMatch(planExercise, allExercises, coachUid, hints)');
   const ctx = { window: {} };
-  vm.runInNewContext([fnNorm, fnGym, fnSafe, fnResolve].join('\n'), ctx);
+  vm.runInNewContext([fnNorm, fnKey, fnSafe, fnResolve].join('\n'), ctx);
   const resolveMatch = ctx._resolvePlanExerciseCatalogMatch;
 
   const catalog = [
@@ -382,64 +382,49 @@ test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site pre
     { id: 'exDup2', coachId: 'coachA', name: 'Sentadilla Libre', gym: '' },
     { id: 'exHammer', coachId: 'coachA', name: 'Press Banca', gym: 'Smart Fit San Diego', equipment: 'Máquina Hammer', variant: 'Inclinado', imageUrl: 'https://cdn.invalid/hammer.webp' },
   ];
-  const visualCatalog = {
-    gyms: {
-      sanDiego: {
-        gym: 'Smart Fit San Diego',
-        aliases: ['San Diego'],
-        entries: [{ name: 'Jalon al Pecho', imageStatus: 'pending_license' }],
-      },
-    },
-  };
-
   // 1. Other coach exercises are ignored even if exact name
-  const foreignOnly = resolveMatch({ exerciseName: 'Press Banca' }, [catalog[0]], 'coachA', '', visualCatalog);
+  const foreignOnly = resolveMatch({ exerciseName: 'Press Banca' }, [catalog[0]], 'coachA');
   assert.equal(foreignOnly.match, null);
   assert.equal(foreignOnly.needsCreate, true);
   assert.equal(foreignOnly.source, 'missing');
-  assert.deepEqual(JSON.parse(JSON.stringify(foreignOnly.createSpec)), { name: 'Press Banca', exerciseId: null, gym: '', equipment: '', variant: '' });
+  assert.deepEqual(JSON.parse(JSON.stringify(foreignOnly.createSpec)), { name: 'Press Banca', exerciseId: null, equipment: '', variant: '' });
 
   // 2. exerciseId priority
-  const byId = resolveMatch({ exerciseId: 'ex-id-1', exerciseName: 'Nombre Viejo' }, catalog, 'coachA', 'San Diego', visualCatalog);
+  const byId = resolveMatch({ exerciseId: 'ex-id-1', exerciseName: 'Nombre Viejo' }, catalog, 'coachA');
   assert.equal(byId.source, 'exerciseId');
   assert.equal(byId.match.id, 'exById');
   assert.equal(byId.needsCreate, false);
 
-  // 3. Site-specific entry wins over generic for compatible gym alias ("San Diego" <-> "Smart Fit San Diego")
-  const siteWin = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', 'San Diego', visualCatalog);
-  assert.equal(siteWin.source, 'firestore_site');
-  assert.equal(siteWin.match.id, 'exSite');
+  // 3. A stored gym gives no precedence: among same names, the one with a photo answers
+  const named = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA');
+  assert.equal(named.source, 'firestore_coach');
+  assert.equal(named.match.id, 'exHammer');
 
-  // 4. Static visual catalog collision creates site override so client site_catalog doesn't shadow Coach photo
-  const siteOverride = resolveMatch({ exerciseName: 'Jalon al Pecho' }, catalog, 'coachA', 'Smart Fit San Diego', visualCatalog);
-  assert.equal(siteOverride.source, 'site_catalog_override');
-  assert.equal(siteOverride.match, null);
-  assert.equal(siteOverride.needsCreate, true);
-  assert.equal(siteOverride.targetGym, 'Smart Fit San Diego');
-  assert.equal(siteOverride.genericFallback.id, 'exStaticGeneric');
+  // 4. A linked name reaches the entry's photo, and its own entry is preferred only when it has one
+  const withLinks = catalog.concat([{ id: 'exPhoto', coachId: 'coachA', name: 'Elevacion de talones', mediaNames: ['Jalon al Pecho', 'Calf raise sentado'], imageUrl: 'https://cdn.invalid/calf.webp' }]);
+  assert.equal(resolveMatch({ exerciseName: 'Calf raise sentado' }, withLinks, 'coachA').match.id, 'exPhoto');
+  assert.equal(resolveMatch({ exerciseName: 'Jalon al Pecho' }, withLinks, 'coachA').match.id, 'exPhoto');
 
-  // 5. Generic fallback when no site match and no static collision
-  const genericHit = resolveMatch({ exerciseName: 'Press Banca' }, [catalog[2]], 'coachA', 'Bugambilias', visualCatalog);
-  assert.equal(genericHit.source, 'firestore_coach');
-  assert.equal(genericHit.match.id, 'exGeneric');
+  // 5. Decorations in a catalog name do not matter
+  assert.equal(resolveMatch({ exerciseName: 'Jalon al Pecho' }, [{ id: 'star', coachId: 'coachA', name: 'Jalón al pecho ★ |' }], 'coachA').match.id, 'star');
 
   // 6. Ambiguous duplicates flagged
-  const ambig = resolveMatch({ exerciseName: 'Sentadilla Libre' }, catalog, 'coachA', '', visualCatalog);
+  const ambig = resolveMatch({ exerciseName: 'Sentadilla Libre' }, catalog, 'coachA');
   assert.equal(ambig.ambiguous, true);
   assert.equal(ambig.match.id, 'exDup1');
 
   // 7. Uncataloged exercise returns createSpec without touching plan
-  const uncataloged = resolveMatch({ exerciseName: 'Curl Martillo' }, catalog, 'coachA', '', visualCatalog);
+  const uncataloged = resolveMatch({ exerciseName: 'Curl Martillo' }, catalog, 'coachA');
   assert.equal(uncataloged.source, 'missing');
   assert.equal(uncataloged.needsCreate, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(uncataloged.createSpec)), { name: 'Curl Martillo', exerciseId: null, gym: '', equipment: '', variant: '' });
+  assert.deepEqual(JSON.parse(JSON.stringify(uncataloged.createSpec)), { name: 'Curl Martillo', exerciseId: null, equipment: '', variant: '' });
 
   // 8. Distinct equipment / variant resolves exact matching doc without overwriting different machines
-  const hammerMatch = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', 'San Diego', visualCatalog, { equipment: 'Máquina Hammer', variant: 'Inclinado' });
+  const hammerMatch = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', { equipment: 'Máquina Hammer', variant: 'Inclinado' });
   assert.equal(hammerMatch.source, 'firestore_variant_equipment');
   assert.equal(hammerMatch.match.id, 'exHammer');
 
-  const smithNew = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', 'San Diego', visualCatalog, { equipment: 'Multipower Smith', variant: 'Declinado' });
+  const smithNew = resolveMatch({ exerciseName: 'Press Banca' }, catalog, 'coachA', { equipment: 'Multipower Smith', variant: 'Declinado' });
   assert.equal(smithNew.match, null);
   assert.equal(smithNew.needsCreate, true);
   assert.equal(smithNew.source, 'variant_equipment_new');
@@ -449,12 +434,11 @@ test('VM: _resolvePlanExerciseCatalogMatch enforces coach ownership, ID/site pre
 
 test('VM: Coach photo library deduplicates Storage references, ranks by context, and guards shared deletions', () => {
   const fnNorm = extractFn(COACH, 'function _normalizeCoachExKey(value)');
-  const fnGym = extractFn(COACH, 'function _coachGymMatches(entryGym, clientGym)');
   const fnSafe = extractFn(COACH, 'function _safeCoachImgSrc(value)');
   const fnRef = extractFn(COACH, 'function _isAssetRefStillReferenced(assetRef, excludeDocId, catalogList, overrideList)');
   const fnLib = extractFn(COACH, 'function _buildCoachPhotoLibrary(allExercises, coachUid, planContext)');
   const ctx = { window: {} };
-  vm.runInNewContext([fnNorm, fnGym, fnSafe, fnRef, fnLib].join('\n'), ctx);
+  vm.runInNewContext([fnNorm, fnSafe, fnRef, fnLib].join('\n'), ctx);
 
   const sharedPath = 'exercise-media/coachA/cat1/image-0123456789abcdef';
   const libDocs = [
@@ -468,7 +452,7 @@ test('VM: Coach photo library deduplicates Storage references, ranks by context,
     { id: 'ov1', coachId: 'coachA', visualScope: 'prescription', planId: 'p1', assetRef: sharedPath, imageUrl: 'https://cdn.invalid/press.webp' },
   ];
 
-  const lib = ctx._buildCoachPhotoLibrary(libDocs, 'coachA', { name: 'Press Banca', gym: 'San Diego', equipment: 'Barra olímpica', variant: 'Plano' });
+  const lib = ctx._buildCoachPhotoLibrary(libDocs, 'coachA', { name: 'Press Banca', equipment: 'Barra olímpica', variant: 'Plano' });
   assert.equal(lib.length, 2, 'Deduplicates identical assetRef, ignores prescription overrides and other coaches');
   assert.equal(lib[0].id, 'cat1', 'Best contextual match ranks first');
 
@@ -586,13 +570,15 @@ test('VM: vdsen-cliente.html enforces 4-tier visual priority, substitution isola
   assert.equal(p2.imageUrl, 'https://cdn.invalid/cat-hammer.webp');
   assert.equal(p2._catalogSource, 'firestore_variant_equipment');
 
-  // Level 3: fallback to existing generic catalog at another site when no prescription override or variant/site match applies
-  sb.ACTIVE_GYM_ID = 'bugambilias';
-  sb.ACTIVE_GYM_NAME = 'Bugambilias';
+  // Level 3: two different photos under one name and a plan that does not say which machine: ambiguous, show none
   const p3 = sb._resolveExerciseVisualCatalog({ exerciseName: 'Press Banca' }, 1, 0);
-  assert.equal(p3.imageUrl, 'https://cdn.invalid/cat-barra.webp');
-  sb.ACTIVE_GYM_ID = 'smart-fit-san-diego';
-  sb.ACTIVE_GYM_NAME = 'Smart Fit San Diego';
+  assert.equal(p3, null);
+  // ...and one photo under the name reaches every gym
+  sb.EXERCISE_CATALOG_ENTRIES.push({ exerciseId: 'solo', name: 'Remo Unico', gym: 'Otra sede', imageUrl: 'https://cdn.invalid/remo.webp' });
+  for (const gym of ['bugambilias', 'smart-fit-san-diego', '']) {
+    sb.ACTIVE_GYM_ID = gym; sb.ACTIVE_GYM_NAME = gym;
+    assert.equal(sb._resolveExerciseVisualCatalog({ exerciseName: 'Remo Unico' }, 1, 1).imageUrl, 'https://cdn.invalid/remo.webp', gym);
+  }
 
   // Level 4: uncataloged exercise returns null -> _buildExerciseSheetMediaHtml renders placeholder
   assert.equal(sb._resolveExerciseVisualCatalog({ exerciseName: 'Ejercicio Desconocido' }, 2, 0), null);

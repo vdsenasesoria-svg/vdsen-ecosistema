@@ -561,9 +561,7 @@ const rec = (id, ok, detail) => {
   rec('F12b', f12open.section === false && f12open.editor === true, 'editor ABRE igual, seccion de foto ausente');
   // The metadata fields must remain fully usable through the ORIGINAL save path.
   await ev(`(function(){
-    // vm-gym is a select, so use a real canonical option; assigning an unknown string makes the
-    // browser clear its value and would test an invalid form state instead of metadata persistence.
-    var e = document.getElementById('vm-gym'); if (e) { e.value = 'Smart Fit San Diego'; e.dispatchEvent(new Event('input',{bubbles:true})); }
+    var e = document.getElementById('vm-equipment'); if (e) { e.value = 'Equipo F12'; e.dispatchEvent(new Event('input',{bubbles:true})); }
     window.__H = { original: 0 };
     var b = document.getElementById('visualMetaSave'); var orig = b.onclick;
     b.onclick = function(ev){ window.__H.original++; return orig ? orig.call(this, ev) : undefined; };
@@ -572,7 +570,7 @@ const rec = (id, ok, detail) => {
   const f12saved = await waitFor('!document.getElementById("visualMetadataEditor")', 8000);
   const f12 = await snap();
   rec('F12c', f12saved && (await ev('window.__H.original')) === 1, 'metadata se guarda por el camino original sin Storage');
-  rec('F12d', f12.objs.length === 0 && (f12.doc.gym || '') === 'Smart Fit San Diego', 'Firestore de metadata escrito, cero objetos: ' + (f12.doc.gym || ''));
+  rec('F12d', f12.objs.length === 0 && (f12.doc.equipment || '') === 'Equipo F12', 'Firestore de metadata escrito, cero objetos: ' + (f12.doc.equipment || ''));
   await ev('if (window.__ORIG_CREATE_ADAPTER__) { window.VDSEN_IMG_ADAPTER.createAdapter = window.__ORIG_CREATE_ADAPTER__; delete window.__ORIG_CREATE_ADAPTER__; }');
 
   // ================================================================ network + product exceptions audit

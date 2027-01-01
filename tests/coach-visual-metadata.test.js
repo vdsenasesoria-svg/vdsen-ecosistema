@@ -56,5 +56,5 @@ test('buildPatch persists an uploaded image end to end', () => {
 });
 
 test('buildPatch still refuses HTML in free text', () => {
-  assert.throws(() => M.buildPatch({ gym: '<script>x</script>' }), /no admite HTML/);
+  assert.throws(() => M.buildPatch({ equipment: '<script>x</script>' }), /no admite HTML/);
 });

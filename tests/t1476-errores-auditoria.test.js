@@ -49,9 +49,9 @@ test('T1476.3 record dates are the local day, never the UTC one', () => {
   assert.ok(SRC.includes("function _todayKey() { return new Date().toLocaleDateString('en-CA'); }"));
 });
 
-test('T1476.4 the visual editor offers "Todas las sedes" and does not assign a gym by itself', () => {
-  assert.ok(COACH.includes('<option value="">Todas las sedes</option>'));
-  assert.ok(COACH.includes("document.getElementById('vm-gym').value = exercise.gym || '';"));
+test('T1476.4 the visual editor assigns no gym: it has no gym field at all (T1494)', () => {
+  assert.ok(!COACH.includes('vm-gym'));
+  assert.ok(!COACH.includes('Todas las sedes'));
 });
 
 test('T1476.5 the refused legacy mirror does not tell the athlete the Coach has not received the check-in', () => {

@@ -80,7 +80,6 @@
   function buildPatch(input) {
     var source = input || {};
     var patch = {
-      gym: text(source.gym, 'La sede'),
       equipment: text(source.equipment, 'El equipo'),
       // assetRef uses its own validator; imageUrl keeps the strict HTTPS/asset rule.
       assetRef: assetRef(source.assetRef),

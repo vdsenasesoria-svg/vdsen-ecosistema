@@ -132,7 +132,7 @@ const rec = (id, ok, detail) => {
     const pre = await counters();
     await ev(`(function(){
       function set(id, v){ var e=document.getElementById(id); if(e){ e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); } }
-      set('vm-gym','San Diego'); set('vm-equipment','Mancuernas'); set('vm-instructions','texto del coach');
+      set('vm-equipment','Mancuernas'); set('vm-instructions','texto del coach');
     })()`);
     await instrumentSave();
     await ev('document.getElementById("visualMetaSave").click()');
