@@ -3662,7 +3662,9 @@ async function loadPlan(user) {
     const _pfExercises = clientData.coachId
       ? FB.getDocs(FB.query(FB.collection(FB.db, 'exercises'), FB.where('coachId', '==', clientData.coachId))).catch(function(){ return null; })
       : Promise.resolve(null);
-    const _pfClientPhotos = FB.getDocs(FB.collection(FB.db, 'clients', user.uid, 'exercise_photos')).catch(function(){ return null; });
+    const _pfClientPhotos = typeof window !== 'undefined' && window.VDSEN_EXERCISE_PHOTOS === true
+      ? FB.getDocs(FB.collection(FB.db, 'clients', user.uid, 'exercise_photos')).catch(function(){ return null; })
+      : Promise.resolve(null);   // T1495: stored exercise photos are kept but no longer read
     const _pfFicha = FB.getDoc(FB.doc(FB.db, 'fichas_onboarding', user.uid)).catch(function(){ return null; });
     const _pfMeso = activePlanId
       ? FB.getDoc(FB.doc(FB.db, 'logs', user.uid, 'mesos', activePlanId)).catch(function(){ return null; })
@@ -6952,7 +6954,7 @@ function _safeClientMediaUrl(value) {
 
 function _buildExerciseMediaHtml(ej) {
   if (!ej || ej.mediaClientVisible !== true) return '';
-  var image = _safeClientMediaUrl(ej.imageUrl);
+  var image = typeof window !== 'undefined' && window.VDSEN_EXERCISE_PHOTOS === true ? _safeClientMediaUrl(ej.imageUrl) : '';   // T1495: YouTube link only
   var video = _safeClientMediaUrl(ej.videoUrl);
   if (!image && !video) return '';
   return '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">'+
@@ -7130,7 +7132,7 @@ function _buildExerciseVisualSheetHtml(exercise, catData) {
   var guide = _normalizeExerciseInstructions(exercise || {}, catData);
   var variant = catData && catData._prescribedVariant;
   var equipment = catData && catData.equipment;
-  var html = _buildExerciseSheetMediaHtml(catData);
+  var html = typeof window !== 'undefined' && window.VDSEN_EXERCISE_PHOTOS === true ? _buildExerciseSheetMediaHtml(catData) : '';
   html += '<div class="exercise-sheet-meta">'+
     (equipment ? '<span>'+_escHTml(String(equipment))+'</span>' : '')+
     '</div>';

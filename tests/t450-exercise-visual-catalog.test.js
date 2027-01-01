@@ -74,7 +74,8 @@ ok(resolverSandbox.AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS['pid-duplicate'] === true
 const guideStart = client.indexOf('function _instructionValue(');
 const guideEnd = client.indexOf('function _buildTechniqueAndInstructionsHtml(', guideStart);
 const guideSandbox = {
-  window: {},
+  // T1495: exercise photos are off in the product; the dormant photo block keeps its contract under the flag.
+  window: { VDSEN_EXERCISE_PHOTOS: true },
   document: { addEventListener(){}, getElementById(){ return null; }, body:{ style:{} }, activeElement:null },
   PLAN: null,
   ACTIVE_GYM_NAME: 'San Diego',
@@ -95,6 +96,8 @@ const variantHtml = guideSandbox._buildExerciseVisualSheetHtml(
 ok(variantHtml.includes('Variante prescrita') && variantHtml.includes('Hip Thrust Machine — bilateral'), 'visual sheet renders the prescribed variant instructions');
 ok(variantHtml.includes('Preparación') && variantHtml.includes('Ejecución') && variantHtml.includes('Objetivo técnico') && variantHtml.includes('Errores a evitar'), 'visual sheet renders all required instruction sections');
 ok(variantHtml.includes('pending-license.svg') && variantHtml.includes('Imagen pendiente'), 'missing licensed image renders the controlled placeholder');
+guideSandbox.window = {};
+ok(!guideSandbox._buildExerciseVisualSheetHtml({ exerciseName:'X' }, legacy).includes('<img'), 'with photos off the sheet has no image block');
 
 ok(client.includes("prescriptionExerciseId: e.prescriptionExerciseId || undefined") && client.includes("exerciseId: e.exerciseId || undefined"), 'plan adapter preserves both stable identity fields');
 ok(client.includes("schema: planData.schema || 'vdsen-plan-v2'"), 'vdsen-plan-v2 remains unchanged');

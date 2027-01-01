@@ -5189,8 +5189,10 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   
   let _allExercises = []; // cache para filtrar
   let _prescriptionPhotoOverrides = []; // fotografías particulares por ejercicio prescrito del cliente activo
+  // T1495: exercises carry a YouTube link only. Stored photos stay untouched and are simply not read or shown.
   async function _loadClientPrescriptionPhotoOverrides(clientId) {
     if (!currentCoach || !clientId) return [];
+    if (window.VDSEN_EXERCISE_PHOTOS !== true) return (_prescriptionPhotoOverrides = []);
     try {
       const snap = await getDocs(collection(db, "clients", clientId, "exercise_photos"));
       if (_detailClientId !== clientId) return [];
@@ -5245,11 +5247,11 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
             <option value="without">Sin video</option>
             <option value="with">Con video</option>
           </select>
-          <select id="exFilterPhoto" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px" aria-label="Filtrar por foto">
+          ${window.VDSEN_EXERCISE_PHOTOS === true ? `<select id="exFilterPhoto" onchange="_filterExercisesAdv()" class="input-field" style="flex:1;min-width:120px;font-size:12px" aria-label="Filtrar por foto">
             <option value="">Todas las fotos</option>
             <option value="without">Sin foto (pendientes)</option>
             <option value="with">Con foto</option>
-          </select>
+          </select>` : ''}
         </div>`;
       container.insertAdjacentHTML('beforebegin', filterHtml);
     }
@@ -5366,12 +5368,12 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         const _exMeta = document.createElement('span');
         _exMeta.className = 'text-xs';
         _exMeta.style.color = mtColor;
-        const _alsoNames = Array.isArray(ex.mediaNames) && ex.mediaNames.length ? 'Foto y video también para: ' + ex.mediaNames.join(', ') : '';
+        const _alsoNames = Array.isArray(ex.mediaNames) && ex.mediaNames.length ? (window.VDSEN_EXERCISE_PHOTOS === true ? 'Foto y video' : 'Video') + ' también para: ' + ex.mediaNames.join(', ') : '';
         const _extraMeta = [ex.equipment, ex.variant, _alsoNames].filter(Boolean).join(' · ');
         _exMeta.textContent = mtLabel + ' · Fatiga: ' + fcDots + ' · ' + curveLabel + (_extraMeta ? ' · ' + _extraMeta : '');
         _exInfo.appendChild(_exNameEl); _exInfo.append(' '); _exInfo.appendChild(_exPatEl);
         _exInfo.appendChild(document.createElement('br')); _exInfo.appendChild(_exMeta);
-        const _safeThumb = typeof _safeCoachImgSrc === 'function' ? _safeCoachImgSrc(ex.imageUrl) : '';
+        const _safeThumb = window.VDSEN_EXERCISE_PHOTOS === true && typeof _safeCoachImgSrc === 'function' ? _safeCoachImgSrc(ex.imageUrl) : '';
         if (_safeThumb) {
           const _exThumb = document.createElement('img');
           _exThumb.alt = ex.name || 'Ejercicio';
@@ -5539,8 +5541,9 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       '<p style="color:#888;font-size:12px">Identidad protegida · ' + _escH(exercise.name || '') + (exercise.prescriptionExerciseId ? ' · PID: ' + _escH(exercise.prescriptionExerciseId) : '') + '</p>' +
       '<label>Video de técnica (YouTube)<input id="vm-video" type="url" inputmode="url" class="input-field w-full" placeholder="https://youtu.be/... (vacío = sin video)"></label>' +
       '<label>Equipo<input id="vm-equipment" list="vm-equipment-options" class="input-field w-full"><datalist id="vm-equipment-options">' + ((window.VDSEN_EXERCISE_VISUAL_CATALOG && window.VDSEN_EXERCISE_VISUAL_CATALOG.functionalEquipment) || []).map(function (x) { return '<option value="' + _escH(x.name) + '">'; }).join('') + '</datalist></label>' +
+      '<div' + (window.VDSEN_EXERCISE_PHOTOS === true ? '' : ' hidden') + '>' +
       '<label>Asset local<input id="vm-asset" class="input-field w-full" placeholder="assets/exercises/pending-license.svg"></label>' +
-      '<label>URL HTTPS<input id="vm-image" class="input-field w-full" placeholder="https://..."></label>' +
+      '<label>URL HTTPS<input id="vm-image" class="input-field w-full" placeholder="https://..."></label></div>' +
       '<label>Objetivo técnico<textarea id="vm-objective" class="input-field w-full" rows="2"></textarea></label>' +
       '<label>Preparación<textarea id="vm-setup" class="input-field w-full" rows="3"></textarea></label>' +
       '<label>Ejecución<textarea id="vm-execution" class="input-field w-full" rows="3"></textarea></label>' +
@@ -5571,7 +5574,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     // the editor save below is stopped. With nothing staged, persist() answers { handled:false } and
     // the editor save runs exactly as it always did.
     try {
-      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER) {
+      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER && window.VDSEN_EXERCISE_PHOTOS === true) {
         var _saveEl = document.getElementById(String.fromCharCode(118,105,115,117,97,108,77,101,116,97,83,97,118,101));
         var _statusEl = document.getElementById(String.fromCharCode(118,105,115,117,97,108,77,101,116,97,83,116,97,116,117,115));
         _vdsenPhotoMount = window.VDSEN_COACH_IMAGE_MOUNT.mount({
@@ -5836,6 +5839,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
   window._closePlanExercisePhoto = _closePlanExercisePhoto;
 
   async function _openPlanExercisePhoto(dayIdx, exIdx) {
+    if (window.VDSEN_EXERCISE_PHOTOS !== true) return;
     if (!currentCoach || !_detailClientId || !_detailClientData || !_detailPlanData) return;
     var days = Array.isArray(_detailPlanData.days) ? _detailPlanData.days : [];
     var day = days[dayIdx];
@@ -5977,7 +5981,7 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       var disabledPrev = bodyEl.querySelector('#planPhotoDisabledPreview');
       var enabledBox = bodyEl.querySelector('#planPhotoEnabledControls');
 
-      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER) {
+      if (COACH_IMAGE_UPLOAD_ENABLED && window.VDSEN_COACH_IMAGE_MOUNT && window.VDSEN_COACH_IMAGE_UI && window.VDSEN_IMG_CONTROLLER && window.VDSEN_EXERCISE_PHOTOS === true) {
         enabledBox.style.display = '';
         saveEl.style.display = '';
 
@@ -20351,6 +20355,7 @@ El esfuerzo no es negociable.
   };
 
   function _hydratePlanExercisePhotoThumbs(cont) {
+    if (window.VDSEN_EXERCISE_PHOTOS !== true) return;
     if (!cont || !currentCoach || !_detailClientId || !_detailPlanData) return;
     const c = _detailClientData || {};
     const p = _detailPlanData || {};
@@ -20477,16 +20482,16 @@ El esfuerzo no es negociable.
           const exDisp = e.exerciseName || e.nombre || ('Ejercicio ' + (ei + 1));
           return `<div class="vdsen-plan-ex-row" data-day-idx="${di}" data-ex-idx="${ei}">
             <div class="vdsen-plan-ex-main">
-              <span class="vdsen-ex-thumb" aria-hidden="true"></span>
+              ${window.VDSEN_EXERCISE_PHOTOS === true ? '<span class="vdsen-ex-thumb" aria-hidden="true"></span>' : ''}
               ${nmBadge}${vvBadge}
               <span class="text-sm text-white">${_escH(exDisp)}</span>
               <span class="text-xs px-2 py-0.5 rounded" style="background:rgba(244,244,240,.1);border:1px solid rgba(244,244,240,.25);color:#F4F4F0">${numSets}×${reps}</span>
               <span class="text-xs text-[#888]">RIR ${rir}</span>
             </div>
-            <button type="button" class="vdsen-ex-photo-btn" data-plan-ex-photo="${di}:${ei}" onclick="window._openPlanExercisePhoto(${di},${ei})" aria-label="Imagen de ${_escH(exDisp)}">
+            ${window.VDSEN_EXERCISE_PHOTOS === true ? `<button type="button" class="vdsen-ex-photo-btn" data-plan-ex-photo="${di}:${ei}" onclick="window._openPlanExercisePhoto(${di},${ei})" aria-label="Imagen de ${_escH(exDisp)}">
               ${_camSvg}
               <span class="vdsen-ex-photo-lbl">Imagen</span>
-            </button>
+            </button>` : ''}
           </div>`;
         }).join("") || '<span class="text-xs text-[#555] ml-4">Sin ejercicios</span>';
         return `<div class="mb-3"><div class="font-medium text-[#F4F4F0] text-sm mb-1">${_escH(d.label)}</div>${exList}</div>`;
