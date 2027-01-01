@@ -24,8 +24,8 @@ const whatsNew = client.slice(
   client.indexOf('window.showWhatsNew = showWhatsNew;')
 );
 
-ok(whatsNew.includes("var _WN_VERSION = 'vdsen_wn_v7'"), 'Novedades uses a new once-per-version dismissal key');
-ok(whatsNew.includes("var _WN_DATE = 'Sep 2026'"), 'Novedades identifies the current Sep 2026 release');
+ok(whatsNew.includes("var _WN_VERSION = 'vdsen_wn_v8'"), 'Novedades uses a new once-per-version dismissal key');
+ok(whatsNew.includes("var _WN_DATE = 'Ene 2027'"), 'Novedades identifies the current Ene 2027 release');
 const entries = whatsNew.match(/\{ icon: /g) || [];
 ok(entries.length >= 4 && entries.length <= 6, 'Novedades contains four to six focused updates');
 ok(whatsNew.includes('cuando está disponible') && whatsNew.includes('Si tu plan incluye instrucciones'), 'technique guidance is explicitly conditional on plan data');

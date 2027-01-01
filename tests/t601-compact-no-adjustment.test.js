@@ -12,7 +12,7 @@ vm.runInContext(fnSrc('_fmtLoadForUi') + '\n' + fnSrc('_ruleReason') + '\n' + fn
 
 test('T601-1 no authorized adjustment: one short status line, no "CAMBIO RESPECTO" block', () => {
   const html = ctx._seriesAuthorityHtml(null, 0);
-  assert.match(html, /sp-authority-min/); assert.match(html, /data-progression-state="NO_AUTHORIZED_ADJUSTMENT"/); assert.match(html, /Sin autoajuste aplicado/); assert.match(html, /la referencia no es una progresión/);
+  assert.match(html, /sp-authority-min/); assert.match(html, /data-progression-state="NO_AUTHORIZED_ADJUSTMENT"/); assert.match(html, /Sin autoajuste aplicado/); assert.match(html, /sigue el objetivo de tu coach/);
   assert.doesNotMatch(html, /CAMBIO RESPECTO/); assert.ok(html.length < 260, 'short: ' + html.length);
 });
 test('T601-2 pending / blocked / review keep their explanation but not the empty "change" block', () => {
