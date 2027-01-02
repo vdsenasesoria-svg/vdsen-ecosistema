@@ -65,6 +65,6 @@ test('T1497-5 the pair text is the Coach\'s, once, escaped; absent stays absent'
 test('T1497-6 the panel uses the target for the current round and for the suggested RIR', () => {
   const p = fnSource('function _buildExpressSupersetPanel(');
   assert.match(p, /_ssRoundTarget\(ejM, di, curIdx, state\.round\)/);
-  assert.match(p, /_ssLastRIR/);
+  assert.match(p, /_ssStepRIR = _ssStepT \? parseInt\(_ssStepT\.rir\)/);   // T1499: every step suggests the RIR of the target it shows
   assert.match(p, /id="xrir_val_'\+_ssk\+'" value=""/);
 });

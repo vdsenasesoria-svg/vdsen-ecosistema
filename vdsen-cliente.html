@@ -9317,13 +9317,6 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       var r=wro[CURRENT_WEEK]!==undefined?wro[CURRENT_WEEK]:wro[String(CURRENT_WEEK)]!==undefined?wro[String(CURRENT_WEEK)]:_ssD[CURRENT_WEEK]||2;
       return Math.max(0,Math.min(4,parseInt(r)||2));
     })();
-    // T1497: the suggested RIR matches the target shown for the last round (RIR 0 included); the weekly value stays as the fallback.
-    var _ssLastT = _ssRoundTarget(ejercicios[ssMembers[ssMembers.length-1]], di, ssMembers[ssMembers.length-1], numRondas-1);
-    var _ssLastRIR = _ssLastT ? parseInt(_ssLastT.rir) : NaN;
-    if (isFinite(_ssLastRIR)) _ssBaseRIR = Math.max(0,Math.min(4,_ssLastRIR));
-    var _ssRIRprev = (LOGS['log_'+(CURRENT_WEEK-1)+'_'+di+'_'+ssMembers[0]+'_s0']||{}).rir_real;
-    var _ssRIRinit = _ssRIRprev !== undefined ? Math.max(0,Math.min(4,parseInt(_ssRIRprev)||2)) : _ssBaseRIR;
-
     // Chips de rondas completadas
     if (state.round > 0) {
       html += '<div class="ss-chips">';
@@ -9381,10 +9374,17 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     var _cLbl = _isIsoM ? 'LASTRE (opc, '+unit2+')' : (_isBwM ? 'LASTRE +'+unit2+' (opc)' : 'CARGA ('+unit2+')');
     var _rLbl = _isIsoM ? 'SEGUNDOS' : 'REPS';
 
+    // T1497: the suggested RIR matches the target shown for this step (RIR 0 included); last week's real RIR of the same set wins, the weekly value is the fallback.
+    var _ssStepT = _ssRoundTarget(ejM, di, curIdx, state.round);
+    var _ssStepRIR = _ssStepT ? parseInt(_ssStepT.rir) : NaN;
+    var _ssSugRIR = isFinite(_ssStepRIR) ? Math.max(0,Math.min(4,_ssStepRIR)) : _ssBaseRIR;
+    var _ssRIRprev = parseInt((LOGS['log_'+(CURRENT_WEEK-1)+'_'+di+'_'+curIdx+'_s'+state.round]||{}).rir_real);
+    var _ssRIRinit = isFinite(_ssRIRprev) ? Math.max(0,Math.min(4,_ssRIRprev)) : _ssSugRIR;
+
     html +=
       '<div class="setpanel ss-cur">'+
         '<div class="kick">REGISTRO · '+ssLabel(curMIdx)+' '+_athleteName(memberNames[curMIdx]).toUpperCase()+'</div>'+
-        _ssRoundTargetHtml(_ssRoundTarget(ejM, di, curIdx, state.round), _isIsoM)+
+        _ssRoundTargetHtml(_ssStepT, _isIsoM)+
         '<div class="sp-fields" style="margin-top:12px">'+
           '<div class="sp-f">'+
             '<label class="sp-fl" for="xss_carga_'+di+'_'+curIdx+'">'+_cLbl+'</label>'+
@@ -9400,6 +9400,36 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     var isLastMember = (curMIdx === ssMembers.length - 1);
     var isLastRound  = (state.round === numRondas - 1);
 
+    // T1497 (Coach): every set of every round needs RIR and ICS before it is registered (pump stays optional).
+    var _ssRirBtns = [0,1,2,3,4].map(function(rv){
+      var sel = rv === _ssRIRinit;
+      return '<button type="button" onclick="expressSetRIR(\''+_ssk+'\','+rv+')" id="xrir_'+_ssk+'_'+rv+'" class="rirb'+(sel?' on pre':'')+'" aria-pressed="'+(sel?'true':'false')+'" aria-label="RIR real '+rv+': '+_rirDescsss[rv]+'">'+
+        '<b>'+rv+'</b><small>'+_rirDescsss[rv]+'</small></button>';
+    }).join('');
+    var _ssPumpBtns = [{v:1,l:'BUENO'},{v:2,l:'OK'},{v:3,l:'BAJO'}].map(function(p){
+      return '<button type="button" onclick="expressSetPump(\''+_ssk+'\','+p.v+')" id="xpump_'+_ssk+'_'+p.v+'" class="pumpb" aria-pressed="false" aria-label="Pump '+p.l.toLowerCase()+'">'+p.l+'</button>';
+    }).join('');
+    var _ssObsHtml =
+      '<div class="sp-grp" role="group" aria-label="RIR real de esta serie">'+
+        '<div class="sp-gl"><span>RIR REAL · ESTA SERIE</span><small>reps que te quedaban</small></div>'+
+        '<div class="rir-row">'+_ssRirBtns+'</div>'+
+        '<div class="rir-pre" id="xrirpre_'+_ssk+'">Preseleccionado como sugerencia. Toca tu RIR real: sin él no se registra.</div>'+
+        '<input type="hidden" id="xrir_val_'+_ssk+'" value="">'+
+      '</div>'+
+      '<div class="sp-row">'+
+        '<div class="sp-f sp-ics">'+
+          _icsLabelHtml('xics_'+_ssk)+
+          _icsChoiceHtml('xics_'+_ssk, '')+
+          _icsHelpHtml('xics_'+_ssk)+
+        '</div>'+
+        '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
+          '<span class="sp-fl">PUMP <span class="sp-opt">opcional</span></span>'+
+          '<div class="pump-row">'+_ssPumpBtns+'</div>'+
+          '<input type="hidden" id="xpump_val_'+_ssk+'" value="">'+
+        '</div>'+
+      '</div>';
+    html += _ssObsHtml;
+
     if (!isLastMember) {
       var nextLabel = ssLabel(curMIdx + 1);
       var nextName  = memberNames[curMIdx + 1];
@@ -9411,35 +9441,9 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         'class="btn btn-primary ss-cta">'+
         '✓ RONDA '+(state.round+1)+' COMPLETA → DESCANSAR</button>';
     } else {
-      // Última ronda, último miembro → RIR / ICS / Pump + botón final
-      var _ssRirBtns = [0,1,2,3,4].map(function(rv){
-        var sel = rv === _ssRIRinit;
-        return '<button type="button" onclick="expressSetRIR(\''+_ssk+'\','+rv+')" id="xrir_'+_ssk+'_'+rv+'" class="rirb'+(sel?' on pre':'')+'" aria-pressed="'+(sel?'true':'false')+'" aria-label="RIR real '+rv+': '+_rirDescsss[rv]+'">'+
-          '<b>'+rv+'</b><small>'+_rirDescsss[rv]+'</small></button>';
-      }).join('');
-      var _ssPumpBtns = [{v:1,l:'BUENO'},{v:2,l:'OK'},{v:3,l:'BAJO'}].map(function(p){
-        return '<button type="button" onclick="expressSetPump(\''+_ssk+'\','+p.v+')" id="xpump_'+_ssk+'_'+p.v+'" class="pumpb" aria-pressed="false" aria-label="Pump '+p.l.toLowerCase()+'">'+p.l+'</button>';
-      }).join('');
+      // Última ronda, último miembro → botón final
       html +=
-        '<div class="sp-grp" role="group" aria-label="RIR real de la última ronda">'+
-          '<div class="sp-gl"><span>RIR REAL · ÚLTIMA RONDA</span><small>reps que te quedaban</small></div>'+
-          '<div class="rir-row">'+_ssRirBtns+'</div>'+
-          '<div class="rir-pre" id="xrirpre_'+_ssk+'">Preseleccionado como sugerencia. Toca tu RIR real: sin él no se registra.</div>'+
-          '<input type="hidden" id="xrir_val_'+_ssk+'" value="">'+
-        '</div>'+
-        '<div class="sp-row">'+
-          '<div class="sp-f sp-ics">'+
-            _icsLabelHtml('xics_'+_ssk)+
-            _icsChoiceHtml('xics_'+_ssk, '')+
-            _icsHelpHtml('xics_'+_ssk)+
-          '</div>'+
-          '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
-            '<span class="sp-fl">PUMP <span class="sp-opt">opcional</span></span>'+
-            '<div class="pump-row">'+_ssPumpBtns+'</div>'+
-            '<input type="hidden" id="xpump_val_'+_ssk+'" value="">'+
-          '</div>'+
-        '</div>'+
-        '<button onclick="ssCompleteLastRound('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+curMIdx+')" class="set-save-primary"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> COMPLETAR BISERIE</button>';
+        '<button onclick="ssCompleteLastRound('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+curMIdx+')" class="set-save-primary"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> COMPLETAR BISERIE</button>';;
     }
   }
 
@@ -9547,19 +9551,26 @@ function markExpressSsRonda(di, ssMembers, rondaIdx) {
   showToast('Ronda ✓ — descansando');
 }
 window.markExpressSsRonda = markExpressSsRonda;
+// T1497: one superset step (one set of one member): what is typed and tapped, and what is still missing.
+function _ssReadStep(di, ssMembers, curIdx) {
+  var _ssk = 'ss_'+di+'_'+ssMembers[0];
+  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
+  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
+  if (!repsEl) return null;
+  var obs = _expressObs(document.getElementById('xrir_val_'+_ssk), document.getElementById('xics_'+_ssk), document.getElementById('xpump_val_'+_ssk));   // T546: only an explicit tap / entry
+  var reps = parseInt(repsEl.value);
+  var faltan = _faltaEnSerie({ carga: cargaEl && cargaEl.value, reps: reps, rir: obs.rir, ics: obs.ics, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
+  if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+curIdx, reps: 'xss_reps_'+di+'_'+curIdx, rir: 'xrir_val_'+_ssk, ics: 'xics_'+_ssk }, faltan); return null; }
+  var step = { carga: cargaEl ? (cargaEl.value.trim() || '0') : '0', reps: String(reps), unit: getExUnit(di, curIdx) || 'KG', rir: obs.rir, ics: obs.ics };
+  if (obs.pump !== null) step.pump = obs.pump;
+  return { obs: obs, reps: reps, step: step };
+}
 function ssMoveNextMember(di, ssMembers, grp, round, mIdx) {
   window._ssStep = window._ssStep || {};
   var stateKey = di + '_' + grp.toLowerCase();
-  var curIdx = ssMembers[mIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  var faltan = _faltaEnSerie({ carga: cargaEl && cargaEl.value, reps: reps, sinRir: true, sinIcs: true, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
-  if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+curIdx, reps: 'xss_reps_'+di+'_'+curIdx }, faltan); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+mIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[mIdx]);
+  if (!read) return;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+mIdx] = read.step;
   window._ssStep[stateKey] = {round: round, memberIdx: mIdx+1};
   saveLogs();
   _refreshExPanelOnly();
@@ -9569,16 +9580,9 @@ window.ssMoveNextMember = ssMoveNextMember;
 function ssCompleteRound(di, ssMembers, grp, round, lastMIdx) {
   window._ssStep = window._ssStep || {};
   var stateKey = di + '_' + grp.toLowerCase();
-  var curIdx = ssMembers[lastMIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  var faltan = _faltaEnSerie({ carga: cargaEl && cargaEl.value, reps: reps, sinRir: true, sinIcs: true, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
-  if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+curIdx, reps: 'xss_reps_'+di+'_'+curIdx }, faltan); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[lastMIdx]);
+  if (!read) return;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = read.step;
   LOGS['exseries_'+CURRENT_WEEK+'_'+di+'_'+ssMembers[0]+'_r'+round] = true;
   window._ssStep[stateKey] = {round: round+1, memberIdx: 0};
   saveLogs();
@@ -9597,21 +9601,10 @@ function ssCompleteLastRound(di, ssMembers, grp, lastMIdx) {
   var stateKey = di + '_' + grp.toLowerCase();
   var state = window._ssStep[stateKey] || {round:0, memberIdx:0};
   var round = state.round;
-  var _ssk = 'ss_'+di+'_'+ssMembers[0];
-  var rirEl  = document.getElementById('xrir_val_'+_ssk);
-  var icsEl  = document.getElementById('xics_'+_ssk);
-  var pumpEl = document.getElementById('xpump_val_'+_ssk);
-  var obs = _expressObs(rirEl, icsEl, pumpEl);   // T546: observations exist only after an explicit tap / entry
-  var curIdx = ssMembers[lastMIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  var faltan = _faltaEnSerie({ carga: cargaEl && cargaEl.value, reps: reps, rir: obs.rir, ics: obs.ics, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
-  if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+curIdx, reps: 'xss_reps_'+di+'_'+curIdx, rir: 'xrir_val_'+_ssk, ics: 'xics_'+_ssk }, faltan); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[lastMIdx]);
+  if (!read) return;
+  var obs = read.obs, reps = read.reps;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = read.step;
   var now = Date.now();
   for (var i = 0; i < ssMembers.length; i++) {
     var idx = ssMembers[i];
@@ -9620,9 +9613,16 @@ function ssCompleteLastRound(di, ssMembers, grp, lastMIdx) {
     var _ejIdx = (_EJERCICIOS_DIA || [])[idx] || null;
     var numSets = _ejIdx ? (_ejIdx.numSeries || (_ejIdx.sets ? _ejIdx.sets.length : 3)) : 3;
     // T484: the set count is the plan's; a recommendation never changes how many sets are logged.
-    LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx] = _expressRecord(lastSD.carga||'0', lastSD.reps||reps, numSets, obs, lastSD.unit||unit_i, now);
+    // T1497: each member keeps its own RIR / ICS / pump; a set carries the observations of its own step and nobody else's.
+    var ownObs = { rir: lastSD.rir !== undefined ? lastSD.rir : null, ics: lastSD.ics !== undefined ? lastSD.ics : null, pump: lastSD.pump !== undefined ? lastSD.pump : null };
+    LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx] = _expressRecord(lastSD.carga||'0', lastSD.reps||reps, numSets, ownObs, lastSD.unit||unit_i, now);
     _expressSetEntries({ sets: numSets, ts: now, obs: obs, presRir: _expressPrescribedRir(_ejIdx),
       setData: function(s) { var sdS = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+s+'_m'+i] || lastSD; return { carga: sdS.carga||'0', reps: sdS.reps||reps, unit: sdS.unit||unit_i }; } }).forEach(function(e, s) {
+      var sdO = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+s+'_m'+i] || {};
+      delete e.rir_real; delete e.ics; delete e.pump;
+      if (sdO.rir !== undefined && sdO.rir !== null) e.rir_real = sdO.rir;
+      if (sdO.ics !== undefined && sdO.ics !== null) e.ics = sdO.ics;
+      if (sdO.pump !== undefined) e.pump = sdO.pump;
       var _ss2Key = 'log_'+CURRENT_WEEK+'_'+di+'_'+idx+'_s'+s;
       LOGS[_ss2Key] = e;
       _lbwTrack(_ss2Key);
@@ -20138,7 +20138,9 @@ function calculateProgression(di, postData) {
     // T1497 (Coach): a set without ICS is incomplete. It stays as executed work, but it never moves load, sets or reps up.
     // Express echo sets carry no observations by design (T546): they count as complete when their final set carries the ICS.
     var _conIcs = function(s){ var v = parseFloat(s.ics); return v >= 1 && v <= 10; };
-    var _expressConIcs = sets.some(function(s){ return s.expressFinal === true && _conIcs(s); });
+    // Supersets ask for RIR and ICS on every set, so there a set without its own ICS is never covered by the final one.
+    var _ssEx = !!String(ej.supersetGroup || '').trim();
+    var _expressConIcs = !_ssEx && sets.some(function(s){ return s.expressFinal === true && _conIcs(s); });
     var _sinIcs = sets.filter(function(s){ return !(_conIcs(s) || (s.express === true && _expressConIcs)); }).length;
     if (_sinIcs) {
       if (newLoad > load || newSets > numSets || newReps > repsTarget) {
