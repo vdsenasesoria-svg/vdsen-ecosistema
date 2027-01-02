@@ -28,7 +28,7 @@ test('the four fields are required and the message names what is missing', () =>
 
 test('every way of registering a set goes through the rule', () => {
   for (const decl of ['async function completeSet(', 'function _oneTapSave(key)', 'function markExpressDone(', 'function markExpressSSDone(', 'function _ssReadStep(',
-    'function ssCompleteRound(', 'function ssCompleteLastRound(', 'function completeCalisteniaSet(']) assert.ok(fn(decl).includes('_faltaEnSerie('), decl);
+    'function completeCalisteniaSet(']) assert.ok(fn(decl).includes('_faltaEnSerie('), decl);
   // T1499: the three superset steps read and check the step through one function.
   for (const decl of ['function ssMoveNextMember(', 'function ssCompleteRound(', 'function ssCompleteLastRound(']) assert.match(fn(decl), /var read = _ssReadStep\([^\n]*\n\s*if \(!read\) return;/, decl);
   assert.ok(!fn('function _icsLabelHtml(').includes('opcional'), 'ICS is no longer shown as optional');
