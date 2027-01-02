@@ -40,7 +40,7 @@ async function seed(o) {
   // Real shape: a PID belongs to ONE day of the plan, so its history is consecutive WEEKS of that same prescription (W1 D0, W2 D0, ...).
   const logs = {}, weeks = o.weeks || [1, 2], last = weeks[weeks.length - 1];
   weeks.forEach((w) => names.forEach((n, e) => [0, 1, 2].forEach((s) => {
-    logs['log_' + w + '_0_' + e + '_s' + s] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: o.rirTarget || 2, rir_real: o.rirReal || 4, prescriptionExerciseId: pids[e], ts: T0 + w * 1e6 + e * 100 + s };
+    logs['log_' + w + '_0_' + e + '_s' + s] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: o.rirTarget || 2, rir_real: o.rirReal || 4, prescriptionExerciseId: pids[e], ts: T0 + w * 1e6 + e * 100 + s };
   })));
   if (o.recs) {
     const recommendations = names.map((n, e) => o.recs(e, pids[e], plan.days[0].exercises[e])).filter(Boolean);
@@ -100,7 +100,7 @@ test('INT-01 NEW Motor plan: exact catalog name -> exerciseId at import -> verif
   assert.equal(JSON.stringify((await db.doc('plans/' + s.planId).get()).data()), planBefore, 'base plan immutable'); assert.equal(JSON.stringify(m.entries), entriesBefore, 'logbook untouched');
   const e0 = await eff(s, 0, m, ov.target.week, ov.target.dayIndex); assert.equal(e0.provenance, 'CANONICAL_OVERLAY'); assert.equal(e0.sets[0].effective.load, 105); assert.equal(e0.sets[0].base.load, 100);
   const e1 = await eff(s, 1, m, ov.target.week, ov.target.dayIndex); assert.equal(e1.provenance, 'CANONICAL_OVERLAY'); assert.equal(e1.sets[0].effective.load, 105, 'the advisory target reaches the next session too');
-  const first = {}; first['log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0'] = { done: true, carga: '105', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: s.pids[0], ts: T0 + 9e6 };
+  const first = {}; first['log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0'] = { done: true, ics: 7, carga: '105', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: s.pids[0], ts: T0 + 9e6 };
   await db.doc('logs/' + s.uid + '/mesos/' + s.planId).set({ entries: first }, { merge: true });
   await db.doc('logs/' + s.uid + '/mesos/' + s.planId).set({ consumptionReceipts: { [r0.key]: { recordKey: r0.key, overlayKey: ov.key, dimension: 'LOAD', appliedValue: 105, provenance: 'CANONICAL_OVERLAY', ackAt: clock() } } }, { merge: true });
   const out2 = await run(s); assert.deepEqual(out2.consumed.map((x) => x.written), [true], JSON.stringify(out2.consumed));

@@ -36,7 +36,7 @@ function evidence(opts) {
   opts = opts || {};
   const logs = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => {
-    logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, carga: '100', reps: opts.restScenario && d === 2 ? '9' : '10', unit: 'KG', rir: opts.rirTarget === undefined ? 1 : opts.rirTarget, rir_real: opts.restScenario ? 1 : (opts.rirReal === undefined ? 3 : opts.rirReal), prescriptionExerciseId: PID, ts: T0 + d * 1000 + s };
+    logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, ics: 7, carga: '100', reps: opts.restScenario && d === 2 ? '9' : '10', unit: 'KG', rir: opts.rirTarget === undefined ? 1 : opts.rirTarget, rir_real: opts.restScenario ? 1 : (opts.rirReal === undefined ? 3 : opts.rirReal), prescriptionExerciseId: PID, ts: T0 + d * 1000 + s };
   }));
   if (!opts.noRec) logs.progrec_1_2 = { calculatedAt: '2026-09-27T12:00:00.000Z', recommendations: [{ prescriptionExerciseId: PID, exerciseId: opts.exerciseId || 'ex-1', exerciseName: 'Press', action: opts.restScenario ? 'maintain' : (opts.exerciseId ? 'increase_load' : 'increase_reps'), newReps: opts.exerciseId ? 10 : 11 }].map(r => opts.exerciseId ? Object.assign(r, { newLoad: 5 }) : r) };
   return logs;
@@ -128,7 +128,7 @@ test('E09 replaced plan: stale plan assertion cannot materialize or apply', { ti
 test('E10 exposure already started: no retroactive adjustment', { timeout: 60000 }, async () => {
   const f = await fixture(); await run(f); // would apply; build a second client where W2 D0 already started
   const g = await fixture();
-  const started = Object.assign({}, g.logs, { log_2_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: 9 } });
+  const started = Object.assign({}, g.logs, { log_2_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: 9 } });
   await db.doc('logs/' + g.athlete.uid + '/mesos/' + g.planId).set({ planId: g.planId, entries: started });
   await db.doc('logs/' + g.athlete.uid).set({ planId: g.planId, entries: started });
   const out = await run(g);
@@ -175,7 +175,7 @@ test('E20 a Coach intervention prevails and never loads a LOAD overlay', { timeo
 test('E18 longitudinal: a second exposure cycle does not duplicate or regress the first application', { timeout: 60000 }, async () => {
   const f = await fixture(); await run(f);
   const more = Object.assign({}, f.logs); // week 2 sessions executed AFTER the overlay was applied
-  [[2, 0], [2, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { more['log_' + w + '_' + d + '_0_s' + s] = { done: true, carga: '100', reps: '11', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + 9e6 + s }; }));
+  [[2, 0], [2, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { more['log_' + w + '_' + d + '_0_s' + s] = { done: true, ics: 7, carga: '100', reps: '11', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + 9e6 + s }; }));
   more.progrec_2_2 = { calculatedAt: '2026-10-04T00:00:00.000Z', recommendations: [{ prescriptionExerciseId: PID, exerciseId: 'ex-1', exerciseName: 'Press', action: 'increase_reps', newReps: 12 }] };
   await db.doc('logs/' + f.athlete.uid + '/mesos/' + f.planId).update({ entries: more });
   await db.doc('logs/' + f.athlete.uid).update({ entries: more });
@@ -373,7 +373,7 @@ test('IDENTITY: invalid tokens/uids and a uid without a client never write', { t
 
 const startTarget = async (f, reps) => {                                        // the athlete persists the FIRST working set of the target exposure
   const t = (await overlays(f))[0].target, entries = {};
-  entries['log_' + t.week + '_' + t.dayIndex + '_0_s0'] = { done: true, carga: '100', reps: String(reps || 11), unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + 9e6 };
+  entries['log_' + t.week + '_' + t.dayIndex + '_0_s0'] = { done: true, ics: 7, carga: '100', reps: String(reps || 11), unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + 9e6 };
   await setDoc(doc(f.athlete.db, 'logs', f.athlete.uid, 'mesos', f.planId), { planId: f.planId, entries }, { merge: true });
   await setDoc(doc(f.athlete.db, 'logs', f.athlete.uid), { planId: f.planId, entries }, { merge: true });
 };
@@ -442,7 +442,7 @@ const editPlan = (f) => db.doc('plans/' + f.planId).update({ updatedAt: new Date
 async function athleteStarts(f, o) {
   o = o || {};
   const t = (await overlays(f))[0].target, key = 'log_' + t.week + '_' + t.dayIndex + '_0_s0';
-  const entry = { done: true, carga: '100', reps: '11', unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: o.ts === undefined ? T0 + 9e6 : o.ts };
+  const entry = { done: true, ics: 7, carga: '100', reps: '11', unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: o.ts === undefined ? T0 + 9e6 : o.ts };
   if (o.forgedSts) entry.sts = FsTs.fromMillis(o.forgedSts);
   await setDoc(doc(f.athlete.db, 'logs', f.athlete.uid, 'mesos', f.planId), { planId: f.planId, entries: { [key]: entry } }, { merge: true });
   await setDoc(doc(f.athlete.db, 'logs', f.athlete.uid), { planId: f.planId, entries: { [key]: entry } }, { merge: true });

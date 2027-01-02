@@ -75,7 +75,7 @@ function makeRecurrentLogs(t1, t2) {
   [[1, 0, t1], [1, 2, t2]].forEach(([w, d, ts]) => {
     [0, 1, 2].forEach(s => {
       logs['log_' + w + '_' + d + '_0_s' + s] = {
-        done: true, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3,
+        done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3,
         prescriptionExerciseId: PID, ts: ts + s * 1000
       };
     });
@@ -200,7 +200,7 @@ test('T685.E2 new client onboarding on emulator: 0 activity -> first real set + 
   const t1 = nowMs - 5000;
   const firstEntries = {};
   [0, 1, 2].forEach(s => {
-    firstEntries['log_1_0_0_s' + s] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: PID, ts: t1 + s * 1000 };
+    firstEntries['log_1_0_0_s' + s] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: PID, ts: t1 + s * 1000 };
   });
   await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), { planId, entries: firstEntries, updatedAt: 2 }, { merge: true });
   await setDoc(doc(athlete.db, 'logs', athlete.uid), { planId, entries: firstEntries, updatedAt: 2 }, { merge: true });
@@ -241,7 +241,7 @@ test('T685.E2 new client onboarding on emulator: 0 activity -> first real set + 
   // Athlete logs first set of target exposure (week 2, day 0) and writes receipt
   const targetKey = 'log_' + ovl.target.week + '_' + ovl.target.dayIndex + '_0_s0';
   const targetEntries = Object.assign({}, fullEntries, {
-    [targetKey]: { done: true, carga: '100', reps: '12', unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: Date.now() }
+    [targetKey]: { done: true, ics: 7, carga: '100', reps: '12', unit: 'KG', rir: 1, rir_real: 2, prescriptionExerciseId: PID, ts: Date.now() }
   });
   await setDoc(doc(athlete.db, 'logs', athlete.uid, 'mesos', planId), { planId, entries: targetEntries, updatedAt: 4 }, { merge: true });
   await setDoc(doc(athlete.db, 'logs', athlete.uid), { planId, entries: targetEntries, updatedAt: 4 }, { merge: true });

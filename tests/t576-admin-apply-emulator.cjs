@@ -10,7 +10,7 @@ const T0 = Date.parse('2026-09-27T12:00:00.000Z'), clock = () => '2026-10-01T00:
 async function seed(db, o) {
   o = o || {};
   const pid = 'pid-t576', planId = 'plan-t576-' + (o.tag || 'a'), uid = 'athlete-t576-' + (o.tag || 'a'), logs = {};
-  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: o.rir === undefined ? 1 : o.rir, rir_real: 3, prescriptionExerciseId: pid, ts: T0 + d * 1000 + s }; }));
+  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: o.rir === undefined ? 1 : o.rir, rir_real: 3, prescriptionExerciseId: pid, ts: T0 + d * 1000 + s }; }));
   logs.progrec_1_2 = { calculatedAt: new Date(T0 + 60000).toISOString(), recommendations: [{ prescriptionExerciseId: pid, exerciseId: 'ex-t576', exerciseName: 'Press T576', action: 'increase_reps', newReps: 11 }] };
   const plan = { schema: 'vdsen-plan-v2', clientId: uid, coachId: 'coach-t576', status: 'active', weeks: 4, daysPerWeek: 2, createdAt: '2026-09-26T00:00:00.000Z', updatedAt: '2026-09-26T00:00:00.000Z',
     days: [0, 2].map(dayIndex => ({ dayIndex, label: 'Dia ' + dayIndex, exercises: [{ prescriptionExerciseId: pid, exerciseId: 'ex-t576', exerciseName: 'Press T576', repsRange: { min: 8, max: 12 },
