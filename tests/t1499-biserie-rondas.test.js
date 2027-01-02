@@ -30,7 +30,7 @@ function app() {
   };
   vm.createContext(ctx);
   vm.runInContext(['function _faltaEnSerie(', 'function _expressObs(', 'function _isExpressLog(', 'function _expressSetEntries(', 'function _expressRecord(',
-    'function _ssReadStep(', 'function ssMoveNextMember(', 'function ssCompleteRound(', 'function ssCompleteLastRound('].map(fnSource).join('\n'), ctx);
+    'function _ssSetCount(', 'function _ssReadStep(', 'function ssMoveNextMember(', 'function ssCompleteRound(', 'function ssCompleteLastRound('].map(fnSource).join('\n'), ctx);
   const type = (idx, over) => {
     const o = Object.assign({ carga: '20', reps: '12', rir: '1', ics: '9' }, over || {});
     Object.assign(fields, { ['xss_carga_0_' + idx]: o.carga, ['xss_reps_0_' + idx]: o.reps, ['xrir_val_' + SS]: o.rir, ['xics_' + SS]: o.ics, ['xpump_val_' + SS]: '' });
