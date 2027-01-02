@@ -45,7 +45,7 @@ function record(pid, last, opts = {}) {
   const entries = {};
   [[1, 0], [1, 2]].forEach(([w, di]) => [0, 1, 2].forEach(s => {
     const isLast = s === 2 && di === 2;
-    entries['log_' + w + '_' + di + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, rir: 2,
+    entries['log_' + w + '_' + di + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2,
       rir_real: 2, prescriptionExerciseId: pid, ts: T0 + di * 1000 + s }, isLast ? last : {});
   }));
   const rec = { prescriptionExerciseId: pid, exerciseId: 'ex-' + pid, exerciseName: opts.name || 'Remo',

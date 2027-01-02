@@ -48,7 +48,7 @@ test('selected historical or closed session is labeled as history', () => {
 
 test('real week and day navigation preserve logs and real week while rendered target stays contextual', () => {
   const nav = { CURRENT_WEEK: 2, REAL_WEEK: 2, DIA_ACTIVO: 1, EJ_ACTIVO: 0,
-    LOGS: { done_1_0: true, log_1_0_0_s0: { done: true, reps: 8 } }, window: {},
+    LOGS: { done_1_0: true, log_1_0_0_s0: { done: true, ics: 7, reps: 8 } }, window: {},
     localStorage: { setItem() {} }, stopRestTimer() {}, renderResumen() { nav.CURRENT_WEEK = nav.REAL_WEEK; }, getSesiones: () => [{}, {}],
     _goTabSkipWeekReset: false, goTab() { nav.openedWeek = nav.CURRENT_WEEK; },
     _escHTml: s => String(s), rendered: [] };

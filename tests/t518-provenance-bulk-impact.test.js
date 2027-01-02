@@ -41,7 +41,7 @@ test('T518.3 provenance fields never break validation or resolution', () => {
 const PID = 'pid-r', EXID = 'legacy-remo-mancuerna-unilateral', T0 = Date.parse('2026-09-27T12:00:00.000Z');
 const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', days: [0, 2].map(d => ({ dayIndex: d, exercises: [
   { prescriptionExerciseId: PID, exerciseId: EXID, exerciseName: 'Remo', sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90 })) }] })) };
-const entries = {}; [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
+const entries = {}; [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
 const record = () => shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z', sourceMatches: true, sourcePidCount: 1,
   recommendation: { prescriptionExerciseId: PID, exerciseId: EXID, exerciseName: 'Remo', action: 'increase_load', newLoad: 5, newReps: 10 } }, '2026-09-27T13:00:00.000Z');
 const plan1 = (rec, cfg) => consumer.planApplication({ record: rec, context: { clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries, interventions: [],

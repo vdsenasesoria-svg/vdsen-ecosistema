@@ -19,7 +19,7 @@ let seq = 0;
 async function seed(o) {
   o = o || {};
   const tag = 't581-' + (++seq) + '-' + Date.now().toString(36), uid = 'ath-' + tag, planId = 'plan-' + tag, coachId = 'coach-' + tag, logs = {};
-  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 4, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
+  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 4, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
   logs.progrec_1_2 = { calculatedAt: new Date(T0 + 60000).toISOString(), recommendations: [{ prescriptionExerciseId: PID, exerciseName: 'Jalon T581', action: 'increase_load', newLoad: 105 }] };
   const exercise = { prescriptionExerciseId: PID, exerciseName: 'Jalon T581', repsRange: { min: 8, max: 12 }, sets: [0, 1, 2].map(setIndex => ({ setIndex, repsTarget: 10, rirTarget: 2, restSeconds: 90, load: 0 })) };
   if (o.planExerciseId) exercise.exerciseId = o.planExerciseId;                 // NOTE: the Motor plan has none by default

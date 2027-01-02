@@ -18,7 +18,7 @@ const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', d
 function ents(spec) {
   const e = {};
   for (const [w, d, over] of spec) [0, 1, 2].forEach(s => {
-    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {});
+    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {});
   });
   return e;
 }
@@ -77,7 +77,7 @@ test('T504.5 (T523) D/E branches are Coach-review states (own gate), not unresol
 
 test('T504.6 safety conflict, readiness veto, Coach override and started target are separate gates', () => {
   assert.ok(gate(plan1(good(), { safetyConflict: true }), 'SAFETY').state === 'BLOCKED');
-  const started = plan1(good(), { entries: Object.assign(ents([[1, 0, {}], [1, 2, {}]]), { 'log_2_0_0_s0': { carga: '100', reps: '10', done: true } }) });
+  const started = plan1(good(), { entries: Object.assign(ents([[1, 0, {}], [1, 2, {}]]), { 'log_2_0_0_s0': { carga: '100', reps: '10', done: true, ics: 7 } }) });
   assert.equal(gate(started, 'TARGET_STARTED').state, 'BLOCKED');
   const ov = plan1(good(), { interventions: [{ targetType: 'EXERCISE', targetId: PID, planId: 'p', decidedAt: '2026-09-27T14:00:00.000Z', action: 'CHANGE' }] });
   assert.equal(gate(ov, 'COACH_OVERRIDE').state, 'BLOCKED');

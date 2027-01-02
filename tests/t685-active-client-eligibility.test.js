@@ -96,7 +96,7 @@ function makeRecurrentEntries(opts) {
     var w = item[0], d = item[1], ts = item[2];
     [0, 1, 2].forEach(function(s) {
       var setEntry = {
-        done: true,
+        done: true, ics: 7,
         carga: '100',
         reps: typeof reps === 'function' ? reps(w, d, s) : reps,
         unit: 'KG',
@@ -350,7 +350,7 @@ test('T685.2 Scenario 2: New client onboarding — account creation without trai
     client: client,
     plan: plan,
     entries: {
-      log_1_0_0_s0: { done: true, carga: '60', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: firstSetTs, sts: firstSetTs }
+      log_1_0_0_s0: { done: true, ics: 7, carga: '60', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: firstSetTs, sts: firstSetTs }
     },
     now: NOW_ISO
   });
@@ -363,7 +363,7 @@ test('T685.2 Scenario 2: New client onboarding — account creation without trai
     client: client,
     plan: plan,
     entries: {
-      log_1_0_0_s0: { done: true, carga: '60', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: firstSetTs }
+      log_1_0_0_s0: { done: true, ics: 7, carga: '60', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: firstSetTs }
     },
     starts: {
       'plan-active-1_1_0_0': { planId: 'plan-active-1', week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(firstSetTs).toISOString() }
@@ -393,16 +393,16 @@ test('T685.4 Scenario 4: Synthetic, server-generated, Coach-administrative, impo
   var plan = makePlan({ createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' });
   var nonClientEntries = {
     // Imported historical sets
-    log_1_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', imported: true, ts: NOW_MS - 2 * DAY_MS },
-    log_1_2_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', source: 'historical_import', ts: NOW_MS - 1 * DAY_MS },
+    log_1_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', imported: true, ts: NOW_MS - 2 * DAY_MS },
+    log_1_2_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', source: 'historical_import', ts: NOW_MS - 1 * DAY_MS },
     // Coach administrative action
-    log_2_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', source: 'coach_admin', actor: 'coach', ts: NOW_MS - 1 * DAY_MS },
+    log_2_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', source: 'coach_admin', actor: 'coach', ts: NOW_MS - 1 * DAY_MS },
     // Server-generated entry
     progrec_1_2: { calculatedAt: NOW_ISO, source: 'server', actorId: 'trusted-progressor', recommendations: [{ prescriptionExerciseId: 'pid-press', action: 'increase_reps', newReps: 11 }] },
     // Historical record predating plan creation (Sept 2026 < Oct 1 2026)
-    log_1_0_0_s1: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: Date.parse('2026-09-10T10:00:00.000Z') },
+    log_1_0_0_s1: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: Date.parse('2026-09-10T10:00:00.000Z') },
     // Express / autoFilled
-    log_1_0_0_s2: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', express: true, ts: NOW_MS - DAY_MS },
+    log_1_0_0_s2: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: 'pid-press', express: true, ts: NOW_MS - DAY_MS },
     // Empty administrative done_ marker with no real sets
     done_1_0: { ts: NOW_MS - DAY_MS }
   };
@@ -540,7 +540,7 @@ test('T685.7 Scenario 7: Progressive cohort activation respects RELEASE_MAX_CLIE
       clientId: 'new-active-' + ib,
       client: { coachId: 'coach-1', activePlanId: 'plan-active-1', createdAt: '2026-10-10T00:00:00.000Z' },
       plan: makePlan({ clientId: 'new-active-' + ib, createdAt: '2026-10-10T00:00:00.000Z', updatedAt: '2026-10-10T00:00:00.000Z' }),
-      entries: { log_1_0_0_s0: { done: true, carga: '80', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tsB } },
+      entries: { log_1_0_0_s0: { done: true, ics: 7, carga: '80', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tsB } },
       starts: startsB,
       now: NOW_ISO
     });
@@ -646,7 +646,7 @@ test('T685.8 Scenario 8: Full motor integration — LOAD, REPS, REST, SETS (MEV/
     // Transition APPLIED -> CONSUMED after athlete logs first working set of target exposure (week 2, day 0) and writes receipt
     var rec = recs[0], ovl = ovls[0];
     meso.entries['log_' + ovl.target.week + '_' + ovl.target.dayIndex + '_0_s0'] = {
-      done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: NOW_MS
+      done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: NOW_MS
     };
     meso.consumptionReceipts = {
       [rec.key]: {
@@ -890,7 +890,7 @@ test('T685.1 Obligatory 10 cases: strict gate enforcement across evaluation, swe
   [[1, 0], [1, 2]].forEach(([w, d]) => {
     [0, 1, 2].forEach(s => {
       unverifiedEntries['log_' + w + '_' + d + '_0_s' + s] = {
-        done: true, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: 1 + s
+        done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: 1 + s
       };
     });
   });
@@ -909,7 +909,7 @@ test('T685.1 Obligatory 10 cases: strict gate enforcement across evaluation, swe
   var syntheticEntries = {};
   ['imported', 'synthetic', 'coach_admin', 'server'].forEach((src, idx) => {
     syntheticEntries['log_1_0_0_s' + idx] = {
-      done: true, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3,
+      done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3,
       prescriptionExerciseId: 'pid-press', source: src, ts: NOW_MS - 1000
     };
   });
@@ -923,7 +923,7 @@ test('T685.1 Obligatory 10 cases: strict gate enforcement across evaluation, swe
   var planActive6 = makePlan({ clientId: 'c6' });
   var newClientDoc = { coachId: 'coach-1', activePlanId: 'plan-active-1', createdAt: new Date(NOW_MS - 2 * DAY_MS).toISOString() };
   var firstActivityEntries = {
-    'log_1_0_0_s0': { done: true, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: NOW_MS - 3600000 }
+    'log_1_0_0_s0': { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 1, rir_real: 3, prescriptionExerciseId: 'pid-press', ts: NOW_MS - 3600000 }
   };
   var firstActivityStarts = {
     'plan-active-1_1_0_0': { planId: 'plan-active-1', week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(NOW_MS - 3600000).toISOString() }
@@ -1022,7 +1022,7 @@ test('T685.2: Cierre de autoridad temporal y elegibilidad real (10 pruebas espec
   [[1, 0], [1, 2]].forEach(function(item) {
     var w = item[0], d = item[1];
     fakeStsEntries['log_' + w + '_' + d + '_0_s0'] = {
-      done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2,
+      done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2,
       prescriptionExerciseId: 'pid-press', ts: NOW_MS - 2 * DAY_MS, sts: NOW_MS - 2 * DAY_MS
     };
   });
@@ -1051,7 +1051,7 @@ test('T685.2: Cierre de autoridad temporal y elegibilidad real (10 pruebas espec
   // Prueba 3: Un marcador "starts.at" válido y reciente acredita la sesión correspondiente
   var validRecentAt = NOW_MS - 2 * DAY_MS;
   var doneEntries = {
-    log_1_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: validRecentAt }
+    log_1_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: validRecentAt }
   };
   var validStartMarker = {
     planId: 'plan-active-1', week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(validRecentAt).toISOString()
@@ -1189,7 +1189,7 @@ test('T685.2: Cierre de autoridad temporal y elegibilidad real (10 pruebas espec
 
   // Next exposure set + start marker + receipt
   var nextSetKey = 'log_' + ovl10.target.week + '_' + ovl10.target.dayIndex + '_0_s0';
-  meso10.entries[nextSetKey] = { done: true, carga: '100', reps: '12', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: NOW_MS };
+  meso10.entries[nextSetKey] = { done: true, ics: 7, carga: '100', reps: '12', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: NOW_MS };
   meso10.consumptionReceipts = {
     [rec10.key]: {
       schema: consumer.RECEIPT_SCHEMA, recordKey: rec10.key, overlayKey: ovl10.key, clientId: uid10, planId: p10,
@@ -1227,15 +1227,15 @@ test('T685.3: Cierre final de elegibilidad antes del merge (3 pruebas focalizada
   for (var hi = 0; hi < 60; hi++) {
     var histAt = NOW_MS - (60 + hi) * DAY_MS;
     var histKey = 'log_0_0_0_s' + hi;
-    entriesP1[histKey] = { done: true, carga: '80', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: histAt };
+    entriesP1[histKey] = { done: true, ics: 7, carga: '80', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: histAt };
     seedDocsP1['logs/' + uidP1 + '/starts/' + planP1 + '_0_0_' + hi] = {
       planId: planP1, week: 0, dayIndex: 0, exerciseIndex: hi, setKey: histKey, at: new Date(histAt).toISOString()
     };
   }
   var tRecent1 = NOW_MS - 4 * DAY_MS;
   var tRecent2 = NOW_MS - 2 * DAY_MS;
-  entriesP1['log_1_0_0_s0'] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 };
-  entriesP1['log_1_2_0_s0'] = { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent2 };
+  entriesP1['log_1_0_0_s0'] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 };
+  entriesP1['log_1_2_0_s0'] = { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent2 };
   entriesP1.progrec_1_2 = {
     calculatedAt: new Date(tRecent2 + 10000).toISOString(),
     recommendations: [
@@ -1294,7 +1294,7 @@ test('T685.3: Cierre final de elegibilidad antes del merge (3 pruebas focalizada
 
   // PRUEBA 3 (Corrección 3 - Rechazo estricto de marcadores residuales e inválidos):
   var validEntries = {
-    log_1_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 }
+    log_1_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 }
   };
   var validMarker = {
     planId: planP1, week: 1, dayIndex: 0, exerciseIndex: 0, setKey: 'log_1_0_0_s0', at: new Date(tRecent1).toISOString()
@@ -1320,7 +1320,7 @@ test('T685.3: Cierre final de elegibilidad antes del merge (3 pruebas focalizada
 
   // 3d: Marcador con serie referenciada sintética / no-cliente
   var syntheticEntries = {
-    log_1_0_0_s0: { done: true, synthetic: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 }
+    log_1_0_0_s0: { done: true, ics: 7, synthetic: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-press', ts: tRecent1 }
   };
   var resSynthetic = eligibility.validateStartMarker('plan-active-1_1_0_0', validMarker, planP1, syntheticEntries);
   assert.equal(resSynthetic.valid, false, 'Prueba 3d: serie sintética rechazada');

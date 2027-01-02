@@ -26,7 +26,7 @@ const prescription = { prescriptionExerciseId: PID, repsRange: { min: 8, max: 12
 // One exposure = 3 sets. `last` overrides the last set; `first` the first two.
 function exposure(week, dayIndex, last, first, opts = {}) {
   const base = { prescriptionExerciseId: PID, planId: 'plan-A', clientId: 'client-A', week, dayIndex, exerciseIndex: 0 };
-  const mk = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, rirPrescribed: 2,
+  const mk = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, ics: 7, rirPrescribed: 2,
     rirReal: 2, autoFilled: false, express: false, ts: T0 + week * 86400000 + dayIndex * 3600000 + i }, o);
   return Object.assign(base, { sets: [mk(0, first), mk(1, first), mk(2, last)] }, opts);
 }
@@ -120,7 +120,7 @@ test('9. PID mismatch is rejected', () => {
   assert.equal(run(otherClient).excludedExposures[0].reason, 'CLIENT_MISMATCH');
   // position is not identity: same slot, different PID snapshot
   const entries = {};
-  ['log_1_0_0_s0', 'log_1_0_0_s1'].forEach(k => { entries[k] = { carga: '100', reps: '10', done: true, prescriptionExerciseId: 'pid-B' }; });
+  ['log_1_0_0_s0', 'log_1_0_0_s1'].forEach(k => { entries[k] = { carga: '100', reps: '10', done: true, ics: 7, prescriptionExerciseId: 'pid-B' }; });
   assert.equal(policy.extractExposures(entries, PID).length, 0);
 });
 
@@ -240,10 +240,10 @@ test('20. shadow record carries explicit provenance and is labelled not-applied 
 test('exposure extraction: identity by snapshotted PID, sorted, per session', () => {
   const entries = {};
   [[1, 0], [1, 2]].forEach(([w, di]) => [0, 1, 2].forEach(s => {
-    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2,
+    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2,
       prescriptionExerciseId: PID, ts: T0 + s };
   }));
-  entries.log_1_0_1_s0 = { carga: '50', reps: '10', done: true, prescriptionExerciseId: 'pid-B' };
+  entries.log_1_0_1_s0 = { carga: '50', reps: '10', done: true, ics: 7, prescriptionExerciseId: 'pid-B' };
   entries.done_1_0 = { ts: 1 };
   const ex = policy.extractExposures(entries, PID, { planId: 'plan-A', clientId: 'client-A' });
   assert.deepEqual(ex.map(x => [x.week, x.dayIndex, x.sets.length]), [[1, 0, 3], [1, 2, 3]]);
@@ -307,7 +307,7 @@ test('Coach transaction stores the shadow magnitude decision; plans/ is never wr
   const parent = { calculatedAt: at, recommendations: [rec] };
   const entries = { progrec_1_2: parent };
   [[1, 0], [1, 2]].forEach(([w, di]) => [0, 1, 2].forEach(s => {
-    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3,
+    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3,
       prescriptionExerciseId: PID, ts: Date.parse('2026-09-26T12:00:00.000Z') + w * 1000 + di + s };
   }));
   const planDoc = structuredClone(plan);
@@ -355,7 +355,7 @@ test('Phase 1 contracts intact: strict PID identity, wiring and blocker names', 
 test('extraction keeps autoFilled/express flags so they are ignored from real LOG entries', () => {
   const entries = {};
   [[1, 0], [1, 2]].forEach(([w, di]) => [0, 1, 2].forEach(s => {
-    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3,
+    entries['log_' + w + '_' + di + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3,
       prescriptionExerciseId: PID, ts: T0 + s, autoFilled: di === 2, express: false };
   }));
   const d = run(policy.extractExposures(entries, PID, { planId: 'plan-A', clientId: 'client-A' }));

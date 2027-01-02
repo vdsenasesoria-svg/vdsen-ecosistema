@@ -42,7 +42,7 @@ async function seed(o) {
   const pids = plan.days[0].exercises.map((e) => e.prescriptionExerciseId);
   const logs = {}, weeks = o.weeks || [1, 2], last = weeks[weeks.length - 1];
   weeks.forEach((w) => names.forEach((n, e) => [0, 1, 2].forEach((s) => {
-    const row = { done: true, carga: String(o.load === undefined ? 100 : o.load), reps: String(repsTarget), rir: rirTarget, rir_real: rirReal, prescriptionExerciseId: pids[e], ts: T0 + w * 1e6 + e * 100 + s };
+    const row = { done: true, ics: 7, carga: String(o.load === undefined ? 100 : o.load), reps: String(repsTarget), rir: rirTarget, rir_real: rirReal, prescriptionExerciseId: pids[e], ts: T0 + w * 1e6 + e * 100 + s };
     if (o.unit !== null) row.unit = o.unit || 'KG';
     logs['log_' + w + '_0_' + e + '_s' + s] = row;
   })));
@@ -148,7 +148,7 @@ test('T582-09 the load the athlete REALLY used is the evidence of the next evalu
   assert.equal(first.appliedValue, 105, 'suggested');
   // W3 D0: the athlete cannot use 105 and trains with 102.5 kg, still finding it easy (RIR 4 vs prescribed 2)
   const entries = Object.assign({}, m.entries);
-  [0, 1, 2].forEach((si) => { entries['log_3_0_0_s' + si] = { done: true, carga: '102.5', reps: '10', unit: 'KG', rir: 2, rir_real: 4, prescriptionExerciseId: s.pids[0], ts: T0 + 3e6 + si }; });
+  [0, 1, 2].forEach((si) => { entries['log_3_0_0_s' + si] = { done: true, ics: 7, carga: '102.5', reps: '10', unit: 'KG', rir: 2, rir_real: 4, prescriptionExerciseId: s.pids[0], ts: T0 + 3e6 + si }; });
   entries.progrec_3_0 = { calculatedAt: new Date(T0 + 3e6 + 60000).toISOString(), recommendations: [{ prescriptionExerciseId: s.pids[0], exerciseName: s.plan.days[0].exercises[0].exerciseName, action: 'increase_load', newLoad: 107 }] };
   await db.doc('logs/' + s.uid + '/mesos/' + s.planId).set({ entries }, { merge: true }); await db.doc('logs/' + s.uid).set({ entries }, { merge: true });
   const out = await run(s); m = await meso(s);

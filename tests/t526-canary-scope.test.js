@@ -24,7 +24,7 @@ function scenario({ pid = 'pid-1', exerciseId = DB_EX, prior, latest, unit = 'KG
   const sets = [0, 1, 2].map(i => Object.assign({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90 }, prescription));
   const plan = { clientId: 'c', weeks: 4, updatedAt: planUpdatedAt, days: [0, 2].map(d => ({ dayIndex: d, exercises: [{ prescriptionExerciseId: pid, exerciseId, exerciseName: 'X', sets }] })) };
   const entries = {};
-  [[1, 0, prior], [1, 2, latest]].forEach(([w, d, ov]) => ov.forEach((o, s) => { entries['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit, done: true, rir: 2, rir_real: 2,
+  [[1, 0, prior], [1, 2, latest]].forEach(([w, d, ov]) => ov.forEach((o, s) => { entries['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit, done: true, ics: 7, rir: 2, rir_real: 2,
     prescriptionExerciseId: pid, ts: T0 + d * 1000 + s }, o); }));
   const rec = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries: Object.assign(entries, extraEntries), week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z',
     sourceMatches: true, sourcePidCount: 1, recommendation: { prescriptionExerciseId: pid, exerciseId, exerciseName: 'X', action: 'increase_load', newLoad: 5, newReps: 10 } }, '2026-09-27T13:00:00.000Z');

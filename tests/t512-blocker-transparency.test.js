@@ -17,7 +17,7 @@ const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', d
   { prescriptionExerciseId: PID, exerciseId: 'e', exerciseName: 'Remo', sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90 })) }] })) };
 function ents(spec) {
   const e = {};
-  for (const [w, d, over] of spec) [0, 1, 2].forEach(s => { e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {}); });
+  for (const [w, d, over] of spec) [0, 1, 2].forEach(s => { e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {}); });
   return e;
 }
 const rec = (spec) => shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries: ents(spec), week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z',
@@ -45,7 +45,7 @@ test('T512.2 each fact is reachable and reported alone (no generic NOT_ELIGIBLE)
     ['DIRECTION_CONFLICTING', () => plan1(rec([[1, 0, { reps: '6', rir_real: 0 }], [1, 2, { rir_real: 3 }]]))],
     ['SAFETY_CONFLICT', () => plan1(rec(GOOD), { safetyConflict: true })],
     ['COACH_OVERRIDE', () => plan1(rec(GOOD), { interventions: [{ targetType: 'EXERCISE', targetId: PID, planId: 'p', decidedAt: '2026-09-27T14:00:00.000Z', action: 'CHANGE' }] })],
-    ['TARGET_ALREADY_STARTED', () => plan1(rec(GOOD), { entries: { ...ents([[1, 0, {}], [1, 2, {}]]), log_2_0_0_s0: { carga: '100', done: true } } })],
+    ['TARGET_ALREADY_STARTED', () => plan1(rec(GOOD), { entries: { ...ents([[1, 0, {}], [1, 2, {}]]), log_2_0_0_s0: { carga: '100', done: true, ics: 7 } } })],
     // T1486 closed the last open branch (Rule A with target RIR 0); records stored before it still carry an unresolved branch and must keep reporting it.
     ['MAGNITUDE_BRANCH_UNRESOLVED', () => { const r = rec(GOOD); return plan1({ ...r, magnitude: { ...r.magnitude, eligible: false, unresolved: 'POLICY_BRANCH_REQUIRES_RESOLUTION' } }); }],
     ['COACH_REVIEW_REQUIRED', () => plan1(rec([[1, 0, { reps: '10', rir_real: 0 }], [1, 2, { reps: '10', rir_real: 0 }]]))],

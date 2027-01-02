@@ -57,8 +57,8 @@ function extractFunction(src, decl) {
 
 // ── Pre-existing correctness (audit, no change). ────────────────────────────
 const completeSetSrc = extractFunction(CLIENT, 'async function completeSet(key, di, ei, si, unit) {');
-ok(completeSetSrc.includes("showToast('Ingresa la carga (> 0)', true); _restoreSaveBtn(); return;"), 'completeSet validates load BEFORE writing to LOGS -- an invalid attempt never mutates state');
-ok(completeSetSrc.indexOf('LOGS[key] = {') > completeSetSrc.indexOf("showToast('Ingresa la carga"), 'the LOGS write happens strictly after all validation returns -- a failed save can never look confirmed');
+ok(completeSetSrc.includes('_faltaEnSerie({ carga: carga, reps: reps, rir: rirReal, ics: ics'), 'completeSet validates load BEFORE writing to LOGS -- an invalid attempt never mutates state');
+ok(completeSetSrc.indexOf('LOGS[key] = {') > completeSetSrc.indexOf('_avisarFalta('), 'the LOGS write happens strictly after all validation returns -- a failed save can never look confirmed');
 ok(/if \(_partnerPending\) \{[\s\S]*?return;\s*\}\s*\/\/ FASE 9/.test(completeSetSrc),
   'a pending superset partner short-circuits BEFORE any rest timer starts -- logging the partner is never blocked by a timer');
 ok(completeSetSrc.includes('if (prev.autoFilled) { showToast(') , 'an autoFilled set never starts a rest timer either (no fabricated "effort" is rewarded with a timer)');

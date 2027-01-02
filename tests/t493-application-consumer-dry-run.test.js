@@ -21,7 +21,7 @@ const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', d
 function entriesFor(last, prescribedRir = 2) {
   const e = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => {
-    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, rir: prescribedRir, rir_real: 2,
+    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: prescribedRir, rir_real: 2,
       prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? last : {});
   }));
   return e;
@@ -89,7 +89,7 @@ function customRecord(repsBySet, rir, rirReal, last = {}, priorLast = last) {
   custom.days.forEach(d => { d.exercises[0].sets = repsBySet.map((r, i) => ({ setIndex: i, repsTarget: r, rirTarget: rir, restSeconds: 90 })); });
   const e = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => repsBySet.forEach((r, s) => {
-    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: String(r), unit: 'KG', done: true, rir, rir_real: rirReal, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, d === 0 ? priorLast : last);
+    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: String(r), unit: 'KG', done: true, ics: 7, rir, rir_real: rirReal, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, d === 0 ? priorLast : last);
   }));
   const rec = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan: custom, entries: e, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z',
     sourceMatches: true, sourcePidCount: 1, recommendation: { prescriptionExerciseId: PID, exerciseId: 'e', action: 'increase_load', newLoad: 5 } }, 'x');
@@ -125,7 +125,7 @@ test('T493.6 unresolved policy branches and ineligible evidence never plan an ap
   const dRec = makeRecord({ rir_real: 1 });
   only(plan1(dRec, { entries: entriesFor({ rir_real: 1 }) }), B.COACH_REVIEW_REQUIRED); // T523: D is Coach review only
   const unconfirmed = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z', sourceMatches: true, sourcePidCount: 1,
-    entries: Object.assign(entriesFor({ rir_real: 3 }), { log_1_0_0_s2: { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 } }),
+    entries: Object.assign(entriesFor({ rir_real: 3 }), { log_1_0_0_s2: { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 } }),
     recommendation: { prescriptionExerciseId: PID, exerciseId: 'e', action: 'increase_load', newLoad: 5 } }, 'x');
   assert.equal(unconfirmed.magnitude.directionConsistency, 'UNCONFIRMED');
   only(plan1(unconfirmed), B.DIRECTION_UNCONFIRMED); // T504: specific blocker instead of the generic NOT_ELIGIBLE
@@ -151,11 +151,11 @@ test('T493.7 exact client / plan / PID / target-exposure guards', () => {
 test('T493.8 no mutation once the target exposure started (sets, express, skip, close) and reversal follows the same rule', () => {
   const rec = good();
   for (const key of ['log_2_0_0_s0', 'exexpress_2_0_0', 'exskip_2_0_0', 'ss_step_2_0_g_r0_m0', 'done_2_0'])
-    assert.ok(plan1(rec, { entries: Object.assign(entriesFor({ rir_real: 3 }), { [key]: { done: true } }) }).blockers.includes(B.TARGET_ALREADY_STARTED), key);
+    assert.ok(plan1(rec, { entries: Object.assign(entriesFor({ rir_real: 3 }), { [key]: { done: true, ics: 7 } }) }).blockers.includes(B.TARGET_ALREADY_STARTED), key);
   assert.equal(consumer.targetStarted(entriesFor({ rir_real: 3 }), 2, 0), false);
   const overlay = plan1(rec).overlay;
   assert.equal(consumer.planReversal({ overlay, context: ctxFor() }).wouldRevert, true);
-  const started = ctxFor({ entries: Object.assign(entriesFor({ rir_real: 3 }), { log_2_0_0_s0: { done: true } }) });
+  const started = ctxFor({ entries: Object.assign(entriesFor({ rir_real: 3 }), { log_2_0_0_s0: { done: true, ics: 7 } }) });
   assert.deepEqual(consumer.planReversal({ overlay, context: started }).blockers, [B.TARGET_ALREADY_STARTED]);
   assert.ok(consumer.planReversal({ overlay, context: ctxFor({ clientId: 'x' }) }).blockers.includes(B.CLIENT_MISMATCH));
   assert.ok(consumer.planReversal({ overlay: { schema: 'nope' }, context: ctxFor() }).blockers.includes(B.NOT_CANONICAL_RECORD));
@@ -229,7 +229,7 @@ test('T493.13 (flag forced on) stale callbacks, revision conflicts, started targ
   assert.deepEqual([stale.written, stale.reason, s.writes.length], [false, B.STALE_CALLBACK, 0]);
   const conflict = await c.applyOverlayTransaction(s.tx, s.refs, Object.assign(input(rec), { expectedRevision: 99 }), { isCurrent: () => true });
   assert.deepEqual([conflict.written, conflict.reason, s.writes.length], [false, B.REVISION_CONFLICT, 0]);
-  s = store(rec, { meso: { entries: Object.assign(entriesFor({ rir_real: 3 }), { log_2_0_0_s0: { done: true } }) } });
+  s = store(rec, { meso: { entries: Object.assign(entriesFor({ rir_real: 3 }), { log_2_0_0_s0: { done: true, ics: 7 } }) } });
   assert.equal((await c.applyOverlayTransaction(s.tx, s.refs, input(rec), { isCurrent: () => true })).reason, B.TARGET_ALREADY_STARTED);
   s = store(rec, { client: { coachInterventions: [{ targetType: 'EXERCISE', targetId: PID, planId: 'p', action: 'KEEP', decidedAt: '2026-09-27T12:01:00.000Z' }] } });
   assert.equal((await c.applyOverlayTransaction(s.tx, s.refs, input(rec), { isCurrent: () => true })).reason, B.COACH_OVERRIDE);

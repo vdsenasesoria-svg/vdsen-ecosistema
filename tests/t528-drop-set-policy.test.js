@@ -12,7 +12,7 @@ const PID = 'pid-A', T0 = Date.parse('2026-09-27T12:00:00.000Z');
 const mk = n => Array.from({ length: n }, (_, i) => ({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90, load: 100 }));
 const plan = { clientId: 'c', weeks: 6, updatedAt: '2026-09-26T00:00:00.000Z', days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: PID, sets: mk(4) }] }] };
 const prescription = sets => ({ prescriptionExerciseId: PID, repsRange: { min: 8, max: 12 }, sets: sets || mk(4) });
-const S = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, rirPrescribed: 2, rirReal: 3, autoFilled: false, express: false, warmup: false, ts: 0 }, o);
+const S = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, ics: 7, rirPrescribed: 2, rirReal: 3, autoFilled: false, express: false, warmup: false, ts: 0 }, o);
 const expo = (week, day, sets) => ({ prescriptionExerciseId: PID, planId: 'p', clientId: 'c', week, dayIndex: day, exerciseIndex: 0,
   sets: sets.map((o, i) => S(o.setIndex === undefined ? i : o.setIndex, Object.assign({ ts: T0 + week * 86400000 + day * 3600000 + i }, o))) });
 const run = (a, b, presSets) => policy.evaluate({ clientId: 'c', planId: 'p', prescriptionExerciseId: PID, plan, prescription: prescription(presSets), exposures: [expo(1, 0, a), expo(1, 2, b)], context: {} });
@@ -86,8 +86,8 @@ test('T528.10 same exact PID and stable order regardless of arrival order', () =
 
 test('T528.11 drop sets remain training work: LOGS extraction keeps them (with their explicit tags); only selection excludes them', () => {
   const e = {};
-  [0, 1, 2].forEach(i => { e['log_1_0_0_s' + i] = { carga: '100', reps: '10', unit: 'KG', done: true, prescriptionExerciseId: PID, rir_real: 3, ts: T0 + i }; });
-  e['log_1_0_0_s3'] = { carga: '70', reps: '6', unit: 'KG', done: true, prescriptionExerciseId: PID, rir_real: 0, drop: true, ts: T0 + 3 };
+  [0, 1, 2].forEach(i => { e['log_1_0_0_s' + i] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, prescriptionExerciseId: PID, rir_real: 3, ts: T0 + i }; });
+  e['log_1_0_0_s3'] = { carga: '70', reps: '6', unit: 'KG', done: true, ics: 7, prescriptionExerciseId: PID, rir_real: 0, drop: true, ts: T0 + 3 };
   const x = policy.extractExposures(e, PID, { planId: 'p', clientId: 'c' })[0];
   assert.equal(x.sets.length, 4); assert.equal(x.sets[3].drop, true); assert.equal(x.sets[3].load, '70');
   assert.equal(policy.selectRepresentativeSet(x, prescription()).set.setIndex, 2);

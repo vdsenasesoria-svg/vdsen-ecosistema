@@ -14,7 +14,7 @@ const prescription = { prescriptionExerciseId: PID, repsRange: { min: 8, max: 12
 // signal shapes for the LAST set of an exposure
 const UP = { rirReal: 3 }, HOLD = { rirReal: 2 }, DOWN_D = { rirReal: 1 }, REST_C = { reps: 9, rirReal: 2 };
 function exposure(n, last, over = {}) {
-  const mk = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, rirPrescribed: 2, rirReal: 2, ts: T0 + n * 86400000 + i }, o);
+  const mk = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, ics: 7, rirPrescribed: 2, rirReal: 2, ts: T0 + n * 86400000 + i }, o);
   return Object.assign({ prescriptionExerciseId: PID, planId: 'p', clientId: 'c', week: 1 + Math.floor(n / 2), dayIndex: (n % 2) * 2,
     sets: [mk(0), mk(1), mk(2, last)] }, over);
 }
@@ -70,7 +70,7 @@ test('T492.6 pain/injury/safety conflict blocks eligibility and asks for review'
   assert.ok(run([UP, UP], { context: { safetyConflict: true } }).reasonCodes.includes('SAFETY_CONFLICT'));
   const entries = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => {
-    entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3,
+    entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3,
       prescriptionExerciseId: PID, ts: T0 + d * 1000 + s };
   }));
   const clean = policy.extractExposures(entries, PID, { planId: 'p', clientId: 'c' });
@@ -100,7 +100,7 @@ test('T492.8 the source-rule branching lives in one classifier reused for the pr
 test('T492.9 the decision travels in the Phase 1 shadow record (compact form included) and nothing applies', () => {
   const entries = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => {
-    entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s };
+    entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s };
   }));
   const p2 = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', days: [0, 2].map(d => ({ dayIndex: d, exercises: [{ prescriptionExerciseId: PID, exerciseId: 'e', sets: prescription.sets }] })) };
   const r = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan: p2, entries, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z',

@@ -35,7 +35,7 @@ function extractFunction(src, signature) {
 }
 
 function loadClientCompleteSetHarness(planExercise) {
-  const fnSrc = extractFunction(CLIENT_HTML, 'async function completeSet(');
+  const fnSrc = ['function _faltaEnSerie(', 'function _textoFalta(', 'function _avisarFalta(', 'async function completeSet('].map((s) => extractFunction(CLIENT_HTML, s)).join('\n');
   const toasts = [];
   const domValues = {};
   let saveCalls = 0;
@@ -265,11 +265,14 @@ test('T842.U1 App Cliente completeSet validates weight, reps, RIR, ICS and persi
   assert.equal(h.sandbox.LOGS[key], undefined, 'Out-of-range ICS must not be persisted');
   assert.ok(h.toasts.some((t) => t.isErr && /ICS/i.test(t.msg)));
 
-  // Out-of-range RIR is sanitized to empty (never fabricated) and valid set persists
+  // Out-of-range RIR is discarded (never fabricated); since T1497 a set without RIR is incomplete and is not registered
   h.setInputs(key, { carga: '100', reps: '10', rir: '9', ics: '7' });
   await h.sandbox.completeSet(key, 0, 0, 0, 'KG');
+  assert.equal(h.sandbox.LOGS[key], undefined, 'A set without a usable RIR must not be persisted');
+  assert.ok(h.toasts.some((t) => t.isErr && /RIR/.test(t.msg)));
+  h.setInputs(key, { carga: '100', reps: '10', rir: '2', ics: '7' });
+  await h.sandbox.completeSet(key, 0, 0, 0, 'KG');
   assert.equal(h.sandbox.LOGS[key].done, true);
-  assert.equal(h.sandbox.LOGS[key].rir_real, '', 'Out-of-range RIR must be discarded, not fabricated');
   assert.equal(h.sandbox.LOGS[key].prescriptionExerciseId, pid);
   assert.equal(h.getSaveCalls(), 1);
 

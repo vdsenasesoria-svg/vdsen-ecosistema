@@ -498,7 +498,7 @@ test('D1: Ciclo completo PENDING -> APPLIED -> CONSUMED transicional', async () 
   // 2. recordConsumptionReceiptTransaction: Athlete writes receipt
   const targetKey = 'log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0';
   s.docs.get(REFS.meso).entries[targetKey] = {
-    carga: '102.5', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2,
+    carga: '102.5', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2,
     prescriptionExerciseId: C.PID, ts: 5, sts: Date.parse('2026-09-28T02:00:00.000Z')
   };
   const rReceipt = await s.run(tx => C_ON.recordConsumptionReceiptTransaction(tx, REFS, {
@@ -568,7 +568,7 @@ test('D6: Receipt falsificado con valor o clave alterados es rechazado por el co
 
   const targetKey = 'log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0';
   s.docs.get(REFS.meso).entries[targetKey] = {
-    carga: '102.5', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2,
+    carga: '102.5', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2,
     prescriptionExerciseId: C.PID, ts: 5, sts: Date.parse('2026-09-28T02:00:00.000Z')
   };
   s.docs.get(REFS.meso).consumptionReceipts = {
@@ -597,7 +597,7 @@ test('D7: Consumo duplicado es estrictamente idempotente en el consumidor real',
   const ov = s.get(REFS.meso).nextExposureOverlays['ovl_' + sc.rec.key];
   const targetKey = 'log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0';
   s.docs.get(REFS.meso).entries[targetKey] = {
-    carga: '102.5', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2,
+    carga: '102.5', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2,
     prescriptionExerciseId: C.PID, ts: 5, sts: Date.parse('2026-09-28T02:00:00.000Z')
   };
   s.docs.get(REFS.meso).consumptionReceipts = {
@@ -635,7 +635,7 @@ test('D8: Reintentos de receipt de consumo son estrictamente idempotentes', asyn
   const ov = s.get(REFS.meso).nextExposureOverlays['ovl_' + sc.rec.key];
   const targetKey = 'log_' + ov.target.week + '_' + ov.target.dayIndex + '_0_s0';
   s.docs.get(REFS.meso).entries[targetKey] = {
-    carga: '102.5', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2,
+    carga: '102.5', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2,
     prescriptionExerciseId: C.PID, ts: 5, sts: Date.parse('2026-09-28T02:00:00.000Z')
   };
   const receiptInput = {
