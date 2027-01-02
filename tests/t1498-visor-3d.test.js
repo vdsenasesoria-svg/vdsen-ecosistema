@@ -51,7 +51,7 @@ test('only an exact plan name gets the model; another movement never does', () =
   assert.equal(v.idDe('Curl femoral sentado'), 'seated-leg-curl');
   assert.equal(v.idDe('  EXTENSIÓN DE CUÁDRICEPS '), 'machine-leg-extension');
   assert.equal(v.idDe('Nombre raro', 'Jalón al pecho agarre neutro'), 'neutral-grip-lat-pulldown');
-  for (const otro of ['Curl femoral', 'Curl femoral sentado unilateral con pausa', 'Press banca', '', undefined, 'constructor', '__proto__']) assert.equal(v.idDe(otro), '', String(otro));
+  for (const otro of ['Curl femoral', 'Curl femoral sentado unilateral con pausa', 'Press banca', 'Reverse Fly', '', undefined, 'constructor', '__proto__']) assert.equal(v.idDe(otro), '', String(otro));
 });
 
 test('the body follows the athlete: H and M as the apps write them', () => {
