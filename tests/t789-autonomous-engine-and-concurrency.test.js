@@ -66,6 +66,7 @@ function makeEntries(pid, exposuresSpec, extraEntries = {}) {
       const key = s.rawKey || `log_${week}_${dayIndex}_${exerciseIndex}_s${setIdx}`;
       entries[key] = {
         done: s.done !== undefined ? s.done : true,
+        ics: 7,
         carga: String(s.load !== undefined ? s.load : '100'),
         reps: String(s.reps !== undefined ? s.reps : '10'),
         unit: s.unit || 'KG',
@@ -435,7 +436,7 @@ test('T789-P5.8 & Invariants: Cardio by time/RPE exclusion, set-order invariance
     { week: 1, dayIndex: 0, sets: [{ load: 80, reps: 10, rir: 2, rir_real: 3 }, { load: 80, reps: 10, rir: 2, rir_real: 3 }] },
     { week: 1, dayIndex: 2, sets: [{ load: 80, reps: 10, rir: 2, rir_real: 3 }, { load: 80, reps: 10, rir: 2, rir_real: 3 }] },
   ], {
-    log_1_0_1_s0: { done: true, duration: 30, rpe_real: 6, prescriptionExerciseId: cardioPid, ts: T0 + 500 },
+    log_1_0_1_s0: { done: true, ics: 7, duration: 30, rpe_real: 6, prescriptionExerciseId: cardioPid, ts: T0 + 500 },
     progrec_1_2: {
       calculatedAt: '2026-09-27T12:00:00.000Z',
       recommendations: [
@@ -464,10 +465,10 @@ test('T789-P5.8 & Invariants: Cardio by time/RPE exclusion, set-order invariance
 
   // Set arrival order invariance: reversed key insertion order yields identical representative set and evaluation
   const forwardEntries = {
-    log_1_0_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: strengthPid, ts: T0 + 1 },
-    log_1_0_0_s1: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: strengthPid, ts: T0 + 2 },
-    log_1_2_0_s0: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: strengthPid, ts: T0 + 10 },
-    log_1_2_0_s1: { done: true, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: strengthPid, ts: T0 + 11 },
+    log_1_0_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: strengthPid, ts: T0 + 1 },
+    log_1_0_0_s1: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: strengthPid, ts: T0 + 2 },
+    log_1_2_0_s0: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: strengthPid, ts: T0 + 10 },
+    log_1_2_0_s1: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', rir: 2, rir_real: 3, prescriptionExerciseId: strengthPid, ts: T0 + 11 },
   };
   const reversedEntries = {
     log_1_2_0_s1: forwardEntries.log_1_2_0_s1,
@@ -628,7 +629,7 @@ test('T789-P6.3, P6.4, P6.5, P6.6, P6.7 & P6.8: Active plan change, parallel cli
   const offlineEntries = {
     ...app.entries,
     log_2_0_0_s0: {
-      done: true,
+      done: true, ics: 7,
       carga: String(app.overlay.appliedValue),
       reps: '10',
       unit: 'KG',
@@ -672,14 +673,14 @@ test('T789-P6.3, P6.4, P6.5, P6.6, P6.7 & P6.8: Active plan change, parallel cli
   assert.equal(audit.classified.legitimateConsumed.length, 1);
 
   // P6.8: Desynchronized logbook authority (legacy unbound root log, foreign planId, superset dominance)
-  const unboundRoot = { entries: { log_1_0_0_s0: { done: true } } }; // missing planId
-  const validMeso = { planId: 'plan-active-1', updatedAt: 100, entries: { log_1_0_0_s0: { done: true } } };
+  const unboundRoot = { entries: { log_1_0_0_s0: { done: true, ics: 7 } } }; // missing planId
+  const validMeso = { planId: 'plan-active-1', updatedAt: 100, entries: { log_1_0_0_s0: { done: true, ics: 7 } } };
   assert.equal(shadow.isLegacyUnboundLog(unboundRoot), true);
   assert.equal(shadow.selectLogAuthority(validMeso, unboundRoot, 'plan-active-1'), validMeso);
 
-  const foreignRoot = { planId: 'plan-old', updatedAt: 999999, entries: { log_1_0_0_s0: { done: true }, log_1_2_0_s0: { done: true } } };
+  const foreignRoot = { planId: 'plan-old', updatedAt: 999999, entries: { log_1_0_0_s0: { done: true, ics: 7 }, log_1_2_0_s0: { done: true, ics: 7 } } };
   assert.equal(shadow.selectLogAuthority(validMeso, foreignRoot, 'plan-active-1'), validMeso);
 
-  const richerRoot = { planId: 'plan-active-1', updatedAt: 50, entries: { log_1_0_0_s0: { done: true }, log_1_2_0_s0: { done: true } } };
+  const richerRoot = { planId: 'plan-active-1', updatedAt: 50, entries: { log_1_0_0_s0: { done: true, ics: 7 }, log_1_2_0_s0: { done: true, ics: 7 } } };
   assert.equal(shadow.selectLogAuthority(validMeso, richerRoot, 'plan-active-1'), richerRoot, 'superset of execution evidence dominates even with older clock');
 });

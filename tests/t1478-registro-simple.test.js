@@ -29,8 +29,9 @@ test('ICS stays in sight before the RIR row; pump waits behind Ver más unless t
 function tap(fields, onetap) {
   let saved = 0;
   const panel = { querySelector: (s) => s === '[data-onetap]' ? (onetap ? {} : null) : { click: () => { saved++; } } };
-  const ctx = { document: { getElementById: (id) => id === 'rir_k' ? { closest: () => panel } : fields[id] }, Date };
-  vm.runInNewContext(fn('function _oneTapSave(key)').replace(/^/, 'var _oneTapAt = 0;\n') + 'this.f = _oneTapSave;', ctx);
+  const all = Object.assign({ ics_k: field('7') }, fields);
+  const ctx = { document: { getElementById: (id) => id === 'rir_k' ? { value: '2', closest: () => panel } : all[id] }, Date, showToast() {} };
+  vm.runInNewContext(['function _faltaEnSerie(', 'function _textoFalta(', 'function _avisarFalta('].map(fn).join('\n') + fn('function _oneTapSave(key)').replace(/^/, 'var _oneTapAt = 0;\n') + 'this.f = _oneTapSave;', ctx);
   ctx.f('k'); ctx.f('k');
   return saved;
 }
@@ -45,6 +46,7 @@ test('choosing the RIR saves whenever load and reps are there, typed or grey, on
   assert.equal(tap({ carga_k: field('', undefined, '1'), reps_k: field('12') }, true), 1, 'bodyweight load is optional');
   assert.equal(tap({ carga_k: field('125'), reps_k: field('') }, true), 0, 'no reps: nothing is saved');
   assert.equal(tap({ carga_k: field('125'), reps_k: field('9') }, false), 0, 'a correction keeps its button');
+  assert.equal(tap({ carga_k: field('125'), reps_k: field('9'), ics_k: field('') }, true), 0, 'T1497: no ICS, nothing is saved');
 });
 
 test('the save button stays out of sight until a RIR tap, except on a correction', () => {

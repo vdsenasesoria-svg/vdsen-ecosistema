@@ -99,7 +99,7 @@ test('T1016 contradictory PID and malformed variant suffix cannot join comparabl
   assert.equal(variants.validateExecutionAuthorization(plan, pid, target).ok, true);
   assert.equal(variants.validateExecutionAuthorization(plan, pid, target + ':var:other').ok, false);
   const entries = { log_1_0_0_s0: { prescriptionExerciseId: 'synthetic-different-pid', executionExerciseId: target,
-    done: true, carga: 45, reps: 12, unit: 'KG' } };
+    done: true, ics: 7, carga: 45, reps: 12, unit: 'KG' } };
   assert.deepEqual(magnitude.extractExposures(entries, target), []);
   assert.equal(variants.entryMatchesTarget({ prescriptionExerciseId: pid, executionExerciseId: 'synthetic-other',
     exerciseNameSnapshot: 'synthetic variant' }, target), false);

@@ -29,7 +29,7 @@ async function seed(o) {
   const tag = 't578-' + (o.tag || 'x') + '-' + (++seq) + '-' + Date.now().toString(36);
   const uid = 'ath-' + tag, planId = 'plan-' + tag, coachId = 'coach-' + tag, logs = {};
   const rirTarget = o.rirTarget === undefined ? 2 : o.rirTarget, rirReal = o.rirReal === undefined ? 4 : o.rirReal;
-  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, carga: String(o.load === undefined ? 100 : o.load), reps: '10', unit: o.unit || 'KG', rir: rirTarget, rir_real: rirReal, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
+  [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { logs['log_' + w + '_' + d + '_0_s' + s] = { done: true, ics: 7, carga: String(o.load === undefined ? 100 : o.load), reps: '10', unit: o.unit || 'KG', rir: rirTarget, rir_real: rirReal, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
   logs.progrec_1_2 = { calculatedAt: new Date(T0 + 60000).toISOString(), recommendations: [{ prescriptionExerciseId: PID, exerciseId: o.exerciseId || EXERCISE_ID, exerciseName: 'Jalon T578', action: 'increase_load', newLoad: o.newLoad === undefined ? 105 : o.newLoad }] };
   const plan = { schema: 'vdsen-plan-v2', clientId: uid, coachId, status: 'active', weeks: 4, daysPerWeek: 2, createdAt: '2026-09-26T00:00:00.000Z', updatedAt: '2026-09-26T00:00:00.000Z',
     days: [0, 2].map(dayIndex => ({ dayIndex, label: 'Dia ' + dayIndex, exercises: [{ prescriptionExerciseId: PID, exerciseId: o.exerciseId || EXERCISE_ID, exerciseName: 'Jalon T578', repsRange: { min: 8, max: 12 },
@@ -87,7 +87,7 @@ test('T578-A verified STEP increment: LOAD 100 -> 105 KG is APPLIED, read by the
   assert.equal(eff.provenance, 'CANONICAL_OVERLAY');
   assert.equal(eff.sets[0].effective.load, 105);
   const t = ov.target, first = {};
-  first['log_' + t.week + '_' + t.dayIndex + '_0_s0'] = { done: true, carga: '105', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + 9e6 };
+  first['log_' + t.week + '_' + t.dayIndex + '_0_s0'] = { done: true, ics: 7, carga: '105', reps: '10', unit: 'KG', rir: 2, rir_real: 2, prescriptionExerciseId: PID, ts: T0 + 9e6 };
   await db.doc('logs/' + s.uid + '/mesos/' + s.planId).set({ entries: first }, { merge: true });
   await db.doc('logs/' + s.uid + '/mesos/' + s.planId).set({ consumptionReceipts: { [rec.key]: { recordKey: rec.key, overlayKey: ov.key, dimension: 'LOAD', appliedValue: 105, provenance: 'CANONICAL_OVERLAY', ackAt: clock() } } }, { merge: true });
   const out2 = await run(s);

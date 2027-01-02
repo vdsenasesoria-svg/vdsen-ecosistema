@@ -22,7 +22,7 @@ async function appliedStore() {
 }
 function firstSet(a, sts, extra) {   // sts = server commit time (ms); the device clock `ts` is deliberately WRONG by a day
   const m = a.s.docs.get(REFS.meso), o = m.nextExposureOverlays['ovl_' + a.key];
-  m.entries.log_2_0_0_s0 = Object.assign({ carga: '102.5', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-1', ts: sts - 24 * 3600000, sts: sts == null ? undefined : { seconds: Math.floor(sts / 1000), nanoseconds: 0 } }, extra || {});
+  m.entries.log_2_0_0_s0 = Object.assign({ carga: '102.5', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 2, prescriptionExerciseId: 'pid-1', ts: sts - 24 * 3600000, sts: sts == null ? undefined : { seconds: Math.floor(sts / 1000), nanoseconds: 0 } }, extra || {});
   if (sts == null) delete m.entries.log_2_0_0_s0.sts;
   m.consumptionReceipts = { [a.key]: { recordKey: a.key, overlayKey: o.key, dimension: o.dimension, appliedValue: o.appliedValue, provenance: 'CANONICAL_OVERLAY', ackAt: '2026-10-30T00:00:00.000Z' } };   // a very late receipt
 }
@@ -52,10 +52,10 @@ test('T602.4 historical data with no server-confirmed time: consumption fails cl
 });
 test('T602.5 concurrent devices: the EARLIEST server-confirmed working set defines the start; a later set from another device cannot change it', async () => {
   const a = await appliedStore(); a.s.times.set(REFS.plan, EDIT); firstSet(a, BEFORE);
-  a.s.docs.get(REFS.meso).entries.log_2_0_0_s1 = { carga: '102.5', reps: '9', unit: 'KG', done: true, prescriptionExerciseId: 'pid-1', ts: 1, sts: { seconds: Math.floor(AFTER / 1000), nanoseconds: 0 } };
+  a.s.docs.get(REFS.meso).entries.log_2_0_0_s1 = { carga: '102.5', reps: '9', unit: 'KG', done: true, ics: 7, prescriptionExerciseId: 'pid-1', ts: 1, sts: { seconds: Math.floor(AFTER / 1000), nanoseconds: 0 } };
   assert.equal((await consume(a)).written, true, 'device A started before the edit; device B\'s later set is irrelevant');
   const b = await appliedStore(); b.s.times.set(REFS.plan, EDIT); firstSet(b, AFTER);
-  b.s.docs.get(REFS.meso).entries.log_2_0_0_s1 = { carga: '102.5', reps: '9', unit: 'KG', done: true, prescriptionExerciseId: 'pid-1', ts: 1, sts: { seconds: Math.floor((AFTER + 60000) / 1000), nanoseconds: 0 } };
+  b.s.docs.get(REFS.meso).entries.log_2_0_0_s1 = { carga: '102.5', reps: '9', unit: 'KG', done: true, ics: 7, prescriptionExerciseId: 'pid-1', ts: 1, sts: { seconds: Math.floor((AFTER + 60000) / 1000), nanoseconds: 0 } };
   assert.equal((await consume(b)).written, false, 'both devices started after the edit');
 });
 test('T602.6 Coach override: decided before the first server-confirmed set blocks; after it does not', async () => {
@@ -75,7 +75,7 @@ test('T602.8 the device clock is irrelevant: ts far in the past or future with a
   const sc = F.scenario(), a = F.applied(sc), t = a.overlay.target, key = 'log_' + t.week + '_' + t.dayIndex + '_0_s0';
   for (const ts of [1, Date.now(), Date.now() + 365 * 86400000]) {
     const input = F.effectiveInput(a, { canonicalOverlayRead: true }); input.plan = Object.assign({}, a.plan, { updatedAt: new Date(EDIT).toISOString() });
-    input.entries = Object.assign({}, a.entries, { [key]: { done: true, carga: '100', reps: '10', unit: 'KG', prescriptionExerciseId: sc.pid, ts, sts: AFTER } });
+    input.entries = Object.assign({}, a.entries, { [key]: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', prescriptionExerciseId: sc.pid, ts, sts: AFTER } });
     assert.equal(eff.evaluateOverlay(input).usable, false);
     input.entries[key].sts = BEFORE; assert.equal(eff.evaluateOverlay(input).usable, true);
   }
@@ -88,7 +88,7 @@ function fnSrc(name) { const i = HTML.indexOf('function ' + name + '('); assert.
 const sandbox = { Object, JSON, Array, String, Number, FB: { serverTimestamp: () => ({ __sentinel: 'serverTimestamp' }), FieldPath: function (a, b) { this.p = [a, b]; }, deleteField: () => ({ __del: 1 }) } };
 vm.createContext(sandbox); vm.runInContext(['_hasKey', '_deepEq', '_noSts', '_mapDiff', '_buildMergeWrite'].map((n) => { try { return fnSrc(n); } catch (e) { return ''; } }).join('\n'), sandbox);
 test('T602.9 the Client stamps `sts` with the database timestamp on every persisted WORKING set (done) and only on those', () => {
-  const set = { log_2_0_0_s0: { done: true, carga: '100', ts: 1 }, log_2_0_0_s1: { done: false, carga: '100' }, exnote_2_0: 'x', postsession_2_0: { rpe: 7 } };
+  const set = { log_2_0_0_s0: { done: true, ics: 7, carga: '100', ts: 1 }, log_2_0_0_s1: { done: false, carga: '100' }, exnote_2_0: 'x', postsession_2_0: { rpe: 7 } };
   const w = sandbox._buildMergeWrite({}, { entries: { set, del: [] } });
   assert.deepEqual(w.data.entries.log_2_0_0_s0.sts, { __sentinel: 'serverTimestamp' });
   assert.equal(w.data.entries.log_2_0_0_s0.ts, 1, 'the device clock stays as display data');
@@ -96,7 +96,7 @@ test('T602.9 the Client stamps `sts` with the database timestamp on every persis
   assert.equal(set.log_2_0_0_s0.sts, undefined, 'the caller\'s object is never mutated');
 });
 test('T602.10 the server stamp coming back in the snapshot is NOT news: an echo of our own write must not be adopted as a remote change', () => {
-  const local = { log_2_0_0_s0: { done: true, carga: '100' } }, remote = { log_2_0_0_s0: { done: true, carga: '100', sts: { seconds: 1, nanoseconds: 0 } } };
+  const local = { log_2_0_0_s0: { done: true, ics: 7, carga: '100' } }, remote = { log_2_0_0_s0: { done: true, ics: 7, carga: '100', sts: { seconds: 1, nanoseconds: 0 } } };
   const d = sandbox._mapDiff(remote, local, false); assert.deepEqual(JSON.parse(JSON.stringify(d)), { set: {}, del: [] });
-  const changed = sandbox._mapDiff({ log_2_0_0_s0: { done: true, carga: '102.5', sts: { seconds: 1, nanoseconds: 0 } } }, local, false); assert.equal(Object.keys(changed.set).length, 1, 'a real change is still news');
+  const changed = sandbox._mapDiff({ log_2_0_0_s0: { done: true, ics: 7, carga: '102.5', sts: { seconds: 1, nanoseconds: 0 } } }, local, false); assert.equal(Object.keys(changed.set).length, 1, 'a real change is still news');
 });

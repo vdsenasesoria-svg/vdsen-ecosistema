@@ -114,7 +114,9 @@ test('T484 no code path outside the engine lets a recommendation set the set cou
 test('T484.13 superserie member/set topology is unchanged by legacy reduce_sets', () => {
   const planTopology = /var numSets = _ejIdx \? \(_ejIdx\.numSeries \|\| \(_ejIdx\.sets \? _ejIdx\.sets\.length : 3\)\) : 3;/;
   const ssLast = topLevelFn(client, 'ssCompleteLastRound'), express = topLevelFn(client, 'markExpressSSDone');
-  assert.ok(planTopology.test(ssLast) && planTopology.test(express), 'both express writers use the plan topology');
+  // T1500: ssCompleteLastRound reads each member's plan count through _ssSetCount, which holds nothing but that topology.
+  assert.ok(ssLast.includes('var numSets = _ssSetCount(_ejIdx);') && planTopology.test(express), 'both express writers use the plan topology');
+  assert.equal(topLevelFn(client, '_ssSetCount').split('\n')[0].trim(), 'function _ssSetCount(ej) { return (ej && parseInt(ej.numSeries || (ej.sets ? ej.sets.length : 3))) || 3; }');
   assert.equal((ssLast.match(/\bnumSets\s*=[^=]/g) || []).length, 1, 'ssCompleteLastRound: single numSets definition');
   assert.equal((express.match(/\bnumSets\s*=[^=]/g) || []).length, 1, 'markExpressSSDone: a single plan-topology definition');
   assert.ok(!/_pcRec|_getProgRecForExercise|action === 'reduce_sets'/.test(topLevelFn(client, 'ssCompleteRound')));

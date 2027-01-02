@@ -61,7 +61,7 @@ function createEntry(opts) {
     rir: opts.rirPrescribed || 2,
     rir_real: opts.rirReal || 3,
     unit: opts.unit || 'KG',
-    done: true,
+    done: true, ics: 7,
     ts: opts.ts || '2026-09-02T10:00:00.000Z',
     prescriptionExerciseId: opts.prescriptionExerciseId || undefined,
     executionExerciseId: opts.executionExerciseId || undefined,

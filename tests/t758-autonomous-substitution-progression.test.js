@@ -46,7 +46,7 @@ const BASE_PLAN = {
 function createEntry(opts) {
   var isSub = !!opts.substitutedFrom;
   return {
-    done: true,
+    done: true, ics: 7,
     carga: String(opts.load || 100),
     reps: String(opts.reps || 10),
     unit: opts.unit || 'KG',
@@ -302,8 +302,8 @@ test('T758.11 Lifecycle PENDING -> APPLIED -> CONSUMED for authorized variant', 
   });
 
   var entries = {
-    'log_1_0_0_s0': { carga: 80, reps: 10, unit: 'KG', done: true, rir: 2, rir_real: 3, executionExerciseId: varId, substitutedFrom: { prescriptionExerciseId: PID }, ts: '2026-09-05T00:00:00.000Z' },
-    'log_2_0_0_s0': { carga: 80, reps: 10, unit: 'KG', done: true, rir: 2, rir_real: 3, executionExerciseId: varId, substitutedFrom: { prescriptionExerciseId: PID }, ts: '2026-09-08T00:00:00.000Z' }
+    'log_1_0_0_s0': { carga: 80, reps: 10, unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3, executionExerciseId: varId, substitutedFrom: { prescriptionExerciseId: PID }, ts: '2026-09-05T00:00:00.000Z' },
+    'log_2_0_0_s0': { carga: 80, reps: 10, unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3, executionExerciseId: varId, substitutedFrom: { prescriptionExerciseId: PID }, ts: '2026-09-08T00:00:00.000Z' }
   };
 
   var record = shadow.buildRecord({
@@ -510,8 +510,8 @@ test('T758.9_10 Coach defines authorized alternatives in plan; engine progresses
 
 test('T758.15 Backward compatibility: legacy logs without executionExerciseId read safely as original exercise', () => {
   var legacyEntries = {
-    'log_1_0_0_s0': { carga: 100, reps: 10, rir: 2, rir_real: 3, unit: 'KG', done: true, prescriptionExerciseId: PID, ts: '2026-09-02T00:00:00.000Z' },
-    'log_2_0_0_s0': { carga: 100, reps: 10, rir: 2, rir_real: 3, unit: 'KG', done: true, prescriptionExerciseId: PID, ts: '2026-09-09T00:00:00.000Z' }
+    'log_1_0_0_s0': { carga: 100, reps: 10, rir: 2, rir_real: 3, unit: 'KG', done: true, ics: 7, prescriptionExerciseId: PID, ts: '2026-09-02T00:00:00.000Z' },
+    'log_2_0_0_s0': { carga: 100, reps: 10, rir: 2, rir_real: 3, unit: 'KG', done: true, ics: 7, prescriptionExerciseId: PID, ts: '2026-09-09T00:00:00.000Z' }
   };
 
   // Original target extracts both legacy entries

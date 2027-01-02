@@ -61,7 +61,7 @@ const CASES = {
       { name: 'Remo T599R ICS65', muscleGroup: 'dorsal_ancho', sets: L.S(3, 10, 2, 90), w1: { load: 80, reps: 10, rirReal: 2, ics: 7, rir: 2 }, w2: w2(80, 10, 2, 6.5), expect: { dimension: 'LOAD', ruleId: 'S-ICS-LT7', previous: 80, candidate: 72, applied: 72 } }] },
   T12: { desc: 'rules D / E: effort harder than prescribed, or reps incomplete without RIR -> COACH REVIEW only (no numeric candidate)', post: { eimd: 1, articular: 'no', sleep: '8', rpe: 7 },
     ex: [{ name: 'Press T599R RULE-D', muscleGroup: 'pectoral', sets: L.S(3, 10, 2, 90), w1: { load: 100, reps: 10, rirReal: 1, ics: 7, rir: 2 }, w2: w2(100, 10, 1, 7), expect: { review: 'D' } },
-      { name: 'Remo T599R RULE-E', muscleGroup: 'dorsal_ancho', sets: L.S(3, 10, 2, 90), w1: { load: 80, reps: 10, rirReal: 2, ics: 7, rir: 2 }, w2: (si) => ({ carga: 80, reps: [10, 10, 7][si], ics: 7, pump: 1 }), expect: { review: 'E', note: 'D-01: reps incomplete without RIR -> Coach review' } }] },
+      { name: 'Remo T599R RULE-E', muscleGroup: 'dorsal_ancho', sets: L.S(3, 10, 2, 90), w1: { load: 80, reps: 10, rirReal: 2, ics: 7, rir: 2 }, w2: () => null, expect: { blocked: true, note: 'T1497: the Client no longer records a set without RIR, so there is no exposure to adjust (rule E on older records stays covered by unit tests)' } }] },
   T13: { desc: 'double progression at the ceiling of a real range (DP) vs fixed reps (MAINTAIN)', post: { eimd: 1, articular: 'no', sleep: '8', rpe: 7 },
     ex: [{ name: 'Curl T599R DP', muscleGroup: 'biceps', repsRange: { min: 8, max: 12 }, sets: L.S(3, 12, 2, 90), w1: { load: 20, reps: 12, rirReal: 2, ics: 7, rir: 2 }, w2: w2(20, 12, 2, 7), expect: { dimension: 'LOAD', ruleId: 'DP', previous: 20, candidate: 20.5, applied: 20.5 } },
       { name: 'Press T599R FIXED', muscleGroup: 'pectoral', sets: L.S(3, 10, 2, 90), w1: { load: 100, reps: 10, rirReal: 2, ics: 7, rir: 2 }, w2: w2(100, 10, 2, 7), expect: { review: null, reason: 'NO_ADJUSTMENT_NEEDED' } }] }
@@ -121,7 +121,7 @@ async function runCase(label, def) {
       await p.ev("window.__logSet(0,0,1,{carga:10,reps:10,rir:2,ics:7,pump:1})"); await p.ev("window.__logSet(0,0,2,{carga:10,reps:10,rir:2,ics:7,pump:1})");
       await p.ev("window.__finish(0," + JSON.stringify(def.post) + ")");
     } else {
-      const specs = []; def.ex.forEach((e, ei) => e.sets.forEach((s, si) => specs.push([ei, si, e.w2(si)])));
+      const specs = []; def.ex.forEach((e, ei) => e.sets.forEach((s, si) => { const v = e.w2(si); if (v) specs.push([ei, si, v]); }));
       if (label === 'T1') await p.ev('window.__rirTrace = {}');
       await p.ev("window.__session(0," + JSON.stringify(specs.map(([ei, si, v]) => [ei, si, v])) + "," + JSON.stringify(def.post) + ")");
     }

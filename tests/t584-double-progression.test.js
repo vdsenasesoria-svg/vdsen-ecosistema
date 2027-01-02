@@ -14,7 +14,7 @@ const sets = (reps, rir) => [0, 1, 2].map((setIndex) => ({ setIndex, repsTarget:
 const mkPlan = (reps, rir) => ({ clientId: 'client-A', weeks: 6, updatedAt: '2026-09-26T00:00:00.000Z', days: [0, 2].map((dayIndex) => ({ dayIndex, exercises: [{ prescriptionExerciseId: PID, exerciseName: 'Remo', sets: sets(reps, rir) }] })) });
 function exposure(week, dayIndex, o) {
   o = o || {};
-  const mk = (i) => ({ setIndex: i, load: o.load === undefined ? 100 : o.load, reps: o.reps === undefined ? 10 : o.reps, unit: 'KG', done: true, rirPrescribed: o.rirPrescribed === undefined ? 1 : o.rirPrescribed, rirReal: o.rirReal === undefined ? 1 : o.rirReal,
+  const mk = (i) => ({ setIndex: i, load: o.load === undefined ? 100 : o.load, reps: o.reps === undefined ? 10 : o.reps, unit: 'KG', done: true, ics: 7, rirPrescribed: o.rirPrescribed === undefined ? 1 : o.rirPrescribed, rirReal: o.rirReal === undefined ? 1 : o.rirReal,
     autoFilled: false, express: false, ts: T0 + week * 86400000 + dayIndex * 3600000 + i });
   return { prescriptionExerciseId: PID, planId: 'plan-A', clientId: 'client-A', week, dayIndex, exerciseIndex: 0, sets: [mk(0), mk(1), mk(2)] };
 }

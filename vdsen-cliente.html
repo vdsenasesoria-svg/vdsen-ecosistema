@@ -775,6 +775,8 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .sp-hint:empty{display:none}
 .sp-ics .sp-fl{white-space:normal;line-height:1.25;letter-spacing:.1em}
 .ics-help{font-size:11.5px;line-height:1.35;color:var(--mt);font-weight:600}
+.set-falta{outline:2px solid var(--red);outline-offset:2px;border-radius:8px}
+.set-falta-msg{margin:8px 0;padding:9px 11px;border:1px solid var(--red);border-radius:8px;color:var(--red);font-size:12.5px;font-weight:700;line-height:1.4}
 /* T548: rest-complete alert. Solid brand fill, high contrast, no gradient / glow; the box is collapsed (not display:none) while idle so the assertive live region is announced reliably. */
 .rest-done{position:fixed;left:8px;right:8px;top:calc(58px + env(safe-area-inset-top,0px));z-index:2100;box-sizing:border-box;display:block;height:0;overflow:hidden;padding:0;border:0;margin:0;background:var(--accent-fill);color:var(--on-accent);text-align:center;pointer-events:none}
 .rest-done.on{height:auto;padding:14px 12px;border:2px solid var(--on-accent)}
@@ -798,6 +800,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,[tabindex]:focus-visi
 .rir-pre{margin:8px 0 0;font-size:11.5px;line-height:1.35;color:var(--mt)}
 :root.light-mode .rirb.on{border-color:#245500;box-shadow:inset 0 -3px 0 #245500}
 .sp-row{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;margin-top:18px;align-items:start}
+.sp-row .sp-ics,.sp-row .sp-ics+.sp-pump{grid-column:1/-1}   /* T1497: ICS is required, its three chips need the full width */
 .pump-row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .pumpb{min-height:56px;padding:0 2px;background:transparent;border:1px solid var(--rule-strong);border-radius:var(--r-1);color:var(--mt);font-size:11px;font-weight:800;letter-spacing:.08em;cursor:pointer}
 .pumpb.on{border-color:var(--accent);background:rgba(var(--accent-rgb),.1);color:var(--tx);box-shadow:inset 0 -3px 0 var(--accent-fill)}
@@ -6096,7 +6099,7 @@ function _icsChoiceHtml(inputId, value) {
   '</div>';
 }
 function _icsHelpId(inputId) { return inputId + '_help'; }
-function _icsLabelHtml(inputId) { return '<label class="sp-fl" id="' + inputId + '_label" for="' + inputId + '">' + ICS_LABEL + ' <span class="sp-opt">opcional</span></label>'; }   // T554: ICS is visibly optional (untouched stays absent)
+function _icsLabelHtml(inputId) { return '<label class="sp-fl" id="' + inputId + '_label" for="' + inputId + '">' + ICS_LABEL + '</label>'; }   // T1497: required to register a set (untouched stays absent)
 function _icsHelpHtml(inputId) { return '<div class="ics-help" id="' + _icsHelpId(inputId) + '">' + ICS_HELP + '</div>'; }
 
 // ── Preferencia: temporizador de descanso activado/desactivado ──
@@ -7423,6 +7426,7 @@ function _buildExPanel(ejercicios, di) {
       '<div class="ss-sub">'+numRondas+' rondas en total</div>'+
       '<div class="ss-flow">'+flowHtml+'</div>'+
       '<div class="ss-rule">Completa <strong>ambos ejercicios sin descanso</strong> entre ellos. Solo descansa al terminar la pareja.</div>'+
+      _ssCoachNoteHtml(ejercicios, ssMembers)+
     '</div>';
 
   // ── Ejercicios del bloque
@@ -8046,7 +8050,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       '<div class="sp-fields">'+
         '<div class="sp-f">'+
           '<label class="sp-fl" for="xcarga_'+_expK+'">'+_cargaLbl+'</label>'+
-          '<input id="xcarga_'+_expK+'" type="number" value="'+(_exPfCarga||'')+'" placeholder="'+unit+'" step="0.5" inputmode="decimal" enterkeyhint="next" class="num-in" onfocus="this.select()" oninput="xBcHint(\''+_expK+'\',\''+unit+'\','+baseRIR+')" onkeydown="if(event.key===\'Enter\'||event.key===\'Tab\'){event.preventDefault();var r=document.getElementById(\'xreps_'+_expK+'\');if(r)r.focus();}">'+
+          '<input id="xcarga_'+_expK+'" type="number"'+(isBodyweight ? ' data-optional="1"' : '')+' value="'+(_exPfCarga||'')+'" placeholder="'+unit+'" step="0.5" inputmode="decimal" enterkeyhint="next" class="num-in" onfocus="this.select()" oninput="xBcHint(\''+_expK+'\',\''+unit+'\','+baseRIR+')" onkeydown="if(event.key===\'Enter\'||event.key===\'Tab\'){event.preventDefault();var r=document.getElementById(\'xreps_'+_expK+'\');if(r)r.focus();}">'+
         '</div>'+
         '<div class="sp-f">'+
           '<label class="sp-fl'+(isIsometric?' hot':'')+'" for="xreps_'+_expK+'">'+_repsLbl+'</label>'+
@@ -8058,7 +8062,7 @@ function _buildExCard(ejercicios, di, ei, isPartner) {
       '<div class="sp-grp" role="group" aria-label="RIR real de la última serie">'+
         '<div class="sp-gl"><span>RIR REAL · ÚLTIMA SERIE</span><small>reps que te quedaban</small></div>'+
         '<div class="rir-row">'+_rirBtns2+'</div>'+
-        '<div class="rir-pre" id="xrirpre_'+_expK+'">Preseleccionado = RIR objetivo (sugerencia). Toca tu RIR real para registrarlo; si no lo tocas, no se guarda ninguno.</div>'+
+        '<div class="rir-pre" id="xrirpre_'+_expK+'">Preseleccionado = RIR objetivo (sugerencia). Toca tu RIR real: sin él no se registra.</div>'+
         '<input type="hidden" id="xrir_val_'+_expK+'" value="">'+   // T546: the suggestion is visual only; observed RIR starts empty
       '</div>'+
       '<div class="sp-row">'+
@@ -8655,9 +8659,9 @@ function completeCalisteniaSet(key, di, ei, si, restSec) {
     var rpe = parseInt(document.getElementById('cal_rpe_'+key)?.value);
     var ics = parseInt(document.getElementById('cal_ics_'+key)?.value);
     var loadRaw = parseFloat(document.getElementById('cal_load_'+key)?.value);
-    if (!reps || reps <= 0) { showToast('Ingresa las repeticiones (> 0)', true); return; }
     if (rpe && (rpe < 1 || rpe > 10)) { showToast('RPE 1-10', true); return; }
-    if (ics && (ics < 1 || ics > 10)) { showToast('ICS 1-10', true); return; }
+    var faltan = _faltaEnSerie({ reps: reps, ics: ics, sinCarga: true, sinRir: true });
+    if (faltan.length) { _avisarFalta(null, { reps: 'cal_reps_'+key, ics: 'cal_ics_'+key }, faltan); return; }
     var lastre = (!isNaN(loadRaw) && loadRaw > 0) ? loadRaw : 0;
     var asistencia = (!isNaN(loadRaw) && loadRaw < 0) ? Math.abs(loadRaw) : 0;
     _saveExLog(key, { exType:'calistenia', reps:reps, lastre:lastre, asistencia:asistencia, rpe:rpe||null, ics:ics||null, done:true });
@@ -9078,10 +9082,11 @@ function markExpressDone(di, ei) {
   var pumpEl  = document.getElementById('xpump_val_'+expK);
   if (!repsEl) return;
   var reps = parseInt(repsEl.value);
-  if (!reps || reps < 1) { showToast('Indica las reps realizadas en la última serie', true); return; }
   var carga   = cargaEl ? (cargaEl.value.trim() || '0') : '0';
   var sets    = setsEl  ? (parseInt(setsEl.value)  || 3) : 3;
   var obs     = _expressObs(rirEl, icsEl, pumpEl);   // T546: null = the athlete did not observe / enter it
+  var faltan  = _faltaEnSerie({ carga: carga, reps: reps, rir: obs.rir, ics: obs.ics, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
+  if (faltan.length) { _avisarFalta(null, { carga: 'xcarga_'+expK, reps: 'xreps_'+expK, rir: 'xrir_val_'+expK, ics: 'xics_'+expK }, faltan); return; }
   var unit    = getExUnit(di, ei) || 'KG';
 
   // Guardar entrada express
@@ -9201,13 +9206,57 @@ window.markExpressSerie = markExpressSerie;
 
 // ── Express Superserie: tarjeta combinada (UX paso a paso) ───────────────
 
+// T1497: what the Coach wrote about the pair ("Biserie no competitiva: …"). Shown once when both exercises carry the same text; never inferred from the muscles.
+function _ssCoachNoteHtml(ejercicios, ssMembers) {
+  var notes = [];
+  ssMembers.forEach(function(idx) {
+    var n = String((ejercicios[idx] && ejercicios[idx].techniqueNote) || '').trim();
+    if (n && notes.indexOf(n) < 0) notes.push(n);
+  });
+  return notes.map(function(n) { return '<div class="ss-rule">'+_escHTml(n)+'</div>'; }).join('');
+}
+
+// T1497: the prescribed set of one member in one round, resolved like the single-exercise card: an eligible applied adjustment first, else the Coach's plan. Display only.
+// null when the plan has no set for that round (nothing is invented).
+function _ssRoundTarget(ej, di, idx, round) {
+  if (!ej) return null;
+  var sub = LOGS['exsub_'+CURRENT_WEEK+'_'+di+'_'+idx] || null, y3t = isY3TExercise(ej);
+  var vi = typeof window !== 'undefined' ? window.VDSEN_VARIANT_IDENTITY : null;
+  var execId = vi ? vi.deriveExecutionId(ej.prescriptionExerciseId, sub ? sub.nombre : null, ej.alternatives, ej.nombre || ej.exerciseName || '') : ej.prescriptionExerciseId;
+  var unauth = !!(vi && vi.parseExecutionId(execId).isAuthorized === false);
+  var unit = getExUnit(di, idx) || 'KG', ov = null;
+  if (!y3t && !sub) ov = _resolveOverlayForExercise(ej, di, unit);
+  else if (!y3t && !unauth) ov = _resolveOverlayForExercise(ej, di, unit, execId);
+  var set = ov ? (ov.sets[round] && ov.sets[round].effective) : (getEffectiveSets(ej, CURRENT_WEEK, getTotalWeeks()) || [])[round];
+  if (!set) return null;
+  var auth = ov ? _seriesAuthority(ej, di, idx, unit, execId) : null;
+  var reps = set.repsTarget, pr = ej.planRepsRange;
+  var repsAdjusted = !!ov && (ov.dimension === 'REPS' || !!(ov.carried && ov.carried.REPS));
+  if (reps === 'SST-PROTOCOL') reps = 'SST';
+  else if (reps === 'SST-RIV-PROTOCOL') reps = 'SST-RIV';
+  else if (reps === 999) reps = 'AMRAP';
+  else if (!y3t && !repsAdjusted && pr && pr.min < pr.max && reps >= pr.min && reps <= pr.max) reps = pr.min+'–'+pr.max;
+  return { set: Object.assign({}, set, { repsTarget: reps }), unit: unit, source: ov ? 'AUTOAJUSTE VDSEN' : 'COACH', hasAppliedLoad: !!(auth && auth.hasAppliedLoad), rir: set.rirTarget };
+}
+function _ssRoundTargetHtml(t, isIsometric) {
+  if (!t) return '';
+  return _effectiveSetTargetHtml(t.hasAppliedLoad ? t.set : Object.assign({}, t.set, { load: 0 }), t.source, t.unit, isIsometric);
+}
+
+// T1500: each member has its own planned sets. A pair runs as many rounds as its longest member, and a round only asks the members that still have a set in it.
+function _ssSetCount(ej) { return (ej && parseInt(ej.numSeries || (ej.sets ? ej.sets.length : 3))) || 3; }
+function _ssNextMember(counts, round, from) {
+  for (var m = from; m < counts.length; m++) if (counts[m] > round) return m;
+  return -1;
+}
 function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
   var ssLabel = function(i) { return grp.toUpperCase()+(i+1); };
   var memberNames = ssMembers.map(function(idx) {
     var sub = LOGS['exsub_'+CURRENT_WEEK+'_'+di+'_'+idx];
     return sub && sub.nombre ? sub.nombre : (ejercicios[idx].nombre || ejercicios[idx].exerciseName || 'Ej '+(idx+1));
   });
-  var numRondas = ejercicios[ssMembers[0]].numSeries || (ejercicios[ssMembers[0]].sets ? ejercicios[ssMembers[0]].sets.length : 3);
+  var setCounts = ssMembers.map(function(idx) { return _ssSetCount(ejercicios[idx]); });
+  var numRondas = Math.max.apply(null, setCounts);
   var _ssk = 'ss_'+di+'_'+ssMembers[0];
 
   // ── Estado paso a paso (persiste en memoria; se reconstruye desde logs al recargar) ──
@@ -9220,14 +9269,18 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     }
     var _memberIdx = 0;
     if (_completedRounds < numRondas) {
-      for (var _cm = 0; _cm < ssMembers.length; _cm++) {
+      var _lastInRound = 0;
+      for (var _cm = _ssNextMember(setCounts, _completedRounds, 0); _cm >= 0; _cm = _ssNextMember(setCounts, _completedRounds, _cm + 1)) {
+        _lastInRound = _cm;
         if (LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+_completedRounds+'_m'+_cm]) _memberIdx = _cm + 1; else break;
       }
-      _memberIdx = Math.min(_memberIdx, ssMembers.length - 1);
+      _memberIdx = Math.min(_memberIdx, _lastInRound);
     }
     window._ssStep[stateKey] = {round: _completedRounds, memberIdx: _memberIdx};
   }
   var state = window._ssStep[stateKey];
+  var _firstHere = _ssNextMember(setCounts, state.round, state.memberIdx);
+  if (_firstHere >= 0) state.memberIdx = _firstHere;
 
   var allDone = ssMembers.every(function(idx) {
     var e = LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx];
@@ -9244,6 +9297,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       '<div class="kick">BISERIE · GRUPO '+grp.toUpperCase()+'</div>'+
       '<div class="ss-sub">'+numRondas+' rondas · SIN descanso entre ejercicios</div>'+
       '<div class="ss-flow">'+namesFlow+'<span class="ss-ar" aria-hidden="true">→</span><span class="ss-fl rest">DESCANSO</span></div>'+
+      _ssCoachNoteHtml(ejercicios, ssMembers)+
     '</div>'+
     '<div class="ss-bd">';
 
@@ -9293,30 +9347,31 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       var r=wro[CURRENT_WEEK]!==undefined?wro[CURRENT_WEEK]:wro[String(CURRENT_WEEK)]!==undefined?wro[String(CURRENT_WEEK)]:_ssD[CURRENT_WEEK]||2;
       return Math.max(0,Math.min(4,parseInt(r)||2));
     })();
-    var _ssRIRprev = (LOGS['log_'+(CURRENT_WEEK-1)+'_'+di+'_'+ssMembers[0]+'_s0']||{}).rir_real;
-    var _ssRIRinit = _ssRIRprev !== undefined ? Math.max(0,Math.min(4,parseInt(_ssRIRprev)||2)) : _ssBaseRIR;
-
     // Chips de rondas completadas
     if (state.round > 0) {
       html += '<div class="ss-chips">';
       for (var _dr = 0; _dr < state.round; _dr++) {
         var _drChips = ssMembers.map(function(midx, mi) {
+          if (setCounts[mi] <= _dr) return '';
           var sd = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+_dr+'_m'+mi] || {};
           var cVal = parseFloat(sd.carga||0);
           return '<span style="font-size:11px;color:var(--mt)">'+ssLabel(mi)+'&thinsp;'+sd.reps+'r'+(cVal>0?' @'+cVal.toFixed(1):'')+'</span>';
-        }).join('<span style="color:rgba(255,255,255,.25);margin:0 3px">·</span>');
+        }).filter(Boolean).join('<span style="color:rgba(255,255,255,.25);margin:0 3px">·</span>');
         html += '<div class="ss-chip done">'+
           '<b>✓ R'+(_dr+1)+'</b>'+_drChips+'</div>';      }
       html += '</div>';
     }
 
     // Cabecera ronda actual
-    html += '<div class="kick ss-rnd">RONDA '+(state.round+1)+' DE '+numRondas+'</div>';
+    var _inRound = ssMembers.map(function(_x, mi) { return mi; }).filter(function(mi) { return setCounts[mi] > state.round; });
+    var _soloTxt = _inRound.length < ssMembers.length ? ' · SOLO '+_inRound.map(ssLabel).join(' Y ') : '';
+    html += '<div class="kick ss-rnd">RONDA '+(state.round+1)+' DE '+numRondas+_soloTxt+'</div>';
 
     // Chips de miembros ya completados en la ronda actual
     if (state.memberIdx > 0) {
       html += '<div class="ss-chips">';
       for (var _dm = 0; _dm < state.memberIdx; _dm++) {
+        if (setCounts[_dm] <= state.round) continue;
         var _dmSd = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+state.round+'_m'+_dm] || {};
         var _dmC = parseFloat(_dmSd.carga||0);
         html += '<div class="ss-chip">'+
@@ -9353,13 +9408,21 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     var _cLbl = _isIsoM ? 'LASTRE (opc, '+unit2+')' : (_isBwM ? 'LASTRE +'+unit2+' (opc)' : 'CARGA ('+unit2+')');
     var _rLbl = _isIsoM ? 'SEGUNDOS' : 'REPS';
 
+    // T1497: the suggested RIR matches the target shown for this step (RIR 0 included); last week's real RIR of the same set wins, the weekly value is the fallback.
+    var _ssStepT = _ssRoundTarget(ejM, di, curIdx, state.round);
+    var _ssStepRIR = _ssStepT ? parseInt(_ssStepT.rir) : NaN;
+    var _ssSugRIR = isFinite(_ssStepRIR) ? Math.max(0,Math.min(4,_ssStepRIR)) : _ssBaseRIR;
+    var _ssRIRprev = parseInt((LOGS['log_'+(CURRENT_WEEK-1)+'_'+di+'_'+curIdx+'_s'+state.round]||{}).rir_real);
+    var _ssRIRinit = isFinite(_ssRIRprev) ? Math.max(0,Math.min(4,_ssRIRprev)) : _ssSugRIR;
+
     html +=
       '<div class="setpanel ss-cur">'+
         '<div class="kick">REGISTRO · '+ssLabel(curMIdx)+' '+_athleteName(memberNames[curMIdx]).toUpperCase()+'</div>'+
+        _ssRoundTargetHtml(_ssStepT, _isIsoM)+
         '<div class="sp-fields" style="margin-top:12px">'+
           '<div class="sp-f">'+
             '<label class="sp-fl" for="xss_carga_'+di+'_'+curIdx+'">'+_cLbl+'</label>'+
-            '<input id="xss_carga_'+di+'_'+curIdx+'" type="number" value="'+(_pfCM||'')+'" placeholder="'+unit2+'" step="0.5" inputmode="decimal" class="num-in" onfocus="this.select()">'+
+            '<input id="xss_carga_'+di+'_'+curIdx+'" type="number"'+(_cLbl.indexOf('(opc') > -1 ? ' data-optional="1"' : '')+' value="'+(_pfCM||'')+'" placeholder="'+unit2+'" step="0.5" inputmode="decimal" class="num-in" onfocus="this.select()">'+
           '</div>'+
           '<div class="sp-f">'+
             '<label class="sp-fl" for="xss_reps_'+di+'_'+curIdx+'">'+_rLbl+'</label>'+
@@ -9368,12 +9431,43 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         '</div>'+
       '</div>';
 
-    var isLastMember = (curMIdx === ssMembers.length - 1);
+    var _nextMIdx = _ssNextMember(setCounts, state.round, curMIdx + 1);
+    var isLastMember = (_nextMIdx < 0);
     var isLastRound  = (state.round === numRondas - 1);
 
+    // T1497 (Coach): every set of every round needs RIR and ICS before it is registered (pump stays optional).
+    var _ssRirBtns = [0,1,2,3,4].map(function(rv){
+      var sel = rv === _ssRIRinit;
+      return '<button type="button" onclick="expressSetRIR(\''+_ssk+'\','+rv+')" id="xrir_'+_ssk+'_'+rv+'" class="rirb'+(sel?' on pre':'')+'" aria-pressed="'+(sel?'true':'false')+'" aria-label="RIR real '+rv+': '+_rirDescsss[rv]+'">'+
+        '<b>'+rv+'</b><small>'+_rirDescsss[rv]+'</small></button>';
+    }).join('');
+    var _ssPumpBtns = [{v:1,l:'BUENO'},{v:2,l:'OK'},{v:3,l:'BAJO'}].map(function(p){
+      return '<button type="button" onclick="expressSetPump(\''+_ssk+'\','+p.v+')" id="xpump_'+_ssk+'_'+p.v+'" class="pumpb" aria-pressed="false" aria-label="Pump '+p.l.toLowerCase()+'">'+p.l+'</button>';
+    }).join('');
+    var _ssObsHtml =
+      '<div class="sp-grp" role="group" aria-label="RIR real de esta serie">'+
+        '<div class="sp-gl"><span>RIR REAL · ESTA SERIE</span><small>reps que te quedaban</small></div>'+
+        '<div class="rir-row">'+_ssRirBtns+'</div>'+
+        '<div class="rir-pre" id="xrirpre_'+_ssk+'">Preseleccionado como sugerencia. Toca tu RIR real: sin él no se registra.</div>'+
+        '<input type="hidden" id="xrir_val_'+_ssk+'" value="">'+
+      '</div>'+
+      '<div class="sp-row">'+
+        '<div class="sp-f sp-ics">'+
+          _icsLabelHtml('xics_'+_ssk)+
+          _icsChoiceHtml('xics_'+_ssk, '')+
+          _icsHelpHtml('xics_'+_ssk)+
+        '</div>'+
+        '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
+          '<span class="sp-fl">PUMP <span class="sp-opt">opcional</span></span>'+
+          '<div class="pump-row">'+_ssPumpBtns+'</div>'+
+          '<input type="hidden" id="xpump_val_'+_ssk+'" value="">'+
+        '</div>'+
+      '</div>';
+    html += _ssObsHtml;
+
     if (!isLastMember) {
-      var nextLabel = ssLabel(curMIdx + 1);
-      var nextName  = memberNames[curMIdx + 1];
+      var nextLabel = ssLabel(_nextMIdx);
+      var nextName  = memberNames[_nextMIdx];
       html += '<button onclick="ssMoveNextMember('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+state.round+','+curMIdx+')" '+
         'class="btn btn-primary ss-cta">'+
         'SIN DESCANSO → '+nextLabel+' '+_athleteName(nextName).toUpperCase()+'</button>';
@@ -9382,35 +9476,9 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         'class="btn btn-primary ss-cta">'+
         '✓ RONDA '+(state.round+1)+' COMPLETA → DESCANSAR</button>';
     } else {
-      // Última ronda, último miembro → RIR / ICS / Pump + botón final
-      var _ssRirBtns = [0,1,2,3,4].map(function(rv){
-        var sel = rv === _ssRIRinit;
-        return '<button type="button" onclick="expressSetRIR(\''+_ssk+'\','+rv+')" id="xrir_'+_ssk+'_'+rv+'" class="rirb'+(sel?' on pre':'')+'" aria-pressed="'+(sel?'true':'false')+'" aria-label="RIR real '+rv+': '+_rirDescsss[rv]+'">'+
-          '<b>'+rv+'</b><small>'+_rirDescsss[rv]+'</small></button>';
-      }).join('');
-      var _ssPumpBtns = [{v:1,l:'BUENO'},{v:2,l:'OK'},{v:3,l:'BAJO'}].map(function(p){
-        return '<button type="button" onclick="expressSetPump(\''+_ssk+'\','+p.v+')" id="xpump_'+_ssk+'_'+p.v+'" class="pumpb" aria-pressed="false" aria-label="Pump '+p.l.toLowerCase()+'">'+p.l+'</button>';
-      }).join('');
+      // Última ronda, último miembro → botón final
       html +=
-        '<div class="sp-grp" role="group" aria-label="RIR real de la última ronda">'+
-          '<div class="sp-gl"><span>RIR REAL · ÚLTIMA RONDA</span><small>reps que te quedaban</small></div>'+
-          '<div class="rir-row">'+_ssRirBtns+'</div>'+
-          '<div class="rir-pre" id="xrirpre_'+_ssk+'">Preseleccionado como sugerencia. Toca tu RIR real para registrarlo; si no lo tocas, no se guarda ninguno.</div>'+
-          '<input type="hidden" id="xrir_val_'+_ssk+'" value="">'+
-        '</div>'+
-        '<div class="sp-row">'+
-          '<div class="sp-f sp-ics">'+
-            _icsLabelHtml('xics_'+_ssk)+
-            _icsChoiceHtml('xics_'+_ssk, '')+
-            _icsHelpHtml('xics_'+_ssk)+
-          '</div>'+
-          '<div class="sp-f sp-pump" role="group" aria-label="Pump">'+
-            '<span class="sp-fl">PUMP <span class="sp-opt">opcional</span></span>'+
-            '<div class="pump-row">'+_ssPumpBtns+'</div>'+
-            '<input type="hidden" id="xpump_val_'+_ssk+'" value="">'+
-          '</div>'+
-        '</div>'+
-        '<button onclick="ssCompleteLastRound('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+curMIdx+')" class="set-save-primary"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> COMPLETAR BISERIE</button>';
+        '<button onclick="ssCompleteLastRound('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+curMIdx+')" class="set-save-primary"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-check"/></svg> COMPLETAR BISERIE</button>';;
     }
   }
 
@@ -9426,6 +9494,12 @@ function markExpressSSDone(di, ssMembers) {
   var pumpEl = document.getElementById('xpump_val_'+_ssk);
   var obs = _expressObs(rirEl, icsEl, pumpEl);   // T546: observations exist only after an explicit tap / entry
   var now = Date.now();
+  for (var v = 0; v < ssMembers.length; v++) {
+    var vc = document.getElementById('xss_carga_'+di+'_'+ssMembers[v]), vr = document.getElementById('xss_reps_'+di+'_'+ssMembers[v]);
+    if (!vr) continue;
+    var faltan = _faltaEnSerie({ carga: vc && vc.value, reps: vr.value, rir: obs.rir, ics: obs.ics, sinCarga: !vc || !!vc.getAttribute('data-optional') });
+    if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+ssMembers[v], reps: vr.id, rir: 'xrir_val_'+_ssk, ics: 'xics_'+_ssk }, faltan); return; }
+  }
   for (var i = 0; i < ssMembers.length; i++) {
     var idx = ssMembers[i];
     var cargaEl = document.getElementById('xss_carga_'+di+'_'+idx);
@@ -9512,18 +9586,26 @@ function markExpressSsRonda(di, ssMembers, rondaIdx) {
   showToast('Ronda ✓ — descansando');
 }
 window.markExpressSsRonda = markExpressSsRonda;
+// T1497: one superset step (one set of one member): what is typed and tapped, and what is still missing.
+function _ssReadStep(di, ssMembers, curIdx) {
+  var _ssk = 'ss_'+di+'_'+ssMembers[0];
+  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
+  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
+  if (!repsEl) return null;
+  var obs = _expressObs(document.getElementById('xrir_val_'+_ssk), document.getElementById('xics_'+_ssk), document.getElementById('xpump_val_'+_ssk));   // T546: only an explicit tap / entry
+  var reps = parseInt(repsEl.value);
+  var faltan = _faltaEnSerie({ carga: cargaEl && cargaEl.value, reps: reps, rir: obs.rir, ics: obs.ics, sinCarga: !cargaEl || !!cargaEl.getAttribute('data-optional') });
+  if (faltan.length) { _avisarFalta(null, { carga: 'xss_carga_'+di+'_'+curIdx, reps: 'xss_reps_'+di+'_'+curIdx, rir: 'xrir_val_'+_ssk, ics: 'xics_'+_ssk }, faltan); return null; }
+  var step = { carga: cargaEl ? (cargaEl.value.trim() || '0') : '0', reps: String(reps), unit: getExUnit(di, curIdx) || 'KG', rir: obs.rir, ics: obs.ics };
+  if (obs.pump !== null) step.pump = obs.pump;
+  return { obs: obs, reps: reps, step: step };
+}
 function ssMoveNextMember(di, ssMembers, grp, round, mIdx) {
   window._ssStep = window._ssStep || {};
   var stateKey = di + '_' + grp.toLowerCase();
-  var curIdx = ssMembers[mIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  if (!reps || reps < 1) { showToast('Indica las reps', true); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+mIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[mIdx]);
+  if (!read) return;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+mIdx] = read.step;
   window._ssStep[stateKey] = {round: round, memberIdx: mIdx+1};
   saveLogs();
   _refreshExPanelOnly();
@@ -9533,21 +9615,16 @@ window.ssMoveNextMember = ssMoveNextMember;
 function ssCompleteRound(di, ssMembers, grp, round, lastMIdx) {
   window._ssStep = window._ssStep || {};
   var stateKey = di + '_' + grp.toLowerCase();
-  var curIdx = ssMembers[lastMIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  if (!reps || reps < 1) { showToast('Indica las reps', true); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[lastMIdx]);
+  if (!read) return;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = read.step;
   LOGS['exseries_'+CURRENT_WEEK+'_'+di+'_'+ssMembers[0]+'_r'+round] = true;
   window._ssStep[stateKey] = {round: round+1, memberIdx: 0};
   saveLogs();
   _refreshExPanelOnly();
   var _ejSS0 = (_EJERCICIOS_DIA || [])[ssMembers[0]] || null;
   var _ssSets = _ejSS0 && _ejSS0.sets;
+  if (!(_ssSets && _ssSets[round])) _ssSets = ((_EJERCICIOS_DIA || [])[ssMembers[lastMIdx]] || {}).sets;   // T1500: the first member may have no set in this round
   var _ssRest = _ssSets && _ssSets[round] && parseInt(_ssSets[round].restSeconds) > 0 ? parseInt(_ssSets[round].restSeconds) : 0;
   if (!_ssRest) { var _ssCat = _getCatalogData(_ejSS0 ? (_ejSS0.nombre||_ejSS0.exerciseName||"") : ""); _ssRest = _ssCat ? (function(fc){ return fc>=5?180:fc>=4?150:fc>=3?120:fc>=2?90:60; })(_ssCat.fatigueCost||3) : 120; }
   startRestTimer(_ssRest);
@@ -9560,31 +9637,29 @@ function ssCompleteLastRound(di, ssMembers, grp, lastMIdx) {
   var stateKey = di + '_' + grp.toLowerCase();
   var state = window._ssStep[stateKey] || {round:0, memberIdx:0};
   var round = state.round;
-  var _ssk = 'ss_'+di+'_'+ssMembers[0];
-  var rirEl  = document.getElementById('xrir_val_'+_ssk);
-  var icsEl  = document.getElementById('xics_'+_ssk);
-  var pumpEl = document.getElementById('xpump_val_'+_ssk);
-  var obs = _expressObs(rirEl, icsEl, pumpEl);   // T546: observations exist only after an explicit tap / entry
-  var curIdx = ssMembers[lastMIdx];
-  var cargaEl = document.getElementById('xss_carga_'+di+'_'+curIdx);
-  var repsEl  = document.getElementById('xss_reps_'+di+'_'+curIdx);
-  if (!repsEl) return;
-  var reps = parseInt(repsEl.value);
-  if (!reps || reps < 1) { showToast('Indica las reps', true); return; }
-  var carga = cargaEl ? (cargaEl.value.trim() || '0') : '0';
-  var unit = getExUnit(di, curIdx) || 'KG';
-  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = {carga:carga, reps:String(reps), unit:unit};
+  var read = _ssReadStep(di, ssMembers, ssMembers[lastMIdx]);
+  if (!read) return;
+  var obs = read.obs, reps = read.reps;
+  LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+lastMIdx] = read.step;
   var now = Date.now();
   for (var i = 0; i < ssMembers.length; i++) {
     var idx = ssMembers[i];
     var unit_i = getExUnit(di, idx) || 'KG';
-    var lastSD = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+i] || {};
     var _ejIdx = (_EJERCICIOS_DIA || [])[idx] || null;
-    var numSets = _ejIdx ? (_ejIdx.numSeries || (_ejIdx.sets ? _ejIdx.sets.length : 3)) : 3;
+    var numSets = _ssSetCount(_ejIdx);
+    // T1500: a member with fewer sets finished in an earlier round; its record comes from its own last set.
+    var lastSD = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+Math.min(round, numSets - 1)+'_m'+i] || {};
     // T484: the set count is the plan's; a recommendation never changes how many sets are logged.
-    LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx] = _expressRecord(lastSD.carga||'0', lastSD.reps||reps, numSets, obs, lastSD.unit||unit_i, now);
+    // T1497: each member keeps its own RIR / ICS / pump; a set carries the observations of its own step and nobody else's.
+    var ownObs = { rir: lastSD.rir !== undefined ? lastSD.rir : null, ics: lastSD.ics !== undefined ? lastSD.ics : null, pump: lastSD.pump !== undefined ? lastSD.pump : null };
+    LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx] = _expressRecord(lastSD.carga||'0', lastSD.reps||reps, numSets, ownObs, lastSD.unit||unit_i, now);
     _expressSetEntries({ sets: numSets, ts: now, obs: obs, presRir: _expressPrescribedRir(_ejIdx),
       setData: function(s) { var sdS = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+s+'_m'+i] || lastSD; return { carga: sdS.carga||'0', reps: sdS.reps||reps, unit: sdS.unit||unit_i }; } }).forEach(function(e, s) {
+      var sdO = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+s+'_m'+i] || {};
+      delete e.rir_real; delete e.ics; delete e.pump;
+      if (sdO.rir !== undefined && sdO.rir !== null) e.rir_real = sdO.rir;
+      if (sdO.ics !== undefined && sdO.ics !== null) e.ics = sdO.ics;
+      if (sdO.pump !== undefined) e.pump = sdO.pump;
       var _ss2Key = 'log_'+CURRENT_WEEK+'_'+di+'_'+idx+'_s'+s;
       LOGS[_ss2Key] = e;
       _lbwTrack(_ss2Key);
@@ -11342,6 +11417,51 @@ window._skipPresession = _skipPresession;
 // T497: no in-session extra-set recommender. Set count is structural prescription (Coach / future explicit
 // canonical structural policy). ICS / pump / observed RIR stay logged as evidence only.
 
+// T1497 (Coach): a set is registered only when load, reps, observed RIR and ICS are all there. Load is not asked of bodyweight or isometric work.
+function _faltaEnSerie(v) {
+  var f = [];
+  if (!v.sinCarga && !(parseFloat(v.carga) > 0)) f.push({ campo: 'carga', texto: 'carga' });
+  if (!(parseInt(v.reps) > 0)) f.push({ campo: 'reps', texto: v.segundos ? 'segundos' : 'repeticiones' });
+  if (!v.sinRir && !(parseFloat(v.rir) >= 0 && parseFloat(v.rir) <= 5)) f.push({ campo: 'rir', texto: 'RIR' });
+  if (!v.sinIcs && !(parseFloat(v.ics) >= 1 && parseFloat(v.ics) <= 10)) f.push({ campo: 'ics', texto: 'calidad de la serie (ICS)' });
+  return f;
+}
+function _textoFalta(faltan) {
+  var t = faltan.map(function(x) { return x.texto; });
+  return 'Falta: ' + (t.length > 1 ? t.slice(0, -1).join(', ') + ' y ' + t[t.length - 1] : t[0]) + '.';
+}
+// Says what is missing and marks it. ids: { campo: element id }; panel (optional) also gets the message next to its button.
+function _avisarFalta(panel, ids, faltan, cierre) {
+  var texto = _textoFalta(faltan) + (cierre || '');
+  if (panel && panel.querySelectorAll) panel.querySelectorAll('.set-falta').forEach(function(n) { n.classList.remove('set-falta'); });
+  faltan.forEach(function(x) {
+    var el = document.getElementById(ids[x.campo]); if (!el || !el.classList) return;
+    var caja = el.type === 'hidden' && el.closest ? (el.closest('.sp-grp, .ics-3') || el.parentElement) : el;
+    if (caja && caja.classList) caja.classList.add('set-falta');
+  });
+  if (panel && panel.querySelector && panel.appendChild) {
+    var msg = panel.querySelector('.set-falta-msg');
+    if (!msg) {
+      msg = document.createElement('div'); msg.className = 'set-falta-msg'; msg.setAttribute('role', 'alert');
+      var acciones = panel.querySelector('.set-actions');
+      if (acciones) acciones.parentNode.insertBefore(msg, acciones); else panel.appendChild(msg);
+    }
+    msg.textContent = texto;
+  }
+  showToast(texto, true);
+}
+// A mark goes away as soon as its field is touched; the message goes with the last mark.
+function _quitarFalta(el) {
+  var caja = el && el.closest && el.closest('.set-falta'); if (!caja) return;
+  var panel = caja.closest('.workout-set, .setpanel');
+  caja.classList.remove('set-falta');
+  if (panel && !panel.querySelector('.set-falta')) { var msg = panel.querySelector('.set-falta-msg'); if (msg) msg.remove(); }
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('input', function(e) { _quitarFalta(e.target); });
+  document.addEventListener('click', function(e) { var t = e.target; if (t && t.closest && t.closest('.rir-row, .ics-3')) _quitarFalta(t); });
+}
+
 async function completeSet(key, di, ei, si, unit) {
   if (CURRENT_WEEK > REAL_WEEK) { showToast('Vista previa — no puedes registrar en semanas futuras', true); return; }
   if (CURRENT_WEEK < REAL_WEEK) { showToast('Semana pasada — modo lectura', true); return; }
@@ -11398,19 +11518,19 @@ async function completeSet(key, di, ei, si, unit) {
     var _isBW  = _isIso || /^(dominad|fondo|plancha|burpee|abdominal|crunch(?! en polea)|rueda abdomin|elevaci[oó]n de piernas (colgad|libre)|push.?up|flexi[oó]n|muscle.?up|pull.?up|hollow)/i.test(_exNombre);
 
     var cargaNum = parseFloat(carga);
-    var repsNum = parseInt(reps);
-    if (!_isBW && (!carga || isNaN(cargaNum) || cargaNum <= 0)) {
-      showToast('Ingresa la carga (> 0)', true); _restoreSaveBtn(); return;
-    }
-    if (!reps || isNaN(repsNum) || repsNum <= 0) {
-      showToast(_isIso ? 'Ingresa los segundos (> 0)' : 'Ingresa las repeticiones (> 0)', true); _restoreSaveBtn(); return;
-    }
     if (ics !== null && (ics < 1 || ics > 10)) {
       showToast('ICS debe ser entre 1 y 10', true); _restoreSaveBtn(); return;
     }
     var rirNum = parseFloat(rirReal);
     if (rirReal !== '' && !isNaN(rirNum) && (rirNum < 0 || rirNum > 5)) {
       showToast('RIR debe ser entre 0 y 5', true); _restoreSaveBtn(); return;
+    }
+    var _faltan = _faltaEnSerie({ carga: carga, reps: reps, rir: rirReal, ics: ics, sinCarga: _isBW, segundos: _isIso });
+    if (_faltan.length) {
+      _restoreSaveBtn();
+      var _acc = document.getElementById('setrow_'+key)?.querySelector?.('.set-actions'); if (_acc) _acc.hidden = false;
+      _avisarFalta(document.getElementById('setrow_'+key), { carga: 'carga_'+key, reps: 'reps_'+key, rir: 'rir_'+key, ics: 'ics_'+key }, _faltan);
+      return;
     }
     // Para autocarga sin lastre, normalizamos carga a "0" para que se guarde como número
     if (_isBW && (!carga || isNaN(cargaNum))) carga = '0';
@@ -12096,11 +12216,13 @@ document.addEventListener('click', function(e) {
   var panel = b && b.closest('.workout-set-current');
   if (panel) _fillSameFields(panel);
 }, true);
-function setIcsChoice(inputId, v) {   // tapping the marked one again clears it: ICS stays optional
+function setIcsChoice(inputId, v) {   // tapping the marked one again clears it
   var el = document.getElementById(inputId); if (!el) return;
   el.value = _icsChoiceOf(el.value) === v ? '' : String(v);
   _paintIcsChoice(inputId);
   el.dispatchEvent(new Event('input', { bubbles: true }));
+  var panel = el.closest && el.closest('.workout-set-current');   // T1497: the RIR was already tapped and only this was missing
+  if (el.value && panel && panel.dataset.esperaIcs === '1') _oneTapSave(inputId.replace(/^ics_/, ''));
 }
 window.setIcsChoice = setIcsChoice;
 function setRirReal(key, val, draft) {   // draft: filled by "copiar serie", the athlete still confirms
@@ -12127,8 +12249,17 @@ function _oneTapSave(key) {
   var hidden = document.getElementById('rir_' + key), panel = hidden && hidden.closest && hidden.closest('.workout-set-current');
   if (!panel || !panel.querySelector('[data-onetap]')) return;
   var c = document.getElementById('carga_' + key), r = document.getElementById('reps_' + key), save = panel.querySelector('.set-save-primary');
-  var ready = function(el) { return !!(el.value || el.getAttribute('data-same')); };
-  if (!c || !r || !save || !ready(r) || !(ready(c) || c.getAttribute('data-optional')) || Date.now() - _oneTapAt < 1500) return;   // a double tap never saves the next set
+  if (!c || !r || !save) return;
+  var q = document.getElementById('ics_' + key), escrito = function(el) { return el.value || el.getAttribute('data-same') || ''; };
+  var faltan = _faltaEnSerie({ carga: escrito(c), reps: escrito(r), rir: hidden.value, ics: q && q.value, sinCarga: !!c.getAttribute('data-optional') });
+  if (panel.dataset) delete panel.dataset.esperaIcs;
+  if (faltan.length) {
+    var soloIcs = faltan.length === 1 && faltan[0].campo === 'ics';
+    if (soloIcs && panel.dataset) panel.dataset.esperaIcs = '1';
+    _avisarFalta(panel, { carga: 'carga_' + key, reps: 'reps_' + key, rir: 'rir_' + key, ics: 'ics_' + key }, faltan, soloIcs ? ' Tócala y se guarda.' : '');
+    return;
+  }
+  if (Date.now() - _oneTapAt < 1500) return;   // a double tap never saves the next set
   _oneTapAt = Date.now();
   save.click();
 }
@@ -20041,6 +20172,20 @@ function calculateProgression(di, postData) {
       }
     }
 
+    // T1497 (Coach): a set without ICS is incomplete. It stays as executed work, but it never moves load, sets or reps up.
+    // Express echo sets carry no observations by design (T546): they count as complete when their final set carries the ICS.
+    var _conIcs = function(s){ var v = parseFloat(s.ics); return v >= 1 && v <= 10; };
+    // Supersets ask for RIR and ICS on every set, so there a set without its own ICS is never covered by the final one.
+    var _ssEx = !!String(ej.supersetGroup || '').trim();
+    var _expressConIcs = !_ssEx && sets.some(function(s){ return s.expressFinal === true && _conIcs(s); });
+    var _sinIcs = sets.filter(function(s){ return !(_conIcs(s) || (s.express === true && _expressConIcs)); }).length;
+    if (_sinIcs) {
+      if (newLoad > load || newSets > numSets || newReps > repsTarget) {
+        newLoad = load; newSets = numSets; newReps = repsTarget; action = 'maintain'; reasons.length = 0;
+      }
+      reasons.push(_sinIcs + (_sinIcs === 1 ? ' serie sin' : ' series sin') + ' ICS: registro incompleto, no se sube carga, series ni repeticiones');
+    }
+
     // ── Dolor articular → flag para el coach ──
     var sub = articular.present ? 'Revisar alternativa para patrón: '+(articular.pattern||'—') : null;
     if (sub) reasons.push('⚠ Fatiga articular en '+articular.pattern);
@@ -20166,9 +20311,9 @@ function _detectMissingData(logs, plan, currentWeek) {
     detail: 'El motor de progresión necesita el RIR real para evaluar el esfuerzo.'
   });
   if (setsWithoutICS > 0) items.push({
-    type: 'MISSING_ICS', severity: 'info',   // T554: ICS is optional to save a set; it is a quiet hint, not an orange warning
-    message: setsWithoutICS + (setsWithoutICS === 1 ? ' serie sin' : ' series sin') + ' ICS (opcional)',
-    detail: 'Sin ICS el coach no puede evaluar la calidad técnica de la ejecución.'
+    type: 'MISSING_ICS', severity: 'info',   // T1497: only older records or closed-from-history sets can lack it
+    message: setsWithoutICS + (setsWithoutICS === 1 ? ' serie sin' : ' series sin') + ' ICS',
+    detail: 'Las series sin ICS no entran a la autoprogresión.'
   });
 
   var doneDays = {};

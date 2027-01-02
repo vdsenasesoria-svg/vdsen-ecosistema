@@ -15,7 +15,7 @@ function exposure({ week = 1, dayIndex = 0, pid = 'synthetic-pid', load = 100, r
   return {
     week, dayIndex, exerciseIndex: 0, prescriptionExerciseId: pid,
     sets: Array.from({ length: setCount }, (_, setIndex) => ({
-      setIndex, load, unit, rirReal: rir, rirPrescribed: 1, done: true,
+      setIndex, load, unit, rirReal: rir, rirPrescribed: 1, done: true, ics: 7,
       reps: Array.isArray(reps) ? reps[setIndex] : reps, ts: T0 + (week - 1) * 604800000 + dayIndex * 86400000 + setIndex,
       ...sets[setIndex],
     })),
