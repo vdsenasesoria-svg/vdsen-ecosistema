@@ -9224,13 +9224,20 @@ function _ssRoundTargetHtml(t, isIsometric) {
   return _effectiveSetTargetHtml(t.hasAppliedLoad ? t.set : Object.assign({}, t.set, { load: 0 }), t.source, t.unit, isIsometric);
 }
 
+// T1500: each member has its own planned sets. A pair runs as many rounds as its longest member, and a round only asks the members that still have a set in it.
+function _ssSetCount(ej) { return (ej && parseInt(ej.numSeries || (ej.sets ? ej.sets.length : 3))) || 3; }
+function _ssNextMember(counts, round, from) {
+  for (var m = from; m < counts.length; m++) if (counts[m] > round) return m;
+  return -1;
+}
 function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
   var ssLabel = function(i) { return grp.toUpperCase()+(i+1); };
   var memberNames = ssMembers.map(function(idx) {
     var sub = LOGS['exsub_'+CURRENT_WEEK+'_'+di+'_'+idx];
     return sub && sub.nombre ? sub.nombre : (ejercicios[idx].nombre || ejercicios[idx].exerciseName || 'Ej '+(idx+1));
   });
-  var numRondas = ejercicios[ssMembers[0]].numSeries || (ejercicios[ssMembers[0]].sets ? ejercicios[ssMembers[0]].sets.length : 3);
+  var setCounts = ssMembers.map(function(idx) { return _ssSetCount(ejercicios[idx]); });
+  var numRondas = Math.max.apply(null, setCounts);
   var _ssk = 'ss_'+di+'_'+ssMembers[0];
 
   // ── Estado paso a paso (persiste en memoria; se reconstruye desde logs al recargar) ──
@@ -9243,14 +9250,18 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     }
     var _memberIdx = 0;
     if (_completedRounds < numRondas) {
-      for (var _cm = 0; _cm < ssMembers.length; _cm++) {
+      var _lastInRound = 0;
+      for (var _cm = _ssNextMember(setCounts, _completedRounds, 0); _cm >= 0; _cm = _ssNextMember(setCounts, _completedRounds, _cm + 1)) {
+        _lastInRound = _cm;
         if (LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+_completedRounds+'_m'+_cm]) _memberIdx = _cm + 1; else break;
       }
-      _memberIdx = Math.min(_memberIdx, ssMembers.length - 1);
+      _memberIdx = Math.min(_memberIdx, _lastInRound);
     }
     window._ssStep[stateKey] = {round: _completedRounds, memberIdx: _memberIdx};
   }
   var state = window._ssStep[stateKey];
+  var _firstHere = _ssNextMember(setCounts, state.round, state.memberIdx);
+  if (_firstHere >= 0) state.memberIdx = _firstHere;
 
   var allDone = ssMembers.every(function(idx) {
     var e = LOGS['exexpress_'+CURRENT_WEEK+'_'+di+'_'+idx];
@@ -9322,22 +9333,26 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       html += '<div class="ss-chips">';
       for (var _dr = 0; _dr < state.round; _dr++) {
         var _drChips = ssMembers.map(function(midx, mi) {
+          if (setCounts[mi] <= _dr) return '';
           var sd = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+_dr+'_m'+mi] || {};
           var cVal = parseFloat(sd.carga||0);
           return '<span style="font-size:11px;color:var(--mt)">'+ssLabel(mi)+'&thinsp;'+sd.reps+'r'+(cVal>0?' @'+cVal.toFixed(1):'')+'</span>';
-        }).join('<span style="color:rgba(255,255,255,.25);margin:0 3px">·</span>');
+        }).filter(Boolean).join('<span style="color:rgba(255,255,255,.25);margin:0 3px">·</span>');
         html += '<div class="ss-chip done">'+
           '<b>✓ R'+(_dr+1)+'</b>'+_drChips+'</div>';      }
       html += '</div>';
     }
 
     // Cabecera ronda actual
-    html += '<div class="kick ss-rnd">RONDA '+(state.round+1)+' DE '+numRondas+'</div>';
+    var _inRound = ssMembers.map(function(_x, mi) { return mi; }).filter(function(mi) { return setCounts[mi] > state.round; });
+    var _soloTxt = _inRound.length < ssMembers.length ? ' · SOLO '+_inRound.map(ssLabel).join(' Y ') : '';
+    html += '<div class="kick ss-rnd">RONDA '+(state.round+1)+' DE '+numRondas+_soloTxt+'</div>';
 
     // Chips de miembros ya completados en la ronda actual
     if (state.memberIdx > 0) {
       html += '<div class="ss-chips">';
       for (var _dm = 0; _dm < state.memberIdx; _dm++) {
+        if (setCounts[_dm] <= state.round) continue;
         var _dmSd = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+state.round+'_m'+_dm] || {};
         var _dmC = parseFloat(_dmSd.carga||0);
         html += '<div class="ss-chip">'+
@@ -9397,7 +9412,8 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
         '</div>'+
       '</div>';
 
-    var isLastMember = (curMIdx === ssMembers.length - 1);
+    var _nextMIdx = _ssNextMember(setCounts, state.round, curMIdx + 1);
+    var isLastMember = (_nextMIdx < 0);
     var isLastRound  = (state.round === numRondas - 1);
 
     // T1497 (Coach): every set of every round needs RIR and ICS before it is registered (pump stays optional).
@@ -9431,8 +9447,8 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     html += _ssObsHtml;
 
     if (!isLastMember) {
-      var nextLabel = ssLabel(curMIdx + 1);
-      var nextName  = memberNames[curMIdx + 1];
+      var nextLabel = ssLabel(_nextMIdx);
+      var nextName  = memberNames[_nextMIdx];
       html += '<button onclick="ssMoveNextMember('+di+',['+ssMembers.join(',')+'],\''+grp+'\','+state.round+','+curMIdx+')" '+
         'class="btn btn-primary ss-cta">'+
         'SIN DESCANSO → '+nextLabel+' '+_athleteName(nextName).toUpperCase()+'</button>';
@@ -9589,6 +9605,7 @@ function ssCompleteRound(di, ssMembers, grp, round, lastMIdx) {
   _refreshExPanelOnly();
   var _ejSS0 = (_EJERCICIOS_DIA || [])[ssMembers[0]] || null;
   var _ssSets = _ejSS0 && _ejSS0.sets;
+  if (!(_ssSets && _ssSets[round])) _ssSets = ((_EJERCICIOS_DIA || [])[ssMembers[lastMIdx]] || {}).sets;   // T1500: the first member may have no set in this round
   var _ssRest = _ssSets && _ssSets[round] && parseInt(_ssSets[round].restSeconds) > 0 ? parseInt(_ssSets[round].restSeconds) : 0;
   if (!_ssRest) { var _ssCat = _getCatalogData(_ejSS0 ? (_ejSS0.nombre||_ejSS0.exerciseName||"") : ""); _ssRest = _ssCat ? (function(fc){ return fc>=5?180:fc>=4?150:fc>=3?120:fc>=2?90:60; })(_ssCat.fatigueCost||3) : 120; }
   startRestTimer(_ssRest);
@@ -9609,9 +9626,10 @@ function ssCompleteLastRound(di, ssMembers, grp, lastMIdx) {
   for (var i = 0; i < ssMembers.length; i++) {
     var idx = ssMembers[i];
     var unit_i = getExUnit(di, idx) || 'KG';
-    var lastSD = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+round+'_m'+i] || {};
     var _ejIdx = (_EJERCICIOS_DIA || [])[idx] || null;
-    var numSets = _ejIdx ? (_ejIdx.numSeries || (_ejIdx.sets ? _ejIdx.sets.length : 3)) : 3;
+    var numSets = _ssSetCount(_ejIdx);
+    // T1500: a member with fewer sets finished in an earlier round; its record comes from its own last set.
+    var lastSD = LOGS['ss_step_'+CURRENT_WEEK+'_'+di+'_'+grp+'_r'+Math.min(round, numSets - 1)+'_m'+i] || {};
     // T484: the set count is the plan's; a recommendation never changes how many sets are logged.
     // T1497: each member keeps its own RIR / ICS / pump; a set carries the observations of its own step and nobody else's.
     var ownObs = { rir: lastSD.rir !== undefined ? lastSD.rir : null, ics: lastSD.ics !== undefined ? lastSD.ics : null, pump: lastSD.pump !== undefined ? lastSD.pump : null };
