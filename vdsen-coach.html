@@ -5352,13 +5352,13 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
       sexo = b.dataset.cuerpo;
       pintar();
       _ex3d.handle.dispose();
-      _ex3d.handle = v.montar(caja, id, sexo);
+      _ex3d.handle = v.montar(caja, id, sexo, nombre);
     });
     const tecla = e => { if (e.key === 'Escape') _cerrarExercise3d(); };
     document.addEventListener('keydown', tecla);
     document.body.appendChild(nodo);
     pintar();
-    _ex3d = { nodo, tecla, handle: v.montar(caja, id, sexo) };
+    _ex3d = { nodo, tecla, handle: v.montar(caja, id, sexo, nombre) };
     nodo.querySelector('[data-cerrar]').focus();
   }
   window._abrirExercise3d = _abrirExercise3d;

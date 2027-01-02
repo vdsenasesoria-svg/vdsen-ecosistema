@@ -7190,6 +7190,15 @@ function _exercise3dId(exercise, catData) {
   var v = typeof window !== 'undefined' && window.VDSEN_3D;
   return v && exercise ? v.idDe(exercise.exerciseName || exercise.nombre, catData && catData.name) : '';
 }
+// T1499: the superset card has no exercise-name button, so the 3D models of the pair open from here (same sheet as a single exercise).
+function _ss3dButtonsHtml(di, ssMembers, grp) {
+  var html = ssMembers.map(function(idx, i) {
+    if (!_exercise3dId(_techVideoExerciseAt(di, idx))) return '';
+    var label = grp.toUpperCase()+(i+1);
+    return '<button type="button" class="tech-video-btn" onclick="openExerciseVisualSheet('+Number(di)+','+Number(idx)+')" aria-label="Ver '+_escHTml(label)+' en 3D" style="min-height:44px;padding:8px 14px;border:1px solid var(--border);border-radius:4px;background:none;color:var(--accent);font-size:12px;font-weight:800;cursor:pointer">Ver '+_escHTml(label)+' en 3D</button>';
+  }).join('');
+  return html ? '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">'+html+'</div>' : '';
+}
 function _closeExercise3d() {
   if (_exercise3dHandle) { _exercise3dHandle.dispose(); _exercise3dHandle = null; }
 }
@@ -7212,7 +7221,7 @@ function openExerciseVisualSheet(di, ei) {
   overlay.classList.add('open');
   _closeExercise3d();
   var box3d = id3d ? document.getElementById('ex3dBox') : null;
-  if (box3d) _exercise3dHandle = window.VDSEN_3D.montar(box3d, id3d, window.VDSEN_3D.cuerpo(ACTIVE_ATHLETE_SEX));
+  if (box3d) _exercise3dHandle = window.VDSEN_3D.montar(box3d, id3d, window.VDSEN_3D.cuerpo(ACTIVE_ATHLETE_SEX), exercise.exerciseName || exercise.nombre);
   document.body.style.overflow = 'hidden';
   setTimeout(function(){ var close = document.getElementById('exerciseSheetClose'); if (close) close.focus(); }, 0);
 }
@@ -9248,6 +9257,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       '<div class="kick">BISERIE · GRUPO '+grp.toUpperCase()+'</div>'+
       '<div class="ss-sub">'+numRondas+' rondas · SIN descanso entre ejercicios</div>'+
       '<div class="ss-flow">'+namesFlow+'<span class="ss-ar" aria-hidden="true">→</span><span class="ss-fl rest">DESCANSO</span></div>'+
+      (typeof _ss3dButtonsHtml === 'function' ? _ss3dButtonsHtml(di, ssMembers, grp) : '')+
     '</div>'+
     '<div class="ss-bd">';
 
