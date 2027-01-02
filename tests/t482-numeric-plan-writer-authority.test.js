@@ -178,7 +178,7 @@ test('T482.15 competitive/enhanced/PED context creates no writer and no magnitud
   const inert = shadowSource + policySource;
   assert.ok(!/ctx\.(competitive|enhanced|ped)|context\.(competitive|enhanced|ped)|\bcompetitive\b\s*[?&|]/i.test(inert));
   const exposures = [1, 2].map(week => ({ prescriptionExerciseId: 'p', planId: 'x', clientId: 'c', week, dayIndex: 0,
-    sets: [0, 1, 2].map(i => ({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, rirPrescribed: 2, rirReal: 3, ts: Date.parse('2026-09-27T12:00:00.000Z') + week * 1000 + i })) }));
+    sets: [0, 1, 2].map(i => ({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, ics: 7, rirPrescribed: 2, rirReal: 3, ts: Date.parse('2026-09-27T12:00:00.000Z') + week * 1000 + i })) }));
   const base = { clientId: 'c', planId: 'x', prescriptionExerciseId: 'p', plan: { updatedAt: '2026-09-26T00:00:00.000Z' },
     prescription: { prescriptionExerciseId: 'p', repsRange: { min: 8, max: 12 }, sets: [{ repsTarget: 10, rirTarget: 2 }] }, exposures };
   const plain = policy.evaluate(Object.assign({ context: {} }, base));

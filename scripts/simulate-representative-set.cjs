@@ -34,7 +34,7 @@ function applyStrategy(sets, strategy) {
 
 function decide(prior, latest, strategy) {
   const entries = {};
-  const put = (w, d, sets) => sets.forEach((s, i) => { entries['log_' + w + '_' + d + '_0_s' + i] = { carga: '100', reps: String(s.reps), unit: 'KG', done: true, rir: TARGET_RIR, rir_real: s.rir,
+  const put = (w, d, sets) => sets.forEach((s, i) => { entries['log_' + w + '_' + d + '_0_s' + i] = { carga: '100', reps: String(s.reps), unit: 'KG', done: true, ics: 7, rir: TARGET_RIR, rir_real: s.rir,
     prescriptionExerciseId: PID, ts: T0 + d * 1000 + i }; });
   put(1, 0, applyStrategy(prior, strategy)); put(1, 2, applyStrategy(latest, strategy));
   const rec = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z', sourceMatches: true, sourcePidCount: 1,

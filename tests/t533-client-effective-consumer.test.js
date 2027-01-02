@@ -29,7 +29,7 @@ function functionSource(source, name) {
 }
 const NAMES = ['_fmtLoadForUi', '_withOverlayRest', 'isY3TExercise_stub', '_lifecycleEnabled', '_captureLifecycleState', '_resolveOverlayForExercise', '_autoAdjustSummary', '_autoAdjustHtml', '_maybeConsumeOverlays'];
 
-const LOGKEY = 'log_2_0_0_s0', FIRST = { carga: '100', reps: '10', unit: 'KG', done: true, rir_real: 2, prescriptionExerciseId: 'pid-1', ts: 5 };
+const LOGKEY = 'log_2_0_0_s0', FIRST = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir_real: 2, prescriptionExerciseId: 'pid-1', ts: 5 };
 function env({ flagOn = true, state = 'APPLIED', week = 2, persisted = false, localLogs = {} } = {}) {
   const modules = flagOn ? F.on : F.off;
   const sc = F.scenario(), a = F.applied(sc, { state });

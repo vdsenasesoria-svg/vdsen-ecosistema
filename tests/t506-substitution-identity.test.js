@@ -9,7 +9,7 @@ const client = fs.readFileSync('vdsen-cliente.html', 'utf8');
 const start = client.indexOf('async function completeSet(key, di, ei, si, unit) {');
 let depth = 0, end = client.indexOf('{', start);
 for (; end < client.length; end++) { if (client[end] === '{') depth++; if (client[end] === '}' && --depth === 0) break; }
-const completeSetSource = client.slice(start, end + 1);
+const completeSetSource = client.slice(client.indexOf('function _faltaEnSerie('), end + 1);   // T1497: the completeness rule sits right above completeSet
 
 function runtime(sub) {
   return new Function('SUB', `

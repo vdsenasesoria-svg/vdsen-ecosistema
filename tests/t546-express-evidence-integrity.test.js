@@ -26,9 +26,9 @@ function fnSrc(src, name) {
   }
   throw new Error('unbalanced ' + name);
 }
-const HELPERS = ['_expressObs', '_isExpressLog', '_expressSetEntries', '_expressRecord', '_expressPrescribedRir'];
-function harness({ rir = '', ics = '', pump = '', carga = '60', reps = '8', sets = '3', ej } = {}) {
-  const mk = v => { const cls = new Set(); return { value: v, classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); }, remove(c) { cls.delete(c); }, add(c) { cls.add(c); }, has: c => cls.has(c) }, setAttribute() {}, style: {}, dataset: {} }; };
+const HELPERS = ['_expressObs', '_isExpressLog', '_expressSetEntries', '_expressRecord', '_expressPrescribedRir', '_faltaEnSerie', '_textoFalta', '_avisarFalta'];
+function harness({ rir = '2', ics = '7', pump = '', carga = '60', reps = '8', sets = '3', ej } = {}) {
+  const mk = v => { const cls = new Set(); return { value: v, classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); }, remove(c) { cls.delete(c); }, add(c) { cls.add(c); }, has: c => cls.has(c) }, setAttribute() {}, getAttribute: () => null, style: {}, dataset: {} }; };
   const els = { xcarga_0_0: mk(carga), xreps_0_0: mk(reps), xsets_0_0: mk(sets), xrir_val_0_0: mk(rir), xics_0_0: mk(ics), xpump_val_0_0: mk(pump), xrirpre_0_0: mk('') };
   for (let r = 0; r <= 4; r++) els['xrir_0_0_' + r] = mk('');
   for (let p = 1; p <= 3; p++) els['xpump_0_0_' + p] = mk('');
@@ -48,17 +48,17 @@ const PLAN_EX = () => ({ exerciseName: 'Press Convergente Inclinado', prescripti
   sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 8, rirTarget: 3, load: 0, restSeconds: 150 })) });
 const setsOf = ctx => [0, 1, 2].map(s => ctx.LOGS['log_1_0_0_s' + s]);
 
-test('T546.A untouched RIR / ICS / Pump: nothing observed is persisted (RIR not fabricated, ICS not 8, Pump not 1)', () => {
+test('T546.A (T1497) without RIR or ICS nothing is registered, and an untouched Pump stays absent', () => {
+  for (const blank of [{ rir: '' }, { ics: '' }]) {
+    const a = harness(Object.assign({ ej: PLAN_EX() }, blank));
+    a.f.markExpressDone(0, 0);
+    assert.deepEqual(Object.keys(a.ctx.LOGS), [], 'incomplete: nothing is written, nothing is fabricated');
+  }
   const { ctx, f } = harness({ ej: PLAN_EX() });
   f.markExpressDone(0, 0);
-  const rec = ctx.LOGS['exexpress_1_0_0'];
-  assert.ok(rec && rec.done === true, 'the exercise is registered');
-  assert.ok(rec.rir_last === null || rec.rir_last === undefined, 'no observed RIR on the express record: ' + rec.rir_last);
-  assert.ok(rec.ics == null && rec.pump == null);
+  assert.ok(ctx.LOGS['exexpress_1_0_0'].pump == null);
   for (const [i, s] of setsOf(ctx).entries()) {
     assert.ok(s && s.done === true, 'set ' + i + ' is marked done');
-    assert.ok(!('rir_real' in s) || s.rir_real == null, 'set ' + i + ' has no observed RIR: ' + s.rir_real);
-    assert.ok(!('ics' in s) || s.ics == null, 'set ' + i + ' has no ICS (was 8): ' + s.ics);
     assert.ok(!('pump' in s) || s.pump == null, 'set ' + i + ' has no Pump (was 1): ' + s.pump);
   }
 });
@@ -82,9 +82,9 @@ test('T546.C the final RIR is NOT copied to the earlier Express sets', () => {
   assert.equal(s2.rir_real, 1);
 });
 
-test('T546.D/E ICS: untouched = absent; touched = the exact value, on the final set only', () => {
-  const a = harness({ ej: PLAN_EX() }); a.f.markExpressDone(0, 0);
-  assert.ok(setsOf(a.ctx).every(s => s.ics == null));
+test('T546.D/E ICS: untouched registers nothing (T1497); touched = the exact value, on the final set only', () => {
+  const a = harness({ ej: PLAN_EX(), ics: '' }); a.f.markExpressDone(0, 0);
+  assert.ok(setsOf(a.ctx).every(s => s === undefined));
   const b = harness({ ej: PLAN_EX(), ics: '9' }); b.f.markExpressDone(0, 0);
   const [s0, s1, s2] = setsOf(b.ctx);
   assert.equal(s2.ics, 9); assert.ok(s0.ics == null && s1.ics == null);
@@ -130,8 +130,8 @@ test('T546.J no fabricated defaults remain in any Express writer', () => {
 
 test('T546.K (superseded by T547) Express carries honest history values but is NOT canonical evidence: neither express nor expressFinal is a representative set', () => {
   const run = rirTap => {
-    const { ctx, f } = harness({ ej: PLAN_EX() });
-    if (rirTap !== null) f.expressSetRIR('0_0', rirTap);
+    const { ctx, f } = harness({ ej: PLAN_EX(), rir: '' });
+    f.expressSetRIR('0_0', rirTap);
     f.markExpressDone(0, 0);
     const entries = JSON.parse(JSON.stringify(ctx.LOGS));
     const exposures = POLICY.extractExposures(entries, 'pid-1', { planId: 'p', clientId: 'c' });
@@ -139,12 +139,12 @@ test('T546.K (superseded by T547) Express carries honest history values but is N
       prescription: { prescriptionExerciseId: 'pid-1', sets: PLAN_EX().sets } });
     return { entries, exposures, res };
   };
-  for (const tap of [2, null]) {
+  for (const tap of [2, 0]) {
     const a = run(tap);
     const sets = a.exposures[0].sets;
     assert.ok(sets.slice(0, -1).every(s => s.express === true), 'earlier sets are express');
     assert.equal(sets[sets.length - 1].expressFinal, true, 'the final set is expressFinal (kept as history)');
-    assert.equal(sets[sets.length - 1].rirReal, tap === null ? undefined : tap, 'T546 explicit-RIR behaviour is unchanged');
+    assert.equal(sets[sets.length - 1].rirReal, tap, 'T546 explicit-RIR behaviour is unchanged');
     assert.equal(POLICY.selectRepresentativeSet(a.exposures[0], { sets: PLAN_EX().sets }), null, 'no representative set from an Express-only exposure');
     assert.equal(a.res.comparableExposureCount, 0);
     assert.equal(a.res.applied, false); assert.equal(a.res.numericApplyAllowed, false);
@@ -155,12 +155,16 @@ test('T546.L superset express: no fabricated RIR / ICS / Pump either (markExpres
   const ej0 = PLAN_EX(), ej1 = Object.assign(PLAN_EX(), { exerciseName: 'Curl', prescriptionExerciseId: 'pid-2' });
   const { ctx, els } = harness({ ej: ej0 });
   ctx._EJERCICIOS_DIA = [ej0, ej1];
-  const mk = v => ({ value: v, classList: { toggle() {}, remove() {}, add() {} }, setAttribute() {}, style: {} });
+  const mk = v => ({ value: v, classList: { toggle() {}, remove() {}, add() {} }, setAttribute() {}, getAttribute: () => null, style: {} });
   Object.assign(els, { xrir_val_ss_0_0: mk(''), xics_ss_0_0: mk(''), xpump_val_ss_0_0: mk(''), xss_carga_0_0: mk('60'), xss_reps_0_0: mk('8'), xss_carga_0_1: mk('20'), xss_reps_0_1: mk('10') });
+  vm.runInContext('markExpressSSDone(0,[0,1])', ctx);
+  assert.deepEqual(Object.keys(ctx.LOGS), [], 'T1497: without RIR and ICS no member is registered');
+  els.xrir_val_ss_0_0.value = '2'; els.xics_ss_0_0.value = '7';
   vm.runInContext('markExpressSSDone(0,[0,1])', ctx);
   for (const idx of [0, 1]) for (let s = 0; s < 3; s++) {
     const e = ctx.LOGS['log_1_' + 0 + '_' + idx + '_s' + s];
     assert.ok(e && e.done === true);
-    assert.ok(e.rir_real == null && e.ics == null && e.pump == null, 'member ' + idx + ' set ' + s + ' has no fabricated observation');
+    assert.ok(e.pump == null, 'member ' + idx + ' set ' + s + ' has no fabricated Pump');
+    if (s < 2) assert.ok(e.rir_real == null && e.ics == null, 'member ' + idx + ' set ' + s + ' has no fabricated observation');
   }
 });

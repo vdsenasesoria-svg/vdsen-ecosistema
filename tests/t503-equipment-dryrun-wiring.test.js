@@ -19,7 +19,7 @@ const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', d
 function entriesFor(last, unit = 'KG') {
   const e = {};
   [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => {
-    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit, done: true, rir: 2, rir_real: 2,
+    e['log_' + w + '_' + d + '_0_s' + s] = Object.assign({ carga: '100', reps: '10', unit, done: true, ics: 7, rir: 2, rir_real: 2,
       prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? last : {});
   }));
   return e;

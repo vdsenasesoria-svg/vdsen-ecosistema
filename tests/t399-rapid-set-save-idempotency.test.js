@@ -12,7 +12,7 @@ for (; end < client.length; end++) {
   if (client[end] === '{') depth++;
   if (client[end] === '}' && --depth === 0) break;
 }
-const completeSetSource = client.slice(start, end + 1);
+const completeSetSource = client.slice(client.indexOf('function _faltaEnSerie('), end + 1);   // T1497: the completeness rule sits right above completeSet
 
 function makeRuntime() {
   return new Function(`

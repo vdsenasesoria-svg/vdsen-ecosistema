@@ -194,9 +194,9 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
     updateTime: '2026-09-23T04:01:28.953000Z',
   };
   const entries = {
-    log_1_0_0_s0: { done: true, prescriptionExerciseId: pid, ts: Date.parse('2026-09-29T15:52:17.810Z') },
-    log_2_0_0_s0: { done: true, prescriptionExerciseId: pid, ts: Date.parse('2026-10-06T15:52:17.810Z') },
-    log_3_0_0_s0: { done: true, prescriptionExerciseId: pid, ts: Date.parse('2026-10-21T23:21:51.098Z') },
+    log_1_0_0_s0: { done: true, ics: 7, prescriptionExerciseId: pid, ts: Date.parse('2026-09-29T15:52:17.810Z') },
+    log_2_0_0_s0: { done: true, ics: 7, prescriptionExerciseId: pid, ts: Date.parse('2026-10-06T15:52:17.810Z') },
+    log_3_0_0_s0: { done: true, ics: 7, prescriptionExerciseId: pid, ts: Date.parse('2026-10-21T23:21:51.098Z') },
   };
   const impact = normLib.updatedAtImpact(fsDocBefore, entries, '2026-11-24T22:00:00.000Z');
   assert.equal(impact.comparableIfNow, 0, 'stamping now would discard all 3 authentic exposures');
@@ -221,9 +221,9 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
     plan: normalizedPlan,
     prescription: normalizedPlan.days[0].exercises[0],
     exposures: [
-      { week: 1, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: prePlanTs }] },
-      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
-      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'foreign-plan', prescriptionExerciseId: pid, sets: [{ done: true, reps: 12, rir: 2, carga: 60, unit: 'KG', ts: validTs }] },
+      { week: 1, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, ics: 7, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: prePlanTs }] },
+      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, ics: 7, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'foreign-plan', prescriptionExerciseId: pid, sets: [{ done: true, ics: 7, reps: 12, rir: 2, carga: 60, unit: 'KG', ts: validTs }] },
     ],
   });
   assert.equal(evalRes.comparableExposureCount, 1);
@@ -239,7 +239,7 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
     plan: editedLater,
     prescription: editedLater.days[0].exercises[0],
     exposures: [
-      { week: 2, dayIndex: 0, clientId: editedLater.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 2, dayIndex: 0, clientId: editedLater.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, ics: 7, reps: 10, rir: 3, carga: 50, unit: 'KG', ts: validTs }] },
     ],
   });
   assert.equal(afterEdit.comparableExposureCount, 0);
@@ -253,7 +253,7 @@ test('T876.2 T546 fail-closed contract preserved & T587 policy=created normaliza
     plan: normalizedPlan,
     prescription: normalizedPlan.days[0].exercises[0],
     exposures: [
-      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, reps: 8, rir: 0, carga: 50, unit: 'KG', ts: validTs }] },
+      { week: 2, dayIndex: 0, clientId: normalizedPlan.clientId, planId: 'syntheticEditedPl001', prescriptionExerciseId: pid, sets: [{ done: true, ics: 7, reps: 8, rir: 0, carga: 50, unit: 'KG', ts: validTs }] },
     ],
   });
   assert.equal(hardEval.coachReviewRequired && hardEval.coachReviewRequired.code, 'COACH_REVIEW_REQUIRED');

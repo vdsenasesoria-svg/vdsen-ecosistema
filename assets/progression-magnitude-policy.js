@@ -69,7 +69,7 @@
     READINESS_VETO: 'READINESS_VETO', INSUFFICIENT_COMPARABLE_EXPOSURES: 'INSUFFICIENT_COMPARABLE_EXPOSURES',
     PID_MISMATCH: 'PID_MISMATCH', PLAN_MISMATCH: 'PLAN_MISMATCH', CLIENT_MISMATCH: 'CLIENT_MISMATCH',
     AUTOFILLED_EVIDENCE: 'AUTOFILLED_EVIDENCE', EXPRESS_EVIDENCE: 'EXPRESS_EVIDENCE',
-    INVALID_EVIDENCE: 'INVALID_EVIDENCE', UNIT_MISMATCH: 'UNIT_MISMATCH',
+    INVALID_EVIDENCE: 'INVALID_EVIDENCE', UNIT_MISMATCH: 'UNIT_MISMATCH', ICS_EVIDENCE_MISSING: 'ICS_EVIDENCE_MISSING',
     PRESCRIPTION_CHANGED: 'PRESCRIPTION_CHANGED', TARGET_NOT_NUMERIC: 'TARGET_NOT_NUMERIC',
     RIR_EVIDENCE_MISSING: 'RIR_EVIDENCE_MISSING', RULE_A_TARGET_RIR_UNDEFINED: 'RULE_A_TARGET_RIR_UNDEFINED',
     POLICY_BRANCH_REQUIRES_RESOLUTION: 'POLICY_BRANCH_REQUIRES_RESOLUTION',
@@ -208,15 +208,19 @@
       if (x.planId !== undefined && input.planId && x.planId !== input.planId) return drop(REASONS.PLAN_MISMATCH);
       if (x.clientId !== undefined && input.clientId && x.clientId !== input.clientId) return drop(REASONS.CLIENT_MISMATCH);
       if (!Array.isArray(x.sets)) { latestError = REASONS.INVALID_EVIDENCE; return drop(latestError); }
-      var sets = x.sets, real = [], sawAuto = false, sawExpress = false, sawNonWorking = false, sawInvalid = false;
+      var sets = x.sets, real = [], sawAuto = false, sawExpress = false, sawNonWorking = false, sawInvalid = false, sawNoIcs = false;
       sets.forEach(function(s) {
         if (!s || s.done !== true) return;
         if (s.autoFilled === true) { sawAuto = true; return; }
         if (_isExpressSet(s)) { sawExpress = true; return; }
         if (!_isWorkingSet(s, input.prescription)) { sawNonWorking = true; return; }
         if (_reps(s.reps) === null) { sawInvalid = true; return; }
+        var ics = _num(s.ics);
+        if (ics === null || ics < 1 || ics > 10) { sawNoIcs = true; return; }
         real.push(s);
       });
+      // T1497 (Coach): one working set without ICS leaves the whole exposure incomplete. It is not evidence, and an older one cannot stand in for it.
+      if (sawNoIcs) { latestError = REASONS.ICS_EVIDENCE_MISSING; return drop(latestError); }
       if (!real.length) {
         if (sawInvalid) latestError = REASONS.INVALID_EVIDENCE;
         return drop(sawAuto ? REASONS.AUTOFILLED_EVIDENCE : sawExpress ? REASONS.EXPRESS_EVIDENCE : sawNonWorking ? REASONS.NO_WORKING_SET : REASONS.INVALID_EVIDENCE);

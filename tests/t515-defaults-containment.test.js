@@ -41,13 +41,13 @@ test('T515.3 the exercise-level RIR is marked defaulted only when the Coach auth
 const start = client.indexOf('async function completeSet(key, di, ei, si, unit) {');
 let depth = 0, end = client.indexOf('{', start);
 for (; end < client.length; end++) { if (client[end] === '{') depth++; if (client[end] === '}' && --depth === 0) break; }
-const completeSetSource = client.slice(start, end + 1);
+const completeSetSource = client.slice(client.indexOf('function _faltaEnSerie('), end + 1);   // T1497: the completeness rule sits right above completeSet
 function runtime(ej) {
   return new Function('EJ', `
     var CURRENT_WEEK = 1, REAL_WEEK = 1, DIA_ACTIVO = 0, EJ_ACTIVO = 0;
     var LOGS = {}, EXERCISE_HISTORY = {}, LOGS_BY_WEEK = { log: { 1: [] } }, _saveLogsTimer = null, recorded = [];
     var _EJERCICIOS_DIA = [EJ]; var window = {}, navigator = {};
-    var elements = { carga_log_1_0_0_s0: { value: '80' }, reps_log_1_0_0_s0: { value: '8' }, rir_log_1_0_0_s0: { value: '' }, ics_log_1_0_0_s0: { value: '8' },
+    var elements = { carga_log_1_0_0_s0: { value: '80' }, reps_log_1_0_0_s0: { value: '8' }, rir_log_1_0_0_s0: { value: '1' }, ics_log_1_0_0_s0: { value: '8' },
       setrow_log_1_0_0_s0: { dataset: { exname: 'press' }, style: {}, offsetHeight: 0 } };
     var document = { getElementById: function(id) { return elements[id] || null; } };
     function getExUnit() { return 'KG'; }
@@ -76,14 +76,14 @@ test('T515.5 a Coach-authored prescribed RIR (including 0) is logged; observed R
   for (const rir of ['3', '0']) {
     const app = runtime(Object.assign({ rir, rirDefaulted: false }, ejBase));
     await app.save('log_1_0_0_s0', 0, 0, 0, 'KG');
-    assert.equal(app.log().rir, Number(rir)); assert.equal(app.log().rir_real, '');
+    assert.equal(app.log().rir, Number(rir)); assert.equal(app.log().rir_real, '1');
   }
 });
 
-test('T515.6 history never stores the PRESCRIBED RIR as the observed one when the athlete logged none', async () => {
+test('T515.6 history never stores the PRESCRIBED RIR as the observed one apart from what the athlete observed', async () => {
   const app = runtime(Object.assign({ rir: '2', rirDefaulted: false }, ejBase));
   await app.save('log_1_0_0_s0', 0, 0, 0, 'KG');
-  assert.equal(app.recorded()[0][4], '', 'observed RIR argument is empty, not the prescribed value');
+  assert.equal(app.recorded()[0][4], '1', 'observed RIR argument is what was observed, not the prescribed 2');
 });
 
 // --- the canonical policy never reads a defaulted value ---
@@ -93,7 +93,7 @@ test('T515.7 with no Coach RIR anywhere the canonical policy produces no candida
   const PID = 'pid-x', T0 = Date.parse('2026-09-27T12:00:00.000Z');
   const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', days: [0, 2].map(d => ({ dayIndex: d, exercises: [
     { prescriptionExerciseId: PID, exerciseId: 'e', exerciseName: 'X', sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 10, restSeconds: 90 })) }] })) };
-  const entries = {}; [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
+  const entries = {}; [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { entries['log_' + w + '_' + d + '_0_s' + s] = { carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }; }));
   const rec = shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries, week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z', sourceMatches: true, sourcePidCount: 1,
     recommendation: { prescriptionExerciseId: PID, exerciseId: 'e', exerciseName: 'X', action: 'increase_load', newLoad: 5, newReps: 10 } }, '2026-09-27T13:00:00.000Z');
   assert.equal(rec.magnitude.eligible, false); assert.ok(rec.magnitude.reasonCodes.includes('RIR_EVIDENCE_MISSING'));

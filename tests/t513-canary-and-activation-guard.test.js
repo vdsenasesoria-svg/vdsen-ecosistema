@@ -29,7 +29,7 @@ const PID = 'pid-remo', EXID = 'legacy-remo-mancuerna-unilateral', T0 = Date.par
 const plan = { clientId: 'c', weeks: 4, updatedAt: '2026-09-26T00:00:00.000Z', days: [0, 2].map(d => ({ dayIndex: d, exercises: [
   { prescriptionExerciseId: PID, exerciseId: EXID, exerciseName: 'Remo mancuerna', sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90 })) }] })) };
 const entries = (over) => { const e = {}; [[1, 0], [1, 2]].forEach(([w, d]) => [0, 1, 2].forEach(s => { e['log_' + w + '_' + d + '_0_s' + s] =
-  Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {}); })); return e; };
+  Object.assign({ carga: '100', reps: '10', unit: 'KG', done: true, ics: 7, rir: 2, rir_real: 3, prescriptionExerciseId: PID, ts: T0 + d * 1000 + s }, s === 2 ? over : {}); })); return e; };
 const record = (over) => shadow.buildRecord({ clientId: 'c', planId: 'p', activePlanId: 'p', plan, entries: entries(over), week: 1, dayIndex: 2, calculatedAt: '2026-09-27T12:00:00.000Z',
   sourceMatches: true, sourcePidCount: 1, recommendation: { prescriptionExerciseId: PID, exerciseId: EXID, exerciseName: 'Remo mancuerna', action: 'increase_load', newLoad: 5, newReps: 10 } }, '2026-09-27T13:00:00.000Z');
 
@@ -79,7 +79,7 @@ const TAMPER = {
   exactPid: (r) => { r.prescriptionExerciseId = ''; },
   validSourceExposure: (r) => { r.source = Object.assign({}, r.source, { week: -1 }); },
   exactTargetExposure: (r) => { r.nextExposure = { week: 1, dayIndex: 0 }; },
-  targetNotStarted: (r, c) => { c.entries = Object.assign({}, c.entries, { log_2_0_0_s0: { carga: '1', done: true } }); },
+  targetNotStarted: (r, c) => { c.entries = Object.assign({}, c.entries, { log_2_0_0_s0: { carga: '1', done: true, ics: 7 } }); },
   planNotChanged: (r, c) => { c.plan = Object.assign({}, c.plan, { updatedAt: '2026-09-30T00:00:00.000Z' }); },
   noCoachOverride: (r, c) => { c.interventions = [{ targetType: 'EXERCISE', targetId: PID, planId: 'p', decidedAt: '2026-09-27T14:00:00.000Z', action: 'CHANGE' }]; },
   noSafetyConflict: (r, c) => { c.safetyConflict = true; },

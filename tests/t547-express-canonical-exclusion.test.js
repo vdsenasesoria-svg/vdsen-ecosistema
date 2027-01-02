@@ -10,7 +10,7 @@ const EFF = require('../assets/progression-effective-prescription.js');
 
 const PID = 'pid-1';
 const PRES = { prescriptionExerciseId: PID, sets: [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 8, rirTarget: 2, restSeconds: 120 })) };
-const ent = (flags, extra) => Object.assign({ carga: '60', reps: '8', unit: 'KG', done: true, rir: 2, ts: 1790000000000, prescriptionExerciseId: PID }, flags, extra);
+const ent = (flags, extra) => Object.assign({ carga: '60', reps: '8', unit: 'KG', done: true, ics: 7, rir: 2, ts: 1790000000000, prescriptionExerciseId: PID }, flags, extra);
 const expo = entries => POLICY.extractExposures(entries, PID, { planId: 'p', clientId: 'c' });
 const evalOf = (entries, extra) => POLICY.evaluate(Object.assign({ prescriptionExerciseId: PID, planId: 'p', clientId: 'c', exposures: expo(entries), context: {}, plan: {}, prescription: PRES }, extra));
 
@@ -30,12 +30,12 @@ test('T547.2 warm-up and drop / intensification sets are excluded from represent
 });
 
 test('T547.3 express:true sets are excluded from representative selection', () => {
-  const sets = [{ setIndex: 0, done: true, reps: '8', rirReal: 2 }, { setIndex: 1, done: true, reps: '8', express: true }, { setIndex: 2, done: true, reps: '8', express: true, rirReal: 0 }];
+  const sets = [{ setIndex: 0, done: true, ics: 7, reps: '8', rirReal: 2 }, { setIndex: 1, done: true, ics: 7, reps: '8', express: true }, { setIndex: 2, done: true, ics: 7, reps: '8', express: true, rirReal: 0 }];
   assert.equal(POLICY.selectRepresentativeSet({ sets }, PRES).set.setIndex, 0);
 });
 
 test('T547.4 expressFinal:true sets are ALSO excluded from representative selection', () => {
-  const sets = [{ setIndex: 0, done: true, reps: '8', rirReal: 2 }, { setIndex: 1, done: true, reps: '8', express: true }, { setIndex: 2, done: true, reps: '8', rirReal: 1, expressFinal: true }];
+  const sets = [{ setIndex: 0, done: true, ics: 7, reps: '8', rirReal: 2 }, { setIndex: 1, done: true, ics: 7, reps: '8', express: true }, { setIndex: 2, done: true, ics: 7, reps: '8', rirReal: 1, expressFinal: true }];
   const rep = POLICY.selectRepresentativeSet({ sets }, PRES);
   assert.equal(rep.set.setIndex, 0, 'the explicit final Express set is not the representative set');
   assert.deepEqual(rep.workingSets.map(s => s.setIndex), [0]);

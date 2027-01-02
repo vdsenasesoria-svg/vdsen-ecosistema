@@ -12,7 +12,7 @@ const PID = 'pid-A', T0 = Date.parse('2026-09-27T12:00:00.000Z');
 const presSets = [0, 1, 2].map(i => ({ setIndex: i, repsTarget: 10, rirTarget: 2, restSeconds: 90, load: 100 }));
 const plan = { clientId: 'c', weeks: 6, updatedAt: '2026-09-26T00:00:00.000Z', days: [{ dayIndex: 0, exercises: [{ prescriptionExerciseId: PID, sets: presSets }] }] };
 const prescription = (sets = presSets) => ({ prescriptionExerciseId: PID, repsRange: { min: 8, max: 12 }, sets });
-const set = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, rirPrescribed: 2, rirReal: 2, autoFilled: false, express: false, warmup: false, ts: 0 }, o);
+const set = (i, o) => Object.assign({ setIndex: i, load: 100, reps: 10, unit: 'KG', done: true, ics: 7, rirPrescribed: 2, rirReal: 2, autoFilled: false, express: false, warmup: false, ts: 0 }, o);
 // exposure = list of set overrides (each becomes a set); ts increases with week/day/set
 function expo(week, day, sets, extra = {}) {
   return Object.assign({ prescriptionExerciseId: PID, planId: 'p', clientId: 'c', week, dayIndex: day, exerciseIndex: 0,

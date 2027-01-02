@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const eff = require('../assets/progression-effective-prescription.js');
 const F = require('./helpers/lifecycle-fixture.js');
 
-const entries = (extra) => Object.assign({ log_2_0_0_s0: { done: true, prescriptionExerciseId: 'p', ts: 5, sts: 1000 } }, extra || {});
+const entries = (extra) => Object.assign({ log_2_0_0_s0: { done: true, ics: 7, prescriptionExerciseId: 'p', ts: 5, sts: 1000 } }, extra || {});
 test('T603.1 trusted callers ignore entries.sts and ts: only start markers count; none = unknown order', () => {
   assert.deepEqual(eff.exposureStart(entries(), 'p', 2, 0, { markers: [] }), { started: true, at: null });
   assert.deepEqual(eff.exposureStart(entries(), 'p', 2, 0, { markers: [{ at: { seconds: 5, nanoseconds: 0 } }] }), { started: true, at: 5000 });
@@ -22,7 +22,7 @@ test('T603.3 withServerDecisionTimes replaces the Coach device text only for int
 test('T603.4 evaluateOverlay (trusted): marker before the plan revision keeps the overlay; marker after / missing invalidates; untrusted sts cannot rescue it', () => {
   const sc = F.scenario(), a = F.applied(sc), t = a.overlay.target, key = 'log_' + t.week + '_' + t.dayIndex + '_0_s0', EDIT = Date.parse('2026-09-28T09:00:00.000Z');
   const mk = (markers, sts) => { const i = F.effectiveInput(a, { canonicalOverlayRead: true }); i.plan = Object.assign({}, a.plan, { updatedAt: new Date(EDIT).toISOString() }); i.trustedStarts = true; i.startMarkers = markers;
-    i.entries = Object.assign({}, a.entries, { [key]: { done: true, carga: '100', reps: '10', unit: 'KG', prescriptionExerciseId: sc.pid, ts: 1, sts } }); return eff.evaluateOverlay(i).usable; };
+    i.entries = Object.assign({}, a.entries, { [key]: { done: true, ics: 7, carga: '100', reps: '10', unit: 'KG', prescriptionExerciseId: sc.pid, ts: 1, sts } }); return eff.evaluateOverlay(i).usable; };
   assert.equal(mk([{ at: EDIT - 60000 }], EDIT + 60000), true, 'marker (database) says it started first; a forged-late sts is irrelevant');
   assert.equal(mk([{ at: EDIT + 60000 }], EDIT - 60000), false, 'marker says it started after the revision; a forged-early sts cannot backdate it');
   assert.equal(mk([], EDIT - 60000), false, 'no marker: fail closed');
