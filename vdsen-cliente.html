@@ -1655,6 +1655,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 </div>
 
 <script src="assets/exercise-visual-catalog.js"></script>
+<script src="assets/visor3d/ejercicios.js"></script>
 <script>
 /* T758/T759: VDSEN Autonomous Progression — Variant Identity (browser runtime) */
 (function(root) {
@@ -1895,6 +1896,7 @@ var PRESCRIPTION_PHOTO_OVERRIDES = []; // fotografías particulares por ejercici
 var CURRENT_VISUAL_PLAN_ID = null; // id de plan activo disponible antes de _primePrescriptionExerciseCatalog
 var ACTIVE_GYM_ID = '';
 var ACTIVE_GYM_NAME = '';
+var ACTIVE_ATHLETE_SEX = '';   // T1498: picks the body of the 3D model
 var EXERCISE_HISTORY = {}; // { "nombre_lower": {load, reps, rir, unit, updatedAt} } — historial por ejercicio
 var ACTIVE_PLAN_ID   = null; // ID del plan activo en Firestore — detecta cambio de plan
 // T891: plan the in-memory LOGS were loaded for. While it names ANOTHER plan than ACTIVE_PLAN_ID, _doSaveLogs refuses: records of
@@ -3122,7 +3124,7 @@ async function doLogout() {
   PRESCRIPTION_EXERCISE_CATALOG_BY_ID = {}; AMBIGUOUS_PRESCRIPTION_EXERCISE_IDS = {};
   PRESCRIPTION_PHOTO_OVERRIDES = []; CURRENT_VISUAL_PLAN_ID = null;
   if (typeof _closeExercisePhotoLightbox === 'function') { try { _closeExercisePhotoLightbox(); } catch(e){} }
-  ACTIVE_GYM_ID = ''; ACTIVE_GYM_NAME = '';
+  ACTIVE_GYM_ID = ''; ACTIVE_GYM_NAME = ''; ACTIVE_ATHLETE_SEX = '';
   CLIENT_ADVANCED = null;
   REAL_WEEK = 1; CURRENT_WEEK = 1;
   MENU_CUSTOM = {};
@@ -3678,6 +3680,7 @@ async function loadPlan(user) {
       ? ((_fichaSnapPF.data() && _fichaSnapPF.data().data) || {}) : {};
     ACTIVE_GYM_NAME = _fichaData.gimnasio || clientData.gimnasio || planData.gym || planData.sede || '';
     ACTIVE_GYM_ID = _resolveExerciseGymId(ACTIVE_GYM_NAME);
+    ACTIVE_ATHLETE_SEX = _fichaData.sexo || clientData.sexo || clientData.sex || '';
 
     // Cargar catálogo de ejercicios del coach (para algoritmo de progresión)
     try {
@@ -7004,6 +7007,7 @@ function _techVideoButton(di, ei) {
 
 // Workout cards: no second button when the plan already shows its own visible video link (_buildExerciseMediaHtml).
 function _buildTechniqueVideoButtonHtml(ej, di, ei) {
+  if (typeof _exercise3dId === 'function' && _exercise3dId(_techVideoExerciseAt(di, ei) || ej)) return '';   // T1498: 3D model in the card sheet instead
   if (ej && ej.mediaClientVisible === true && _safeClientMediaUrl(ej.videoUrl)) return '';
   return _resolveTechniqueVideoId(_techVideoExerciseAt(di, ei) || ej) ? _techVideoButton(di, ei) : '';
 }
@@ -7178,6 +7182,15 @@ function _getPlanExerciseAt(di, ei) {
   return displayed;
 }
 
+var _exercise3dHandle = null;
+function _exercise3dId(exercise, catData) {
+  var v = typeof window !== 'undefined' && window.VDSEN_3D;
+  return v && exercise ? v.idDe(exercise.exerciseName || exercise.nombre, catData && catData.name) : '';
+}
+function _closeExercise3d() {
+  if (_exercise3dHandle) { _exercise3dHandle.dispose(); _exercise3dHandle = null; }
+}
+
 function openExerciseVisualSheet(di, ei) {
   var exercise = _getPlanExerciseAt(di, ei);
   var overlay = document.getElementById('exerciseSheetOverlay');
@@ -7189,14 +7202,20 @@ function openExerciseVisualSheet(di, ei) {
   _exerciseSheetPreviousFocus = document.activeElement;
   _exerciseSheetPreviousBodyOverflow = document.body.style.overflow || '';
   title.textContent = _athleteName(exercise.exerciseName || exercise.nombre || 'Ejercicio');
-  body.innerHTML = (typeof _resolveTechniqueVideoId === 'function' && _resolveTechniqueVideoId(exercise) ? _techVideoButton(di, ei) : '') +
+  var id3d = _exercise3dId(exercise, catData);   // T1498: these exercises show the 3D model instead of the video
+  body.innerHTML = (id3d ? '<div id="ex3dBox" style="margin:10px 0"></div>'
+      : (typeof _resolveTechniqueVideoId === 'function' && _resolveTechniqueVideoId(exercise) ? _techVideoButton(di, ei) : '')) +
     _buildExerciseVisualSheetHtml(exercise, catData);
   overlay.classList.add('open');
+  _closeExercise3d();
+  var box3d = id3d ? document.getElementById('ex3dBox') : null;
+  if (box3d) _exercise3dHandle = window.VDSEN_3D.montar(box3d, id3d, window.VDSEN_3D.cuerpo(ACTIVE_ATHLETE_SEX));
   document.body.style.overflow = 'hidden';
   setTimeout(function(){ var close = document.getElementById('exerciseSheetClose'); if (close) close.focus(); }, 0);
 }
 
 function closeExerciseVisualSheet() {
+  if (typeof _closeExercise3d === 'function') _closeExercise3d();
   if (typeof closeTechniqueVideo === 'function') closeTechniqueVideo();
   if (typeof _closeExercisePhotoLightbox === 'function') _closeExercisePhotoLightbox();
   var overlay = document.getElementById('exerciseSheetOverlay');

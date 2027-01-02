@@ -15,6 +15,7 @@ const PRECACHE = [
   '/assets/brand/vdsen-logo-oscuro.svg',
   '/assets/brand/vdsen-logo-claro.svg',
   '/assets/exercise-visual-catalog.js',
+  '/assets/visor3d/ejercicios.js',
   '/assets/sra-context.js',
   '/assets/progression-auto-apply-shadow.js',
   '/assets/progression-magnitude-policy.js',

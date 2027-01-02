@@ -2487,6 +2487,7 @@ button:disabled,.btn-primary:disabled,.btn-secondary:disabled,.btn-danger:disabl
 </script>
 
   <script src="assets/exercise-visual-catalog.js"></script>
+  <script src="assets/visor3d/ejercicios.js"></script>
   <script src="assets/exercise-visual-metadata-editor.js"></script>
 
 <!-- Coach exercise image upload. Dependency order matters: sniff and validate are pure, process
@@ -5308,6 +5309,60 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
     return entries.filter(function (e) { return e.id === exercise.id || (name && key(e.name) === name); });
   }
 
+  // ── T1498: 3D model of ten exercises ──────────────────────────────────
+  let _ex3d = null;
+  function _cerrarExercise3d() {
+    if (!_ex3d) return;
+    _ex3d.handle.dispose();
+    _ex3d.nodo.remove();
+    document.removeEventListener('keydown', _ex3d.tecla);
+    _ex3d = null;
+  }
+  function _boton3dPlan(nombre) {
+    return window.VDSEN_3D && window.VDSEN_3D.idDe(nombre)
+      ? `<button type="button" class="text-lime-300 text-xs px-2" style="min-height:32px;border:1px solid rgba(198,255,0,.45);border-radius:3px" data-ex3d="${_escH(nombre)}" onclick="window._abrirExercise3d(this.dataset.ex3d,true)" aria-label="Ver en 3D ${_escH(nombre)}">3D</button>`
+      : '';
+  }
+  function _abrirExercise3d(nombre, delCliente, idCatalogo) {
+    const v = window.VDSEN_3D;
+    const id = idCatalogo || (v && v.idDe(nombre));
+    if (!id) return;
+    _cerrarExercise3d();
+    const ficha = (_detailFichaData && (_detailFichaData.data || _detailFichaData)) || {};
+    const c = _detailClientData || {};
+    let sexo = delCliente ? v.cuerpo(ficha.sexo, c.sexo, c.sex) : 'male';
+    const nodo = document.createElement('div');
+    nodo.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:12px';
+    nodo.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Modelo 3D" style="width:100%;max-width:520px;max-height:100%;overflow:auto;background:#121212;border:1px solid rgba(244,244,240,.18);border-radius:10px;padding:14px;color:#F4F4F0">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><strong data-titulo></strong><button type="button" data-cerrar aria-label="Cerrar" style="min-width:44px;min-height:44px;font-size:20px">✕</button></div>' +
+      '<div style="display:flex;gap:8px;margin:8px 0"><button type="button" data-cuerpo="male" class="btn-secondary" style="min-height:40px">Hombre</button><button type="button" data-cuerpo="female" class="btn-secondary" style="min-height:40px">Mujer</button></div>' +
+      '<div data-caja></div></div>';
+    nodo.querySelector('[data-titulo]').textContent = nombre;
+    const caja = nodo.querySelector('[data-caja]');
+    const pintar = () => nodo.querySelectorAll('[data-cuerpo]').forEach(b => {
+      const activo = b.dataset.cuerpo === sexo;
+      b.setAttribute('aria-pressed', String(activo));
+      b.style.borderColor = activo ? '#C6FF00' : '';
+      b.style.color = activo ? '#C6FF00' : '';
+    });
+    nodo.addEventListener('click', e => {
+      if (e.target === nodo || e.target.closest('[data-cerrar]')) return _cerrarExercise3d();
+      const b = e.target.closest('[data-cuerpo]');
+      if (!b || b.dataset.cuerpo === sexo) return;
+      sexo = b.dataset.cuerpo;
+      pintar();
+      _ex3d.handle.dispose();
+      _ex3d.handle = v.montar(caja, id, sexo);
+    });
+    const tecla = e => { if (e.key === 'Escape') _cerrarExercise3d(); };
+    document.addEventListener('keydown', tecla);
+    document.body.appendChild(nodo);
+    pintar();
+    _ex3d = { nodo, tecla, handle: v.montar(caja, id, sexo) };
+    nodo.querySelector('[data-cerrar]').focus();
+  }
+  window._abrirExercise3d = _abrirExercise3d;
+
   function openExerciseVideoEditor(exercise) {
     var previous = document.getElementById('exerciseVideoEditor'); if (previous) previous.remove();
     var ov = document.createElement('div');
@@ -5412,6 +5467,15 @@ Cualquier duda me escribes. ¡Vamos con todo! 💪`;
         _videoBtn.setAttribute('data-exercise-video', ex.id);
         _videoBtn.onclick = () => openExerciseVideoEditor(ex);
         _exActions.appendChild(_videoBtn);
+        const _id3d = window.VDSEN_3D ? window.VDSEN_3D.idDe(ex.name, ...(Array.isArray(ex.aliases) ? ex.aliases : [])) : '';
+        if (_id3d) {
+          const _b3d = document.createElement('button');
+          _b3d.className = 'text-lime-300 hover:text-white px-2 text-xs';
+          _b3d.textContent = '3D';
+          _b3d.title = 'Ver el modelo 3D';
+          _b3d.onclick = () => _abrirExercise3d(ex.name || '', false, _id3d);
+          _exActions.appendChild(_b3d);
+        }
         const _visualBtn = document.createElement('button');
         _visualBtn.className = 'text-lime-300 hover:text-white px-2 text-xs';
         _visualBtn.textContent = 'Visual';
@@ -20517,6 +20581,7 @@ El esfuerzo no es negociable.
               ${window.VDSEN_EXERCISE_PHOTOS === true ? '<span class="vdsen-ex-thumb" aria-hidden="true"></span>' : ''}
               ${nmBadge}${vvBadge}
               <span class="text-sm text-white">${_escH(exDisp)}</span>
+              ${typeof _boton3dPlan === 'function' ? _boton3dPlan(exDisp) : ''}
               <span class="text-xs px-2 py-0.5 rounded" style="background:rgba(244,244,240,.1);border:1px solid rgba(244,244,240,.25);color:#F4F4F0">${numSets}×${reps}</span>
               <span class="text-xs text-[#888]">RIR ${rir}</span>
             </div>
