@@ -2,7 +2,7 @@
 // Builds assets/visor3d/visor.js (player + three.js in one file). The tools are not product dependencies:
 //   npm install --no-save three@0.188.0 esbuild@0.25.12
 //   node scripts/visor3d/build.cjs            (or set VISOR3D_MODULES to another node_modules folder)
-// player/*.ts is copied unchanged from github.com/cihataykas/talktofit-3d-exercises (MIT), commit 45de7f1d.
+// player/*.ts is copied from github.com/cihataykas/talktofit-3d-exercises (MIT), commit 45de7f1d, with one change: asset.ts unpacks gzipped data files.
 const path = require('node:path');
 const modules = process.env.VISOR3D_MODULES || path.join(__dirname, '..', '..', 'node_modules');
 require(path.join(modules, 'esbuild')).build({

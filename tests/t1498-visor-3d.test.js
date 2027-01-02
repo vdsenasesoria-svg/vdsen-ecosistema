@@ -1,25 +1,44 @@
 'use strict';
-// T1498: 3D trial for ten exercises (library MIT), in the exercise card of both apps.
+// T1498 / T1501: 3D models (library MIT) in the exercise card of both apps. Data files are stored gzipped and unpacked in the browser.
 const test = require('node:test'), assert = require('node:assert/strict');
-const fs = require('node:fs'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib'), { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const dir = path.join(root, 'assets/visor3d');
 const v = require(path.join(dir, 'ejercicios.js'));
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 
-test('ten exercises, each with both bodies, its rig and every piece of equipment it names', () => {
-  const ids = Object.keys(v.EJERCICIOS);
-  assert.equal(ids.length, 10);
-  for (const id of ids) for (const sex of ['male', 'female']) {
-    const data = fs.readFileSync(path.join(dir, 'datos/clips', `${id}-${sex}.bin`));
-    assert.equal(data.subarray(0, 4).toString(), 'TTF1', id);
-    const header = JSON.parse(data.subarray(8, data.readUInt32LE(4)).toString().replace(/[\0\s]+$/, ''));
-    const needs = [['rigs', header.rig], ...[header.prop, header.stationary, ...(header.pieces || []).map((p) => p[0]), ...(header.rigid || [])].filter(Boolean).map((n) => ['equipment', n])];
-    for (const [folder, name] of needs) for (const ext of ['json', 'bin']) assert.ok(fs.existsSync(path.join(dir, 'datos', folder, `${name}.${ext}`)), `${id}: ${name}.${ext}`);
-    assert.ok(v.EJERCICIOS[id].musculos.length > 0, id);
+test('every exercise has both bodies, its rig and every piece of equipment it names, and nothing else is copied', () => {
+  const ids = Object.keys(v.EJERCICIOS), used = new Set();
+  assert.equal(ids.length, 115);
+  const unpack = (f) => zlib.gunzipSync(fs.readFileSync(path.join(dir, 'datos', f + '.gz')));
+  for (const id of ids) {
+    assert.ok(v.EJERCICIOS[id].musculos.length > 0 && v.EJERCICIOS[id].nombres.length > 0, id);
+    for (const sex of ['male', 'female']) {
+      used.add(`clips/${id}-${sex}.bin`);
+      const data = unpack(`clips/${id}-${sex}.bin`);
+      assert.equal(data.subarray(0, 4).toString(), 'TTF1', id);
+      const header = JSON.parse(data.subarray(8, data.readUInt32LE(4)).toString().replace(/[\0\s]+$/, ''));
+      const needs = [['rigs', header.rig], ...[header.prop, header.stationary, ...(header.pieces || []).map((p) => p[0]), ...(header.rigid || [])].filter(Boolean).map((n) => ['equipment', n])];
+      for (const [folder, name] of needs) for (const ext of ['json', 'bin']) used.add(`${folder}/${name}.${ext}`);
+    }
   }
-  assert.equal(fs.readdirSync(path.join(dir, 'datos/clips')).length, 20, 'only the ten exercises are copied');
+  const stored = ['clips', 'rigs', 'equipment'].flatMap((d) => fs.readdirSync(path.join(dir, 'datos', d)).filter((f) => f.endsWith('.gz')).map((f) => `${d}/${f.slice(0, -3)}`));
+  assert.deepEqual(stored.sort(), [...used].sort());
+  for (const f of used) if (f.endsWith('.json')) assert.equal(typeof JSON.parse(unpack(f)), 'object', f);
   for (const sex of ['male', 'female']) assert.ok(fs.existsSync(path.join(dir, 'datos/skins', sex + '.jpg')));
+  assert.match(read('assets/visor3d/visor.js'), /DecompressionStream\(["']gzip["']\)/);
+});
+
+test('no name belongs to two models', () => {
+  const key = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const [id, e] of Object.entries(v.EJERCICIOS)) for (const n of e.nombres) assert.equal(v.idDe(n), id, `${n} (${key(n)})`);
+});
+
+// The release uploads the repository with the Vercel CLI, whose limit on this plan is 100 MB: a bigger tree cannot be published.
+test('the tree that gets published stays under the upload limit of the host', () => {
+  const total = execFileSync('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 1 << 26 }).toString().split('\0').filter(Boolean)
+    .reduce((sum, f) => sum + (fs.existsSync(path.join(root, f)) ? fs.statSync(path.join(root, f)).size : 0), 0);
+  assert.ok(total < 90e6, `${(total / 1e6).toFixed(1)} MB`);
 });
 
 test('the licences travel with the files', () => {

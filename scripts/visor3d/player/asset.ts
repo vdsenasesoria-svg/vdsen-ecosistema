@@ -95,6 +95,14 @@ async function get(url: string, signal?: AbortSignal) {
   return response
 }
 
+// VDSEN: the data files are stored gzipped (the release has a size limit on the host) and unpacked here.
+async function bytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const raw = await (await get(`${url}.gz`, signal)).arrayBuffer()
+  const head = new Uint8Array(raw, 0, 2)
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return raw // a host that already unpacked it
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+}
+
 /** Fetches clips, and keeps the rigs and equipment that many clips share. */
 export class Library {
   private readonly shared = new Map<string, Promise<Asset>>()
@@ -102,7 +110,7 @@ export class Library {
   constructor(readonly base: string) {}
 
   async clip(id: string, sex: Sex, signal?: AbortSignal) {
-    return readClip(await (await get(`${this.base}/clips/${id}-${sex}.bin`, signal)).arrayBuffer())
+    return readClip(await bytes(`${this.base}/clips/${id}-${sex}.bin`, signal))
   }
 
   rig(name: string) {
@@ -122,9 +130,9 @@ export class Library {
     let asset = this.shared.get(path)
     if (!asset) {
       asset = Promise.all([
-        get(`${path}.json`).then((r) => r.json() as Promise<Header>),
-        get(`${path}.bin`).then((r) => r.arrayBuffer()),
-      ]).then(([header, bytes]) => new Asset(header, bytes))
+        bytes(`${path}.json`).then((b) => JSON.parse(new TextDecoder().decode(b)) as Header),
+        bytes(`${path}.bin`),
+      ]).then(([header, data]) => new Asset(header, data))
       // A failed download may be tried again.
       asset.catch(() => this.shared.delete(path))
       this.shared.set(path, asset)
