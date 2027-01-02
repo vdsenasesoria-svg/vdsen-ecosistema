@@ -7407,6 +7407,7 @@ function _buildExPanel(ejercicios, di) {
       '<div class="ss-sub">'+numRondas+' rondas en total</div>'+
       '<div class="ss-flow">'+flowHtml+'</div>'+
       '<div class="ss-rule">Completa <strong>ambos ejercicios sin descanso</strong> entre ellos. Solo descansa al terminar la pareja.</div>'+
+      _ssCoachNoteHtml(ejercicios, ssMembers)+
     '</div>';
 
   // ── Ejercicios del bloque
@@ -9186,6 +9187,43 @@ window.markExpressSerie = markExpressSerie;
 
 // ── Express Superserie: tarjeta combinada (UX paso a paso) ───────────────
 
+// T1497: what the Coach wrote about the pair ("Biserie no competitiva: …"). Shown once when both exercises carry the same text; never inferred from the muscles.
+function _ssCoachNoteHtml(ejercicios, ssMembers) {
+  var notes = [];
+  ssMembers.forEach(function(idx) {
+    var n = String((ejercicios[idx] && ejercicios[idx].techniqueNote) || '').trim();
+    if (n && notes.indexOf(n) < 0) notes.push(n);
+  });
+  return notes.map(function(n) { return '<div class="ss-rule">'+_escHTml(n)+'</div>'; }).join('');
+}
+
+// T1497: the prescribed set of one member in one round, resolved like the single-exercise card: an eligible applied adjustment first, else the Coach's plan. Display only.
+// null when the plan has no set for that round (nothing is invented).
+function _ssRoundTarget(ej, di, idx, round) {
+  if (!ej) return null;
+  var sub = LOGS['exsub_'+CURRENT_WEEK+'_'+di+'_'+idx] || null, y3t = isY3TExercise(ej);
+  var vi = typeof window !== 'undefined' ? window.VDSEN_VARIANT_IDENTITY : null;
+  var execId = vi ? vi.deriveExecutionId(ej.prescriptionExerciseId, sub ? sub.nombre : null, ej.alternatives, ej.nombre || ej.exerciseName || '') : ej.prescriptionExerciseId;
+  var unauth = !!(vi && vi.parseExecutionId(execId).isAuthorized === false);
+  var unit = getExUnit(di, idx) || 'KG', ov = null;
+  if (!y3t && !sub) ov = _resolveOverlayForExercise(ej, di, unit);
+  else if (!y3t && !unauth) ov = _resolveOverlayForExercise(ej, di, unit, execId);
+  var set = ov ? (ov.sets[round] && ov.sets[round].effective) : (getEffectiveSets(ej, CURRENT_WEEK, getTotalWeeks()) || [])[round];
+  if (!set) return null;
+  var auth = ov ? _seriesAuthority(ej, di, idx, unit, execId) : null;
+  var reps = set.repsTarget, pr = ej.planRepsRange;
+  var repsAdjusted = !!ov && (ov.dimension === 'REPS' || !!(ov.carried && ov.carried.REPS));
+  if (reps === 'SST-PROTOCOL') reps = 'SST';
+  else if (reps === 'SST-RIV-PROTOCOL') reps = 'SST-RIV';
+  else if (reps === 999) reps = 'AMRAP';
+  else if (!y3t && !repsAdjusted && pr && pr.min < pr.max && reps >= pr.min && reps <= pr.max) reps = pr.min+'–'+pr.max;
+  return { set: Object.assign({}, set, { repsTarget: reps }), unit: unit, source: ov ? 'AUTOAJUSTE VDSEN' : 'COACH', hasAppliedLoad: !!(auth && auth.hasAppliedLoad), rir: set.rirTarget };
+}
+function _ssRoundTargetHtml(t, isIsometric) {
+  if (!t) return '';
+  return _effectiveSetTargetHtml(t.hasAppliedLoad ? t.set : Object.assign({}, t.set, { load: 0 }), t.source, t.unit, isIsometric);
+}
+
 function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
   var ssLabel = function(i) { return grp.toUpperCase()+(i+1); };
   var memberNames = ssMembers.map(function(idx) {
@@ -9229,6 +9267,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       '<div class="kick">BISERIE · GRUPO '+grp.toUpperCase()+'</div>'+
       '<div class="ss-sub">'+numRondas+' rondas · SIN descanso entre ejercicios</div>'+
       '<div class="ss-flow">'+namesFlow+'<span class="ss-ar" aria-hidden="true">→</span><span class="ss-fl rest">DESCANSO</span></div>'+
+      _ssCoachNoteHtml(ejercicios, ssMembers)+
     '</div>'+
     '<div class="ss-bd">';
 
@@ -9278,6 +9317,10 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
       var r=wro[CURRENT_WEEK]!==undefined?wro[CURRENT_WEEK]:wro[String(CURRENT_WEEK)]!==undefined?wro[String(CURRENT_WEEK)]:_ssD[CURRENT_WEEK]||2;
       return Math.max(0,Math.min(4,parseInt(r)||2));
     })();
+    // T1497: the suggested RIR matches the target shown for the last round (RIR 0 included); the weekly value stays as the fallback.
+    var _ssLastT = _ssRoundTarget(ejercicios[ssMembers[ssMembers.length-1]], di, ssMembers[ssMembers.length-1], numRondas-1);
+    var _ssLastRIR = _ssLastT ? parseInt(_ssLastT.rir) : NaN;
+    if (isFinite(_ssLastRIR)) _ssBaseRIR = Math.max(0,Math.min(4,_ssLastRIR));
     var _ssRIRprev = (LOGS['log_'+(CURRENT_WEEK-1)+'_'+di+'_'+ssMembers[0]+'_s0']||{}).rir_real;
     var _ssRIRinit = _ssRIRprev !== undefined ? Math.max(0,Math.min(4,parseInt(_ssRIRprev)||2)) : _ssBaseRIR;
 
@@ -9341,6 +9384,7 @@ function _buildExpressSupersetPanel(ejercicios, di, ssMembers, grp) {
     html +=
       '<div class="setpanel ss-cur">'+
         '<div class="kick">REGISTRO · '+ssLabel(curMIdx)+' '+_athleteName(memberNames[curMIdx]).toUpperCase()+'</div>'+
+        _ssRoundTargetHtml(_ssRoundTarget(ejM, di, curIdx, state.round), _isIsoM)+
         '<div class="sp-fields" style="margin-top:12px">'+
           '<div class="sp-f">'+
             '<label class="sp-fl" for="xss_carga_'+di+'_'+curIdx+'">'+_cLbl+'</label>'+
