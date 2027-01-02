@@ -98,6 +98,9 @@ const SERVED = [
   'assets/ux/vdsen-photo-comparator.js',
   'assets/ux/vdsen-coach-expediente-ux.js',
   'assets/vdsen-env.js',
+  // T1498: 3D model of ten exercises (the map loads with the app, the viewer only when a card is opened).
+  'assets/visor3d/ejercicios.js',
+  'assets/visor3d/visor.js',
 ];
 
 // Paths the CANDIDATE intends to serve but that are NOT yet in production.
@@ -141,6 +144,9 @@ const CANDIDATE_ONLY = [
   // T1455: official logos, not in production until a release regenerates the manifest.
   'assets/brand/vdsen-logo-claro.svg',
   'assets/brand/vdsen-logo-oscuro.svg',
+  // T1498: not in production until a release regenerates the manifest.
+  'assets/visor3d/ejercicios.js',
+  'assets/visor3d/visor.js',
 ];
 
 const DEPLOYED = SERVED.filter((f) => !CANDIDATE_ONLY.includes(f));
