@@ -53,6 +53,19 @@ test('T1499: the superset card opens the model of each exercise of the pair', ()
   assert.match(src, /_ss3dButtonsHtml\(di, ssMembers, grp\) : ''/);
 });
 
+test('T1499: without a model the superset card offers the video, and a model of another machine keeps its video', () => {
+  const src = read('vdsen-cliente.html');
+  const fn = src.slice(src.indexOf('function _ss3dButtonsHtml('), src.indexOf('function _closeExercise3d()'));
+  const ejercicios = [{ tres: 'x' }, { video: 'y' }, {}];
+  const botones = new Function('_techVideoExerciseAt', '_exercise3dId', '_resolveTechniqueVideoId', '_escHTml', fn + 'return _ss3dButtonsHtml;')((d, i) => ejercicios[i], (e) => e.tres, (e) => e.video, String);
+  const html = botones(0, [0, 1, 2], 'b');
+  assert.match(html, /openExerciseVisualSheet\(0,0\)[^>]*>Ver B1 en 3D</);
+  assert.match(html, /openTechniqueVideo\(0,1\)[^>]*>Ver B2 en video</);
+  assert.ok(!html.includes('B3'));
+  assert.equal(botones(0, [2], 'b'), '');
+  assert.match(src, /\(!id3d \|\| soloParecido\) && typeof _resolveTechniqueVideoId/);
+});
+
 test('the body follows the athlete: H and M as the apps write them', () => {
   for (const s of ['M', 'F', 'mujer', 'Femenino', 'female']) assert.equal(v.cuerpo(s), 'female', s);
   for (const s of ['H', 'hombre', 'Masculino', 'male', '', undefined]) assert.equal(v.cuerpo(s), 'male', String(s));

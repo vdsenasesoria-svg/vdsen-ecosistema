@@ -7193,9 +7193,11 @@ function _exercise3dId(exercise, catData) {
 // T1499: the superset card has no exercise-name button, so the 3D models of the pair open from here (same sheet as a single exercise).
 function _ss3dButtonsHtml(di, ssMembers, grp) {
   var html = ssMembers.map(function(idx, i) {
-    if (!_exercise3dId(_techVideoExerciseAt(di, idx))) return '';
-    var label = grp.toUpperCase()+(i+1);
-    return '<button type="button" class="tech-video-btn" onclick="openExerciseVisualSheet('+Number(di)+','+Number(idx)+')" aria-label="Ver '+_escHTml(label)+' en 3D" style="min-height:44px;padding:8px 14px;border:1px solid var(--border);border-radius:4px;background:none;color:var(--accent);font-size:12px;font-weight:800;cursor:pointer">Ver '+_escHTml(label)+' en 3D</button>';
+    var exercise = _techVideoExerciseAt(di, idx);
+    var en3d = Boolean(_exercise3dId(exercise));
+    if (!en3d && !_resolveTechniqueVideoId(exercise)) return '';
+    var texto = 'Ver '+_escHTml(grp.toUpperCase()+(i+1))+(en3d ? ' en 3D' : ' en video');
+    return '<button type="button" class="tech-video-btn" onclick="'+(en3d ? 'openExerciseVisualSheet' : 'openTechniqueVideo')+'('+Number(di)+','+Number(idx)+')" style="min-height:44px;padding:8px 14px;border:1px solid var(--border);border-radius:4px;background:none;color:var(--accent);font-size:12px;font-weight:800;cursor:pointer">'+texto+'</button>';
   }).join('');
   return html ? '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">'+html+'</div>' : '';
 }
@@ -7215,8 +7217,9 @@ function openExerciseVisualSheet(di, ei) {
   _exerciseSheetPreviousBodyOverflow = document.body.style.overflow || '';
   title.textContent = _athleteName(exercise.exerciseName || exercise.nombre || 'Ejercicio');
   var id3d = _exercise3dId(exercise, catData);   // T1498: these exercises show the 3D model instead of the video
-  body.innerHTML = (id3d ? '<div id="ex3dBox" style="margin:10px 0"></div>'
-      : (typeof _resolveTechniqueVideoId === 'function' && _resolveTechniqueVideoId(exercise) ? _techVideoButton(di, ei) : '')) +
+  var soloParecido = id3d && window.VDSEN_3D.notaDe(exercise.exerciseName || exercise.nombre);   // T1499: a model of another machine keeps the video of the real one
+  body.innerHTML = (id3d ? '<div id="ex3dBox" style="margin:10px 0"></div>' : '') +
+    ((!id3d || soloParecido) && typeof _resolveTechniqueVideoId === 'function' && _resolveTechniqueVideoId(exercise) ? _techVideoButton(di, ei) : '') +
     _buildExerciseVisualSheetHtml(exercise, catData);
   overlay.classList.add('open');
   _closeExercise3d();
